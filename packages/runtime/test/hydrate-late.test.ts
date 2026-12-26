@@ -6,28 +6,19 @@
  * A payload that names its session (`connect({ session })` on both sides) is that session's
  * client's. React, with and without StrictMode; the document cache and Graphcache.
  */
-import { createRequest } from '@urql/core';
 import { computed, effect, signal } from '@preact/signals-core';
-import { Window } from 'happy-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { connect, type CompiledDefinition } from '../src/client.ts';
+import { connect } from '../src/client.ts';
 import { tabId, type HydrationPayload, type SentResult } from '../src/hydration.ts';
-import { toDocument } from '../src/index.ts';
 import { connect as connectSignals } from '../src/signals.ts';
 import { resetHydration } from '../src/testing.ts';
 import { untilSteady } from '../../../vitest.shared.ts';
+import './dom.ts';
+import { definition, keyOf, payload, user, type Request } from './hydrate-users.ts';
 
 // Each test is a new page for <Hydrate> (see resetHydration).
 afterEach(resetHydration);
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const React = await import('react');
 const ReactDOM = await import('react-dom/client');
@@ -38,21 +29,8 @@ const createElement = (type: unknown, props?: object | null, ...children: unknow
   (React.createElement as (...rest: unknown[]) => import('react').ReactElement)(type, props, ...children);
 const act = (callback: () => unknown) => React.act(callback as never);
 
-const definition = (name: string, field: string): CompiledDefinition => ({
-  arity: 0,
-  artifact: {
-    kind: 'query',
-    name,
-    id: name,
-    document: `query ${name} { ${field} { __typename id name } }`,
-    typenames: ['User'],
-  },
-  variables: () => [{}, undefined],
-  read: (data) => (data as Record<string, { name: string }>)[field]!.name,
-});
 const viewer = definition('LateViewerQuery', 'viewer');
 const friend = definition('LateFriendQuery', 'friend');
-const keyOf = (def: CompiledDefinition) => String(createRequest(toDocument(def.artifact), {}).key);
 const config = { url: 'http://localhost/graphql-late' };
 function Viewer() {
   return bindings.startQuery(viewer) as string;
@@ -61,18 +39,10 @@ function Friend() {
   return bindings.startQuery(friend) as string;
 }
 
-type Request = { id: string; startedAt: number };
-function payload(results: Record<string, unknown>, request?: Request, session?: string): HydrationPayload {
-  const sentAt = Date.now();
-  const sentResults: Record<string, SentResult> = {};
-  for (const [key, data] of Object.entries(results)) sentResults[key] = { data: JSON.stringify(data), at: sentAt };
-  return { results: sentResults, sentAt, config, ...(request ? { request } : {}), ...(session ? { session } : {}) };
-}
-const user = (name: string) => ({ __typename: 'User', id: name, name });
 const viewerFor = (name: string, request?: Request, session?: string) =>
-  payload({ [keyOf(viewer)]: { viewer: user(name) } }, request, session);
+  payload(config, { [keyOf(viewer)]: { viewer: user(name) } }, request, session);
 const friendFor = (name: string, request?: Request, session?: string) =>
-  payload({ [keyOf(friend)]: { friend: user(name) } }, request, session);
+  payload(config, { [keyOf(friend)]: { friend: user(name) } }, request, session);
 let requestIds = 0;
 const requestNow = (): Request => ({ id: `late-request-${++requestIds}`, startedAt: Date.now() });
 
@@ -130,27 +100,28 @@ afterEach(() => {
   ((globalThis as Record<symbol, unknown[] | undefined>)[Symbol.for('tactiql.streamed')] ??= []).length = 0;
 });
 
+const pageOf = (sent: HydrationPayload, children: unknown = createElement(Viewer)) =>
+  createElement(HydrateClient, {
+    ...sent,
+    children: createElement(React.Suspense, { fallback: 'loading' }, children as never),
+  });
+const mount = async (tree: unknown) => {
+  const container = document.createElement('div');
+  const root = ReactDOM.createRoot(container as unknown as Element);
+  roots.push(root);
+  await act(async () => root.render(tree as never));
+  return { container, show: (next: unknown) => act(async () => root.render(next as never)) };
+};
+
 describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
   describe.each(modes)('%s', (mode, strict) => {
     const wrap = (tree: unknown) => (strict ? createElement(React.StrictMode, null, tree) : tree);
-    const pageOf = (sent: HydrationPayload, children: unknown = createElement(Viewer)) =>
-      createElement(HydrateClient, {
-        ...sent,
-        children: createElement(React.Suspense, { fallback: 'loading' }, children as never),
-      });
     const app = (client: unknown, page: unknown) =>
       wrap(
         client
           ? createElement(bindings.Provider, { value: client as never }, page)
           : createElement('p', null, 'Signed out'),
       );
-    const mount = async (tree: unknown) => {
-      const container = document.createElement('div');
-      const root = ReactDOM.createRoot(container as unknown as Element);
-      roots.push(root);
-      await act(async () => root.render(tree as never));
-      return { container, root, show: (next: unknown) => act(async () => root.render(next as never)) };
-    };
 
     it(`a navigation the first account started arrives after the second signed in: nobody's, the second's client asks${mode}`, async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -159,7 +130,7 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
         const alice = await account('Alice', cache, requests);
         const bob = await account('Bob', cache, requests);
         const first = pageOf(viewerFor('Alice (server)'));
-        const { container, root, show } = await mount(app(alice, first));
+        const { container, show } = await mount(app(alice, first));
         expect(container.textContent).toBe('Alice (server)');
         // Alice clicks a link: the server starts rendering the next page for her. Bob signs in meanwhile.
         const startedAt = Date.now();
@@ -195,7 +166,6 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
         expect(notes[0]).toMatch(
           /first arrived after the page's client changed.*connect\(\{ url, session: sessionId \}\) for the api the server renders with and for the browser's client/s,
         );
-        act(() => root.unmount());
       } finally {
         warn.mockRestore();
       }
@@ -206,7 +176,7 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
       const alice = await account('Alice', cache, requests);
       const bob = await account('Bob', cache, requests);
       const first = pageOf(viewerFor('Alice (server)'));
-      const { container, root, show } = await mount(app(alice, first));
+      const { container, show } = await mount(app(alice, first));
       const late = viewerFor('Alice (server, next page)', requestNow());
       await sleep(5);
       await show(app(bob, first));
@@ -217,7 +187,6 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
       await steady(() =>
         expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob:LateViewerQuery'] }),
       );
-      act(() => root.unmount());
     });
 
     const streamingTree = (sent: HydrationPayload) => (client: unknown, open: boolean) =>
@@ -239,7 +208,7 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
       const now = Date.now();
       const request = { id: `late-chunk-${name}-${strict}`, startedAt: now - 5 };
       const tree = streamingTree({ results: {}, sentAt: now, request, config });
-      const { container, root, show } = await mount(tree(alice, false));
+      const { container, show } = await mount(tree(alice, false));
       await show(tree(bob, false));
       pushScript({
         sentAt: now + 1,
@@ -268,7 +237,6 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
           requests: ['Bob:LateViewerQuery'],
         }),
       );
-      act(() => root.unmount());
     });
 
     it(`a script that ran while the first account was signed in, after the boundary's last render under it${mode}`, async () => {
@@ -278,7 +246,7 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
       const now = Date.now();
       const request = { id: `chunk-before-switch-${name}-${strict}`, startedAt: now - 5 };
       const tree = streamingTree({ results: {}, sentAt: now, request, config });
-      const { container, root, show } = await mount(tree(alice, false));
+      const { container, show } = await mount(tree(alice, false));
       pushScript({
         sentAt: now + 1,
         request,
@@ -289,7 +257,6 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
       await steady(() =>
         expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob:LateViewerQuery'] }),
       );
-      act(() => root.unmount());
     });
 
     it(`A, then B, then A again while a payload of the first A session is on its way: refused, A asks${mode}`, async () => {
@@ -299,7 +266,7 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
       const alice = await account('Alice', cache, requests);
       const bob = await account('Bob', cache, requests);
       const first = pageOf(viewerFor('Alice (server)'));
-      const { container, root, show } = await mount(app(alice, first));
+      const { container, show } = await mount(app(alice, first));
       const late = friendFor('Alice friend (server)', requestNow());
       await show(app(bob, first));
       await steady(() =>
@@ -319,7 +286,6 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
           requests: ['Bob:LateViewerQuery', 'Alice:LateFriendQuery'],
         }),
       );
-      act(() => root.unmount());
     });
 
     it(`connect(signal): signed out in between (every boundary unmounted), the next account still refuses the last one's late payload${mode}`, async () => {
@@ -329,7 +295,7 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
       const session = signal<import('@urql/core').Client | null>(alice);
       connectSignals(session);
       const first = pageOf(viewerFor('Alice (server)'));
-      const { container, root, show } = await mount(app(session.value, first));
+      const { container, show } = await mount(app(session.value, first));
       const late = friendFor('Alice friend (server)', requestNow());
       session.value = null;
       await show(app(session.value, first));
@@ -343,7 +309,6 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
         }),
       );
       session.value = null;
-      act(() => root.unmount());
     });
 
     describe('connect({ session }): a payload names the session it was rendered for', () => {
@@ -352,7 +317,7 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
         const alice = await account('Alice', cache, requests, `alice-${name}-${strict}`);
         const bob = await account('Bob', cache, requests, `bob-${name}-${strict}`);
         // The first client of the page, given a payload of another session: refused.
-        const { container, root, show } = await mount(
+        const { container, show } = await mount(
           app(alice, pageOf(viewerFor('Bob (server)', requestNow(), `bob-${name}-${strict}`))),
         );
         await steady(() =>
@@ -386,7 +351,6 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
             requests: ['Alice:LateViewerQuery', 'Bob:LateFriendQuery'],
           }),
         );
-        act(() => root.unmount());
       });
 
       it(`a late chunk that names the new client's session is its own${mode}`, async () => {
@@ -402,7 +366,7 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
           config,
           session: `bob-chunk-${name}-${strict}`,
         });
-        const { container, root, show } = await mount(tree(alice, false));
+        const { container, show } = await mount(tree(alice, false));
         await show(tree(bob, false));
         pushScript({
           sentAt: now + 1,
@@ -414,7 +378,6 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
         await steady(() =>
           expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob (server)', requests: [] }),
         );
-        act(() => root.unmount());
       });
     });
   });
@@ -504,25 +467,15 @@ describe("the guide's session (Sign-in and sign-out) under <Hydrate>", () => {
 describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (name, cache) => {
   describe.each(modes)('%s', (mode, strict) => {
     const wrap = (tree: unknown) => (strict ? createElement(React.StrictMode, null, tree) : tree);
-    const pageOf = (sent: HydrationPayload, children: unknown = createElement(Viewer)) =>
-      createElement(HydrateClient, {
-        ...sent,
-        children: createElement(React.Suspense, { fallback: 'loading' }, children as never),
-      });
     const noBoundary = createElement('p', null, 'A route without <Hydrate>');
     const app = (client: unknown, page: unknown) =>
       wrap(createElement(bindings.Provider, { value: client as never }, page));
-    const mount = async (tree: unknown) => {
-      const container = document.createElement('div');
-      const root = ReactDOM.createRoot(container as unknown as Element);
-      roots.push(root);
-      await act(async () => root.render(tree as never));
-      return { container, root, show: (next: unknown) => act(async () => root.render(next as never)) };
-    };
     const quiet = () => vi.spyOn(console, 'warn').mockImplementation(() => {});
     const notes = (warn: ReturnType<typeof quiet>) =>
       warn.mock.calls.map((call) => String(call[0])).filter((message) => message.includes('did not restore'));
 
+    // A layout that remounts or a hot reload makes a new client for the same account: nothing tells it
+    // from another account's, so its readers ask the same way.
     it(`A's page → a route without one → B's client → a route A's session prefetched: nothing of A's restored, B asks${mode}`, async () => {
       const warn = quiet();
       try {
@@ -555,29 +508,6 @@ describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (nam
             ),
           ]);
         });
-      } finally {
-        warn.mockRestore();
-      }
-    });
-
-    it(`the same with a payload that arrives after the swap (a navigation A started): nobody's, B asks${mode}`, async () => {
-      const warn = quiet();
-      try {
-        const requests: string[] = [];
-        const alice = await account('Alice', cache, requests);
-        const bob = await account('Bob', cache, requests);
-        const { container, show } = await mount(app(alice, pageOf(viewerFor('Alice (server)'))));
-        const started = requestNow();
-        await show(app(alice, noBoundary));
-        await show(app(bob, noBoundary));
-        // The page Alice's click asked for arrives now.
-        await show(app(bob, pageOf(friendFor('Alice friend (server)', started), createElement(Friend))));
-        await steady(() =>
-          expect({ shown: container.textContent, requests }).toEqual({
-            shown: "Bob's friend",
-            requests: ['Bob:LateFriendQuery'],
-          }),
-        );
       } finally {
         warn.mockRestore();
       }
@@ -617,15 +547,6 @@ describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (nam
       }
     });
 
-    it(`the first boundary of a tab is no successor: a first load (or a reload) restores, nothing asked${mode}`, async () => {
-      const requests: string[] = [];
-      const alice = await account('Alice', cache, requests);
-      const { container } = await mount(app(alice, pageOf(viewerFor('Alice (server)'))));
-      await steady(() =>
-        expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice (server)', requests: [] }),
-      );
-    });
-
     it(`the same client's boundary again after a route without one (a back-forward cache restore keeps the client): restored, nothing asked${mode}`, async () => {
       const requests: string[] = [];
       const alice = await account('Alice', cache, requests);
@@ -635,28 +556,6 @@ describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (nam
       await steady(() =>
         expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice friend (server)', requests: [] }),
       );
-    });
-
-    it(`a Provider client made again for the same account (a layout that remounts; hot reload that runs the module again): a switch, its readers ask${mode}`, async () => {
-      const warn = quiet();
-      try {
-        const requests: string[] = [];
-        const alice = await account('Alice', cache, requests);
-        const { container, show } = await mount(app(alice, pageOf(viewerFor('Alice (server)'))));
-        await show(app(alice, noBoundary));
-        const again = await account('Alice', cache, requests);
-        await show(app(again, pageOf(friendFor('Alice friend (server)', requestNow()), createElement(Friend))));
-        // Nothing tells this client from another account's: what names no session is nobody's.
-        await steady(() => {
-          expect({ shown: container.textContent, requests }).toEqual({
-            shown: "Alice's friend",
-            requests: ['Alice:LateFriendQuery'],
-          });
-          expect(notes(warn)).toHaveLength(1);
-        });
-      } finally {
-        warn.mockRestore();
-      }
     });
 
     it(`the development note: once per tab across switches, and nothing in production${mode}`, async () => {

@@ -287,14 +287,14 @@ function callbackOfUncached(mod: ModuleAnalysis, fn: CallbackFn): Callback | und
       if (callback) each.push(callback);
     }
     if (!each.length) return undefined;
-    if (each.every((callback) => callback?.sources?.length)) {
+    if (each.every((callback) => callback.sources?.length)) {
       const sources: Ast.Node[] = [];
-      for (const callback of each) for (const source of callback!.sources!) if (!sources.some((other) => same(other, source))) sources.push(source);
+      for (const callback of each) for (const source of callback.sources!) if (!sources.some((other) => same(other, source))) sources.push(source);
       return { sources };
     }
     // Each call calls it itself (a project function taking the list): it owns a fragment, spread where each calls it.
-    if (each.every((callback) => callback?.bound)) return each[0];
-    const why = each.find((callback) => callback?.why)?.why;
+    if (each.every((callback) => callback.bound)) return each[0];
+    const why = each.find((callback) => callback.why)?.why;
     return { why: why ?? `the list or object that holds it is passed to several calls, and not every one of them passes the data it is called with alongside it. Pass it where the data is passed with it at each call` };
   }
   const callback = callbackAt(mod, fn, found);
@@ -329,7 +329,7 @@ function callbackAt(mod: ModuleAnalysis, fn: CallbackFn, found: NonNullable<Retu
       ? [site.receiver]
       : [];
     // A parameter the library types as what it is given (`(item: T) => K` with `items: Iterable<T>`) gets that, typed
-    // where it is written too (`Object.groupBy(todos, (todo: Todo) => ...)`; was: no source, and what it read not fetched).
+    // where it is written too (`Object.groupBy(todos, (todo: Todo) => ...)`): else what it reads is not fetched.
     const declared = () => {
       if (site.name !== undefined || site.path.length) return false;
       const callable = expectedAt(mod, { node: site.node, fn: undefined, entry: undefined }, site.index, undefined, fn);
@@ -440,7 +440,7 @@ function callbackAt(mod: ModuleAnalysis, fn: CallbackFn, found: NonNullable<Retu
 
 /**
  * A call given only functions that returns a function (`compose(f, g)`, lodash's `flow`), with where what it returns is
- * handed on (`todos.map(...)`), for `callbackSources`' message.
+ * handed on (`todos.map(...)`), for `callbackAt`'s message.
  */
 function composedCall(mod: ModuleAnalysis, node: Ast.Node): { at: string | undefined } | undefined {
   const k = mod.kind;

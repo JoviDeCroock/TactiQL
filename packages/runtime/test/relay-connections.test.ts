@@ -10,7 +10,7 @@
  * shows the count and the edges' cursors beside the rows is asked again whatever refetch says,
  * and an edge inserted at the end has the cursor of the edge that was last.
  */
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -23,7 +23,6 @@ import {
 } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { buildSchema, execute, parse } from 'graphql';
-import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   Compiler,
@@ -33,17 +32,12 @@ import {
   SchemaModel,
   type LinkedOperation,
 } from '../../compiler/src/index.ts';
+import { writeModules } from './compiled-project.ts';
 import { requestLog } from '../src/testing.ts';
+import { copyFixture } from '../../compiler/test/projectRuntime.ts';
 import { quiet, until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const { Suspense, createElement: h, act } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { Provider } = await import('../src/react.ts');
@@ -51,7 +45,6 @@ const { Provider } = await import('../src/react.ts');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, '../../compiler/test/fixtures/connections');
-const sources = join(here, '..', 'src');
 const scratch = join(here, '.scratch', `relay-connections-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const sdl = readFileSync(join(fixture, 'schema.graphql'), 'utf8');
@@ -72,26 +65,14 @@ const PAGES = [
 async function compile(out: string) {
   const root = join(scratch, 'tsrs');
   mkdirSync(root, { recursive: true });
-  cpSync(fixture, root, { recursive: true });
+  copyFixture('connections', root);
   const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'tsrs', scalars });
   const compiler = await Compiler.create(config);
   try {
     compiler.writeSchemaModule();
     compiler.update({ created: [config.output] });
     const result = compiler.check();
-    mkdirSync(out, { recursive: true });
-    for (const file of ['graphql.ts', ...PAGES.map((page) => `${page}.tsx`)]) {
-      const path = join(root, 'src', file);
-      const code =
-        (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
-        readFileSync(path, 'utf8');
-      const resolved = code.replace(
-        /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-        (_match, quote: string, entry: string | undefined) =>
-          `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
-      );
-      writeFileSync(join(out, file), (file.endsWith('.tsx') ? '/** @jsxImportSource react */\n' : '') + resolved);
-    }
+    writeModules(compiler, root, ['graphql.ts', ...PAGES.map((page) => `${page}.tsx`)], out, 'react');
     writeFileSync(
       join(out, 'graphql.cache.ts'),
       generateGraphcacheModule(SchemaModel.fromSDL(sdl), { keyFields: ['id'], schema: false }),

@@ -290,23 +290,27 @@ export function spreadInvoked(mod: ModuleAnalysis, call: Ast.CallExpression): { 
  * (`assignedWrite`: a push is a write, handing it on is not); of another module, one no module changes, asked of the
  * host (`importedRegistry`).
  */
-export function unchangedList(mod: ModuleAnalysis, variable: Ast.VariableDeclaration): boolean {
+function unchangedList(mod: ModuleAnalysis, variable: Ast.VariableDeclaration): boolean {
   if (!variable.initializer || !isConstName(mod, variable.name) || skipOuter(mod, variable.initializer).kind !== mod.kind.ArrayLiteralExpression) return false;
   return variable.getSourceFile().fileName === mod.file ? !assignedWrite(mod, variable) : !!importedRegistry(mod, variable);
 }
 
-/** `.apply()`'s list as `expandArguments` reads arguments: the items of one written out (or a `const` of one), else undefined. */
-function listItems(mod: ModuleAnalysis, list: Ast.Node): (Ast.Node | { spread: Ast.Node })[] | undefined {
+/** The elements of the array literal an expression is, or that a `const` it names holds where nothing changes it (`unchangedList`). */
+export function writtenList(mod: ModuleAnalysis, expression: Ast.Node): readonly Ast.Expression[] | undefined {
   const k = mod.kind;
-  let node = skipOuter(mod, list);
+  let node = skipOuter(mod, expression);
   if (node.kind === k.Identifier) {
     const declaration = declarationOf(mod, node);
     const variable = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration) : undefined;
     if (variable && unchangedList(mod, variable)) node = skipOuter(mod, variable.initializer!);
   }
-  if (node.kind !== k.ArrayLiteralExpression) return undefined;
-  const elements = (node as Ast.ArrayLiteralExpression).elements;
-  return elements.some((element) => element.kind === k.OmittedExpression) ? undefined : expandArguments(mod, elements);
+  return node.kind === k.ArrayLiteralExpression ? (node as Ast.ArrayLiteralExpression).elements : undefined;
+}
+
+/** `.apply()`'s list as `expandArguments` reads arguments: the items of one written out (or a `const` of one), else undefined. */
+function listItems(mod: ModuleAnalysis, list: Ast.Node): (Ast.Node | { spread: Ast.Node })[] | undefined {
+  const elements = writtenList(mod, list);
+  return !elements || elements.some((element) => element.kind === mod.kind.OmittedExpression) ? undefined : expandArguments(mod, elements);
 }
 
 /** Whether a function declares its own `this: T`, which comes first in its parameters and gets no argument. */

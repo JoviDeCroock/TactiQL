@@ -296,7 +296,7 @@ function methodChanged(mod: ModuleAnalysis, name: string, call: Ast.CallExpressi
   };
   if (ARRAY_MUTATORS.has(name) || COLLECTION_MUTATORS.has(name)) {
     // In place, only what adds no data: a string, a number, a boolean (`ids.push(todo.id)`), or nothing.
-    if (deep && (FILLERS.has(name) || name === 'fill') &&
+    if (deep && FILLERS.has(name) &&
         call.arguments.some((argument) => !addsNoData(mod, typeAt(mod, argument)))) return call;
     const found = callbacks();
     if (found) return found;
@@ -341,7 +341,7 @@ function argumentChanged(mod: ModuleAnalysis, call: Ast.CallExpression | Ast.New
     return target && !same(call.arguments![0], argument) && target.kind === k.ObjectLiteralExpression ? changeFrom(mod, call, walk, false, depth + 1) : call;
   }
   // A state's setter or a reducer's dispatch: the state it sets is checked as its own.
-  if (callee.kind === k.Identifier && setterNames(mod).has((callee as Ast.Identifier).text) && isStateSetter(mod, callee)) return undefined;
+  if (callee.kind === k.Identifier && setterNames(mod).has((callee as Ast.Identifier).text) && stateOfSetter(mod, callee)) return undefined;
   // A function of this module: what it does with its parameter, and with what it gives back.
   const fn = reducerFunction(mod, call.expression);
   const index = (call.arguments ?? []).findIndex((each) => same(each, argument));
@@ -419,11 +419,6 @@ export function rendering(mod: ModuleAnalysis, declaration: Ast.Node): ReadonlyS
   if (!fn) return new Set();
   const name = (fn as Ast.FunctionDeclaration).name ?? (fn.parent?.kind === k.VariableDeclaration ? (fn.parent as Ast.VariableDeclaration).name : undefined);
   return name?.kind === k.Identifier && /^use[A-Z0-9]/.test((name as Ast.Identifier).text) ? new Set() : new Set([fn]);
-}
-
-/** Whether a callee is the setter of a `useState` or the dispatch of a `useReducer` of this module. */
-function isStateSetter(mod: ModuleAnalysis, callee: Ast.Node): boolean {
-  return !!stateOfSetter(mod, callee);
 }
 
 /**

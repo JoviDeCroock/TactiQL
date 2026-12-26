@@ -29,7 +29,7 @@ import { compatible, writtenValue } from '../resolution/lost-reads.ts';
 import { boxedTargets, heldTypenames, holdsFunctions } from '../resolution/loose-values.ts';
 import { fixedDataParameters } from '../callbacks/parameter-paths.ts';
 import { callbacksIn } from '../callbacks/bound-callbacks.ts';
-import { selectPath, unseenFields, unseenNote } from '../packages/unnamed-fields.ts';
+import { selectPath, UNSEEN_FIELD, unseenNote } from '../packages/unnamed-fields.ts';
 import { codeLine, foreignText } from '../places/storage.ts';
 import { keyPosition } from '../packages/keyed-callbacks.ts';
 import { anyStands } from '../packages/any-places.ts';
@@ -133,6 +133,7 @@ export function spreadsByReference(mod: ModuleAnalysis, node: CallLike, inputs: 
       mayBeOtherModule(mod, (expression as Ast.PropertyAccessExpression).expression, (expression as Ast.PropertyAccessExpression).name.text);
     const fn = held ? undefined : functionFromExpression(mod, expression);
     const entry = fn && mod.host.entryFor(fn);
+    const others = inputs.filter((other) => other !== input && !other.spread && !isFunctionLiteral(mod, other.expression)).map((other) => other.expression);
     if (!entry) {
       // `todos.map(helpers.byText)`: a function of the project the compiler does not follow to by name is each one it may be.
       // (And one a library call made, held in a const, `const done = matches({ done: true })`: as the call written here.)
@@ -141,14 +142,12 @@ export function spreadsByReference(mod: ModuleAnalysis, node: CallLike, inputs: 
           ((external ??= isExternalCallLike(mod, node)) || (!fn?.body && helperCalls(mod, node, input))) && rowsHandedAt(mod, node, input).size) {
         spreadPicked(mod, node, input, expression, inputs, receiver, true);
       } else if (fn && !(external ??= isExternalCallLike(mod, node))) {
-        const others = inputs.filter((other) => other !== input && !other.spread && !isFunctionLiteral(mod, other.expression)).map((other) => other.expression);
         followThroughGeneric(mod, node, input, fn, undefined, expression, [receiver, ...others]);
       }
       continue;
     }
     // Wrapped by a higher-order component that renders it where its result is rendered.
     if (node.kind === k.CallExpression && same(transparentlyWrapped(mod, node as Ast.CallExpression), input.expression)) continue;
-    const others = inputs.filter((other) => other !== input && !other.spread && !isFunctionLiteral(mod, other.expression)).map((other) => other.expression);
     external ??= isExternalCallLike(mod, node);
     if (external) {
       // Library callees: what they call it with is what they were given. A prop or a member by name too (see `spreadHandedByName`).
@@ -156,7 +155,7 @@ export function spreadsByReference(mod: ModuleAnalysis, node: CallLike, inputs: 
         spreadHandedByName(mod, node, input, fn, entry, expression, [receiver, ...others], inputs.filter((other) => other !== input));
         continue;
       }
-      const targets = rowTargets(mod, union(mod, [receiver, ...others.filter((other) => !isFunctionLiteral(mod, other))]));
+      const targets = rowTargets(mod, union(mod, [receiver, ...others]));
       for (const slot of entry.slots) if (!slot.path.length) addSpread(mod, targets, slot, entry, node, undefined);
       followHanded(mod, node, input, fn!, entry, targets, expression);
       continue;
@@ -439,7 +438,7 @@ function spreadPicked(mod: ModuleAnalysis, node: CallLike, input: Input, express
     // Made by a library from a path or a pattern (lodash's `matches({ done: true })`, `property('text')`): what it reads is
     // in what it was made with, so the function is written here instead, reading the fields by name.
     if (made && isExternalCall(mod, skipOuter(mod, unknown) as Ast.CallExpression)) {
-      const fix = `(${names[0]}) => ${names[0]}.${unseenFields()[0]}`;
+      const fix = `(${names[0]}) => ${names[0]}.${UNSEEN_FIELD}`;
       reportAt(mod, 'error', codes.callbackUnbound, expression,
         `Cannot see which fields "${label}" reads: "${calleeText(mod, node)}" calls it with schema data, but ${what} is a function a library ` +
         'makes from the arguments it is given, and what it reads of the data is in those, which the compiler does not follow. ' +
@@ -631,7 +630,7 @@ export function followHanded(mod: ModuleAnalysis, node: CallLike, input: Input, 
       const named = parameter.name.kind === mod.kind.Identifier ? shortText(mod, parameter.name) : `#${index + 1}`;
       const literal = isFunctionLiteral(mod, skipOuter(mod, input.expression));
       const name = literal ? 'the function' : `"${shortText(mod, input.expression)}"`;
-      if (effects && sayLoose(mod, effects, { expression, typenames, targets: rows, name, typeText: mod.checker.typeToString(own), list: items, fn,
+      if (effects && sayLoose(mod, effects, { expression, typenames, targets: rows, name, list: items, fn,
         lead: `"${caller}" calls ${literal ? 'the function it is given' : name} with ${typenames.join(' | ')} data at its parameter "${named}", typed ${mod.checker.typeToString(own)}` })) continue;
     }
     if (isLoose(mod, own)) {

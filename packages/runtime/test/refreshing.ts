@@ -9,59 +9,31 @@
  * (`preact-refreshing.test.ts`) runs those where its binding is what is tested (see `ledger`; the other cases of a table run in React).
  */
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { cacheExchange, type Client } from '@urql/core';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { painted } from './preact-frames.ts';
+import { cacheExchange } from '@urql/core';
+import { beforeEach, expect, it } from 'vitest';
 import { afterCacheExchange, type OperationArtifact } from '../src/index.ts';
-import { requestLog, type RequestLog } from '../src/testing.ts';
+import type { RequestLog } from '../src/testing.ts';
 import { helpdeskServer, noteQuery, setStatus, ticketQuery, ticketQueryUnlisted } from './helpdesk.ts';
-import { gate, watchdog } from './optimistic.ts';
+import { describeTicket, helpdeskStage, type Shown } from './helpdesk-stage.ts';
+import { gate } from './optimistic.ts';
 import type { Bindings, View } from './scenarios.ts';
 import { until } from './scenarios.ts';
 
-type Mutate = (artifact: OperationArtifact, field: string, variables: object, options?: object) => Promise<unknown>;
-interface Shown {
-  id: string;
-  subject?: string;
-  status?: string;
-  internalNote?: string | null;
-  assignee?: { name: string } | null;
-}
-
 /** These scenarios never reset an error boundary: a view without `reset` runs them. */
 export function refreshingScenarios(view: Omit<View, 'reset'>, bindings: Bindings): void {
-  const { h, Suspense, Boundary } = view;
+  const { h } = view;
   const startQuery = bindings.startQuery as (
     artifact: OperationArtifact,
     variables?: object,
     options?: object,
   ) => Record<string, unknown>;
-  const startMutation = bindings.startMutation as () => Mutate;
   const isStale = bindings.isStale as (target: unknown) => boolean;
   const isRefreshing = bindings.isRefreshing as (target: unknown) => boolean;
 
-  const app = (client: Client, children: unknown[]) =>
-    h(
-      bindings.Provider,
-      { value: client },
-      h(Boundary, null, h(Suspense, { fallback: h('p', null, 'Loading') }, ...children)),
-    );
-
-  const seen = { mutate: undefined as unknown as Mutate, queries: new Map<string, unknown>() };
+  const { app, seen, Mutator, start, text, shown } = helpdeskStage(view, bindings, 9000);
   /** What `isRefreshing` and `isStale` said at each render that showed data, by label. */
   const renders: { label: string; refreshing: boolean; stale: boolean }[] = [];
-  // @urql/preact keeps suspended queries by request key across clients: every test has its own run.
-  let run = 9000;
 
-  const describeTicket = (ticket: Shown | null | undefined) => {
-    if (!ticket) return '-';
-    const parts = [ticket.id];
-    if ('subject' in ticket) parts.push(ticket.subject!);
-    if ('status' in ticket) parts.push(ticket.status!);
-    if ('assignee' in ticket) parts.push(ticket.assignee?.name ?? 'nobody');
-    if ('internalNote' in ticket) parts.push(`note ${ticket.internalNote}`);
-    return parts.join(' ');
-  };
   /** One ticket by id, with the query and options given; `[refreshing]` and `[stale]` as the helpers say. */
   function Ticket({
     artifact,
@@ -74,7 +46,7 @@ export function refreshingScenarios(view: Omit<View, 'reset'>, bindings: Binding
     label: string;
     options?: object;
   }) {
-    const query = startQuery(artifact, { id, run }, options);
+    const query = startQuery(artifact, { id, run: seen.run }, options);
     seen.queries.set(label, query);
     const refreshing = isRefreshing(query);
     const stale = isStale(query);
@@ -85,35 +57,10 @@ export function refreshingScenarios(view: Omit<View, 'reset'>, bindings: Binding
       `${label}: ${describeTicket(query.ticket as Shown)}${stale ? ' [stale]' : ''}${refreshing ? ' [refreshing]' : ''};`,
     );
   }
-  function Mutator() {
-    seen.mutate = startMutation();
-    return null;
-  }
-
-  let dog: ReturnType<typeof watchdog> | undefined;
   beforeEach(() => {
-    dog = watchdog();
     renders.length = 0;
   });
-  afterEach(() => {
-    view.unmount();
-    dog?.restore();
-    vi.restoreAllMocks();
-    expect(dog?.tripped, 'the event loop was starved by microtasks queued without end').toBe(false);
-  });
 
-  const start = (client: Client, ...children: unknown[]) => {
-    run++;
-    seen.queries.clear();
-    view.render(app(client, [...children, h(Mutator, { key: 'mutator' })]));
-    return requestLog(client);
-  };
-  const text = () => view.text();
-  /** The screen shows this, and the hooks' effects ran (Preact runs a mount's effects after its frame). */
-  const shown = async (expected: string) => {
-    await until(() => expect(text()).toBe(expected));
-    await painted();
-  };
   /** The query requests the network was sent for the operation, as the request log says. */
   const asked = (log: RequestLog, operation: string) =>
     log.filter((entry) => entry.kind === 'query' && entry.operation === operation && entry.outcome !== 'cache');

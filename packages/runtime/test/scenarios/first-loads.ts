@@ -8,11 +8,11 @@ import { expect } from 'vitest';
 import { failureHoldsStarted, holdFailures } from '../../src/bindings.ts';
 import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import { lineOf, requestLog } from '../../src/testing.ts';
-import { createServer, sleep, type Todo, until } from '../scenarios.ts';
+import { createServer, sleep, steady, type Todo, until } from '../scenarios.ts';
 import type { ScenariosSuite } from './suite.ts';
 
 export function firstLoads(suite: ScenariosSuite): void {
-  const { view, bindings, h, Suspense, Boundary, it, refetch, app, seen, Todos, Feed, PolicyFeed, List, start } = suite;
+  const { view, bindings, h, Suspense, Boundary, it, refetch, app, seen, Todos, Feed, List, start } = suite;
   const clients = [
     ['document cache', (server: ReturnType<typeof createServer>) => server.client()],
     ['Graphcache', (server: ReturnType<typeof createServer>) => server.client(graphcache())],
@@ -104,9 +104,7 @@ export function firstLoads(suite: ScenariosSuite): void {
         await failureHoldsStarted();
         view.unmount();
         view.render(app(client, h(Component, { limit: 2 })));
-        await until(() => expect(view.text()).toBe(name === 'query' ? 't1,t2' : 't1,t2 +'));
-        await sleep(50);
-        expect(view.text()).toBe(name === 'query' ? 't1,t2' : 't1,t2 +');
+        await steady(() => expect(view.text()).toBe(name === 'query' ? 't1,t2' : 't1,t2 +'), 50);
         expect(server.failedResponses).toBe(1);
       });
     }
@@ -144,9 +142,7 @@ export function firstLoads(suite: ScenariosSuite): void {
           server.fail = 0;
           view.reset();
           const expected = name === 'query' ? 't1,t2' : 't1,t2 +';
-          await until(() => expect(view.text()).toBe(expected));
-          await sleep(30);
-          expect(view.text()).toBe(expected);
+          await steady(() => expect(view.text()).toBe(expected), 30);
         });
       }
     }
@@ -161,9 +157,7 @@ export function firstLoads(suite: ScenariosSuite): void {
     const sibling = (limit: number) =>
       h(Suspense, { key: limit, fallback: h('span', null, `loading ${limit}`) }, h(Todos, { limit }));
     view.render(h(bindings.Provider, { value: client }, h(Boundary, null, h('section', null, sibling(1), sibling(2)))));
-    await until(() => expect(view.text()).toContain('The server is down'));
-    await sleep(80);
-    expect(view.text()).toContain('The server is down');
+    await steady(() => expect(view.text()).toContain('The server is down'), 80);
     const limits = () => server.requests.map(({ variables }) => variables.limit).filter((limit) => limit === 1);
     expect(limits()).toHaveLength(1);
     server.failIf = () => false;
@@ -171,6 +165,20 @@ export function firstLoads(suite: ScenariosSuite): void {
     await until(() => expect(view.text()).toBe('t1t1,t2'));
     expect(limits()).toHaveLength(2);
   });
+
+  const QueryBoundary = (bindings as unknown as { QueryBoundary: unknown }).QueryBoundary;
+  const boundaryOf = (kind: 'hand-written' | 'QueryBoundary', child: unknown) =>
+    kind === 'QueryBoundary'
+      ? h(
+          QueryBoundary,
+          {
+            pending: h('span', null, 'loading'),
+            fallback: (error: Error, retry: () => void) =>
+              h('p', null, h('button', { onClick: retry }, `error: ${error.message}`)),
+          },
+          child,
+        )
+      : h(Boundary, null, h(Suspense, { fallback: h('span', null, 'loading') }, child));
 
   // Two boundaries: a cold navbar query, and a route query that fails while siblings commit
   // (the navbar's Suspense resolving, a ticking clock). A failed first load is held until
@@ -192,19 +200,6 @@ export function firstLoads(suite: ScenariosSuite): void {
           }
           let ticks = 0;
           const clock = setInterval(() => tick?.(++ticks), 1);
-          const QueryBoundary = (bindings as unknown as { QueryBoundary: unknown }).QueryBoundary;
-          const boundary = (child: unknown) =>
-            kind === 'QueryBoundary'
-              ? h(
-                  QueryBoundary,
-                  {
-                    pending: h('span', null, 'loading'),
-                    fallback: (error: Error, retry: () => void) =>
-                      h('p', null, h('button', { 'data-reset': '', onClick: retry }, `error: ${error.message}`)),
-                  },
-                  child,
-                )
-              : h(Boundary, null, h(Suspense, { fallback: h('span', null, 'loading') }, child));
           try {
             view.render(
               h(
@@ -213,7 +208,13 @@ export function firstLoads(suite: ScenariosSuite): void {
                 h(
                   Suspense,
                   { fallback: h('span', null, 'app') },
-                  h('div', null, h(Clock, null), boundary(h(Todos, { limit: 1 })), boundary(h(Todos, { limit: 2 }))),
+                  h(
+                    'div',
+                    null,
+                    h(Clock, null),
+                    boundaryOf(kind, h(Todos, { limit: 1 })),
+                    boundaryOf(kind, h(Todos, { limit: 2 })),
+                  ),
                 ),
               ),
             );
@@ -243,19 +244,6 @@ export function firstLoads(suite: ScenariosSuite): void {
         const client = makeClient(server);
         holdFailures(60_000);
         server.failIf = (variables) => variables.limit === 2;
-        const QueryBoundary = (bindings as unknown as { QueryBoundary: unknown }).QueryBoundary;
-        const boundary = (child: unknown) =>
-          kind === 'QueryBoundary'
-            ? h(
-                QueryBoundary,
-                {
-                  pending: h('span', null, 'loading'),
-                  fallback: (error: Error, retry: () => void) =>
-                    h('p', null, h('button', { 'data-reset': '', onClick: retry }, `error: ${error.message}`)),
-                },
-                child,
-              )
-            : h(Boundary, null, h(Suspense, { fallback: h('span', null, 'loading') }, child));
         view.render(
           h(
             bindings.Provider,
@@ -263,9 +251,9 @@ export function firstLoads(suite: ScenariosSuite): void {
             h(
               'div',
               null,
-              boundary(h(Todos, { limit: 1 })),
-              boundary(h(Todos, { limit: 2 })),
-              boundary(h(Todos, { limit: 2 })),
+              boundaryOf(kind, h(Todos, { limit: 1 })),
+              boundaryOf(kind, h(Todos, { limit: 2 })),
+              boundaryOf(kind, h(Todos, { limit: 2 })),
             ),
           ),
         );
@@ -296,7 +284,7 @@ export function firstLoads(suite: ScenariosSuite): void {
           const wrap = (tree: unknown) => (strict ? h(view.StrictMode, null, tree) : tree);
           view.render(wrap(app(client, h(Todos, { limit: 1 }))));
           await until(() => expect(view.text()).toBe('t1'));
-          view.render(wrap(app(client, h('div', null, h(Todos, { limit: 3, policy }), h(PolicyFeed, { policy })))));
+          view.render(wrap(app(client, h('div', null, h(Todos, { limit: 3, policy }), h(Feed, { policy })))));
           await until(() => expect(view.text()).toBe('t1,t2,t3t1,t2 +'));
           await sleep(60);
           expect(server.requests.filter(({ variables }) => variables.limit === 3)).toHaveLength(1);
@@ -306,9 +294,10 @@ export function firstLoads(suite: ScenariosSuite): void {
           view.render(wrap(app(client, h(Todos, { limit: 1 }))));
           await until(() => expect(view.text()).toBe('t1'));
           view.render(wrap(app(client, h(Todos, { limit: 3, policy }))));
-          await until(() => expect(server.requests.filter(({ variables }) => variables.limit === 3)).toHaveLength(2));
-          await sleep(30);
-          expect(server.requests.filter(({ variables }) => variables.limit === 3)).toHaveLength(2);
+          await steady(
+            () => expect(server.requests.filter(({ variables }) => variables.limit === 3)).toHaveLength(2),
+            30,
+          );
         });
       }
     }

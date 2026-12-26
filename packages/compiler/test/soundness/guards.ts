@@ -9,9 +9,6 @@ export function guards(suite: Suite): void {
   const { compile, documents, errors, exported, failures, run, staleReads } = suite;
 
   it('takes a getter of the project to run on any read of its property: by a key, a spread, a pattern (QA13 #1–#4)', () => {
-    // Was (88e34511): BracketGetter, ConstantKeyGetter, ObjectSpreadGetter, DestructureGetter, RestGetter,
-    // AssignedPatternGetter and ShadowedUndefined compiled, `1n / divisor` hoisted past the getter (or the `valueOf` that
-    // `== undefined` runs where `undefined` is a parameter), whose error the code throws first. SubclassSpread was refused.
     expect(errors('throwingAccessorReads.ts')).toEqual(
       ['16:39', '24:39', '30:44', '36:39', '42:44', '49:39', '55:39', '68:45'].map((at) => `${at} TACTIQL1015`),
     );
@@ -26,9 +23,7 @@ export function guards(suite: Suite): void {
   });
 
   it("runs a parameter's default where the call leaves its argument out or may pass undefined, not wherever it is called (QA13 #5)", () => {
-    // Was (88e34511): AlwaysGiven refused, as `second`'s default was taken to run on each call of `second`, also
-    // `first`'s, which passes the argument. Leaving it out (OmittedAndGiven, a getter's, a tag's call), passing what may
-    // be undefined, or a spread that may be short runs it: refused, as before.
+    // A parameter's default runs where the call leaves the argument out, passes what may be undefined, or spreads what may be short.
     expect(errors('throwingDefaults.ts')).toEqual(
       ['28:51', '34:39', '40:39', '48:39', '56:39', '64:39'].map((at) => `${at} TACTIQL1015`),
     );
@@ -42,7 +37,6 @@ export function guards(suite: Suite): void {
   });
 
   it("takes React's and Preact's own hooks that do not suspend not to throw, and walks what they run during the call (QA13 #6)", () => {
-    // Was (88e34511): each of libraryHooks.tsx refused, a hook taken as a library function that may throw.
     expect(errors('libraryHooks.tsx')).toEqual([]);
     const quiet = compile('libraryHooks.tsx').operations;
     expect(quiet).toHaveLength(4);
@@ -55,8 +49,7 @@ export function guards(suite: Suite): void {
   });
 
   it('follows a function of the project run through .call(), .apply() with a list written out, or .bind() as the call it is', async () => {
-    // Was (merge/an-16): each TACTIQL1055 but Reflected, a correct program refused. Now each parameter gets the argument the
-    // built-in hands it (after `this`, and after a function's own `this: T`), and each runs against the server with the guard on.
+    // Each parameter gets the argument the built-in hands it (after `this`, and after a function's own `this: T`).
     expect(errors('invokedProjectFunctions.ts')).toEqual([]);
     const table: [string, unknown][] = [
       ['Called', ['1', 'todo 1']],
@@ -96,10 +89,7 @@ export function guards(suite: Suite): void {
   });
 
   it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {
-    // Was (31e97fe3): each compiled with $n, silently. What a ring writes one step down (`walkB(box.child)` in `walkA`)
-    // was the assumption made for a function in progress, which the write rule does not count; entered at its head,
-    // the ring's summary named one step more and missed the next. Now a ring's summary is made in rounds until a round
-    // finds no more, and four steps down it writes anything (a ring of two ways down ran out of memory at 12 functions).
+    // A ring's summary is made in rounds until a round finds no more; past four steps down it writes anything.
     expect(errors('fieldWritesRingDeep.ts')).toEqual(
       ['23:3', '29:3', '35:3', '50:3', '55:3', '60:3', '78:3', '95:3'].map((at) => `${at} TACTIQL1004`),
     );
@@ -116,9 +106,7 @@ export function guards(suite: Suite): void {
   });
 
   it('takes a call to throw when what it runs throws however deep, or in a ring of functions that call each other', () => {
-    // Was (stack/trio13): DeepBefore and Answer compiled, hoisting `1n / d` past the call. A call five functions down was
-    // taken not to throw past four; Answer's `request(n, d)`, reached while RingBefore's walk was still in `request`, was
-    // taken not to throw and kept so. Now each function's code is walked once, and a ring gets its answer when its walk ends.
+    // Each function's code is walked once, and a ring gets its answer when its walk ends.
     expect(errors('throwingRings.ts')).toEqual(['28:35 TACTIQL1015', '41:33 TACTIQL1015', '51:34 TACTIQL1015']);
     // A ring that throws nowhere: the value is a variable of the query, as before.
     const quiet = compile('throwingRings.ts').operations.find(
@@ -128,9 +116,7 @@ export function guards(suite: Suite): void {
   });
 
   it('takes a callback a project function runs with an object the caller passed to write that object', async () => {
-    // Was: each compiled with $n hoisted, and the development check threw at the read. What the callback writes under its
-    // parameter landed on an object the caller cannot name. Now the helper's body says which of its parameters reach which
-    // of the callback's (called by name, through a property, with .call, handed on, for each element of a list it got).
+    // The helper's body says which of its parameters reach which of the callback's.
     // RingHead and RingMember: handed around a ring of helpers first, entered at either.
     expect(errors('callbackParamWrites.ts')).toEqual(
       ['38:3', '46:3', '52:3', '60:3', '66:3', '72:3', '78:3', '84:3', '90:3', '104:3', '109:3'].map(
@@ -146,7 +132,6 @@ export function guards(suite: Suite): void {
         [{ operation: `callbackParamWritesFine_${name}Query`, variables: { n: 2 } }],
       ]);
     }
-    // The callbacks of callbacksCaught.ts that a helper runs with the object (moved, unchanged): each is TACTIQL1004 now.
     expect(errors('callbacksRunErrors.ts')).toEqual(
       ['41:66', '43:68', '45:67', '47:72', '49:66', '51:113', '53:68', '57:3', '63:3', '69:3', '75:3', '81:3'].map(
         (at) => `${at} TACTIQL1004`,
@@ -155,11 +140,6 @@ export function guards(suite: Suite): void {
   });
 
   it('takes the neighbours of a callback a helper runs to write what they write: in a loop, with a method, by a method, returned, bound, handed on, async, in a generator', async () => {
-    // Was: ForEachInside, ReturnedThenRun, BoundThenRun, BoundToHelper and StoredThenRun compiled with $n hoisted (the
-    // others: since the callback's parameter was followed, da182bdd). ForEachInside: a write under a parameter's element was
-    // named `[*]`, which no read's place matched (a write of `box.items[*].n` by `bumpAll(p)` alone too); ReturnedThenRun:
-    // `const run = pass(f)` called no function the checker names; bound: `bind` was not followed; StoredThenRun: `emit`
-    // runs an element of a list, a function the compiler cannot follow, which was taken to write nothing.
     expect(errors('callbackNeighbours.ts')).toEqual(
       [
         '20:43',
@@ -179,7 +159,6 @@ export function guards(suite: Suite): void {
       ].map((at) => `${at} TACTIQL1004`),
     );
     expect(exported('callbackNeighbours.ts')).toHaveLength(14);
-    // The review's bound functions (reviewCaught.ts, moved): TACTIQL1004 now too.
     expect(errors('boundWriteErrors.ts')).toEqual(['17:3 TACTIQL1004', '24:3 TACTIQL1004']);
     // Not a write of what is read: the value sent is the one read.
     const box = () => ({ n: 2, items: [{ n: 2, items: [] }] });
@@ -200,8 +179,7 @@ export function guards(suite: Suite): void {
   });
 
   it('compiles ordinary component code that writes other objects than the one read, after the read, or on a way out before it', async () => {
-    // The review's false rejections, its snippets that compiled already, and more of the
-    // same kind. Each runs with the development check on, which compares every argument at
+    // Each runs with the development check on, which compares every argument at
     // the read with the value sent: none differs.
     const box = () => ({ n: 1 });
     const args: Record<string, unknown[]> = {
@@ -338,8 +316,7 @@ export function guards(suite: Suite): void {
         caught++;
       }
     }
-    // callbacksCaught.ts had 16: the 12 whose callback a helper runs with the object are TACTIQL1004 now (callbacksRunErrors.ts).
-    // reviewCaught.ts had 21: Bind and CrossModuleBind are TACTIQL1004 now (boundWriteErrors.ts).
+    // One term for each module of `modules`, in its order.
     expect(caught).toBe(29 - fine.length + 10 + 4 + 4 + 19);
   });
 
@@ -397,10 +374,9 @@ export function guards(suite: Suite): void {
     expect((await run('pathWrites.ts', 'OtherProvenIndex', rows(), 2)).value).toBe(1);
     expect((await run('pathWrites.ts', 'OtherMappedEntry', rows(), 1)).value).toBe(1);
     expect((await run('pathWrites.ts', 'EventTiming', { limit: 2 }, {})).value).toBe(2);
-    // An unknown index that is the one read after all: the development check says so at the read.
-    await expect(run('pathWrites.ts', 'OtherNumericIndex', rows(), 0)).resolves.toBeDefined();
-    await expect(run('pathWrites.ts', 'OtherMappedEntry', rows(), 0)).resolves.toBeDefined();
-    // Where a path does lead from the write to the read, it is still an error.
+    // Index 0 is guarded in the source: nothing is written and the check stays quiet.
+    expect((await run('pathWrites.ts', 'OtherNumericIndex', rows(), 0)).value).toBe(1);
+    expect((await run('pathWrites.ts', 'OtherMappedEntry', rows(), 0)).value).toBe(1);
     // A `break` that leaves what the read is in, from a block, a switch or a loop the read is in, and on.
     expect((await run('pathWrites.ts', 'LabelBreak', { limit: 2 }, true)).value).toBe(0);
     expect((await run('pathWrites.ts', 'LabelBreak', { limit: 2 }, false)).value).toBe(2);
@@ -619,9 +595,7 @@ export function guards(suite: Suite): void {
   });
 
   it("takes a library type the project adds members to (`declare global { interface Map<K, V> { ... } }`) as the library's", async () => {
-    // Was: an interface the project adds counted as code of the project's. KeepAugmented's guard was dropped (each of its
-    // statements alone did it), QuietAugmented's value was refused (TACTIQL1015), and a read through a Set or Map of todos
-    // could not be traced (TACTIQL1001). The augmentation is global, so every fixture of this project compiles with it too.
+    // The augmentation is global, so every fixture of this project compiles with it too.
     expect(errors('libraryAugmented.ts')).toEqual([]);
     const operations = documents('libraryAugmented.ts');
     expect(operations.libraryAugmented_KeepAugmentedQuery).toContain('@include');
@@ -638,9 +612,7 @@ export function guards(suite: Suite): void {
   });
 
   it('reports a member the project adds to a library type, read or called on schema data, as code it cannot see (TACTIQL1007)', () => {
-    // Was: `todos.eachItem((todo) => todo.text)` and `todos.firstItem?.text` selected nothing and said nothing (a patched
-    // prototype's code reads the data); `new Set(todos).anyItem()` was TACTIQL1001 as a method of a project type. One
-    // diagnostic each, at the access, also on a list field read as a property and on a copy (`Array`, not `ReadonlyArray`).
+    // One diagnostic for each access, also on a list field read as a property and on a copy (`Array`, not `ReadonlyArray`).
     const source = readFileSync(file('libraryAugmentedErrors.ts'), 'utf8').split('\n');
     const written = [
       'todos.eachItem(',

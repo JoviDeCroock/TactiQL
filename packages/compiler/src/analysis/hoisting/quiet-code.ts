@@ -37,8 +37,13 @@ export function existenceTest(mod: ModuleAnalysis, node: Ast.Node): boolean {
   let test = skipOuter(mod, node);
   while (test.kind === k.PrefixUnaryExpression && (test as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) test = skipOuter(mod, (test as Ast.PrefixUnaryExpression).operand);
   if (test.kind !== k.Identifier && test.kind !== k.PropertyAccessExpression && test.kind !== k.ElementAccessExpression) return false;
+  return typedAsObject(mod, test);
+}
+
+/** Whether a value is typed as an object, or null or undefined. */
+export function typedAsObject(mod: ModuleAnalysis, node: Ast.Node): boolean {
   const { TypeFlags } = mod.host.backend.sync;
-  const type = typeAt(mod, test);
+  const type = typeAt(mod, node);
   const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
   const present = members.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void)));
   return present.length > 0 && present.every((member) => !!(member.flags & (TypeFlags.Object | TypeFlags.NonPrimitive | TypeFlags.Intersection)));
@@ -178,10 +183,10 @@ function accessorSymbolMayThrow(mod: ModuleAnalysis, symbol: Sync.Symbol | undef
   let low = Infinity;
   for (const handle of symbol.declarations) {
     if (!(handle.kind === k.GetAccessor ? read : handle.kind === k.SetAccessor && assigned)) continue;
-    // Copied by a spread: a class's accessors are its prototype's, which a spread does not read.
     // A library's, or one declared without code (`declare class`): it may run anything.
     if (isExternalPath(handle.path)) return THROWS;
     const accessor = handle.resolve() as Ast.AccessorDeclaration | undefined;
+    // Copied by a spread: a class's accessors are its prototype's, which a spread does not read.
     if (own && (accessor?.parent?.kind === k.ClassDeclaration || accessor?.parent?.kind === k.ClassExpression)) continue;
     if (!accessor?.body) return THROWS;
     const body = bodyMayThrow(mod, accessor.body);
@@ -207,7 +212,7 @@ function bodyMayThrow(mod: ModuleAnalysis, body: Ast.Node): Throwing {
   const walking = mod.throwingWalk.indexOf(key);
   if (walking >= 0) return { throws: false, low: walking };
   const index = mod.throwingWalk.push(key) - 1;
-  const mark = [...mod.throwingWaiting.keys()].length;
+  const mark = mod.throwingWaiting.size;
   // Its parameters' patterns run as its code does, when it is called (QA12 #3); their defaults where a call leaves the
   // argument undefined, as that call is walked (`defaultsMayThrow`, QA13 #5).
   const fn = body.parent;
@@ -574,7 +579,7 @@ function throwsByType(mod: ModuleAnalysis, w: ThrowWalk): boolean {
       return !proved;
     });
   })) return true;
-  const thrown = checks.some(({ node, flags, objects: converts, list, present, declared }) => {
+  return checks.some(({ node, flags, objects: converts, list, present, declared }) => {
     const types = declared ? declaredTypes(mod, node) : [typeAt(mod, node)];
     if (!types) return true;
     return membersOf(types).some((member) => {
@@ -584,8 +589,6 @@ function throwsByType(mod: ModuleAnalysis, w: ThrowWalk): boolean {
       return !!(member.flags & flags) || (!!converts && object(member));
     });
   });
-  if (thrown) return true;
-  return false;
 }
 
 /** For `codeMayThrow`: a library's iterable whose iterator does not throw (`Set`, `Map`, what their methods return). */

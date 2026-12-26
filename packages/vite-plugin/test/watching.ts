@@ -9,6 +9,7 @@
  */
 import { readdirSync, utimesSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { lookUntil } from '../../../vitest.shared.ts';
 
@@ -53,6 +54,15 @@ export const pollingEnv: Record<string, string> = {
   CHOKIDAR_INTERVAL: String(POLL),
   WATCHPACK_POLLING: String(POLL),
 };
+
+/** Vitest's command, for a run of its own in a child process, and the environment of one that is no worker of this one. */
+export const vitest = join(dirname(createRequire(import.meta.url).resolve('vitest/package.json')), 'vitest.mjs');
+export function vitestEnvironment(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env))
+    if (!/^(VITEST|TEST|NODE_ENV$|FORCE_COLOR$)/.test(key)) env[key] = value;
+  return { ...env, ...pollingEnv, NO_COLOR: '1', CI: '1' };
+}
 
 /** Touches files and directories, their contents unchanged: a save that changes nothing. */
 export function touch(paths: Iterable<string>): void {

@@ -2,7 +2,7 @@
 import type { LinkedOperation } from '../../compiler/compiler-types.ts';
 import type { Compiler } from '../../compiler/compiler.ts';
 import type { SelectionSet, SpreadNode } from '../../ir.ts';
-import type { FieldRow, ReadBecause } from '../fields.ts';
+import { positionOf, type FieldRow } from '../fields.ts';
 import { droppedGuard } from '../guard-notes.ts';
 import { compare } from './format.ts';
 
@@ -44,14 +44,7 @@ export class Places {
 
   /** A 1-based line and column, as reads have them, as an offset. */
   offset(file: string, line: number, column: number): number {
-    const text = this.compiler.analyze(file)?.sourceText ?? '';
-    let at = 0;
-    for (let current = 1; current < line; current++) {
-      const next = text.indexOf('\n', at);
-      if (next < 0) break;
-      at = next + 1;
-    }
-    return at + column - 1;
+    return positionOf(this.compiler.analyze(file)?.sourceText ?? '', line, column);
   }
 }
 
@@ -65,11 +58,10 @@ export function readSites(row: FieldRow, places: Places): Site[] {
   const sites = new Map<string, { line: string; at: number }>();
   for (const entry of row.because) {
     if (entry.kind !== 'read' && entry.kind !== 'structural') continue;
-    const read = entry as ReadBecause;
-    const offset = places.offset(read.file, read.line, read.column);
-    const place = places.place(read.file, offset) + places.state(read.file, offset);
+    const offset = places.offset(entry.file, entry.line, entry.column);
+    const place = places.place(entry.file, offset) + places.state(entry.file, offset);
     const known = sites.get(place);
-    if (!known || read.line < known.at) sites.set(place, { line: `${places.display(read.file)}:${read.line}`, at: read.line });
+    if (!known || entry.line < known.at) sites.set(place, { line: `${places.display(entry.file)}:${entry.line}`, at: entry.line });
   }
   return [...sites].map(([place, { line }]) => ({ place, line })).sort((a, b) => compare(a.place, b.place));
 }

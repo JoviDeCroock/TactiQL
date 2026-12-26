@@ -5,10 +5,8 @@
  * asked between page one's first part and the rest; and what the HTML pass of a component that
  * starts such a feed flushes. Runs without a DOM, as a server does.
  */
-import { PassThrough } from 'node:stream';
 import { cacheExchange, fetchExchange } from '@urql/core';
 import { createElement, Suspense } from 'react';
-import { renderToPipeableStream } from 'react-dom/server';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { rmSync } from 'node:fs';
 import { compileLimit } from '../../../vitest.shared.ts';
@@ -20,20 +18,13 @@ import type { BrowserClientConfig } from '../src/hydration.ts';
 import { createDeferServer, gate, sdl } from './incremental.ts';
 import { build, scratch } from './compiled-project.ts';
 import { until } from './scenarios.ts';
+import { streamRequest } from './html-pass.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 afterEach(resetHydration);
 
-/** The framework's way to insert HTML: one per request, in a context, as Next.js gives it (`ServerInsertedHTMLContext`). */
-vi.mock('@tactiql/runtime/insert-html', async () => {
-  const { createContext, useContext } = await import('react');
-  const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
-  return { Inserting, useInsertHTML: () => useContext(Inserting) };
-});
-// @ts-expect-error: only the mock above has it.
-const { Inserting } = (await import('@tactiql/runtime/insert-html')) as {
-  Inserting: import('react').Context<((render: () => unknown) => void) | undefined>;
-};
+vi.mock('@tactiql/runtime/insert-html', () => import('./insert-html-mock.ts'));
+
 const config: BrowserClientConfig = { url: '/graphql', serverUrl: 'http://localhost/graphql', preferGetMethod: false };
 
 const feeds = `import { definePages, Later, startPages, type Todo } from './graphql';
@@ -209,13 +200,7 @@ describe('a { previous } feed on a server that streams', () => {
         { config, results: {}, sentAt: Date.now() },
         createElement(Suspense, { fallback: 'loading' }, createElement(built.exports[component])),
       );
-      const { flushes, done } = streamRequest(
-        createElement(
-          Inserting.Provider,
-          { value: () => {} },
-          createElement(Provider, { value: streaming(server).client }, page),
-        ),
-      );
+      const { flushes, done } = streamRequest(createElement(Provider, { value: streaming(server).client }, page));
       await until(() => expect(server.payloads[0]).toHaveLength(1));
       // The first part came: a query's shell would be out now.
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -223,8 +208,8 @@ describe('a { previous } feed on a server that streams', () => {
       held.release();
       await done;
       expect(flushes).toHaveLength(1);
-      expect(flushes[0]).toContain(text);
-      expect(flushes[0]).toContain(comments);
+      expect(flushes[0]!.html).toContain(text);
+      expect(flushes[0]!.html).toContain(comments);
       expect(server.requests.map((request) => [request.operation, request.variables])).toEqual([
         [operation, variables],
       ]);
@@ -232,40 +217,3 @@ describe('a { previous } feed on a server that streams', () => {
     compileLimit(1),
   );
 });
-
-/** Renders a tree as one request of a server whose renderer streams: the HTML of each flush React makes; `flushed(n)` once there are n, `done` once it ended. */
-function streamRequest(tree: Parameters<typeof renderToPipeableStream>[0]) {
-  const flushes: string[] = [];
-  const waiting = new Set<() => void>();
-  let html = '';
-  const sink = new PassThrough();
-  sink.setEncoding('utf8');
-  sink.on('data', (text: string) => (html += text));
-  const flush = () => {
-    if (!html) return;
-    flushes.push(html);
-    html = '';
-    for (const check of [...waiting]) check();
-  };
-  Object.assign(sink, { flush });
-  const done = new Promise<void>((resolve, reject) => {
-    sink.on('end', () => (flush(), resolve()));
-    sink.on('error', reject);
-    const stream = renderToPipeableStream(tree, {
-      onShellReady: () => void stream.pipe(sink),
-      onShellError: reject,
-      onError: reject,
-    });
-  });
-  const flushed = (count: number) =>
-    new Promise<void>((resolve) => {
-      const check = () => {
-        if (flushes.length < count) return;
-        waiting.delete(check);
-        resolve();
-      };
-      waiting.add(check);
-      check();
-    });
-  return { flushes, flushed, done };
-}

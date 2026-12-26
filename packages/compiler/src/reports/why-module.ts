@@ -11,27 +11,12 @@ import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import type { Compiler } from '../compiler/compiler.ts';
 import type { LinkedOperation } from '../compiler/compiler-types.ts';
 import type { Diagnostic } from '../diagnostics/diagnostics.ts';
-import { ambientKey, passedValueKey, type FragmentIR, type OperationIR, type RootIR, type SelectionSet } from '../ir.ts';
+import { ambientKey, passedValueKey, pathTo, type FragmentIR, type OperationIR, type RootIR, type SelectionSet } from '../ir.ts';
 import { answersFromProject, noteProjectScope, operationsIncluding } from './scope.ts';
 import { ownFrame, within } from '../checker/text-reads.ts';
 import { getNamedType, getNullableType, isLeafType, isListType, Kind, type DocumentNode } from 'graphql';
 import { type ChainLink, type DroppedIn, type Found, inclusions, reachable, siteContextOf, type WhyArgument, type WhyCondition, type WhyDroppedGuard, type WhyInclusion, type WhyLanding, type WhyOptions, type WhyResult } from './why.ts';
 import { type ConditionAt, conditionsAlong, fieldsAlong } from './why-conditions.ts';
-
-/** Response keys from a selection set down to a nested one; undefined when it is not inside. */
-export function pathTo(from: SelectionSet, to: SelectionSet): string[] | undefined {
-  if (from === to) return [];
-  for (const [key, field] of from.fields) {
-    if (!field.set) continue;
-    const rest = pathTo(field.set, to);
-    if (rest) return [key, ...rest];
-  }
-  for (const inline of from.inline.values()) {
-    const rest = pathTo(inline, to);
-    if (rest) return rest;
-  }
-  return undefined;
-}
 
 /** The `@include` argument of the field at response keys under a set, or of a spread there. */
 function includeAt(set: SelectionSet, keys: readonly string[], spread: string | undefined): string | undefined {
@@ -586,7 +571,7 @@ export class Why {
         read: false,
         above: (depth, guard) => {
           const from = chain[index - 1]?.path.length ?? 0;
-          return depth <= from || this.readBefore(link.root, link.path.slice(from, depth), guard.start, depth - from);
+          return depth <= from || this.readBefore(link.root, link.path.slice(from, depth), guard.start);
         },
       });
     }
@@ -602,7 +587,7 @@ export class Why {
         prefix: path.slice(0, from),
         guarded: path,
         read: true,
-        above: (depth, guard) => depth <= from || this.readBefore(read.root, path.slice(from, depth), guard.start, depth - from),
+        above: (depth, guard) => depth <= from || this.readBefore(read.root, path.slice(from, depth), guard.start),
       });
     }
     for (const place of places) {
@@ -778,15 +763,13 @@ export class Why {
   }
 
   /** Whether the root's module reads the field at these response keys of the root before an offset. */
-  private readBefore(root: RootIR, keys: readonly string[], before: number, length: number): boolean {
-    if (length <= 0 || keys.length < length) return length <= 0;
-    const want = keys.slice(0, length);
+  private readBefore(root: RootIR, keys: readonly string[], before: number): boolean {
     const analysis = this.compiler.analyze(root.file);
     for (const read of analysis?.readsIn(0, before) ?? []) {
       for (const land of read.lands) {
         if (land.root !== root) continue;
         const at = pathTo(root.set, land.set);
-        if (at && at.length + 1 === want.length && [...at, land.key].every((key, index) => key === want[index])) return true;
+        if (at && at.length + 1 === keys.length && [...at, land.key].every((key, index) => key === keys[index])) return true;
       }
     }
     return false;
@@ -810,7 +793,7 @@ export class Why {
   /** An operation of the project as `Compiler.check()` lists it: linked, when its module is one of the project's. */
   private linkedOperation(root: RootIR): LinkedOperation | undefined {
     const ir = this.compiler.analyze(root.file)?.operations.find((candidate) => candidate.name === root.name);
-    return ir ? this.compiler.link(ir as OperationIR) : undefined;
+    return ir ? this.compiler.link(ir) : undefined;
   }
 }
 
@@ -818,7 +801,7 @@ export class Why {
  * The response path from a root to a set in it; for the pages operation of a feed read again
  * by each parent's path (\`OperationIR.derived\`), from the entity, which each route's path leads to.
  */
-function rootPath(root: RootIR, set: SelectionSet): string[] | undefined {
+export function rootPath(root: RootIR, set: SelectionSet): string[] | undefined {
   return pathTo(root.set, set) ?? (root.kind === 'operation' && root.derived ? pathTo(root.derived.entity, set) : undefined);
 }
 
@@ -828,7 +811,7 @@ export function schemaFieldsOf(compiler: Compiler): ReadonlySet<string> {
   if (!fields) {
     const names = new Set<string>(['__typename']);
     for (const type of Object.values(compiler.schema.schema.getTypeMap())) {
-      if ('getFields' in type && !type.name.startsWith('__')) for (const name of Object.keys((type as { getFields(): Record<string, unknown> }).getFields())) names.add(name);
+      if ('getFields' in type && !type.name.startsWith('__')) for (const name of Object.keys(type.getFields())) names.add(name);
     }
     schemaFieldNames.set(compiler, (fields = names));
   }

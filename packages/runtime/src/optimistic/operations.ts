@@ -180,14 +180,8 @@ export function storeOf(client: Client): Store {
   if (!store) {
     // The views on screen, and what the store keeps of each key, from before it was loaded:
     // the registry made them (with the request tags, under the wrappers of `instrument`).
-    const { views, decided, retired, variables, policies } = screenOf(client);
     store = {
-      client,
-      views,
-      decided,
-      retired,
-      variables,
-      policies,
+      ...screenOf(client),
       overlays: [],
       version: 0,
       clock: 0,

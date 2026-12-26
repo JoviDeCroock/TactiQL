@@ -8,7 +8,6 @@
  */
 import { composeExchanges } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { Window } from 'happy-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';
 import { afterCacheExchange } from '../src/index.ts';
@@ -16,15 +15,7 @@ import { requestLog } from '../src/testing.ts';
 import { createDeferServer, gate, type Format } from './incremental.ts';
 import { todoPage } from './later.ts';
 import { until } from './scenarios.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import './dom.ts';
 
 const { h, render } = await import('preact');
 const { act } = await import('preact/test-utils');

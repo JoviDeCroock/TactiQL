@@ -6,15 +6,26 @@ import { file } from './projects.ts';
 import type { Suite } from './suite.ts';
 
 export function containers(suite: Suite): void {
-  const { compile, compilerOf, documents, exported, failures, flat, reportedDocuments, run, runProgram } = suite;
+  const {
+    compile,
+    compilerOf,
+    diagnosticsIn,
+    documents,
+    exported,
+    failures,
+    flat,
+    reportedDocuments,
+    run,
+    runProgram,
+  } = suite;
 
   it('selects what a container built of the data is read as where its type comes from the place it is written', async () => {
     // Was: only the key fields, the text and done read from the container never selected.
     expect(compile('typedContainers.ts').diagnostics).toEqual([]);
     for (const fn of ['AnnotatedMap', 'FromEntries', 'GroupBy']) {
-      expect((await run('typedContainers.ts', fn)).value).toEqual([expect.any(String), expect.any(String)]);
+      expect((await run('typedContainers.ts', fn)).value).toEqual(['todo 1', 'todo 2']);
     }
-    expect((await run('typedContainers.ts', 'TypedMap')).value).toEqual([expect.any(Boolean), expect.any(Boolean)]);
+    expect((await run('typedContainers.ts', 'TypedMap')).value).toEqual([false, true]);
   });
 
   it('reports data cast to never on its way into Object.groupBy, at the cast, with a fix that runs', async () => {
@@ -91,12 +102,7 @@ export function containers(suite: Suite): void {
   ])(
     'reports schema data given a type with any at or below its place, where it takes that type: %s',
     (name, recipe) => {
-      const lines = readFileSync(file('anyInsideErrors.ts'), 'utf8').split('\n');
-      const start = lines.findIndex((text) => text.includes(`function ${name}(`)) + 1;
-      const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
-      const own = compile('anyInsideErrors.ts')
-        .diagnostics.filter((d) => d.line > start && d.line <= end)
-        .map((d) => `${d.code}[${d.recipe}]`);
+      const own = diagnosticsIn('anyInsideErrors.ts', name).map((d) => `${d.code}[${d.recipe}]`);
       expect(own).toEqual([`TACTIQL1160[${recipe}]`]);
     },
   );
@@ -117,10 +123,7 @@ export function containers(suite: Suite): void {
     ['AnyStateScalar', undefined],
     ['AnyStatePlain', undefined],
   ])('reports schema data given to a state typed any, with the type to write: %s', (name, advice) => {
-    const lines = readFileSync(file('anyStateErrors.tsx'), 'utf8').split('\n');
-    const start = lines.findIndex((text) => text.includes(`function ${name}(`)) + 1;
-    const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
-    const own = compile('anyStateErrors.tsx').diagnostics.filter((d) => d.line >= start && d.line <= end);
+    const own = diagnosticsIn('anyStateErrors.tsx', name);
     expect(own.map((d) => `${d.code}[${d.recipe}]`)).toEqual(
       advice ? [`TACTIQL1160[${name === 'AnyStatePickRow' ? 'type-parameter' : 'remove-any'}]`] : [],
     );
@@ -137,12 +140,7 @@ export function containers(suite: Suite): void {
   ])(
     'reports a field of schema data cast through another type and read by a key it cannot tell: %s',
     (name, at, recipe) => {
-      const lines = readFileSync(file('castKeyErrors.tsx'), 'utf8').split('\n');
-      const start = lines.findIndex((text) => text.includes(`function ${at}(`)) + 1;
-      const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
-      const own = compile('castKeyErrors.tsx')
-        .diagnostics.filter((d) => d.line >= start && d.line <= end)
-        .map((d) => `${d.code}[${d.recipe}]`);
+      const own = diagnosticsIn('castKeyErrors.tsx', at).map((d) => `${d.code}[${d.recipe}]`);
       expect(own).toEqual(recipe ? [`TACTIQL1013[${recipe}]`] : []);
       if (name === 'CastKeyTyped')
         expect(reportedDocuments('castKeyErrors.tsx').castKeyErrors_CastKeyTypedQuery).toMatch(
@@ -163,10 +161,7 @@ export function containers(suite: Suite): void {
     ['SpreadPropFields', false],
     ['SpreadPropHeld', false],
   ])('reports schema data spread into a component whose props do not declare it: %s', (name, reported) => {
-    const lines = readFileSync(file('spreadPropErrors.tsx'), 'utf8').split('\n');
-    const start = lines.findIndex((text) => text.includes(`function ${name}(`)) + 1;
-    const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
-    const own = compile('spreadPropErrors.tsx').diagnostics.filter((d) => d.line >= start && d.line <= end);
+    const own = diagnosticsIn('spreadPropErrors.tsx', name);
     expect(own.map((d) => `${d.code}[${d.recipe}]`)).toEqual(reported ? ['TACTIQL1160[declare-prop]'] : []);
     if (reported)
       expect(own[0]!.message).toMatch(
@@ -189,10 +184,7 @@ export function containers(suite: Suite): void {
     ['LooseHeldIterated', false],
     ['LooseHeldTyped', false],
   ])('reports schema data put into a container typed loosely and read back by a field: %s', (name, reported) => {
-    const lines = readFileSync(file('looseHeldErrors.tsx'), 'utf8').split('\n');
-    const start = lines.findIndex((text) => text.includes(`function ${name}(`)) + 1;
-    const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
-    const own = compile('looseHeldErrors.tsx').diagnostics.filter((d) => d.line >= start && d.line <= end);
+    const own = diagnosticsIn('looseHeldErrors.tsx', name);
     expect(own.map((d) => d.code)).toEqual(reported ? ['TACTIQL1001'] : []);
     if (reported)
       expect(own[0]!.message).toMatch(
@@ -236,10 +228,7 @@ export function containers(suite: Suite): void {
   ])(
     'reports schema data a generic call infers any for, or keeps where it is typed any: %s',
     (name, recipe, advice) => {
-      const lines = readFileSync(file('inferredAnyErrors.tsx'), 'utf8').split('\n');
-      const start = lines.findIndex((text) => text.includes(`function ${name}(`)) + 1;
-      const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
-      const own = compile('inferredAnyErrors.tsx').diagnostics.filter((d) => d.line >= start && d.line <= end);
+      const own = diagnosticsIn('inferredAnyErrors.tsx', name);
       expect(own.map((d) => `${d.code}[${d.recipe}]`)).toEqual([`TACTIQL1160[${recipe}]`]);
       expect(own[0]!.message).toContain(advice);
     },
@@ -311,9 +300,7 @@ export function containers(suite: Suite): void {
     expect(said(40).fix).toBeUndefined();
     expect(said(59).message).toContain('Call the field itself, with its arguments: todo.comments({ first: 2 })');
     expect(said(63).message).toContain('"todo.comments" is data, not a function, so it has no "bind"');
-    const docs = Object.fromEntries(
-      compile('fieldsApart.tsx').operations.map((operation) => [operation.name, operation.document]),
-    );
+    const docs = reportedDocuments('fieldsApart.tsx');
     expect(flat(docs.fieldsApart_ApartValueQuery!)).toMatch(/todos \{[^}]* text /);
     expect(flat(docs.fieldsApart_ApartOnCopyQuery!)).toMatch(/comments_\w+: comments\(first: 2\)/);
   });
@@ -476,14 +463,7 @@ export function containers(suite: Suite): void {
   });
 
   it('reports schema data read by name through an index signature of any as TACTIQL1013 alone, not TACTIQL1160 too', () => {
-    const lines = readFileSync(file('anyInsideErrors.ts'), 'utf8').split('\n');
-    const start = lines.findIndex((text) => text.includes('function IndexArgument(')) + 1;
-    const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
-    expect(
-      compile('anyInsideErrors.ts')
-        .diagnostics.filter((d) => d.line > start && d.line <= end)
-        .map((d) => d.code),
-    ).toEqual(['TACTIQL1013']);
+    expect(diagnosticsIn('anyInsideErrors.ts', 'IndexArgument').map((d) => d.code)).toEqual(['TACTIQL1013']);
   });
 
   it('says of schema data handed to a JSX element what a call of its component says: a tag typed any it cannot see into, a prop its props do not have', () => {
@@ -846,7 +826,6 @@ export function containers(suite: Suite): void {
   });
 
   it('reads an object the code writes of plain values and annotates with a schema type as its own, and says where it may hold data', async () => {
-    // Was (Saleor): TACTIQL1001 at each read of it, nothing to fetch.
     const values: Record<string, unknown> = {};
     for (const fn of exported('ownObjects.tsx'))
       values[fn] = (await runProgram('ownObjects.tsx', 'ownObjects.tsx', fn)).value;
@@ -867,7 +846,6 @@ export function containers(suite: Suite): void {
   });
 
   it('follows a reduce whose seed is Array<Todo>() or new Array<Todo>(), as [] as Todo[]', async () => {
-    // Was (Saleor): TACTIQL1001 at the seed.
     expect((await run('emptyListSeeds.ts', 'SeedsCalled')).value).toEqual(['todo 1', 'todo 2']);
     expect((await run('emptyListSeeds.ts', 'SeedsMade')).value).toEqual(['user 2', 'user 1']);
   });

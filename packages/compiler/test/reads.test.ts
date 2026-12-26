@@ -76,18 +76,17 @@ function add(map: Map<string, Set<string>>, key: string, value?: string): void {
  * itself is named as a guard it ignored; every reason of a row that is code reading the field (`read`, `structural`)
  * is the read `readAt` finds at that position, naming that operation, response path and fragments; every operation a
  * read names has a row there that lists the read; `fieldReads` of a row's field lists each of its reads; the first
- * stage gives each read as the second does, without operations; and nothing is read outside a frame.
+ * stage gives each read as the second does, without operations; and nothing is read outside a frame. Gives how many
+ * rows are read by code.
  */
-function sameAsFields(compiler: Compiler): { rows: number; readRows: number; reads: number; otherType: number } {
+function sameAsFields(compiler: Compiler): number {
   const index = readIndex(compiler);
   const rows = new Map<string, Set<string>>();
   const fields = new Map<string, Set<string>>();
-  let count = 0;
   let readRows = 0;
   const unexplained: string[] = [];
   for (const operation of compiler.check().operations) {
     for (const row of operationFields(compiler, operation, index).rows) {
-      count++;
       if (!row.because.length) unexplained.push(`${operation.name} ${row.path}`);
       for (const entry of row.because)
         if ('ignoredGuard' in entry && entry.ignoredGuard) expect(entry.ignoredGuard.text).not.toMatch(/__typename/);
@@ -140,19 +139,17 @@ function sameAsFields(compiler: Compiler): { rows: number; readRows: number; rea
   // it names one of them (`on`), and a read in the other's branch is listed under the type it is read on.
   const listed = (coordinate: string) =>
     new Set(fieldReads(compiler, coordinate).map((read) => `${read.file}:${read.line}:${read.column}`));
-  let otherType = 0;
   for (const [coordinate, positions] of fields) {
     const here = listed(coordinate);
     const field = coordinate.slice(coordinate.indexOf('.') + 1);
     const unlisted = [...positions].filter((at) => {
       if (here.has(at)) return false;
-      otherType++;
       return ![...(typesAt.get(`${at} ${field}`) ?? [])].some((type) => listed(`${type}.${field}`).has(at));
     });
     expect([coordinate, unlisted]).toEqual([coordinate, []]);
   }
   expect([...compiler.textReads().unattributed.keys()], 'read with no frame').toEqual([]);
-  return { rows: count, readRows, reads: found.size, otherType };
+  return readRows;
 }
 
 /** A snapshot's field with the fields under it, `... on Type` lines passed through. */
@@ -720,7 +717,7 @@ describe('reads on tsrs', () => {
     it(
       'over the fixture app',
       async () => {
-        expect(sameAsFields(await compilerOf(app)).readRows).toBeGreaterThan(100);
+        expect(sameAsFields(await compilerOf(app))).toBeGreaterThan(100);
       },
       compileLimit(40),
     );
@@ -734,7 +731,7 @@ describe('reads on tsrs', () => {
           ? await compilerOf(todos)
           : await Compiler.create({ ...(await loadConfig(join(examples, name))), backend });
         try {
-          expect(sameAsFields(compiler).readRows).toBeGreaterThan(0);
+          expect(sameAsFields(compiler)).toBeGreaterThan(0);
         } finally {
           if (!shared) compiler.close();
         }

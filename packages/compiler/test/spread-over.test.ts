@@ -1,7 +1,7 @@
 /**
  * Data typed by some of its fields and spread into an object that names more, with those written after the spread
- * (`{ ...plain(todo), avatar: todo.avatar() }`): the object has them from there, not from the data. They were asked of the
- * data too, which refused each of them that takes arguments (TACTIQL1016) and fetched the others for nothing.
+ * (`{ ...plain(todo), avatar: todo.avatar() }`): the object has them from there, not from the data. Asked of the data
+ * too, each of them that takes arguments is refused (TACTIQL1016) and the others are fetched for nothing.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';

@@ -21,19 +21,19 @@ export function isWrapperOf(k: ModuleAnalysis['kind'], node: Ast.Node): boolean 
 }
 
 export function skipOuter(mod: ModuleAnalysis, node: Ast.Node): Ast.Node {
-  const k = mod.kind;
-  for (;;) {
-    switch (node.kind) {
-      case k.ParenthesizedExpression:
-      case k.NonNullExpression:
-      case k.AsExpression:
-      case k.SatisfiesExpression:
-      case k.TypeAssertionExpression:
-        node = (node as Ast.ParenthesizedExpression).expression;
-        continue;
-    }
-    return node;
+  while (isWrapper(mod, node)) node = (node as Ast.ParenthesizedExpression).expression;
+  return node;
+}
+
+/** `a.b.c` as its root `a` and the names read from it; an element access ends the walk. */
+export function propertyPath(mod: ModuleAnalysis, expression: Ast.Node): { root: Ast.Node; names: string[] } {
+  const names: string[] = [];
+  let root = skipOuter(mod, expression);
+  while (root.kind === mod.kind.PropertyAccessExpression) {
+    names.unshift((root as Ast.PropertyAccessExpression).name.text);
+    root = skipOuter(mod, (root as Ast.PropertyAccessExpression).expression);
   }
+  return { root, names };
 }
 
 export function isFunctionLiteral(mod: ModuleAnalysis, node: Ast.Node): node is Ast.ArrowFunction | Ast.FunctionExpression {

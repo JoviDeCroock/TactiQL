@@ -3,9 +3,10 @@
  */
 import { basename } from 'node:path';
 import { codes } from '../../diagnostics/diagnostics.ts';
-import { atomicText, computedKey, computedText, mixedArgumentAdvice, walkSelectionSets, type ArgValue, type ComputedArgument, type FragmentArgument, type FragmentIR, type JsLiteral, type PassedValue, type ProviderSite, type RootIR, type SelectionSet, type SpreadNode, type AmbientValue, type AmbientLive, type AmbientPlace, type AmbientWrite, ambientBindingKey, ambientKey } from '../../ir.ts';
+import { atomicText, computedKey, computedText, constant, joinParts, mixedArgumentAdvice, walkSelectionSets, type ArgValue, type ComputedArgument, type FragmentArgument, type FragmentIR, type JsLiteral, type PassedValue, type ProviderSite, type RootIR, type SelectionSet, type SpreadNode, type AmbientValue, type AmbientLive, type AmbientPlace, type AmbientWrite, ambientBindingKey, ambientKey } from '../../ir.ts';
+import { graphqlName } from '../../project/module-names.ts';
 import { literalToValue, placeholderFor, truthy } from '../../shared/literal.ts';
-import { ambientDefaulted, ambientRead, asComputed, bySite, composed, constant, evaluate, graphqlName, leafArgument, leafText, lookup, MAX_PASSED_THROUGH, sameArgument, TRUE, variable, writeReaches } from '../link-functions.ts';
+import { ambientDefaulted, ambientRead, asComputed, bySite, composed, evaluate, leafArgument, leafText, lookup, MAX_PASSED_THROUGH, sameArgument, TRUE, variable, writeReaches } from '../link-functions.ts';
 import { LinkProblems } from './link-problems.ts';
 
 export abstract class AmbientBindings extends LinkProblems {
@@ -310,13 +311,8 @@ export abstract class AmbientBindings extends LinkProblems {
     }
     const text = computed.template.map((part) => (typeof part === 'number' ? texts[part]! : part)).join('');
     const type = this.linker.inputType(arg.type);
-    if (texts.length === leaves.length && leaves.every(({ passed }) => passed?.kind !== 'hoist')) {
-      let value: unknown;
-      try {
-        value = evaluate(text);
-      } catch {
-        value = undefined;
-      }
+    if (leaves.every(({ passed }) => passed?.kind !== 'hoist')) {
+      const value = evaluate(text);
       const printed = value === undefined ? undefined : literalToValue(value as JsLiteral, type);
       if (printed) return printed;
       if (value === undefined && !arg.type.endsWith('!')) return undefined;
@@ -396,11 +392,7 @@ export abstract class AmbientBindings extends LinkProblems {
       }
     }
     if (!first) return undefined;
-    const template: (string | number)[] = [];
-    for (const part of computed.template.flatMap((part) => (typeof part === 'number' ? templates[part]! : [part]))) {
-      if (typeof part === 'string' && typeof template.at(-1) === 'string') template[template.length - 1] += part;
-      else template.push(part);
-    }
+    const template = joinParts(computed.template.flatMap((part) => (typeof part === 'number' ? templates[part]! : [part])));
     const text = computed.template.map((part) => (typeof part === 'number' ? texts[part]! : part)).join('');
     return this.passedAmbient({
       name: '', type: arg.type, text, expr: text, hint: arg.name, template, bindings, contexts, contextKeys,

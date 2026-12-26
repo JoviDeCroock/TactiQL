@@ -1,6 +1,6 @@
 /**
- * Refusals whose advice told the reader to do what the code does already, or to change code that was fine: each met while a
- * screen of a Relay or Apollo app was moved.
+ * The advice of refusals a screen moved from Relay or Apollo meets: it never tells the reader to do what the code does
+ * already, or to change code that is fine.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';

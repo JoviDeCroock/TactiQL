@@ -197,19 +197,13 @@ export function sinkInput(mod: ModuleAnalysis, input: Input, context: SinkContex
     return;
   }
   if (several) {
-    const fns = several;
-    {
-      let all = true;
-      for (const fn of fns) all = followGeneric(mod, input, context.node as Ast.CallExpression, fn) && all;
-      if (all) {
-        mod.indexedInputs.add(keyOf(input.expression));
-        return;
-      }
+    let all = true;
+    for (const fn of several) all = followGeneric(mod, input, context.node as Ast.CallExpression, fn) && all;
+    if (all) {
+      mod.indexedInputs.add(keyOf(input.expression));
+      return;
     }
   }
-  // A record of the data given to a function of the project typed by its own type parameter (`namesBy({ first: todo })` of
-  // `byId: Record<string, T>`): each value written in the record, walked from where the body reads values (`byId[id]`,
-  // `Object.values(byId)`); a record made elsewhere is not followed, and that is said.
   // A record of the data given to a function of the project typed by its own type parameter (`namesBy({ first: todo })` of
   // `byId: Record<string, T>`): each value written in the record (an input of its own, by its name), walked from where the
   // body reads values (`byId[id]`, `Object.values(byId)`); a record made elsewhere is not followed, and that is said.
@@ -419,7 +413,7 @@ export function constraintFields(mod: ModuleAnalysis, at: readonly Sync.Type[], 
   for (const type of at) visit(type, 0);
   if (!found.size) return;
   // (Named in an intersection or a union too: `Base & { text: string }`, `{ done: boolean } | { text: string }`. A union
-  // one of whose members names nothing, or is a list, `Record<string, X> | readonly X[]`, is not: see AP-b's rule. A member
+  // one of whose members names nothing, or is a list, `Record<string, X> | readonly X[]`, is not. A member
   // no row can be, `undefined`, a string, a function with no fields, is passed over: `{ done: boolean } | undefined`.)
   const noRow = (type: Sync.Type) => !!(type.flags & (TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Void | TypeFlags.StringLike |
     TypeFlags.NumberLike | TypeFlags.BooleanLike | TypeFlags.BigIntLike | TypeFlags.ESSymbolLike)) || (!!(type.flags & TypeFlags.Object) &&

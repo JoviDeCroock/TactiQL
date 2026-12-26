@@ -77,6 +77,8 @@ const settled = (log: ReturnType<typeof requestLog>) =>
 afterEach(() => vi.restoreAllMocks());
 
 describe('the cache drops its own ask of a query: asked once', () => {
+  // urql has handed K's last result out again as stale to its readers when that ask passed; tactiql
+  // sees the ask leave the exchanges with no answer and no request.
   it('one drop is asked once, and the log says why', async () => {
     const { client, server } = setup();
     const log = requestLog(client);

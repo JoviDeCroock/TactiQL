@@ -9,7 +9,7 @@ import { UsageError } from './errors.ts';
 import { runner } from './runner.ts';
 import { Context } from './context.ts';
 
-const CONFIG_FILES = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config.mjs', 'tactiql.config.js', 'tactiql.config.json'];
+export const CONFIG_FILES = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config.mjs', 'tactiql.config.js', 'tactiql.config.json'];
 
 export function configPath(context: Context, file: string | undefined): string {
   const path = file ? resolve(context.cwd, file) : CONFIG_FILES.map((name) => join(context.cwd, name)).find((candidate) => existsSync(candidate));
@@ -106,7 +106,6 @@ export async function withCompiler<T>(context: Context, file: string | undefined
   }
 }
 
-/** Resolves module arguments, which must be part of the project. */
 /** The modules given, each relative to the directory tactiql runs in or else to the project's root (the config's directory). */
 export function modules(context: Context, compiler: Compiler, files: readonly string[]): string[] {
   return files.map((file) => {

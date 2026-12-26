@@ -30,13 +30,9 @@ import { shortText } from '../provenance.ts';
 import { importNote } from '../spreads/handed-functions.ts';
 import { argumentsUse } from './inferred-any.ts';
 import { unionMembers } from '../packages/row-types.ts';
-import { unseenFields, unseenNote } from '../packages/unnamed-fields.ts';
+import { UNSEEN_FIELD, unseenNote } from '../packages/unnamed-fields.ts';
 import { overwrittenKeys } from './erased-types.ts';
 import { calleeText } from '../owners/record-slots.ts';
-
-// ---------------------------------------------------------------------------
-// Typed positions: every place a value is handed on with a type of its own
-// ---------------------------------------------------------------------------
 
 /**
  * The type a generic callee takes an input as at a call that names its type arguments (`formatAll<{ details: { summary:
@@ -471,7 +467,7 @@ export function checkAnyTyped(mod: ModuleAnalysis, casts: readonly Ast.Node[]): 
  * A built-in that reads every field of the object it is given, handed by value where it is called with schema data
  * (`todos.map(JSON.stringify)`, also by another name: `const { keys } = Object; todos.map(keys)`, see `wholeReaderOf`; a
  * generic helper of the project given it so, see `helperCalls`): TACTIQL1351, as for
- * `todos.map((todo) => JSON.stringify(todo))`. (Was: nothing said, and only what other code read was fetched.)
+ * `todos.map((todo) => JSON.stringify(todo))`.
  */
 export function checkWholeReadersHanded(mod: ModuleAnalysis, calls: readonly CallLike[]): void {
   const k = mod.kind;
@@ -489,7 +485,7 @@ export function checkWholeReadersHanded(mod: ModuleAnalysis, calls: readonly Cal
       const typenames = heldTypenames(mod, given);
       const list = mod.facts.isList(withoutNullish(mod, given));
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
-      const fields = `{ ${unseenFields().map((field) => `${field}: ${item}.${field}`).join(', ')} }`;
+      const fields = `{ ${UNSEEN_FIELD}: ${item}.${UNSEEN_FIELD} }`;
       const fix = list ? `(${pluralOf(item)}) => ${reader}(${pluralOf(item)}.map((${item}) => (${fields})))` : `(${item}) => ${reader}(${fields})`;
       reportAt(mod, 'error', codes.wholeRead, argument,
         `"${reader}" is handed to ${calleeText(mod, call)}(), which calls it with ${typenames.join(' | ')} data, and it ${reader === 'JSON.stringify' ? 'reads' : 'lists'} ` +

@@ -20,7 +20,7 @@ import { diagnosticAt, isCallLike, skipOuter } from '../syntax-helpers.ts';
 import { heldTypenames } from '../resolution/loose-values.ts';
 import { looseData, looselyTyped } from './loose-places.ts';
 import { resolve } from '../resolution/traced-values.ts';
-import { shortText } from '../provenance.ts';
+import { shortText, stringKey } from '../provenance.ts';
 import type { Effects } from '../generic-effects.ts';
 import type { FnNode } from '../analysis-types.ts';
 import { usesOf } from '../argument-sites.ts';
@@ -28,6 +28,7 @@ import { isExternalPath } from '../builtins.ts';
 import { listItem } from '../spreads/handed-functions.ts';
 import { listItemTypes } from './row-types.ts';
 import { dataReach } from '../positions/data-reach.ts';
+import { NOTHING_HELD } from '../positions/widened-types.ts';
 import { packageCode } from '../spreads/returned-items.ts';
 import { skipOuterUp } from '../bindings/container-puts.ts';
 
@@ -37,11 +38,15 @@ export interface LooseMember {
   readonly declared: readonly string[];
 }
 
+/** One with the text of its type, for messages. */
+interface TypedMember extends LooseMember {
+  readonly typed: string;
+}
+
 /** Data put into one: the value, and its schema types. */
-export interface LooseGift extends LooseMember {
+export interface LooseGift extends TypedMember {
   readonly node: Ast.Node;
   readonly typenames: readonly string[];
-  readonly typed: string;
 }
 
 /** What `looseGifts` found: `typed`, the names under which an object holds data by its own type. */
@@ -78,7 +83,7 @@ export function looseNames(mod: ModuleAnalysis): ReadonlyMap<string, readonly As
   const parameters = new Set<string>();
   /** The types this module declares: an alias's own, undefined for one with members of its own. */
   const declared = new Map<string, Ast.Node | undefined>();
-  const bound = new Set<string>();
+  const bound: [name: string, key: string][] = [];
   const cast = new Set<string>();
   const nameOf = (node: Ast.Node | undefined) => (node && (node.kind === k.Identifier || node.kind === k.PrivateIdentifier || node.kind === k.StringLiteral) ? (node as Ast.Identifier).text : undefined);
   const visit = (node: Ast.Node): void => {
@@ -107,7 +112,7 @@ export function looseNames(mod: ModuleAnalysis): ReadonlyMap<string, readonly As
         const { propertyName, name, dotDotDotToken } = node as Ast.BindingElement;
         const own = nameOf(name);
         const key = nameOf(propertyName ?? name);
-        if (own && key && !dotDotDotToken && node.parent.kind === k.ObjectBindingPattern) bound.add(`${own}\0${key}`);
+        if (own && key && !dotDotDotToken && node.parent.kind === k.ObjectBindingPattern) bound.push([own, key]);
         break;
       }
     }
@@ -144,10 +149,7 @@ export function looseNames(mod: ModuleAnalysis): ReadonlyMap<string, readonly As
     if (says(type, 0, unsure)) add(name);
     else if (unsure.length) out.set(name, [...known ?? [], ...unsure]);
   }
-  for (const each of bound) {
-    const [name, key] = each.split('\0') as [string, string];
-    if (cast.has(name)) add(key);
-  }
+  for (const [name, key] of bound) if (cast.has(name)) add(key);
   return mod.namesOfLoose = out;
 }
 
@@ -173,16 +175,14 @@ const PLAIN_TYPES = ['StringKeyword', 'NumberKeyword', 'BooleanKeyword', 'NeverK
 function memberRead(mod: ModuleAnalysis, node: Ast.Node): string | undefined {
   const k = mod.kind;
   if (node.kind === k.PropertyAccessExpression) return (node as Ast.PropertyAccessExpression).name.text;
-  if (node.kind !== k.ElementAccessExpression) return undefined;
-  const key = (node as Ast.ElementAccessExpression).argumentExpression;
-  return key.kind === k.StringLiteral || key.kind === k.NoSubstitutionTemplateLiteral ? (key as Ast.StringLiteral).text : undefined;
+  return node.kind === k.ElementAccessExpression ? stringKey(mod, (node as Ast.ElementAccessExpression).argumentExpression) : undefined;
 }
 
 /**
  * Whether a member's type may hide data below no name of its own: `unknown` and the like (see `looselyTyped`), a list of
  * it, an object of any keys that has it among its values (`Record<string, string | Record<string, unknown> | null>`).
  */
-export function hidesData(mod: ModuleAnalysis, type: Sync.Type, depth: number): boolean {
+function hidesData(mod: ModuleAnalysis, type: Sync.Type, depth: number): boolean {
   const { TypeFlags } = mod.host.backend.sync;
   if (depth > 3) return false;
   const own = withoutNullish(mod, type);
@@ -228,7 +228,7 @@ function hiddenInNamed(mod: ModuleAnalysis, own: Sync.Type, depth: number): bool
 }
 
 /** The member `name` of a value's type, where its type says nothing of what it holds. */
-function looseMember(mod: ModuleAnalysis, of: Sync.Type | undefined, name: string): (LooseMember & { readonly typed: string }) | undefined {
+function looseMember(mod: ModuleAnalysis, of: Sync.Type | undefined, name: string): TypedMember | undefined {
   const { TypeFlags } = mod.host.backend.sync;
   if (!of) return undefined;
   const bare = withoutNullish(mod, of);
@@ -252,7 +252,7 @@ export function looseGifts(mod: ModuleAnalysis, isLoose: IsLooseName): LooseGift
     : property.kind === k.SpreadAssignment ? (property as Ast.SpreadAssignment).expression : undefined;
   const dataOf = (value: Ast.Node): readonly string[] => {
     const plain = skipOuter(mod, value);
-    if (PLAIN.some((kind) => plain.kind === k[kind])) return [];
+    if (NOTHING_HELD.some((kind) => plain.kind === k[kind])) return [];
     // (An object or a list written out holds what is written in it: its own type is not asked for.)
     const within = plain.kind === k.ObjectLiteralExpression ? (plain as Ast.ObjectLiteralExpression).properties.map(writtenIn)
       : plain.kind === k.ArrayLiteralExpression ? [...(plain as Ast.ArrayLiteralExpression).elements].map((each) => (each.kind === k.SpreadElement ? (each as Ast.SpreadElement).expression : each)) : undefined;
@@ -262,7 +262,7 @@ export function looseGifts(mod: ModuleAnalysis, isLoose: IsLooseName): LooseGift
     if (!known) mod.dataPut.set(value, known = [...new Set([...carriedAt(mod, value), ...dataIn(mod, typeAt(mod, value)), ...looseData(mod, value)])]);
     return known;
   };
-  const give = (value: Ast.Node, name: string, memberOf: () => (LooseMember & { typed: string }) | undefined): void => {
+  const give = (value: Ast.Node, name: string, memberOf: () => TypedMember | undefined): void => {
     const typenames = mod.followedLoosely.has(value) ? [] : dataOf(value);
     if (!typenames.length) return;
     const member = memberOf();
@@ -345,7 +345,7 @@ function handedPlaces(mod: ModuleAnalysis, visitValue: (value: Ast.Node) => void
 const NAMED = ['Identifier', 'PropertyAccessExpression', 'ElementAccessExpression', 'CallExpression', 'NewExpression', 'AwaitExpression'] as const satisfies readonly (keyof typeof Ast.SyntaxKind)[];
 
 /** The members of `names` that hold data by the type `own` and are typed loosely in `to`, also in lists and below other members. */
-function forgotten(mod: ModuleAnalysis, own: Sync.Type, to: Sync.Type, names: ReadonlySet<string>, depth: number): (LooseMember & { typed: string; typenames: readonly string[] })[] {
+function forgotten(mod: ModuleAnalysis, own: Sync.Type, to: Sync.Type, names: ReadonlySet<string>, depth: number): (TypedMember & { typenames: readonly string[] })[] {
   if (depth > 3) return [];
   const [given, place] = [withoutNullish(mod, own), withoutNullish(mod, to)];
   if (mod.facts.isList(given)) {
@@ -392,7 +392,7 @@ function dataIn(mod: ModuleAnalysis, type: Sync.Type): readonly string[] {
 }
 
 /** The members a constructor (or the one it calls as `super`) keeps the argument at `index` in, which it takes typed loosely. */
-function keptByConstructor(mod: ModuleAnalysis, node: Ast.NewExpression | Ast.CallExpression, index: number, depth: number, keep: (member: LooseMember & { typed: string }) => void): void {
+function keptByConstructor(mod: ModuleAnalysis, node: Ast.NewExpression | Ast.CallExpression, index: number, depth: number, keep: (member: TypedMember) => void): void {
   const k = mod.kind;
   const { SignatureKind, TypeFlags } = mod.host.backend.sync;
   // (Each class a picked one may be, `new (wide ? Wide : Narrow)(artist)`. `super(...)` has no type of its own to ask.)
@@ -405,12 +405,12 @@ function keptByConstructor(mod: ModuleAnalysis, node: Ast.NewExpression | Ast.Ca
   }
 }
 
-function keptByBody(mod: ModuleAnalysis, fn: Ast.ConstructorDeclaration, index: number, depth: number, keep: (member: LooseMember & { typed: string }) => void): void {
+function keptByBody(mod: ModuleAnalysis, fn: Ast.ConstructorDeclaration, index: number, depth: number, keep: (member: TypedMember) => void): void {
   const k = mod.kind;
   const parameter = fn.parameters[index];
   if (!parameter || depth > 4 || parameter.name.kind !== k.Identifier || !looselyTyped(mod, typeAt(mod, parameter))) return;
   const own = (inner: Ast.Node | undefined) => !!inner && skipOuter(mod, inner).kind === k.Identifier && (skipOuter(mod, inner) as Ast.Identifier).text === (parameter.name as Ast.Identifier).text;
-  const to = (member: (LooseMember & { typed: string }) | undefined) => { if (member) keep(member); };
+  const to = (member: TypedMember | undefined) => { if (member) keep(member); };
   if (parameter.modifiers?.length) to(namedMember(mod, parameter.name as Ast.Identifier, typeAt(mod, parameter)));
   const visit = (inner: Ast.Node): void => {
     if (inner.kind === k.BinaryExpression && (inner as Ast.BinaryExpression).operatorToken.kind === k.EqualsToken && own((inner as Ast.BinaryExpression).right)) {
@@ -429,19 +429,15 @@ function keptByBody(mod: ModuleAnalysis, fn: Ast.ConstructorDeclaration, index: 
 }
 
 /** The member a declaration's or an access's name is, where `type` hides what it holds. */
-function namedMember(mod: ModuleAnalysis, name: Ast.Node, type: Sync.Type): (LooseMember & { typed: string }) | undefined {
+function namedMember(mod: ModuleAnalysis, name: Ast.Node, type: Sync.Type): TypedMember | undefined {
   const declared = (symbolAt(mod, name)?.declarations ?? []).map(declaredAt);
   return declared.length && hidesData(mod, type, 0) ? { name: (name as Ast.Identifier).text, declared, typed: mod.checker.typeToString(type) } : undefined;
 }
 
 /** The member `name` an access reads or writes, where its type hides what it holds; a private one (`this.#held`) by its symbol. */
-function memberAt(mod: ModuleAnalysis, access: Ast.PropertyAccessExpression, name: string): (LooseMember & { typed: string }) | undefined {
+function memberAt(mod: ModuleAnalysis, access: Ast.PropertyAccessExpression, name: string): TypedMember | undefined {
   return name.startsWith('#') ? namedMember(mod, access.name, typeAt(mod, access)) : looseMember(mod, typeAt(mod, access.expression), name);
 }
-
-/** Values that are no schema data, whatever place they are given to. */
-const PLAIN = ['StringLiteral', 'NoSubstitutionTemplateLiteral', 'TemplateExpression', 'NumericLiteral', 'TrueKeyword', 'FalseKeyword', 'NullKeyword',
-  'JsxElement', 'JsxSelfClosingElement', 'JsxFragment', 'PrefixUnaryExpression'] as const satisfies readonly (keyof typeof Ast.SyntaxKind)[];
 
 /** Where this module uses what `members` hold, or hands it on to other members. */
 export function looseUses(mod: ModuleAnalysis, members: readonly LooseMember[]): readonly LooseUse[] {
@@ -499,7 +495,7 @@ export function looseUses(mod: ModuleAnalysis, members: readonly LooseMember[]):
     const to = mod.checker.getContextualType(value as Ast.Expression);
     if (to) retyped(value, own, to, 0);
     // (No type at all: a prop of a component whose props are typed any, `React.FC<any>`.)
-    if (toPackage(mod, value) || (!to && ofUntypedProps(mod, value))) for (const member of held) add(member, value);
+    if (toPackage(mod, value) || (!to && componentGiven(mod, value))) for (const member of held) add(member, value);
   }, true);
   return out;
 }
@@ -544,23 +540,19 @@ function membersInUncached(mod: ModuleAnalysis, given: Sync.Type, members: reado
 
 /** Whether a value is handed to a package's function or component, not one of React's (a hook, a setter, a context) or the language's. */
 function toPackage(mod: ModuleAnalysis, value: Ast.Node): boolean {
-  const k = mod.kind;
-  const up = skipOuterUp(mod, value.parent);
-  const node = up.kind === k.JsxSpreadAttribute ? up.parent.parent : up.kind === k.JsxExpression && up.parent.kind === k.JsxAttribute ? up.parent.parent.parent : up;
-  if (!isCallLike(mod, node)) {
-    const jsx = node.kind === k.JsxOpeningElement || node.kind === k.JsxSelfClosingElement ? node as Ast.JsxOpeningLikeElement : undefined;
-    return !!jsx && !isIntrinsicTag(mod, jsx.tagName) && packageCode(mod, jsx) && !isProvider(mod, jsx.tagName);
-  }
-  const { expression } = node as Ast.CallExpression;
-  return !QUIET.test(expression.getText(mod.sourceFile)) && packageCode(mod, node as Ast.CallExpression) && !REACT.test(signatureOf(mod, node as Ast.CallExpression).declaration!.path);
+  const jsx = componentGiven(mod, value);
+  if (jsx) return packageCode(mod, jsx) && !isProvider(mod, jsx.tagName);
+  const call = skipOuterUp(mod, value.parent);
+  return isCallLike(mod, call) && !QUIET.test(call.expression.getText(mod.sourceFile)) && packageCode(mod, call) && !REACT.test(signatureOf(mod, call).declaration!.path);
 }
 
-/** Whether a value is a prop of a component of the code, or a spread of its props. */
-function ofUntypedProps(mod: ModuleAnalysis, value: Ast.Node): boolean {
+/** The component a value is a prop of, or is spread into the props of: `<Row data={loc} />`, `<Row {...loc} />`. */
+function componentGiven(mod: ModuleAnalysis, value: Ast.Node): Ast.JsxOpeningLikeElement | undefined {
   const k = mod.kind;
   const up = skipOuterUp(mod, value.parent);
-  const opening = up.kind === k.JsxSpreadAttribute ? up.parent.parent : up.kind === k.JsxExpression && up.parent.kind === k.JsxAttribute ? up.parent.parent.parent : undefined;
-  return !!opening && !isIntrinsicTag(mod, (opening as Ast.JsxOpeningLikeElement).tagName);
+  const attribute = up.kind === k.JsxSpreadAttribute ? up : up.kind === k.JsxExpression && up.parent.kind === k.JsxAttribute ? up.parent : undefined;
+  const element = attribute?.parent.parent as Ast.JsxOpeningLikeElement | undefined;
+  return element && !isIntrinsicTag(mod, element.tagName) ? element : undefined;
 }
 
 /** `<Location.Provider value={loc}>`, `<Location value={loc}>`: a context hands its value to the project's own code. */

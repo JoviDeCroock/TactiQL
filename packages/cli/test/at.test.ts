@@ -8,12 +8,9 @@
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { format } from 'node:util';
-import { Compiler } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
-import { main, useCompilerPool } from '../dist/index.js';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { oneAtATime } from './in-process.ts';
+import { runCli, shareCompilers, type Run } from './in-process.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'app');
@@ -22,18 +19,9 @@ const scratchRoot = join(here, '.scratch');
 mkdirSync(scratchRoot, { recursive: true });
 const root = realpathSync(mkdtempSync(join(scratchRoot, 'at-')));
 
-const compilers = new Map<string, Compiler>();
-useCompilerPool({
-  take: async (resolved) => {
-    const key = JSON.stringify(resolved);
-    let compiler = compilers.get(key);
-    if (!compiler) compilers.set(key, (compiler = await Compiler.create(resolved)));
-    return compiler;
-  },
-  give: () => {},
-});
+const compilers = shareCompilers();
 afterAll(() => {
-  for (const compiler of compilers.values()) compiler.close();
+  compilers.close();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -92,52 +80,9 @@ writeFileSync(
   JSON.stringify({ schema: 'schema.graphql', snapshot: false, backend: 'typescript' }),
 );
 
-interface Run {
-  status: number;
-  stdout: string;
-  stderr: string;
-  json?: any;
-}
-
-function tactiql(cwd: string, ...args: string[]): Promise<Run> {
-  return oneAtATime(() => captured(cwd, args));
-}
-
-async function captured(cwd: string, args: string[]): Promise<Run> {
-  const out: string[] = [];
-  const err: string[] = [];
-  const saved = {
-    log: console.log,
-    error: console.error,
-    write: process.stdout.write,
-    exitCode: process.exitCode,
-    color: process.env.NO_COLOR,
-  };
-  console.log = (...values: unknown[]) => void out.push(`${format(...values)}\n`);
-  console.error = (...values: unknown[]) => void err.push(`${format(...values)}\n`);
-  process.stdout.write = ((chunk: string | Uint8Array) => (
-    out.push(String(chunk)),
-    true
-  )) as typeof process.stdout.write;
-  process.env.NO_COLOR = '1';
-  process.exitCode = undefined;
-  try {
-    await main([...args, '--cwd', cwd]);
-    const stdout = out.join('');
-    return {
-      status: Number(process.exitCode ?? 0),
-      stdout,
-      stderr: err.join(''),
-      ...(args.includes('--json') ? { json: JSON.parse(stdout) } : {}),
-    };
-  } finally {
-    console.log = saved.log;
-    console.error = saved.error;
-    process.stdout.write = saved.write;
-    process.exitCode = saved.exitCode;
-    if (saved.color === undefined) delete process.env.NO_COLOR;
-    else process.env.NO_COLOR = saved.color;
-  }
+async function tactiql(cwd: string, ...args: string[]): Promise<Run & { json?: any }> {
+  const result = await runCli(cwd, args);
+  return { ...result, json: args.includes('--json') ? JSON.parse(result.stdout) : undefined };
 }
 
 const at = (...args: string[]) => tactiql(root, 'at', ...args);
@@ -279,8 +224,7 @@ describe('tactiql at', () => {
     { timeout: compileLimit(3) },
     async () => {
       const generated = readFileSync(join(root, 'src', 'graphql.ts'), 'utf8').split('\n');
-      const todo = generated.findIndex((line) => line.startsWith('export interface Todo '));
-      const member = generated.findIndex((line, index) => index > todo && /^ {2}(readonly )?text\b/.test(line)) + 1;
+      const member = generated.findIndex((line) => /^ {2}readonly text\b/.test(line)) + 1;
       const field = await at(`src/graphql.ts:${member}`);
       expect(field.status).toBe(0);
       expect(field.stdout).toMatch(

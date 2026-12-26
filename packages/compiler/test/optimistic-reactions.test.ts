@@ -165,11 +165,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('values written whole in an o
     project = await open(backend);
   }, compileLimit(1));
   afterAll(() => project.close());
-  const check = (_backend: BackendName, files: Record<string, string>) => project.check(files);
+  const check = (files: Record<string, string>) => project.check(files);
   it(
     'takes a complete list for both types the subject can be, and selects reactors(first: 0) as the queries read it',
-    async () => {
-      const { diagnostics, documents } = await check(backend, { 'Bar.tsx': bar({ groups: complete }) });
+    () => {
+      const { diagnostics, documents } = check({ 'Bar.tsx': bar({ groups: complete }) });
       expect(show(diagnostics)).toEqual([]);
       const mutation = documents.find((document) => document.startsWith('mutation'))!;
       expect(mutation).toMatch(
@@ -181,9 +181,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('values written whole in an o
 
   it(
     'names a field a query reads that an object of the value lacks, and the component that reads it',
-    async () => {
+    () => {
       const groups = 'groups.map((g) => ({ content: g.content, reactors: { totalCount: 1 } }))';
-      const { diagnostics } = await check(backend, { 'Bar.tsx': bar({ groups }) });
+      const { diagnostics } = check({ 'Bar.tsx': bar({ groups }) });
       const found = diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1370');
       expect(found.map((diagnostic) => diagnostic.recipe)).toContain('fill');
       expect(show(found).join('\n')).toMatch(/viewerHasReacted/);
@@ -194,7 +194,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('values written whole in an o
 
   it(
     'needs nothing for a type no query reads the list on',
-    async () => {
+    () => {
       // Only the comment's bar reads viewerHasReacted: a value written for an Issue need not have it.
       const issueBar = `import { startMutation, type Issue } from './graphql';
 export function IssueBar({ issue }: { issue: Issue }) {
@@ -220,7 +220,7 @@ export function Page({ id }: { id: string }) {
   return <div><IssueBar issue={issue} />{issue.comments.map((comment) => <CommentBar key={comment.id} comment={comment} />)}</div>;
 }
 `;
-      const { diagnostics } = await check(backend, {
+      const { diagnostics } = check({
         'Page.tsx': both,
         'IssueBar.tsx': issueBar,
         'CommentBar.tsx': commentBar,
@@ -232,8 +232,8 @@ export function Page({ id }: { id: string }) {
 
   it(
     'asks for a function of the arguments once the project reads the field with two sets, naming each read',
-    async () => {
-      const { diagnostics } = await check(backend, {
+    () => {
+      const { diagnostics } = check({
         'Bar.tsx': bar({ groups: complete, also: "' / ' + g.reactors({ first: 10 }).totalCount" }),
       });
       const found = diagnostics.filter(
@@ -250,22 +250,18 @@ export function Page({ id }: { id: string }) {
         'groups.map((g) => ({ content: g.content, viewerHasReacted: true, reactors: (args) => ({ totalCount: args.first === 0 ? 1 : 2 }) }))';
       expect(
         show(
-          (
-            await check(backend, {
-              'Bar.tsx': bar({ groups: each, also: "' / ' + g.reactors({ first: 10 }).totalCount" }),
-            })
-          ).diagnostics,
+          check({
+            'Bar.tsx': bar({ groups: each, also: "' / ' + g.reactors({ first: 10 }).totalCount" }),
+          }).diagnostics,
         ),
       ).toEqual([]);
       const same =
         'groups.map((g) => ({ content: g.content, viewerHasReacted: true, reactors: () => ({ totalCount: 1 }) }))';
       expect(
         show(
-          (
-            await check(backend, {
-              'Bar.tsx': bar({ groups: same, also: "' / ' + g.reactors({ first: 10 }).totalCount" }),
-            })
-          ).diagnostics,
+          check({
+            'Bar.tsx': bar({ groups: same, also: "' / ' + g.reactors({ first: 10 }).totalCount" }),
+          }).diagnostics,
         ),
       ).toEqual([]);
     },
@@ -274,23 +270,23 @@ export function Page({ id }: { id: string }) {
 
   it(
     'warns that a read with a variable argument keeps the written value with refetch: false, and says nothing without it',
-    async () => {
+    () => {
       const same =
         'groups.map((g) => ({ content: g.content, viewerHasReacted: true, reactors: () => ({ totalCount: 1 }) }))';
       const also = "' / ' + g.reactors({ first: size }).totalCount";
-      const kept = await check(backend, { 'Bar.tsx': bar({ groups: same, also, options: ', refetch: false' }) });
+      const kept = check({ 'Bar.tsx': bar({ groups: same, also, options: ', refetch: false' }) });
       expect(kept.diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.severity}`)).toEqual([
         'TACTIQL1371 warning',
       ]);
       expect(kept.diagnostics[0]!.message).toMatch(/reads reactors\(first: size\)/);
-      expect(show((await check(backend, { 'Bar.tsx': bar({ groups: same, also }) })).diagnostics)).toEqual([]);
+      expect(show(check({ 'Bar.tsx': bar({ groups: same, also }) }).diagnostics)).toEqual([]);
     },
     compileLimit(1),
   );
 
   it(
     'patches a connection read with arguments once per set where a query reads its nodes, and refuses its nodes written (TACTIQL1074)',
-    async () => {
+    () => {
       const timeline = (written: string) => `import { startMutation, type Issue } from './graphql';
 export function Timeline({ issue }: { issue: Issue }) {
   const mutation = startMutation();
@@ -308,7 +304,7 @@ export function Page({ id }: { id: string }) {
 }
 `;
       // The count is patched under the response key the page reads it with; the nodes stay as the page has them.
-      const counted = await check(backend, {
+      const counted = check({
         'Page.tsx': both,
         'Timeline.tsx': timeline('{ totalCount: issue.timeline({ first: 5 }).totalCount + 1 }'),
       });
@@ -316,7 +312,7 @@ export function Page({ id }: { id: string }) {
       const mutation = counted.documents.find((document) => document.startsWith('mutation'))!;
       expect(mutation).toMatch(/timeline_[0-9a-f]{8}: timeline\(first: 5\) \{\s+__typename\s+totalCount\s+\}/);
       expect(mutation).not.toMatch(/nodes/);
-      const { diagnostics } = await check(backend, {
+      const { diagnostics } = check({
         'Page.tsx': both,
         'Timeline.tsx': timeline('{ totalCount: 0, nodes: [] }'),
       });
@@ -333,8 +329,8 @@ export function Page({ id }: { id: string }) {
 
   it(
     'takes subject.__typename, and reports a __typename typed string',
-    async () => {
-      const { diagnostics } = await check(backend, {
+    () => {
+      const { diagnostics } = check({
         'Bar.tsx': bar({ groups: complete, typename: 'String(subject.__typename)' }),
       });
       expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}]`)).toEqual([

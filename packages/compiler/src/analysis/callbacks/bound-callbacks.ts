@@ -20,7 +20,7 @@ import { providerNamed } from '../contexts/context-shapes.ts';
 import { isContextCreation } from '../ambient-values.ts';
 import { isListValue, memberOf } from '../resolution/member-types.ts';
 import { mergeLost, resolve, union } from '../resolution/traced-values.ts';
-import { functionsCalled, mayBeProjectFunction, unchangedList } from './function-values.ts';
+import { functionsCalled, mayBeProjectFunction, writtenList } from './function-values.ts';
 import { reportUnresolved, spreadEach } from './called-values.ts';
 import { sink } from '../packages/sinks.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
@@ -211,13 +211,7 @@ export function expandArguments(mod: ModuleAnalysis, args: readonly Ast.Node[]):
       expanded.push(arg);
       continue;
     }
-    let list = skipOuter(mod, (arg as Ast.SpreadElement).expression);
-    if (list.kind === k.Identifier) {
-      const declaration = declarationOf(mod, list);
-      const variable = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration) : undefined;
-      if (variable && unchangedList(mod, variable)) list = skipOuter(mod, variable.initializer!);
-    }
-    const elements = list.kind === k.ArrayLiteralExpression ? (list as Ast.ArrayLiteralExpression).elements : undefined;
+    const elements = writtenList(mod, (arg as Ast.SpreadElement).expression);
     if (elements && !elements.some((element) => element.kind === k.SpreadElement || element.kind === k.OmittedExpression)) expanded.push(...elements);
     else expanded.push({ spread: (arg as Ast.SpreadElement).expression });
   }
@@ -456,7 +450,7 @@ export function bindCallbacks(mod: ModuleAnalysis, node: CallLike, inputs: reado
     if (!passed.fns.length) continue;
     const found = mod.host.bindersOf(target, input.index, input.name === undefined ? [] : [input.name]);
     for (const fn of passed.fns) {
-      if (found.fns.some((other) => same(other, fn) && other.getSourceFile().fileName === fn.getSourceFile().fileName)) continue;
+      if (found.fns.some((other) => same(other, fn))) continue;
       // A tag held by a const of the function or module (`const Row = rows[density] ?? Compact`): the component or components it holds,
       // by their names.
       const held = found.overflow ? undefined : heldComponents(mod, callee, node);
@@ -667,7 +661,7 @@ export function functionsRun(mod: ModuleAnalysis, callee: Ast.Node): Passed & { 
 }
 
 /** For `callbacksIn`: a part the compiler cannot see into, the first as `unknown` and each one in `unknowns`. */
-function unseenPart(mod: ModuleAnalysis, out: Passed & { unknown?: Ast.Node }, node: Ast.Node): void {
+function unseenPart(mod: ModuleAnalysis, out: Passed, node: Ast.Node): void {
   out.unknown ??= node;
   if (!(out.unknowns ??= []).includes(node)) out.unknowns.push(node);
 }
@@ -677,7 +671,7 @@ function unseenPart(mod: ModuleAnalysis, out: Passed & { unknown?: Ast.Node }, n
  * function around it that it passes on, the first part the compiler cannot tell (`unknown`), and each such part
  * (`unknowns`: `flag ? made() : madeOther()` has two).
  */
-export function callbacksIn(mod: ModuleAnalysis, expression: Ast.Node, out: Passed & { unknown?: Ast.Node; writes?: Set<Ast.Node> } = { fns: [], params: [] }, depth = 0): Passed & { unknown?: Ast.Node } {
+export function callbacksIn(mod: ModuleAnalysis, expression: Ast.Node, out: Passed & { writes?: Set<Ast.Node> } = { fns: [], params: [] }, depth = 0): Passed {
   const k = mod.kind;
   const node = skipOuter(mod, expression);
   if (isFunctionLiteral(mod, node) || (isFnNode(mod, node) && node.body)) {

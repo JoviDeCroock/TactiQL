@@ -333,7 +333,7 @@ export function definitions(suite: Suite): void {
         '16:27 error TACTIQL1160',
         '20:18 error TACTIQL1160',
         '24:25 error TACTIQL1160',
-        // JSON.stringify() reads every field: TACTIQL1351 (QA13 #10), where it was TACTIQL1096, a warning, as nothing else reads it.
+        // JSON.stringify() reads every field: TACTIQL1351.
         '36:45 error TACTIQL1351',
         '5:16 error TACTIQL1160',
       ]);
@@ -418,11 +418,10 @@ export function definitions(suite: Suite): void {
         `"Call watch() on what connect(client) returned, api.watch(...), instead of taking it off the object: the compiler finds what api.watch() runs at that call, and what is read from its result would not be fetched otherwise."`,
       );
       // The same query defined twice: project-wide, so in check().
-      // (Those of node(id) definitions: the test after this one.)
       const duplicates = checkProject().diagnostics.filter(
         (diagnostic) =>
           diagnostic.code === 'TACTIQL1094' &&
-          // Each pair there is compared on purpose (see below).
+          // The pairs in these two are alike on purpose: the next two tests are about them.
           diagnostic.file !== file('definitions/nodeDefinitions.tsx') &&
           diagnostic.file !== file('definitions/guardedObjects.tsx'),
       );
@@ -443,7 +442,7 @@ export function definitions(suite: Suite): void {
       );
       expect(and).toBe(ternary);
       expect(and).toContain('avatar_8958ccf1: avatar(size: $size)');
-      // With a flag first (`arg.on && viewer && { ... }`, review F15): the same as the ternary, and as without the flag.
+      // With a flag first (`arg.on && viewer && { ... }`): the same as the ternary, and as without the flag.
       expect(flag).toBe(flagTernary);
       expect(moduleFlag).toBe(and);
     });
@@ -625,7 +624,7 @@ export function definitions(suite: Suite): void {
     it('warns when data whose fields nothing reads is logged, and refuses it handed whole to a function that reads every field', () => {
       const { diagnostics } = compiler.transform(file('definitions/serialize.ts'))!;
       // Logging data that is read anyway (read.map) stays quiet. Response.json() and JSON.stringify() read every field the
-      // object has, whatever else reads it: TACTIQL1351 (QA13 #10), where they were TACTIQL1096 warnings.
+      // object has, whatever else reads it: TACTIQL1351.
       expect(
         diagnostics
           .map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code}`)

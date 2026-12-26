@@ -35,7 +35,7 @@ import { hasStreamed, type Patch } from './hydration/streamed.ts';
 
 export { trackDefinition, streams, hydrates, settled, takeHydration, restOfHydration } from './hydration/server.ts';
 export { followRest } from './hydration/rest.ts';
-export { restore, ownsPayload, flush, answerWith, canAnswer, changedHere } from './hydration/restore.ts';
+export { restore, flush, changedHere } from './hydration/restore.ts';
 export { tabId, tabClient, VISITOR_TTL, fileVisitor, visitorsFiled, refuseInSharedCache, isVisitorClient, isSharedClient, serverOnlyOptions, htmlPassClient, visitorClient, sharedRender, servesThisRequest, forgetBoundaries, mountBoundary, nameTab } from './hydration/tabs.ts';
 export { openStream, streamedScript } from './hydration/streamed.ts';
 
@@ -67,7 +67,7 @@ export interface BrowserClientConfig {
 /**
  * What `connect(options)` takes: urql's client options (all of them reach the client:
  * `url`, `fetch`, `fetchOptions`, `preferGetMethod`, `requestPolicy`, ...), `exchanges`
- * optional (`cacheExchange` and `fetchExchange`), and three of tactiql's own.
+ * optional (`cacheExchange` and `fetchExchange`), and tactiql's own below.
  */
 export type ConnectOptions = Omit<ClientOptions, 'exchanges'> & {
   exchanges?: Exchange[];
@@ -147,10 +147,9 @@ export interface SentResult {
   n?: number;
   /**
    * `open`: more of the response comes; `complete`: it is all of it; `ended`: nothing more comes
-   * though it said more would (`why`: `cut`, its stream ended early).
+   * though it said more would (its stream ended early).
    */
   state?: 'open' | 'complete' | 'ended';
-  why?: string;
 }
 
 /**

@@ -1,15 +1,7 @@
 /** React and Preact views: a tree under a `Provider` and a `QueryBoundary` that shows `Error: <message>`, in either framework. */
-import { Window } from 'happy-dom';
 import type { Client } from '@urql/core';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
 const preact = await import('preact');
@@ -26,9 +18,6 @@ export function mount(framework: Framework) {
   const bindings = (framework === 'react' ? reactBindings : preactBindings) as any;
   const h = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
   const Suspense = framework === 'react' ? react.Suspense : preactCompat.Suspense;
-  const lazy = framework === 'react' ? react.lazy : preactCompat.lazy;
-  const memo = framework === 'react' ? react.memo : preactCompat.memo;
-  const forwardRef = framework === 'react' ? react.forwardRef : preactCompat.forwardRef;
   const StrictMode = framework === 'react' ? react.StrictMode : (props: { children: unknown }) => props.children;
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -54,17 +43,13 @@ export function mount(framework: Framework) {
     bindings,
     h,
     Suspense,
-    lazy,
-    memo,
-    forwardRef,
     StrictMode,
     commit,
     app,
     render,
     unmount,
+    container,
     text: () => container.textContent ?? '',
     react,
-    preact,
-    preactCompat,
   };
 }

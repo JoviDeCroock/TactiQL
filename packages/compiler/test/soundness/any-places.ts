@@ -462,7 +462,6 @@ export function anyPlaces(suite: Suite): void {
     expect((await run('keyedPartly.ts', name, ...args)).value).toEqual(value);
   });
 
-  // (Main's keyed helper reads decide these: TACTIQL1013 for a key no call tells, TACTIQL1007 for a helper reading every key.)
   it.each([
     [
       'KeyUnknown',

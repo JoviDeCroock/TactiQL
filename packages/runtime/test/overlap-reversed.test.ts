@@ -1,5 +1,5 @@
 /**
- * Two overlapping edits of one field answered in reverse (the trial's close and reopen of an
+ * Two overlapping edits of one field answered in reverse (close and reopen of an
  * issue): what the page shows at each moment, rendered by the compiled app, React and Preact, on
  * urql's document cache and on Graphcache, counting every request.
  *
@@ -22,22 +22,14 @@ import { rmSync } from 'node:fs';
 import { Client, cacheExchange as documentCache, fetchExchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { buildSchema, execute, parse } from 'graphql';
-import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { afterCacheExchange } from '../src/index.ts';
 import { requestLog } from '../src/testing.ts';
 import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
 import { until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const sdl = /* GraphQL */ `
@@ -131,6 +123,34 @@ describe.each(['react', 'preact'] as const)('%s', (framework: Framework) => {
     }));
 
   describe.each(['document cache', 'Graphcache'] as const)('%s', (cache) => {
+    async function mount(ran: 'as called' | 'as answered', failing?: readonly string[]) {
+      const { exports } = await project();
+      exports.seen.length = 0;
+      const server = createServer(ran, failing);
+      const exchange = cache === 'Graphcache' ? graphcache({ ...exports.graphcache, logger: () => {} }) : documentCache;
+      const client = new Client({
+        url: 'http://127.0.0.1:9/graphql',
+        exchanges: [exchange, afterCacheExchange(), fetchExchange],
+        fetch: server.fetch as never,
+        preferGetMethod: false,
+      });
+      const log = requestLog(client);
+      const view = await viewOf(framework, window as never);
+      const { Provider, QueryBoundary } = view.bindings;
+      view.render(
+        view.h(
+          Provider,
+          { value: client },
+          view.h(
+            QueryBoundary,
+            { pending: 'loading', fallback: (error: Error) => `failed: ${error.message}` },
+            view.h(exports.IssuePage, { id: 'i1' }),
+          ),
+        ),
+      );
+      return { exports, server, log, view };
+    }
+
     it.each([
       ['in reverse', 'as called'],
       ['in reverse', 'as answered'],
@@ -139,31 +159,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework: Framework) => {
     ] as const)(
       "close then reopen, answered %s, run %s: OPEN while they overlap, never CLOSED in between, then the server's word",
       async (order, ran) => {
-        const { exports } = await project();
-        exports.seen.length = 0;
-        const server = createServer(ran);
-        const exchange =
-          cache === 'Graphcache' ? graphcache({ ...exports.graphcache, logger: () => {} }) : documentCache;
-        const client = new Client({
-          url: 'http://127.0.0.1:9/graphql',
-          exchanges: [exchange, afterCacheExchange(), fetchExchange],
-          fetch: server.fetch as never,
-          preferGetMethod: false,
-        });
-        const log = requestLog(client);
-        const view = await viewOf(framework, window as never);
-        const { Provider, QueryBoundary } = view.bindings;
-        view.render(
-          view.h(
-            Provider,
-            { value: client },
-            view.h(
-              QueryBoundary,
-              { pending: 'loading', fallback: (error: Error) => `failed: ${error.message}` },
-              view.h(exports.IssuePage, { id: 'i1' }),
-            ),
-          ),
-        );
+        const { exports, server, log, view } = await mount(ran);
         try {
           await until(() => expect(view.text()).toBe('Flaky: It fails (OPEN)'));
           const close = exports.handles.close();
@@ -232,31 +228,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework: Framework) => {
     ] as const)(
       "close, reopen and merge at once, reopen failing first, close and merge answered %s, run %s: MERGED until the server's word",
       async (order, ran) => {
-        const { exports } = await project();
-        exports.seen.length = 0;
-        const server = createServer(ran, ['reopen']);
-        const exchange =
-          cache === 'Graphcache' ? graphcache({ ...exports.graphcache, logger: () => {} }) : documentCache;
-        const client = new Client({
-          url: 'http://127.0.0.1:9/graphql',
-          exchanges: [exchange, afterCacheExchange(), fetchExchange],
-          fetch: server.fetch as never,
-          preferGetMethod: false,
-        });
-        const log = requestLog(client);
-        const view = await viewOf(framework, window as never);
-        const { Provider, QueryBoundary } = view.bindings;
-        view.render(
-          view.h(
-            Provider,
-            { value: client },
-            view.h(
-              QueryBoundary,
-              { pending: 'loading', fallback: (error: Error) => `failed: ${error.message}` },
-              view.h(exports.IssuePage, { id: 'i1' }),
-            ),
-          ),
-        );
+        const { exports, server, log, view } = await mount(ran, ['reopen']);
         try {
           await until(() => expect(view.text()).toBe('Flaky: It fails (OPEN)'));
           const close = exports.handles.close();

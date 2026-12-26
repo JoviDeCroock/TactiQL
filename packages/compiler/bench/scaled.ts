@@ -5,7 +5,7 @@
  * viewer through a context; lists render items with a callback; items render shared leaf
  * components (an avatar every feature spreads), comments and their own parts; hooks own
  * queries their callers read from; a page also renders the next feature's item, so a
- * component is spread by more than one query. It compiles without diagnostics.
+ * component is spread by more than one query. It compiles without errors.
  *
  *   node packages/compiler/bench/scaled.ts <dir> [--features 60]
  *

@@ -364,14 +364,8 @@ type Run = (artifact: OperationArtifact, variables: Record<string, unknown>, opt
  * does not ship them. Found at the call: an api made before the module that calls one loads
  * calls it once it is in.
  */
-export interface ApiCalls {
-  preload: typeof preload;
-  pages: typeof pages;
-  watch: typeof watch;
-  setDirectives: typeof setDirectives;
-}
-
-export const apiCalls: ApiCalls = { preload, pages, watch, setDirectives };
+export const apiCalls = { preload, pages, watch, setDirectives };
+export type ApiCalls = typeof apiCalls;
 
 function apiCallsFor(call: string): ApiCalls {
   if (!features.api) throw notInstalled(call, '@tactiql/runtime/api-calls', 'installApiCalls()');
@@ -507,7 +501,6 @@ function watch(client: Client, value: unknown, rest: readonly unknown[]): Watchi
     current = watched;
     if (skippedBy(artifact, variables)) {
       // Nothing is sent for this argument: the definition reads the empty root.
-      watched.stop = () => {};
       // The listener has this argument's empty data now, not the previous one's: the next argument keeps none of that.
       watched.kept = undefined;
       emit({ data: compiled.read(guardData(emptyRoot(artifact), artifact, watched.variables), param), loading: false, error: undefined });
@@ -646,7 +639,7 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
     // Requested before a mutation (or event) that changed one of its types settled, or
     // answered with an older request's response (a normalized cache hands it to the latest
     // operation of the key): older than that result, so the network is asked once more, as a
-    // view would. A request sent after it settled is as new as it (see `fresh` in optimistic.ts):
+    // view would. A request sent after it settled is as new as it (see `fresh` in optimistic/answers.ts):
     // one of the key on its way, sent after the latest patch (a mutation's re-ask), is shared,
     // its answer taken and nothing sent (see ledger.ts).
     if (!result.error && optimism.outdated(client, key, artifact.typenames, result.data, artifact)) {

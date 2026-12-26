@@ -41,6 +41,34 @@ interface Queries {
 
 afterAll(cleanUp);
 
+const answer = (number: number) =>
+  new Response(JSON.stringify({ data: { todo: { __typename: 'Todo', id: '1', text: `answer ${number}` } } }), {
+    headers: { 'content-type': 'application/json' },
+  });
+/** A client on `exchanges` whose server holds each answer until `release()`; `aborted` counts the fetches a teardown aborted. */
+function setup(exchanges: Exchange[]) {
+  const sent: number[] = [];
+  const aborted: number[] = [];
+  const held: (() => void)[] = [];
+  const fetch = (async (_input: unknown, init?: RequestInit) => {
+    const number = sent.push(sent.length + 1);
+    let answered = false;
+    init?.signal?.addEventListener('abort', () => answered || aborted.push(number));
+    await new Promise<void>((resolve) => held.push(resolve));
+    answered = true;
+    return answer(number);
+  }) as typeof globalThis.fetch;
+  const client = new Client({
+    url: 'http://localhost/graphql',
+    exchanges,
+    fetch,
+  });
+  const log = requestLog(client);
+  const release = () => held.splice(0).forEach((resolve) => resolve());
+  return { client, log, sent, aborted, release };
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 describe('why an operation was started', () => {
   let compiled: Project;
   const environment = process.env.NODE_ENV;
@@ -76,32 +104,10 @@ describe('why an operation was started', () => {
 
 describe('the request log names the requests that went out', () => {
   const document = gql('query TodoQuery { todo { __typename id } }');
-  /** A client without a cache whose server holds each answer until `release()`. */
-  function setup() {
-    const sent: number[] = [];
-    const held: (() => void)[] = [];
-    const fetch = (async () => {
-      sent.push(sent.length + 1);
-      await new Promise<void>((resolve) => held.push(resolve));
-      return new Response(JSON.stringify({ data: { todo: { __typename: 'Todo', id: '1' } } }), {
-        headers: { 'content-type': 'application/json' },
-      });
-    }) as typeof globalThis.fetch;
-    const client = new Client({
-      url: 'http://localhost/graphql',
-      exchanges: [afterCacheExchange(), fetchExchange],
-      fetch,
-    });
-    const log = requestLog(client);
-    const release = () => held.splice(0).forEach((resolve) => resolve());
-    return { client, log, sent, release };
-  }
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-
   // urql's queue keeps one operation per key: the cache asking again in the same tick
   // replaces the request tactiql asked again, and that operation is the one that goes out.
   it('a request asked again keeps its reason when another operation of its key replaces it in the queue', async () => {
-    const { client, log, sent, release } = setup();
+    const { client, log, sent, release } = setup([afterCacheExchange(), fetchExchange]);
     const request = createRequest(document, {});
     const operation = client.createRequestOperation('query', request);
     const subscription = client.executeRequestOperation(operation).subscribe(() => {});
@@ -127,7 +133,7 @@ describe('the request log names the requests that went out', () => {
 
   // urql drops what it queued for a key torn down: the reason goes with it.
   it('a request asked again and dropped with its key gives its reason to no later request', async () => {
-    const { client, log, release } = setup();
+    const { client, log, release } = setup([afterCacheExchange(), fetchExchange]);
     const request = createRequest(document, {});
     const operation = client.createRequestOperation('query', request);
     const first = client.executeRequestOperation(operation).subscribe(() => {});
@@ -153,7 +159,7 @@ describe('the request log names the requests that went out', () => {
   // A reader that subscribes again to the source it had (Preact's hook does, after a render
   // that suspended) dispatches the same operation again: another request, another entry.
   it('an operation dispatched again after its teardown is another entry', async () => {
-    const { client, log, sent, release } = setup();
+    const { client, log, sent, release } = setup([afterCacheExchange(), fetchExchange]);
     const source = client.executeRequestOperation(client.createRequestOperation('query', createRequest(document, {})));
     const first = source.subscribe(() => {});
     await settle();
@@ -173,7 +179,7 @@ describe('the request log names the requests that went out', () => {
 
   // A teardown after the fetch started drops the answer, not the request: the server saw it.
   it('a request urql lets go of is cancelled, before or after it went out', async () => {
-    const { client, log, sent, release } = setup();
+    const { client, log, sent, release } = setup([afterCacheExchange(), fetchExchange]);
     const operation = client.createRequestOperation('query', createRequest(document, {}));
     const before = client.executeRequestOperation(operation).subscribe(() => {});
     before.unsubscribe();
@@ -193,7 +199,7 @@ describe('the request log names the requests that went out', () => {
   });
 });
 
-// The log hears a request went out from `afterCacheExchange()` (see reasons.ts, `afterCache`):
+// The log hears a request went out from `afterCacheExchange()` (see reasons/after-cache.ts, `afterCache`):
 // nothing of what the app put on an operation's context is replaced for it.
 describe("an operation's context keeps the app's fetch", () => {
   const document = gql('query TodoQuery { todo { __typename id } }');
@@ -201,7 +207,6 @@ describe("an operation's context keeps the app's fetch", () => {
     new Response(JSON.stringify({ data: { todo: { __typename: 'Todo', id: '1' } } }), {
       headers: { 'content-type': 'application/json' },
     });
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   it("the fetch exchange gets the app's own function, with no log listening and with one", async () => {
     const fetch = (async () => answer()) as typeof globalThis.fetch;
@@ -277,38 +282,11 @@ it("the debugging guide's table lists every reason, in order", () => {
 // after urql let go of its key.
 describe('the request log, when urql lets go of a key', () => {
   const document = gql('query TodoQuery { todo { __typename id text } }');
-  const answer = (number: number) =>
-    new Response(JSON.stringify({ data: { todo: { __typename: 'Todo', id: '1', text: `answer ${number}` } } }), {
-      headers: { 'content-type': 'application/json' },
-    });
-  /** A client whose server holds each answer until `release()`; `aborted` counts the fetches a teardown aborted. */
-  function setup(sending: Exchange = fetchExchange) {
-    const sent: number[] = [];
-    const aborted: number[] = [];
-    const held: (() => void)[] = [];
-    const fetch = (async (_input: unknown, init?: RequestInit) => {
-      const number = sent.push(sent.length + 1);
-      let answered = false;
-      init?.signal?.addEventListener('abort', () => answered || aborted.push(number));
-      await new Promise<void>((resolve) => held.push(resolve));
-      answered = true;
-      return answer(number);
-    }) as typeof globalThis.fetch;
-    const client = new Client({
-      url: 'http://localhost/graphql',
-      exchanges: [cacheExchange, afterCacheExchange(), sending],
-      fetch,
-    });
-    const log = requestLog(client);
-    const release = () => held.splice(0).forEach((resolve) => resolve());
-    return { client, log, sent, aborted, release };
-  }
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   // urql's teardown of a key carries the operation it holds for it (the reader's); the cache's
   // own ask of the key that went out meanwhile (a refetch after a mutation) goes with it.
   it('a request of the key that went out under another operation is cancelled: the teardown aborted its fetch', async () => {
-    const { client, log, sent, aborted, release } = setup();
+    const { client, log, sent, aborted, release } = setup([cacheExchange, afterCacheExchange(), fetchExchange]);
     const operation = client.createRequestOperation('query', createRequest(document, {}));
     const reader = client.executeRequestOperation(operation).subscribe(() => {});
     await settle();
@@ -346,7 +324,7 @@ describe('the request log, when urql lets go of a key', () => {
           ),
         ),
       );
-    const { client, log, sent, aborted, release } = setup(sending);
+    const { client, log, sent, aborted, release } = setup([cacheExchange, afterCacheExchange(), sending]);
     const operation = client.createRequestOperation('query', createRequest(document, {}));
     const reader = client.executeRequestOperation(operation).subscribe(() => {});
     await settle();

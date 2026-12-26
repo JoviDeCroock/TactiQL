@@ -34,7 +34,7 @@ import { whyAny } from '../positions/untyped-calls.ts';
 import { contextFactoryWhy, untraceable } from '../resolution/untraced-reasons.ts';
 import { primitiveType } from '../module/captures.ts';
 import { mergeLost, resolve, union } from '../resolution/traced-values.ts';
-import { isGlobalObject, isIterable, jsxChildren } from '../spreads/held-values.ts';
+import { isGlobalObject, isIterable, jsxAttributes, jsxChildren } from '../spreads/held-values.ts';
 import { isModuleLevel } from '../operations/definition-operations.ts';
 import { libraryHook } from '../hoisting/quiet-code.ts';
 import { memoized } from '../contexts/context-readers.ts';
@@ -551,20 +551,9 @@ export function plainPropLiteral(mod: ModuleAnalysis, expression: Ast.Node, dept
 
 /** The expression a JSX element passes a prop in: its last attribute of that name, else the last spread (`{...props}`). */
 function jsxAttributeAt(mod: ModuleAnalysis, node: Ast.JsxSelfClosingElement | Ast.JsxOpeningElement, name: string | undefined): Ast.Node | undefined {
-  const k = mod.kind;
   if (name === undefined) return undefined;
-  let at: Ast.Node | undefined;
-  let spread: Ast.Node | undefined;
-  for (const attribute of node.attributes.properties) {
-    if (attribute.kind === k.JsxSpreadAttribute) {
-      spread = (attribute as Ast.JsxSpreadAttribute).expression;
-      continue;
-    }
-    const { name: attributeName, initializer } = attribute as Ast.JsxAttribute;
-    if (attributeName.kind !== k.Identifier || (attributeName as Ast.Identifier).text !== name) continue;
-    if (initializer?.kind === k.JsxExpression && (initializer as Ast.JsxExpression).expression) at = (initializer as Ast.JsxExpression).expression;
-  }
-  return at ?? spread;
+  const spread = node.attributes.properties.findLast((each) => each.kind === mod.kind.JsxSpreadAttribute);
+  return jsxAttributes(mod, node).get(name) ?? (spread as Ast.JsxSpreadAttribute | undefined)?.expression;
 }
 
 /**
@@ -825,6 +814,9 @@ export function reportUnresolved(mod: ModuleAnalysis, call: Ast.CallExpression |
       '`const renders = { text: renderText, done: renderDone }`, `renders[kind](todo)`.', { recipe: 'keep-a-key' });
     return;
   }
+  const passed = call.kind === mod.kind.CallExpression ? (call as Ast.CallExpression).arguments : [];
+  const typename = passed.map((argument) => carriedAt(mod, argument)[0]).find((each) => !!each);
+  const parameter = typename ? `${typename.charAt(0).toLowerCase()}${typename.slice(1)}: ${typename}` : 'value: ...';
   const { writer, holder } = changedHolder(mod, unknown) ?? {};
   if (writer && holder) {
     // (A list another module returns: `return shared` there.)
@@ -837,8 +829,6 @@ export function reportUnresolved(mod: ModuleAnalysis, call: Ast.CallExpression |
     const picked = skipOuter(mod, calleeNode);
     const key = picked.kind === mod.kind.ElementAccessExpression ? skipOuter(mod, (picked as Ast.ElementAccessExpression).argumentExpression) : undefined;
     const anyKey = key && key.kind !== mod.kind.StringLiteral && key.kind !== mod.kind.NumericLiteral ? textOf(mod, key) : undefined;
-    const typename = call.kind === mod.kind.CallExpression ? (call as Ast.CallExpression).arguments.map((argument) => carriedAt(mod, argument)[0]).find((each) => !!each) : undefined;
-    const parameter = typename ? `${typename.charAt(0).toLowerCase()}${typename.slice(1)}: ${typename}` : 'value: ...';
     const typed = declared?.type && declared.getSourceFile().fileName === mod.file && isConstName(mod, declared.name)
       ? `, without its type (${textOf(mod, declared.type)}) and with each function's parameter typed instead ` +
         `(\`const ${name} = { key: (${parameter}) => ... }\`)` + (anyKey ? `, pick ${name}[${anyKey} as keyof typeof ${name}],` : ',')
@@ -849,16 +839,12 @@ export function reportUnresolved(mod: ModuleAnalysis, call: Ast.CallExpression |
       `(\`{ ...${name}, key: other }\` makes another object instead).`, { recipe: 'write-holder-out' });
     return;
   }
-  // A factory that calls itself (`deep(n - 1)` in `deep`): followed so many calls deep, then this.
   // A const of this module written out under a type of its own that lets it hold any function (`const columns:
   // Record<string, (todo: Todo) => string> = { ... }`): what is written there is not all it may hold, so its functions are
   // not taken from there. Iterating it as the advice below says is what the code does already: the type is the cause.
   const typed = local ? typedHolder(mod, returned) : undefined;
   if (typed) {
-    const passed = call.kind === mod.kind.CallExpression ? (call as Ast.CallExpression).arguments : [];
     const args = passed.length ? passed.map((argument) => textOf(mod, argument)).join(', ') : '...';
-    const typename = passed.map((argument) => carriedAt(mod, argument)[0]).find((each) => !!each);
-    const parameter = typename ? `${typename.charAt(0).toLowerCase()}${typename.slice(1)}: ${typename}` : 'value: ...';
     reportAt(mod, 'error', codes.callbackUnbound, calleeNode,
       `Cannot see which functions "${callee}" may be: it is called with schema data, and what those functions read has to be added to the ` +
       `query, but "${typed.name}" is declared with a type of its own (${typed.type}), which lets it hold any function, so the compiler does ` +

@@ -3,18 +3,14 @@
  * fails the comments on request): the HTML streams the first part, then the part, as does a
  * navigation's payload; prefetches; a part that fails shows the `<Later>`'s fallback; redirect(),
  * notFound() and after() leave nothing open; and a list whose rows each ask, all at once. The
- * pages, and these checks, are those of `next start` and of `next dev`; in a tab: `later-tab.ts`.
+ * pages are those of `next start` and of `next dev`; in a tab: `later-tab.ts`, which on `next start`
+ * also covers what `streamsTheFirstPartFirst` and `navigationStreams` check on `next dev`.
  */
 import { Browser } from 'happy-dom';
 import { expect } from 'vitest';
 import { $, browserRequests, click, isHydrated, load, text } from './browser';
 import { clear, failParts, holdParts, log, names, quietOf, releaseParts, type Server, stateOf, streaming, toggleBack, until, untilAnswered, untilProgress } from './harness';
 
-/**
- * The pages of `<Later>` (see `LATER_ROUTES`): a server component's `api.fetch`; a client component's
- * `startQuery()` under `<Hydrate>` that the server preloads (asked by the server); the same
- * without the preload (asked by the HTML pass, and by the browser on a navigation).
- */
 /** A `<Later>` page of the fixtures: its path, the link to it on /e2e/later/start, its operation, the ids it shows, who asks. */
 export interface LaterPage {
   path: string;
@@ -27,6 +23,11 @@ export interface LaterPage {
   by: 'server' | 'html';
 }
 
+/**
+ * The pages of `<Later>` (see `LATER_ROUTES`): a server component's `api.fetch`; a client component's
+ * `startQuery()` under `<Hydrate>` that the server preloads (asked by the server); the same
+ * without the preload (asked by the HTML pass, and by the browser on a navigation).
+ */
 export const LATER_PAGES: readonly LaterPage[] = [
   { path: '/e2e/later/server', link: '#to-later-server', operation: 'later_queries_laterTodoQuery', title: 'title', comments: 'comments', pending: 'pending', failed: 'failed', by: 'server' },
   { path: '/e2e/later/client', link: '#to-later-client', operation: 'later_queries_laterLiveQuery', title: 'client-title', comments: 'client-comments', pending: 'client-pending', failed: 'client-failed', by: 'server' },
@@ -53,9 +54,9 @@ export async function answersInParts(server: Server): Promise<void> {
  * the title and the pending fallback are in the HTML within ten times the page's complete render
  * (warm), counted from the first payload the server sent.
  */
-export async function streamsTheFirstPartFirst(server: Server, pages: readonly LaterPage[] = LATER_PAGES): Promise<void> {
+export async function streamsTheFirstPartFirst(server: Server): Promise<void> {
   const streamed: Record<string, string> = {};
-  for (const later of pages) {
+  for (const later of LATER_PAGES) {
     await (await fetch(server.url + later.path)).text();
     const started = Date.now();
     expect(await (await fetch(server.url + later.path)).text(), later.path).toContain(`<ul id="${later.comments}"><li>Looks good</li>`);
@@ -78,7 +79,7 @@ export async function streamsTheFirstPartFirst(server: Server, pages: readonly L
     }
     expect(await page.done, later.path).toContain(`<ul id="${later.comments}"><li>Looks good</li>`);
   }
-  expect(streamed).toEqual(Object.fromEntries(pages.map((later) => [later.path, 'first part, then the part'])));
+  expect(streamed).toEqual(Object.fromEntries(LATER_PAGES.map((later) => [later.path, 'first part, then the part'])));
 }
 
 /**
@@ -198,7 +199,7 @@ export async function rowsAskAgain(server: Server, browser?: Browser): Promise<v
   await start.close();
 }
 
-/** Whether the example server has sent the first part (or all) of `operation`. */
+/** How many requests of `operation` the example server has sent the first part (or `payloads` parts) of. */
 export const sentFirstPart = async (server: Server, operation: string, payloads = 1) => (await log(server)).filter((entry) => entry.operation === operation && (entry.payloads ?? 0) >= payloads).length;
 
 /**
@@ -241,14 +242,14 @@ export async function leavesLater(server: Server): Promise<void> {
   expect(seen).toEqual(expected);
 }
 
+const AFTER_QUERY = 'queries_todoByIdQuery';
+const AFTER_TOGGLE = 'e2e_later_after_page_toggleRead_toggleTodoMutation';
+
 /**
  * A query a page sends in `after()` (`/e2e/later/after`): the response is over by then, so it is
  * sent under no signal of the response (one aborted already would tear it down at once), and
  * runs to its end: the toggle its answer allows follows it.
  */
-const AFTER_QUERY = 'queries_todoByIdQuery';
-const AFTER_TOGGLE = 'e2e_later_after_page_toggleRead_toggleTodoMutation';
-
 export async function queryInAfter(server: Server): Promise<void> {
   const timeout = await quietOf(`${server.url}/e2e/later/start`);
   const before = await stateOf(server);

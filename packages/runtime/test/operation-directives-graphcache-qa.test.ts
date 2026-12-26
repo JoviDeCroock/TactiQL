@@ -10,24 +10,15 @@
 import { cacheExchange, fetchExchange, subscriptionExchange, type Client, type Exchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { connect } from '../src/signals.ts';
-import { Window } from 'happy-dom';
 import { onPush, pipe } from 'wonka';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { build, viewOf, type Framework } from './compiled-project.ts';
+import { build, type Framework } from './compiled-project.ts';
 import { CONFIG, SDL, server, subscriptions } from './operation-directives.ts';
+import { screen, settled } from './operation-directives-screen.ts';
 import { gate, until } from './scenarios.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 
 const FILES: Record<string, string> = {
   'writes.ts': `import { connect, defineQuery, type Api } from './graphql';
@@ -194,14 +185,6 @@ beforeAll(async () => {
 
 const CANADA = { inContext: { country: 'CA' } };
 
-/** Once no request was sent for a while (what was asked as readers mounted has answered: the fixture's server answers at once). */
-async function settled(sent: readonly unknown[]): Promise<void> {
-  for (let count = -1; count !== sent.length;) {
-    count = sent.length;
-    await new Promise((settle) => setTimeout(settle, 50));
-  }
-}
-
 /** The queries sent, as `p1 CA`. */
 const queriesIn = (sent: { operation: string; variables: Record<string, unknown>; country: string | undefined }[]) =>
   sent
@@ -236,50 +219,6 @@ function apiOf(
     directives: CANADA,
     exchanges,
   });
-}
-
-/**
- * The components under the client's Provider, each under a boundary, shown again by `show`; every text
- * the view showed while a check was polled, split at `;` (what a part showed in between is seen,
- * not only where it ended).
- */
-async function screen(framework: Framework, client: Client) {
-  const view = await viewOf(framework, window as never);
-  const { Provider, QueryBoundary } = view.bindings;
-  const seen: string[][] = [];
-  // Every render of a boundary's fallback, also one no check was polled during.
-  const fallbacks = { count: 0 };
-  const Pending = () => {
-    fallbacks.count++;
-    return 'loading;';
-  };
-  return {
-    seen,
-    fallbacks,
-    // Each under its own boundary: one that suspends leaves the others on screen.
-    show: (...components: unknown[]) =>
-      view.render(
-        view.h(
-          Provider,
-          { value: client },
-          ...components.map((component, key) =>
-            view.h(
-              QueryBoundary,
-              { key, pending: view.h(Pending), fallback: (error: Error) => `failed: ${error.message};` },
-              Array.isArray(component) ? view.h(component[0], component[1]) : view.h(component),
-            ),
-          ),
-        ),
-      ),
-    until: (check: (parts: string[]) => void) =>
-      until(() => {
-        const parts = view.text().split(';');
-        seen.push(parts);
-        check(parts);
-      }),
-    text: () => view.text(),
-    unmount: () => view.unmount(),
-  };
 }
 
 describe.each([

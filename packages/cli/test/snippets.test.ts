@@ -650,16 +650,14 @@ async function expectLogs(markdown: string, heading: string | undefined, dir: st
   const compiler = compilers.get(dir!)!;
   expect(compiler).toBeDefined();
   const modules = new Map<string, string>();
-  {
-    for (const file of readdirSync(join(dir!, 'src'), { recursive: true }) as string[]) {
-      if (!/\.tsx?$/.test(file)) continue;
-      const path = join(dir!, 'src', file);
-      const source = readFileSync(path, 'utf8');
-      const code = /(^|\/)graphql(\.\w+)?\.ts$/.test(file) ? source : (compiler.transform(path)?.code ?? source);
-      mkdirSync(dirname(join(out, file)), { recursive: true });
-      writeFileSync(join(out, file), code);
-      modules.set(join(out, file), source);
-    }
+  for (const file of readdirSync(join(dir!, 'src'), { recursive: true }) as string[]) {
+    if (!/\.tsx?$/.test(file)) continue;
+    const path = join(dir!, 'src', file);
+    const source = readFileSync(path, 'utf8');
+    const code = /(^|\/)graphql(\.\w+)?\.ts$/.test(file) ? source : (compiler.transform(path)?.code ?? source);
+    mkdirSync(dirname(join(out, file)), { recursive: true });
+    writeFileSync(join(out, file), code);
+    modules.set(join(out, file), source);
   }
   for (const { name, lines } of logs) {
     const module = [...modules].find(([, source]) =>

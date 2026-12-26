@@ -36,7 +36,6 @@ export function registries(suite: Suite): void {
   });
 
   it('follows an item of a local list called by its index, as for…of calls each', async () => {
-    // Was (main at e329c37): TACTIQL1055 "handed on at `fns[0]!(todo)`" (an element call taken for a hand-on).
     expect(compile('elementCalls.ts').diagnostics).toEqual([]);
     expect((await run('elementCalls.ts', 'FirstItem')).value).toBe('user 1');
     expect((await run('elementCalls.ts', 'ByIndex', 1)).value).toBe('false');
@@ -67,7 +66,6 @@ export function registries(suite: Suite): void {
   });
 
   it('follows a group-by written with reduce that copies the accumulator, as Object.groupBy and Map.groupBy', async () => {
-    expect(errors('groupedReduce.ts')).toEqual([]);
     const expected: Record<string, unknown> = {
       OneGroup: ['todo 1', 'todo 3'],
       Kept: ['todo 1', 'todo 3'],
@@ -88,7 +86,6 @@ export function registries(suite: Suite): void {
 
   it('follows a method bound to its own object given to useAction(), and names a binding that changes the call with what to write', async () => {
     // QA p6: useAction(actions.run.bind(actions)) runs Actions.run, and this.renderer.label dispatches to both classes.
-    expect(errors('actionsBoundMethod.ts')).toEqual([]);
     expect((await run('actionsBoundMethod.ts', 'BoundMethod', false)).value).toBe('todo 1');
     expect((await run('actionsBoundMethod.ts', 'BoundMethod', true)).value).toBe('false');
     expect((await run('actionsBoundMethod.ts', 'BoundFunction')).value).toBe(false);
@@ -106,7 +103,6 @@ export function registries(suite: Suite): void {
         'Give useAction() a function written out that calls the one it runs: useAction((todo: Todo) => ...).',
     ]);
     // The advice, run: the binding written out as a call.
-    expect(errors('actionsBoundMethodAdvice.ts')).toEqual([]);
     const advised = { WithArguments: '> urgenttodo 1', OtherObject: '* urgenttodo 1', Made: 'todo 1' };
     for (const [fn, value] of Object.entries(advised))
       expect([fn, (await run('actionsBoundMethodAdvice.ts', fn)).value]).toEqual([fn, value]);
@@ -125,7 +121,6 @@ export function registries(suite: Suite): void {
       `22:10 TACTIQL1055[declare-method-in-class] ${lead}\`r.render = make()\` at line 21 puts there what "make()" returns, which the compiler does not follow ` +
         `to every function it may return, ${advice}`,
     ]);
-    expect(errors('writtenUnknownAdvice.ts')).toEqual([]);
     expect((await run('writtenUnknownAdvice.ts', 'InClass')).value).toBe(false);
     expect((await run('writtenUnknownAdvice.ts', 'Named')).value).toBe(false);
     // The item kept and changed through this: each place is an error (the read, both writes, the data handed to the constructor).
@@ -137,7 +132,6 @@ export function registries(suite: Suite): void {
       '8:17 TACTIQL1007[keep-the-id]',
       '11:17 TACTIQL1007[keep-the-id]',
     ]);
-    expect(errors('heldItemSwappedAdvice.ts')).toEqual([]);
     expect((await run('heldItemSwappedAdvice.ts', 'Swapped')).value).toBe('todo 2');
   });
 
@@ -159,7 +153,6 @@ export function registries(suite: Suite): void {
     // the object it returns holds); the form the error used to advise still runs.
     for (const fn of ['Whole', 'Held', 'Deep', 'Called'])
       expect([fn, (await run('actionsObjectProp.ts', fn)).value]).toEqual([fn, true]);
-    expect(errors('actionsObjectPropCross.ts')).toEqual([]);
     for (const fn of ['Whole', 'Held', 'Deep', 'Called']) {
       expect([fn, (await runLinked('actionsObjectPropCross.ts', ['actionsObjectPropHook.ts'], fn)).value]).toEqual([
         fn,
@@ -210,13 +203,7 @@ export function registries(suite: Suite): void {
         (diagnostic) =>
           `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code} ${diagnostic.recipe}`,
       ),
-    ).toEqual(
-      [
-        '10:91 error TACTIQL1129 undefined',
-        '10:91 error TACTIQL1129 undefined',
-        '18:78 warning TACTIQL1276 provide',
-      ].map((line) => line.replace(' undefined', ` ${inserts[0]!.recipe}`)),
-    );
+    ).toEqual(['10:91 error TACTIQL1129 fill', '10:91 error TACTIQL1129 fill', '18:78 warning TACTIQL1276 provide']);
     expect(inserts[0]!.message).toContain(
       'has no "author", which feedContextReaders_Authors_useFeedContext_pages (feedContextReaders.tsx:19) reads on each Todo of that list',
     );

@@ -17,25 +17,15 @@
  * - `before the first result`: in a layout effect of the render that changed the argument
  *   (`keepPrevious` shows the previous list, stale), before the new first page is in.
  */
-import { Window } from 'happy-dom';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { OperationArtifact, Pages, PreviousPages } from '../src/index.ts';
 import { createServer, mirror, quiet, until } from './scenarios.ts';
+import { frameworks, mount, sleep } from './framework-views.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const react = await import('react');
-const reactDOM = await import('react-dom/client');
 const preact = await import('preact');
-const preactCompat = await import('preact/compat');
 const preactHooks = await import('preact/hooks');
 
 const feedQuery: OperationArtifact = {
@@ -50,7 +40,6 @@ const feedQuery: OperationArtifact = {
 type Row = { text: string };
 type Settled = 'resolved' | `rejected: ${string}` | 'pending';
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const clear: (() => void)[] = [];
 afterEach(() => {
   for (const cleanup of clear.splice(0)) cleanup();
@@ -208,9 +197,7 @@ const expected: Record<
 // Each cell twice: a forward feed, and its `{ previous }` twin over the mirrored list (see
 // `mirror` in scenarios.ts), whose list read the other way is the forward one's: the same
 // requests, outcomes and screen.
-describe.each(['react', 'preact'] as const)('%s', (framework) => {
-  const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
-  const Suspense = framework === 'react' ? react.Suspense : preactCompat.Suspense;
+describe.each(frameworks)('%s', (framework) => {
   const useLayoutEffect = (framework === 'react' ? react.useLayoutEffect : preactHooks.useLayoutEffect) as (
     effect: () => void,
     deps: unknown[],
@@ -224,18 +211,11 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
   ] as const)('%s, %s', (_cache, cache, direction) => {
     describe.each(timings)('started %s', (timing) => {
       it.each(rows)('%s', async (name, revise, run) => {
-        const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
+        const { bindings, h, render: renderIn, text: shown, unmount } = mount(framework);
         const server = createServer(3);
         server.delay = (_number, variables) => (variables.offset === 0 ? 40 : 20);
         const client = server.client(cache());
-        const container = document.createElement('div');
-        document.body.appendChild(container);
-        const root = framework === 'react' ? reactDOM.createRoot(container) : undefined;
-        clear.push(() => {
-          if (root) root.unmount();
-          else preact.render(null, container);
-          container.remove();
-        });
+        clear.push(unmount);
 
         /** Every list rendered: its text, and whether it was stale. */
         const seen: { text: string; stale: boolean }[] = [];
@@ -308,28 +288,15 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
             startAt = undefined;
             start();
           }, [feed]);
-          return jsx('p', null, text);
+          return h('p', null, text);
         }
         const render = (next: number) => {
           size = next;
-          const tree = jsx(
-            bindings.Provider,
-            { value: client },
-            jsx(
-              bindings.QueryBoundary,
-              {
-                pending: jsx('p', null, 'Loading'),
-                fallback: (error: Error) => jsx('p', null, `Error: ${error.message}`),
-              },
-              jsx(Suspense, { fallback: jsx('p', null, 'Loading') }, jsx(List, { size })),
-            ),
-          );
-          if (root) root.render(tree);
-          else preact.render(tree, container);
+          renderIn(client, h(List, { size }));
         };
 
         render(1);
-        await until(() => expect(container.textContent).toBe('t1'));
+        await until(() => expect(shown()).toBe('t1'));
         if (timing === 'handler') {
           // React runs passive effects a task or so after the commit: the feed's
           // subscriptions are open by then. Preact runs them at the paint.
@@ -354,7 +321,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         // The last answer shows once its render commits (late under load, after React's
         // Suspense throttle): wait for it, then for nothing more to be sent. A screen that never
         // comes is reported below, with the rest.
-        await until(() => expect(container.textContent).toBe(cell.screen)).catch(() => undefined);
+        await until(() => expect(shown()).toBe(cell.screen)).catch(() => undefined);
         await quiet();
         const requested = server.requests
           .slice(1)
@@ -365,7 +332,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         const mixed = seen.filter(
           ({ text, stale }) => !stale && text.includes('!') && text.split(',').some((item) => !item.endsWith('!')),
         );
-        expect({ sent, outcome, screen: container.textContent, mixed }).toEqual({
+        expect({ sent, outcome, screen: shown(), mixed }).toEqual({
           sent: want,
           outcome: name.startsWith('the argument changes') ? ['resolved', undefined] : ['resolved', 'resolved'],
           screen: cell.screen,
@@ -381,13 +348,13 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
  * replaced feed's passive effect after paint, and a refresh of it running meanwhile must
  * not ask for a page of the arguments no longer shown when that page's answer comes in.
  */
-describe.each(['react', 'preact'] as const)('%s: a feed replaced by new arguments', (framework) => {
+describe.each(frameworks)('%s: a feed replaced by new arguments', (framework) => {
   it.each([
     ['document cache', () => cacheExchange],
     ['Graphcache', () => graphcache()],
   ] as const)('asks for nothing of the arguments no longer shown while its refresh runs (%s)', async (_name, cache) => {
-    const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
-    const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
+    const { bindings, h, commit, text, unmount } = mount(framework);
+    const act = framework === 'react' ? react.act : (run: () => void) => run();
     const useLayoutEffect = (framework === 'react' ? react.useLayoutEffect : preactHooks.useLayoutEffect) as (
       effect: () => void,
       deps: unknown[],
@@ -433,7 +400,7 @@ describe.each(['react', 'preact'] as const)('%s: a feed replaced by new argument
       useLayoutEffect(() => {
         if (limit === 2 && !refresh && bindings.isStale(feed)) refresh = bindings.refetch(feed);
       }, [limit, feed]);
-      return jsx(
+      return h(
         'p',
         null,
         (feed.pages as Row[][])
@@ -442,16 +409,13 @@ describe.each(['react', 'preact'] as const)('%s: a feed replaced by new argument
           .join(','),
       );
     }
-    const container = document.createElement('div');
-    const root = framework === 'react' ? reactDOM.createRoot(container) : undefined;
     const show = (limit: number) => {
-      const tree = jsx(
+      const tree = h(
         bindings.Provider,
         { value: client },
-        jsx(bindings.QueryBoundary, { pending: 'loading', fallback: 'failed' }, jsx(List, { limit })),
+        h(bindings.QueryBoundary, { pending: 'loading', fallback: 'failed' }, h(List, { limit })),
       );
-      if (root) react.act(() => root.render(tree));
-      else preact.render(tree, container);
+      act(() => commit(tree));
     };
     // Preact: passive effects wait for a frame this test paints, so they stay queued.
     const original = preact.options.requestAnimationFrame;
@@ -462,7 +426,7 @@ describe.each(['react', 'preact'] as const)('%s: a feed replaced by new argument
     };
     try {
       show(1);
-      await until(() => expect(container.textContent).toBe('1'));
+      await until(() => expect(text()).toBe('1'));
       paint();
       show(2);
       await until(() => expect(limits).toEqual([1, 2]));
@@ -475,14 +439,13 @@ describe.each(['react', 'preact'] as const)('%s: a feed replaced by new argument
       expect(limits).toEqual([1, 2, 3]);
       paint();
       releaseNew();
-      await until(() => expect(container.textContent).toBe('1,2,3'));
+      await until(() => expect(text()).toBe('1,2,3'));
       await refresh;
       expect(limits).toEqual([1, 2, 3]);
     } finally {
       releaseOld();
       releaseNew();
-      if (root) react.act(() => root.unmount());
-      else preact.render(null, container);
+      act(unmount);
       paint();
       preact.options.requestAnimationFrame = original;
     }

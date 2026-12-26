@@ -1,17 +1,8 @@
-import { Window } from 'happy-dom';
 import { Client, cacheExchange, subscriptionExchange } from '@urql/core';
 import { expect, it } from 'vitest';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import type { OperationArtifact } from '../src/index.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import { window } from './dom.ts';
 
 const { h, render } = await import('preact');
 const { Suspense } = await import('preact/compat');

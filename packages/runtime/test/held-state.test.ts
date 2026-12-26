@@ -8,20 +8,12 @@
 import { rmSync } from 'node:fs';
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
 import { buildSchema, execute, parse } from 'graphql';
-import { Window } from 'happy-dom';
 import { afterAll, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { build, scratch, viewOf } from './compiled-project.ts';
 import { until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const sdl = /* GraphQL */ `

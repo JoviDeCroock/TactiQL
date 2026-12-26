@@ -22,6 +22,7 @@ import type { DirectiveVariable, OperationDirective } from '../schema/directives
 import type { Code, Fix } from '../diagnostics/diagnostics.ts';
 import {
   computedKey,
+  constant,
   slotKey,
   walkSelectionSets,
   type Argument,
@@ -40,7 +41,7 @@ import {
 import type { ClonedNames } from '../project/package-clones.ts';
 import { literalToValue, truthy } from '../shared/literal.ts';
 import { printArguments, type KeyFragment } from '../shared/print.ts';
-import { argumentKey, asComputed, bySite, collectVariables, composed, constant, evaluate, hash, leafArgument, leafText, lookup, MAX_PASSED_THROUGH, sameArgument, substitute, substituteArguments, variable, type Env } from './link-functions.ts';
+import { argumentKey, asComputed, bySite, collectVariables, composed, evaluate, hash, leafArgument, leafText, lookup, MAX_PASSED_THROUGH, sameArgument, substitute, substituteArguments, variable, type Env } from './link-functions.ts';
 import type { LazySpread } from './lazy-code.ts';
 import { OperationLink } from './operation/operation-link.ts';
 import { ReadingCache } from '../checker/text-reads.ts';
@@ -300,24 +301,21 @@ export class Linker {
           // A plain value the spread computes from this fragment's slots is computed like one.
           const plain = original.computed ? undefined : lookup(spread, original);
           const arg = original.use === 'value' && plain?.kind === 'computed' ? asComputed(original) : original;
-          if (arg.computed) {
-            // Computed from slots this fragment passes on: computed from its own slots.
-            const passedOn = composed(spread, arg);
-            if (!passedOn?.computed) {
-              if (!passedOn) continue;
-            } else {
-              const key = argumentKey({ use: 'value', type: arg.type, slot: passedOn.computed.leaves[0]!.slot, defaults: passedOn.computed.leaves[0]!.defaults, computed: passedOn.computed });
-              if (keys.has(key)) continue;
-              keys.add(key);
-              let name = arg.name;
-              for (let suffix = 2; names.has(name); suffix++) name = `${arg.name}_${suffix}`;
-              names.add(name);
-              const [first] = passedOn.computed.leaves;
-              args.push({ name, slot: first!.slot, use: 'value', type: arg.type, default: undefined, defaults: first!.defaults, computed: passedOn.computed });
-              continue;
-            }
+          // Computed from slots this fragment passes on: computed from its own slots.
+          const passedOn = arg.computed ? composed(spread, arg) : undefined;
+          if (arg.computed && !passedOn) continue;
+          if (passedOn?.computed) {
+            const key = argumentKey({ use: 'value', type: arg.type, slot: passedOn.computed.leaves[0]!.slot, defaults: passedOn.computed.leaves[0]!.defaults, computed: passedOn.computed });
+            if (keys.has(key)) continue;
+            keys.add(key);
+            let name = arg.name;
+            for (let suffix = 2; names.has(name); suffix++) name = `${arg.name}_${suffix}`;
+            names.add(name);
+            const [first] = passedOn.computed.leaves;
+            args.push({ name, slot: first!.slot, use: 'value', type: arg.type, default: undefined, defaults: first!.defaults, computed: passedOn.computed });
+            continue;
           }
-          const passed = arg.computed ? { kind: 'slot' as const, timely: true, ...composed(spread, arg)!.passed! } : plain;
+          const passed = passedOn ? { kind: 'slot' as const, timely: true, ...passedOn.passed } : plain;
           // Anything else is bound to a constant, or is an error at the spread site.
           if (passed?.kind !== 'slot') continue;
           const leaf = passed.defaults.at(-1)!;
@@ -367,7 +365,7 @@ export class Linker {
 
   /**
    * `skip`: labels of `<Later>` parts spread without `@defer`: the first part has every field they select
-   * (see `emptyParts` in later.ts), so a part of their own would cost a payload for nothing.
+   * (see `emptyPartsOf` in later.ts), so a part of their own would cost a payload for nothing.
    */
   link(operation: OperationIR, mode: FragmentArgumentsMode, skip?: ReadonlySet<string>): LinkResult {
     return new OperationLink(this, operation, mode, skip).run();
@@ -379,22 +377,16 @@ export class Linker {
 
   /** The names of a fragment's value arguments: a field whose arguments use one has a key that depends on who spreads it. */
   valueNames(fragment: FragmentIR): ReadonlySet<string> {
-    const names = this.valueNamesOf.get(fragment, () => new Set(this.argumentsOf(fragment).flatMap((arg) => (arg.use === 'value' ? [arg.name] : []))));
-    return names;
+    return this.valueNamesOf.get(fragment, () => new Set(this.argumentsOf(fragment).flatMap((arg) => (arg.use === 'value' ? [arg.name] : []))));
   }
 
   /** Whether a field's response key depends on the values of the fragment's arguments it is read in. */
   /** The keys of a fragment's fields whose arguments come from its own (see `dependsOnArguments`). */
   dependentKeys(fragment: FragmentIR): ReadonlySet<string> {
     const keys = new Set<string>();
-    const walk = (set: SelectionSet) => {
-      for (const field of set.fields.values()) {
-        if (this.dependsOnArguments(field, fragment)) keys.add(field.key);
-        if (field.set) walk(field.set);
-      }
-      for (const inline of set.inline.values()) walk(inline);
-    };
-    walk(fragment.set);
+    walkSelectionSets(fragment.set, (set) => {
+      for (const field of set.fields.values()) if (this.dependsOnArguments(field, fragment)) keys.add(field.key);
+    });
     return keys;
   }
 
@@ -465,12 +457,7 @@ export class Linker {
           out.set(arg.name, variable(`@(${text})`));
           continue;
         }
-        let value: unknown;
-        try {
-          value = evaluate(text);
-        } catch {
-          value = undefined;
-        }
+        const value = evaluate(text);
         out.set(arg.name, (value === undefined ? undefined : literalToValue(value as JsLiteral, this.inputType(arg.type))) ?? opaque(arg.name));
         continue;
       }

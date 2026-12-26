@@ -2,8 +2,7 @@ import { createContext, useContext } from 'react';
 import { startQuery, type Todo } from '../graphql';
 
 // A context typed with some of Todo's fields, an object field among them: what its readers read of the value is Todo
-// data, as for `createContext<Todo | null>`. Each selected only `author { name }`: the value was taken as an object of the
-// app's whose `author` held data and whose `text` did not, so `row.text` was neither fetched nor said.
+// data, as for `createContext<Todo | null>`.
 const Picked = createContext<(Pick<Todo, 'text' | 'author'> & { extra?: number }) | null>(null);
 const Omitted = createContext<Omit<Todo, 'id' | 'done'> | null>(null);
 const PartlyPicked = createContext<Partial<Pick<Todo, 'text' | 'author'>> | null>(null);

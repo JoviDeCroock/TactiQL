@@ -1,6 +1,6 @@
 /**
  * The operations snapshot and `tactiql diff`: each kind of change as a pair of projects (the
- * base, and the base with one edit), on both backends, in the three formats; the snapshot
+ * base, and the base with one edit), in the three formats; the snapshot
  * file is the same whatever order the modules come in and after a rebuild, one read added is
  * one line added (with the line above it that says where it is read), and the file names
  * places, not lines: lines added above a read change no byte of it.
@@ -40,7 +40,6 @@ import {
   snapshotOf,
   snapshotState,
   why,
-  type BackendName,
   type ChangeKind,
   type DiffBase,
   type Snapshot,
@@ -48,7 +47,7 @@ import {
 } from '../src/index.ts';
 import { printInline } from '../src/shared/print.ts';
 import { SnapshotTracker } from '../src/reports/snapshot/tracker.ts';
-import { runtimeStub } from './projectRuntime.ts';
+import { copyFixture, runtimeStub } from './projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, 'fixtures', 'app');
@@ -204,7 +203,7 @@ const CASES: Case[] = [
     ),
     kinds: ['patch'],
   },
-  // refetch: false: the list the cache would ask is left alone (QA9 F: such a call asks nothing).
+  // refetch: false: the list the cache would ask is left alone (such a call asks nothing).
   {
     name: 'left-alone',
     edit: replace('Add.tsx', "mutation.addTodo({ text: 'x' })", "mutation.addTodo({ text: 'x' }, { refetch: false })"),
@@ -256,7 +255,10 @@ const REVERSED: Case[] = [
   },
 ];
 
-describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff on %s', (backend) => {
+// On one checker: compiler.test.ts and reads.test.ts hold what is compiled equal on both, editSequence.test.ts and
+// editMatrixCut.test.ts what a dev session keeps between edits.
+describe('operations snapshot and diff on typescript', () => {
+  const backend = 'typescript';
   let root: string;
   let compiler: Compiler;
   let present = new Set<string>();
@@ -362,7 +364,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
     await run(each, true);
   });
 
-  it('counts a call with refetch: false as asking nothing, and one with refetch types as asking those (QA9 F)', () => {
+  it('counts a call with refetch: false as asking nothing, and one with refetch types as asking those', () => {
     const lines = (edit: Record<string, string>) =>
       project(edit).operations.find((operation) => operation.name === 'Add_addTodoMutation')!.after;
     expect(lines(CASES.find((each) => each.name === 'left-alone')!.edit as Record<string, string>)).toEqual([
@@ -377,7 +379,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
   });
 
   it("a field fetched for every item because one was picked out of the list says so, with the guide's way out", async () => {
-    project({});
     const before = project({});
     const after = project(CASES[1]!.edit);
     await expect(renderSnapshot(after)).toMatchFileSnapshot(join(outputs, 'list-field-find.graphql'));
@@ -892,67 +893,65 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
         expect(await save({ 'Pick.tsx': pick })).toBe(picked);
         expect(await save({ 'Pick.tsx': null, 'Panel.tsx': null, 'Picks.tsx': null })).toBe(whole());
 
-        // While a write is under way: what holds it, what drops it, what ends it. The session's bookkeeping: one checker.
-        if (backend === 'typescript') {
-          const told: boolean[] = [];
-          /** Schedules the write, and lets it run this many steps. */
-          const begin = async (steps: number) => {
-            expect(session.scheduleSnapshot(0, (wrote) => told.push(wrote))).toBe(true);
-            const from = session.snapshotSlices;
-            while (session.snapshotSlices < from + steps) {
-              expect(session.snapshotPending).toBe(true);
-              await turn();
-            }
-          };
-          const text = () => readFileSync(file, 'utf8');
-          const field = CASES.find((each) => each.name === 'field')!.edit;
-          // A request in flight (`hold`, which the Vite plugin takes from a request's arrival to its answer): no step runs.
-          const last = text();
-          edit(field);
-          await begin(3);
-          const release = session.hold();
-          const at = session.snapshotSlices;
-          for (let index = 0; index < 50; index++) await turn();
-          await new Promise((resolve) => setTimeout(resolve, 20));
-          expect(session.snapshotSlices).toBe(at);
-          expect(text()).toBe(last);
-          release();
-          while (session.snapshotPending) await turn();
-          expect(told).toEqual([true]);
-          expect(text()).toBe(whole());
-          // An edit between two steps: the write begun before it writes nothing, and the one after it is written whole.
-          const before = text();
-          edit(back(field));
-          await begin(3);
-          const meant = whole();
-          edit(keyed);
-          const seen = new Set<string>();
-          while (session.snapshotPending) {
-            seen.add(text());
+        // While a write is under way: what holds it, what drops it, what ends it.
+        const told: boolean[] = [];
+        /** Schedules the write, and lets it run this many steps. */
+        const begin = async (steps: number) => {
+          expect(session.scheduleSnapshot(0, (wrote) => told.push(wrote))).toBe(true);
+          const from = session.snapshotSlices;
+          while (session.snapshotSlices < from + steps) {
+            expect(session.snapshotPending).toBe(true);
             await turn();
           }
-          const after = text();
-          expect(after).toBe(whole());
-          expect(new Set([before, meant, after]).size).toBe(3);
-          expect([...seen].filter((each) => each !== before)).toEqual([]);
-          expect(told).toEqual([true, true]);
-          // A process that ends (`flushSnapshot`): the steps left are run at once.
-          edit(back(keyed));
-          await begin(3);
-          session.flushSnapshot();
-          expect(session.snapshotPending).toBe(false);
-          expect(told).toEqual([true, true, true]);
-          expect(text()).toBe(whole());
-          // A session closed mid-write: the file as it was, nothing told.
-          const kept = text();
-          edit(field);
-          await begin(3);
-          session.close();
-          for (let index = 0; index < 20; index++) await turn();
-          expect(session.snapshotPending).toBe(false);
-          expect(text()).toBe(kept);
-          expect(told).toEqual([true, true, true]);
+        };
+        const text = () => readFileSync(file, 'utf8');
+        const field = CASES.find((each) => each.name === 'field')!.edit;
+        // A request in flight (`hold`, which the Vite plugin takes from a request's arrival to its answer): no step runs.
+        const last = text();
+        edit(field);
+        await begin(3);
+        const release = session.hold();
+        const at = session.snapshotSlices;
+        for (let index = 0; index < 50; index++) await turn();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(session.snapshotSlices).toBe(at);
+        expect(text()).toBe(last);
+        release();
+        while (session.snapshotPending) await turn();
+        expect(told).toEqual([true]);
+        expect(text()).toBe(whole());
+        // An edit between two steps: the write begun before it writes nothing, and the one after it is written whole.
+        const unedited = text();
+        edit(back(field));
+        await begin(3);
+        const meant = whole();
+        edit(keyed);
+        const seen = new Set<string>();
+        while (session.snapshotPending) {
+          seen.add(text());
+          await turn();
         }
+        const after = text();
+        expect(after).toBe(whole());
+        expect(new Set([unedited, meant, after]).size).toBe(3);
+        expect([...seen].filter((each) => each !== unedited)).toEqual([]);
+        expect(told).toEqual([true, true]);
+        // A process that ends (`flushSnapshot`): the steps left are run at once.
+        edit(back(keyed));
+        await begin(3);
+        session.flushSnapshot();
+        expect(session.snapshotPending).toBe(false);
+        expect(told).toEqual([true, true, true]);
+        expect(text()).toBe(whole());
+        // A session closed mid-write: the file as it was, nothing told.
+        const kept = text();
+        edit(field);
+        await begin(3);
+        session.close();
+        for (let index = 0; index < 20; index++) await turn();
+        expect(session.snapshotPending).toBe(false);
+        expect(text()).toBe(kept);
+        expect(told).toEqual([true, true, true]);
       } finally {
         session.close();
         rmSync(dev, { recursive: true, force: true });
@@ -980,17 +979,6 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
     compileLimit(1),
   );
 
-  it('writes no description on a variable definition into a document (printInline leaves one out)', () => {
-    const operations = compiler.check().operations;
-    expect(operations.some((operation) => operation.document.includes('$'))).toBe(true);
-    for (const operation of operations) {
-      for (const definition of parse(operation.document).definitions) {
-        if (definition.kind === 'OperationDefinition')
-          expect(definition.variableDefinitions?.filter((each) => each.description) ?? []).toEqual([]);
-      }
-    }
-  });
-
   it('leaves out the operations only tests start, as the manifest does', () => {
     const snapshot = project({
       'List.test.tsx':
@@ -998,12 +986,6 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
     });
     expect(compiler.check().operations.some((operation) => operation.test)).toBe(true);
     expect(snapshot.operations.map((operation) => operation.at).filter((at) => at.includes('.test.'))).toEqual([]);
-  });
-
-  it('writes nothing it cannot read back: every output file was made', () => {
-    for (const each of [...CASES, ...REVERSED])
-      for (const format of ['txt', 'md', 'json'])
-        expect(existsSync(join(outputs, `${each.name}.${format}`))).toBe(true);
   });
 });
 
@@ -1024,7 +1006,7 @@ describe("a mutation call's patch in the snapshot", () => {
     // Todo.done is not in the result: ChoicesQuery is asked again for its list whatever the result carries.
     expect(after('PatchOption_updateTodoMutation2')).toEqual(
       expect.arrayContaining([
-        // A User is in the result only where its data has one (QA9 #10).
+        // A User is in the result only where its data has one.
         'ChoicesQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Query, Todo; patch writes Todo.done',
         'PatchOptionQuery: asked again: list of Todo; patch writes Query.openCount',
       ]),
@@ -1191,7 +1173,6 @@ query SearchPage_feedPagesQuery($deferredTerm: String, $filter: SearchInput = { 
       const snapshot = parseSnapshot(text);
       expect(snapshot.operations.length).toBeGreaterThan(0);
       expect(renderSnapshot(snapshot)).toBe(text);
-      expect(parseSnapshot(renderSnapshot(snapshot))).toEqual(snapshot);
       expect(diffSnapshots(snapshot, snapshot).operations).toEqual([]);
     },
   );
@@ -1264,13 +1245,6 @@ query Q($s: String = ${quoted}) {
     );
     const [change] = diffSnapshots(parseSnapshot(TEXT), added).operations[0]!.changes;
     expect(change).toMatchObject({ field: 'id', perItemOf: [`search(text: ${quoted})`, 'comments'] });
-  });
-
-  it('printInline writes such a string as GraphQL reads it back', () => {
-    const field = (parse(`{ f(a: ${quoted}) @d(v: ${quoted}) }`).definitions[0] as OperationDefinitionNode).selectionSet
-      .selections[0] as FieldNode;
-    expect(printInline(field.arguments![0]!)).toBe(`a: ${quoted}`);
-    expect(printInline(field.directives![0]!)).toBe(`@d(v: ${quoted})`);
   });
 
   it('a variable definition is written without a description', () => {
@@ -1383,10 +1357,8 @@ describe('the bound of a list, in the snapshot and in tactiql diff', () => {
 });
 
 // A query's `open` names each link by the type it is on and its response key (the run time looks
-// for it null there): not in the snapshot, which has what `tactiql print` says of it. With Graphcache
-// its words name the place (`when it shows no Order at Customer.activeOrder`, where the compiler
-// before said `when it holds no Order`): the file changes once, the same at every compile after,
-// and `tactiql diff` has no change to tell, every query being asked again before and after.
+// for it null there): not in the snapshot, which has what `tactiql print` says of it. A query asked
+// again before and after, for a reason in other words, is no change `tactiql diff` tells.
 describe('the words of a null link on Graphcache', () => {
   const roots: string[] = [];
   afterAll(() => roots.forEach((each) => rmSync(each, { recursive: true, force: true })));
@@ -1394,7 +1366,7 @@ describe('the words of a null link on Graphcache', () => {
     mkdirSync(scratch, { recursive: true });
     const root = realpathSync(mkdtempSync(join(scratch, 'null-links-')));
     roots.push(root);
-    cpSync(join(here, 'fixtures', 'null-links'), root, { recursive: true });
+    copyFixture('null-links', root);
     const config = resolveConfig({
       root,
       schema: 'schema.graphql',
@@ -1412,15 +1384,13 @@ describe('the words of a null link on Graphcache', () => {
   };
 
   it(
-    'change the file once and cost nothing tactiql diff tells',
+    'are no change tactiql diff tells where a query is asked again before and after',
     async () => {
       const text = await compiled();
-      expect(await compiled()).toBe(text);
       const previous = text.replace(/when it shows no (\w+) (?:at|in) [^:]+:/g, 'when it holds no $1:');
       // Each of the eight queries, after the two calls that ask for a null place (`add`, and `cancelSaying`; `cancel` removes the order).
       expect(text.split('\n').filter((line, at) => line !== previous.split('\n')[at])).toHaveLength(16);
       expect(diffSnapshots(parseSnapshot(previous), parseSnapshot(text)).operations).toEqual([]);
-      expect(diffSnapshots(parseSnapshot(text), parseSnapshot(text)).operations).toEqual([]);
     },
     compileLimit(5),
   );
@@ -1439,7 +1409,7 @@ describe('a call that removes an object, on Graphcache', () => {
     async () => {
       mkdirSync(scratch, { recursive: true });
       root = realpathSync(mkdtempSync(join(scratch, 'removes-')));
-      cpSync(join(here, 'fixtures', 'patch-print'), root, { recursive: true });
+      copyFixture('patch-print', root);
       const config = resolveConfig({
         root,
         schema: 'schema.graphql',

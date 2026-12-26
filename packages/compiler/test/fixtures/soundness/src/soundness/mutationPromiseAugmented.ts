@@ -1,6 +1,6 @@
 import { startMutation } from '../graphql';
 
-// The global `Promise` with members the project adds: still the library's (QA13 #17).
+// The global `Promise` with members the project adds: still the library's.
 export function AugmentedAll(text: string) {
   const mutation = startMutation();
   // @ts-expect-error Promise.all gives a promise too.

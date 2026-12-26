@@ -67,13 +67,10 @@ export function callInputs(mod: ModuleAnalysis, node: CallLike): { inputs: Input
     }
     for (const child of jsxChildren(mod, node)) inputs.push({ index: 0, name: 'children', expression: child, spread: false });
   } else {
-    // A list spread where it can be read hands its items at their places (`sortBy(...[todos, 'text'])`); after one that
-    // cannot be read, the places of the arguments are not known, and they keep their own. Only for a package's function:
-    // a project's is followed into its rest parameter, and the language's (`list.push(...todos)`) where the list is.
-    // (And for a generic function of the project with no rest parameter, whose type parameters take what lands where: see
-    // `followGeneric`.)
-    // A function of the project too: the items of a list it can read land where they would written out (`show(...args)` of
-    // `const args = [todo] as const` is `show(todo)`), and one it cannot read is said in `unreadSpreads`.
+    // The items of a list spread where it can be read land at their places, as if written out, for a package's function
+    // (`sortBy(...[todos, 'text'])`) and a project's (`show(...args)` of `const args = [todo] as const` is `show(todo)`);
+    // for the language's (`list.push(...todos)`) the list is followed where it is. After one that cannot be read, which
+    // `followGeneric` or `unreadSpreads` says, the places of the arguments are not known, and they keep their own.
     const spreads = args.some((arg) => arg.kind === k.SpreadElement);
     const generic = spreads && !packageCode(mod, node) && (genericWithoutRest(mod, node as Ast.CallExpression) || spreadsIntoGenericRest(mod, node as Ast.CallExpression));
     const readsSpreads = spreads && (generic || packageCode(mod, node) || !isExternalCallLike(mod, node));
@@ -115,10 +112,7 @@ export function callInputs(mod: ModuleAnalysis, node: CallLike): { inputs: Input
     });
   }
 
-  let receiver: Ast.Node | undefined;
-  if (!jsx) {
-    receiver = calleeMember(mod, node.expression)?.receiver;
-  }
+  const receiver = jsx ? undefined : calleeMember(mod, node.expression)?.receiver;
   return { inputs, receiver };
 }
 

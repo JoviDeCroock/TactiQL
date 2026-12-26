@@ -1,13 +1,4 @@
 {
-  "compilerOptions": {
-    "strict": true,
-    "target": "esnext",
-    "module": "esnext",
-    "moduleResolution": "bundler",
-    "jsx": "preserve",
-    "noEmit": true,
-    "skipLibCheck": true,
-    "types": []
-  },
-  "include": ["src"]
+  "extends": "../app/tsconfig.json",
+  "include": ["src", "../app/src/runtime.d.ts", "../app/src/jsx.d.ts", "../app/src/modules.d.ts"]
 }

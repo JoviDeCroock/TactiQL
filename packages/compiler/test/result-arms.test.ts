@@ -9,7 +9,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
@@ -44,26 +44,18 @@ export function Same(props: { on: boolean }) {
 describe.each<BackendName>(['typescript', 'tsrs'])(
   'the arms of a function that return two mutations on %s',
   (backend) => {
-    const roots: string[] = [];
-    afterAll(() => {
-      for (const root of roots) rmSync(root, { recursive: true, force: true });
-    });
-
     it(
       'compile: each type its own fragment, each mutation what the callers read of it',
       async () => {
         const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-arms-')));
-        roots.push(root);
+        onTestFinished(() => rmSync(root, { recursive: true, force: true }));
         copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
         copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
         mkdirSync(join(root, 'src'), { recursive: true });
         copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
         writeFileSync(join(root, 'src', 'arms.tsx'), ARMS);
-        const config = resolveConfig({ root, schema: 'schema.graphql', backend });
-        const compiler = await Compiler.create(config);
+        const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
         try {
-          compiler.writeSchemaModule();
-          compiler.update({ created: [config.output] });
           const result = compiler.check();
           expect(result.diagnostics.map((each) => `${each.code}: ${each.message}`)).toEqual([]);
           const mutations = result.operations.filter((each) => each.kind === 'mutation');

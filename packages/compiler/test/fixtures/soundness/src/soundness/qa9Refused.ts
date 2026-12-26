@@ -1,7 +1,7 @@
 import { startQuery, type Todo } from '../graphql';
 
-// What an iterator hands out, the items of a Set, a generator or an iterable class, a call of a parameter typed after a
-// function (any caller may pass any): TACTIQL1055, never the first function only.
+// What an iterator hands out, the items of a Set or an iterable class, a call of a parameter typed after a function (any
+// caller may pass any): TACTIQL1055, never the first function only. A generator's items are followed (Generated).
 class QaShows {
   show(todo: Todo) {
     return todo.text;

@@ -1,6 +1,6 @@
 import { startMutation, startQuery, useAction, type Todo } from '../graphql';
 
-// A hook that returns one of two things (AP-f 3): callers read what either holds, as for a
+// A hook that returns one of two things: callers read what either holds, as for a
 // component that renders one of two children. Each runs against the server with the guard on.
 
 const second = () => startQuery().todos({ limit: 2 })[1]!;

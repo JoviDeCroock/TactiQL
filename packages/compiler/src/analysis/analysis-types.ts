@@ -1,7 +1,6 @@
 /**
  * The analysis's own types: what it asks of the compiler (`AnalysisHost`), the values and targets
- * it follows data through, and what it keeps per operation, place, write and guard. Moved from
- * analyze.ts unchanged; analyze.ts imports them back and re-exports those it exported.
+ * it follows data through, and what it keeps per operation, place, write and guard.
  */
 import type { GraphQLField } from 'graphql';
 import type { Binders, ClonedProps, Consumer, Entry, LiveQuery, Lost, Member, OpaqueRun, Passed, Returned } from './analysis-results.ts';
@@ -139,8 +138,7 @@ export interface AnalysisHost {
   mapUse(variable: Ast.VariableDeclaration): { node: Ast.Node; changed: boolean } | 'unseen' | undefined;
   /** What a `const` of another module holds at a name, asked of its module (see `ModuleAnalysis.heldValues`). */
   heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined;
-  /** The implementations of a member a receiver's type admits, by member name and type, for the whole project (see `memberImplementations`). */
-  /** Another module's answer for the same member and type, or `compute`'s (see `Compiler.implementationsByType`); `partial` while one it asked for is still being found (see `CyclicCache`). */
+  /** The implementations of a member a receiver's type admits (see `memberImplementations`): another module's answer for the same member and type, or `compute`'s (see `Compiler.implementationsByType`); `partial` while one it asked for is still being found (see `CyclicCache`). */
   readonly implementationsByType: { get(key: string, name: string, compute: () => Passed | undefined): { readonly value: Passed | undefined; readonly partial: boolean } };
   /** What writes a member of the name onto a value of the type, computed once (see `Compiler.writesByType`). */
   readonly writesByType: { get(key: string, compute: () => WritesOfType): WritesOfType };
@@ -324,6 +322,7 @@ export interface FieldSite {
   /** Assumed of a recursive call, not seen (see `fieldWrites`): no reason to reject an argument. */
   readonly assumed?: true;
 }
+export type AddFieldSite = (names: PropertyNames, receiver: Ast.Node | undefined, at: Ast.Node, site: Ast.Node | undefined, later: boolean, extra?: Partial<FieldSite>) => void;
 
 /**
  * Where a value is, as far as the compiler can tell with certainty: a declaration (a
@@ -608,8 +607,7 @@ export type Narrowing = 'none' | 'calls' | 'any';
 /** The writes of a member name onto values of one type, in any module (see `AnalysisHost.writesByType`). */
 export interface WritesOfType {
   readonly values: readonly Ast.Node[];
-  readonly loose?: readonly Ast.Node[];
-  readonly unknown?: Ast.Node;
+  readonly loose: readonly Ast.Node[];
 }
 
 /** What a callee names (see `calleeTarget`). */

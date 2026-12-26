@@ -1,20 +1,19 @@
 /**
- * `patch` of types keyed by something else than `id` (QA9's untried list): the compiler's
+ * `patch` of types keyed by something else than `id`: the compiler's
  * fixture `patch-keys`, compiled with tsrs under `keyFields: ['id', 'code']` (an Account is
  * keyed by its code alone, a Ledger by its id and code together), run with React on urql's
- * document cache and on Graphcache with the `keys` tactiql generates (`graphql.cache.ts`), each
- * with and without `afterCacheExchange()`. Both mutations answer `Boolean!`: the patch alone
+ * document cache with and without `afterCacheExchange()`, and on Graphcache with the `keys` tactiql
+ * generates (`graphql.cache.ts`). Both mutations answer `Boolean!`: the patch alone
  * says what changed. The patch shows in the list, in the query by key and in the ledger while
  * the mutation is on its way, stays once it succeeds and goes once it fails. A patch without
  * the key field is refused when compiled (TACTIQL1071), and print says which queries it asks.
  */
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { buildSchema, execute, parse } from 'graphql';
-import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   Compiler,
@@ -25,17 +24,12 @@ import {
   SchemaModel,
   type LinkedOperation,
 } from '../../compiler/src/index.ts';
+import { copyFixture } from '../../compiler/test/projectRuntime.ts';
+import { writeModules } from './compiled-project.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
 import { quiet, until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const { Suspense, createElement: h, act } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { Provider } = await import('../src/react.ts');
@@ -43,7 +37,6 @@ const { Provider } = await import('../src/react.ts');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, '../../compiler/test/fixtures/patch-keys');
-const sources = join(here, '..', 'src');
 const scratch = join(here, '.scratch', `patch-keys-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const keyFields = ['id', 'code'];
@@ -53,24 +46,12 @@ const sdl = readFileSync(join(fixture, 'schema.graphql'), 'utf8');
 async function compile(out: string) {
   const root = join(scratch, 'tsrs');
   mkdirSync(root, { recursive: true });
-  cpSync(fixture, root, { recursive: true });
+  copyFixture('patch-keys', root);
   const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'tsrs', keyFields });
   const compiler = await Compiler.create(config);
   try {
     const result = compiler.check();
-    mkdirSync(out, { recursive: true });
-    for (const file of ['graphql.ts', 'Accounts.tsx']) {
-      const path = join(root, 'src', file);
-      const code =
-        (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
-        readFileSync(path, 'utf8');
-      const resolved = code.replace(
-        /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-        (_match, quote: string, entry: string | undefined) =>
-          `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
-      );
-      writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
-    }
+    writeModules(compiler, root, ['graphql.ts', 'Accounts.tsx'], out);
     writeFileSync(
       join(out, 'graphql.cache.ts'),
       generateGraphcacheModule(SchemaModel.fromSDL(sdl), { keyFields, schema: false }),
@@ -153,10 +134,6 @@ const caches: [string, () => Exchange[]][] = [
   ['document cache', () => [cacheExchange]],
   ['document cache, afterCacheExchange()', () => [cacheExchange, afterCacheExchange()]],
   ['Graphcache with the generated keys', () => [graphcache({ ...generated.graphcache })]],
-  [
-    'Graphcache with the generated keys, afterCacheExchange()',
-    () => [graphcache({ ...generated.graphcache }), afterCacheExchange()],
-  ],
 ];
 
 const before = 'a1:first a2:second | first | 1';

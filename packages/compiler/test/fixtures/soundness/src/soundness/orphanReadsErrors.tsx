@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { startQuery, type Todo } from '../graphql';
 
-// Functions handed on in ways the compiler does not follow back to the data they are called with (review 7, findings
-// 1, 3 and 4): each reads what no query selects. A whole check says it at the function (TACTIQL1020).
+// Functions handed on in ways the compiler does not follow back to the data they are called with, orphRun's callers
+// aside (methodCallbacks.ts): each reads what no query selects. A whole check says it at the function (TACTIQL1020).
 
 // 1. A wrapper whose parameter list is a type parameter, called back through a rest parameter.
 function orphWrap<A extends unknown[], R>(f: (...a: A) => R) {
@@ -60,7 +60,7 @@ export function OrphUseEvent() {
   return <>{todos.map((t) => <button key={t.id} onClick={() => onPick(t)} />)}</>;
 }
 
-// 3. An event emitter generic in its event map: handlers kept as unknown and called back from emit.
+// 2. An event emitter generic in its event map: handlers kept as unknown and called back from emit.
 class OrphEmitter<E> {
   private handlers = new Map<keyof E, Set<unknown>>();
   on<K extends keyof E>(key: K, handler: (value: E[K]) => void) {
@@ -101,7 +101,7 @@ export function OrphEmittedFunctional() {
   return <>{orphLast}</>;
 }
 
-// 4. An object of callbacks handed to a generic function of the project, typed by its type parameter.
+// 3. An object of callbacks handed to a generic function of the project, typed by its type parameter.
 function orphFormatAll<V>(formats: { [key: string]: (value: V) => string }, value: V) {
   return Object.values(formats).map((format) => format(value));
 }
@@ -139,8 +139,8 @@ export function OrphMethodShorthand() {
   return <>{orphRun<Todo>({ get(t) { return t.text; } }, todo)}</>;
 }
 
-// 5. The same hand-overs of functions also called by their name in another component: spread there, so they have a
-// fragment some query includes, and lost where they are handed on. Said where they are handed on.
+// 4. The same hand-overs of functions also called by their name in another component: spread there, so they have a
+// fragment some query includes, and lost where they are handed on, OrphMethodAlso aside. Said where they are handed on.
 const orphText = (t: Todo) => t.text;
 const orphAlert = (t: Todo) => {
   orphLast = t.author?.name ?? '';

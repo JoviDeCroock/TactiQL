@@ -54,8 +54,9 @@ declare const process: { env: { NODE_ENV?: string } };
  *   offsets, one of whose pages holds a row a remove the server confirmed hides).
  * - `stale`: data older than an optimistic patch, `cache-and-network` asking the network
  *   after the cache answered, an empty answer asked again (see `emptyAnswer` in
- *   optimistic.ts), or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the
- *   server rendered (`cause.name`: `patch`, `cache-and-network`, `empty`, `restored`).
+ *   optimistic/staleness.ts), a cached first part that lacks a `<Later>` part, an ask of its own
+ *   Graphcache dropped, or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the server
+ *   rendered (`cause.name`: `patch`, `cache-and-network`, `empty`, `parts`, `dropped`, `restored`).
  * - `cache`: the urql cache asked again; tactiql did not.
  */
 export type RequestReason = 'mount' | 'arguments' | 'directives' | 'client' | 'call' | 'refetch' | 'part' | 'mutation' | 'subscription' | 'page' | 'consistency' | 'stale' | 'cache';
@@ -102,13 +103,7 @@ export interface RequestTag {
 }
 
 type Why = Omit<RequestTag, 'id'>;
-export interface Tag extends Omit<RequestTag, 'id'> {
-  id: number;
-  reason: RequestReason;
-  cause?: RequestCause | undefined;
-  after?: number | undefined;
-  detail?: string | undefined;
-}
+export type Tag = { -readonly [K in keyof RequestTag]: RequestTag[K] };
 
 let ambient: Why | undefined;
 
@@ -301,7 +296,6 @@ export function onScreen(client: Client, screen: Screen): void {
 }
 
 export interface Listener {
-  tagged?(operation: Operation): void;
   result?(result: OperationResult): void;
   /** A reader of the operation's results let go of them, or they ended (a mutation's, after its result). */
   ended?(operation: Operation): void;
@@ -513,7 +507,7 @@ function again(state: Tagging, prior: Tag): Why {
 export function tag(state: Tagging, operation: Operation, why: Why): Operation {
   const tagged: Tag = { id: ++state.next, ...why };
   if (operation.context.requestPolicy === 'cache-and-network') state.cacheAndNetwork.add(tagged);
-  if (tagged.page === undefined) delete (tagged as { page?: boolean }).page;
+  if (tagged.page === undefined) delete tagged.page;
   const context: Operation['context'] = { ...operation.context, tactiql: tagged };
   // A query answered in parts: its fetch keeps what urql drops of the payloads (payloads.ts).
   if (operation.kind === 'query' && inPartsMaybe(operation.query)) {
@@ -521,7 +515,6 @@ export function tag(state: Tagging, operation: Operation, why: Why): Operation {
     context.fetch = inParts((input, init) => (own ?? globalThis.fetch)(input, init), (payload) => told(state, result, payload));
   }
   const result = makeOperation(operation.kind, operation, context);
-  for (const listener of state.listeners) listener.tagged?.(result);
   return result;
 }
 
@@ -535,7 +528,7 @@ function attribute(state: Tagging, own: Tag, operation: Operation, prior: Tag | 
     own.cause = { name: 'restored' };
     own.detail = 'restored';
     if (prior) own.after = prior.id;
-    if (prior?.page) (own as { page?: boolean }).page = true;
+    if (prior?.page) own.page = true;
     // Its reader left already (a render that suspended and started over): urql lets go of it,
     // and the next reader asks (see `Tagging.owed`).
     if (state.reading.get(operation.key)) state.refreshing.add(operation.key);

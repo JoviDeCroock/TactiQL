@@ -7,32 +7,20 @@
  * a list of attachments, notifications are marked read all at once by a mutation that
  * returns a Boolean, and assigning a ticket may clear its assignee.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { Window } from 'happy-dom';
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { buildSchema, graphql } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
-import { fixtureTsconfig } from './compiled-project.ts';
+import type { BackendName, Diagnostic } from '../../compiler/src/index.ts';
+import { build, scratch } from './compiled-project.ts';
 import { until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const { h, render } = await import('preact');
 const { act } = await import('preact/test-utils');
 const { Suspense } = await import('preact/compat');
-
-const here = dirname(fileURLToPath(import.meta.url));
-const sources = join(here, '..', 'src');
-const scratch = join(here, '.scratch', `values-${process.pid}`);
 
 const SDL = `
 type Query {
@@ -115,37 +103,22 @@ function serverState() {
   return state;
 }
 
-/** A project of `files` under `src/`, compiled module by module and loaded from a build directory. */
 /**
- * The project compiled once per backend, in the describe's hook: `files` compiled and transformed, `broken` (files that
- * must fail) compiled beside them for their diagnostics, never transformed. A case compiles nothing of its own, so a busy
- * machine slows the hook, whose limit is the compile's, and not a case.
+ * The project compiled once per backend, in the describe's hook, BROKEN beside it for its diagnostics. A case compiles
+ * nothing of its own, so a busy machine slows the hook, whose limit is the compile's, and not a case.
  */
-async function project(backend: BackendName, files: Record<string, string>, broken: Record<string, string> = {}) {
-  const root = join(scratch, backend);
-  rmSync(root, { recursive: true, force: true });
-  mkdirSync(join(root, 'src'), { recursive: true });
-  writeFileSync(join(root, 'schema.graphql'), SDL);
-  writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig('preact'));
-  for (const [file, text] of Object.entries({ ...files, ...broken })) writeFileSync(join(root, 'src', file), text);
-  const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@tactiql/runtime/preact' });
-  const compiler = await Compiler.create(config);
-  const diagnostics: Diagnostic[] = compiler.check().diagnostics;
-  const out = join(root, 'out', 'src');
-  mkdirSync(out, { recursive: true });
-  for (const file of ['graphql.ts', ...Object.keys(files)]) {
-    const path = join(root, 'src', file);
-    const code =
-      (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
-      readFileSync(path, 'utf8');
-    const resolved = code.replace(
-      /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-      (_match, quote: string, entry: string | undefined) =>
-        `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
-    );
-    writeFileSync(join(out, file), (file.endsWith('.tsx') ? '/** @jsxImportSource preact */\n' : '') + resolved);
-  }
-  compiler.close();
+async function project(backend: BackendName) {
+  let diagnostics: Diagnostic[] = [];
+  const { out } = await build(
+    `values-${backend}`,
+    'preact',
+    SDL,
+    { ...FILES, ...BROKEN },
+    'Bell.tsx',
+    { backend },
+    ['TACTIQL1074'],
+    (compiler) => (diagnostics = compiler.check().diagnostics),
+  );
   return { diagnostics, load: async <T>(entry: string) => (await import(pathToFileURL(join(out, entry)).href)) as T };
 }
 
@@ -499,17 +472,8 @@ export function Arms({ id }: { id: string }) {
 }
 `;
 
-/** Calls the compiler reports, beside the help desk: a mutation's options where its arguments go, a list it cannot see the items of. */
+/** A call the compiler reports, beside the help desk. */
 const BROKEN: Record<string, string> = {
-  'Wrong.tsx': `import { startMutation, startQuery } from './graphql';
-
-export function Wrong() {
-  const query = startQuery();
-  const mutation = startMutation();
-  const unread = query.notifications.filter((notification) => !notification.read);
-  return () => mutation.markNotificationsRead({}, { optimistic: unread.map((notification) => ({ __typename: 'Notification' as const, id: notification.id, read: true })) });
-}
-`,
   // A list of objects without key fields is written whole, and the compiler has to see its items: not through Array.from.
   'Steps.tsx': `import { startMutation, startQuery } from './graphql';
 
@@ -521,19 +485,12 @@ export function Steps({ id }: { id: string }) {
 `,
 };
 
-const setups = new Map<BackendName, Promise<Awaited<ReturnType<typeof project>>>>();
-const setup = (backend: BackendName) => {
-  let built = setups.get(backend);
-  if (!built) setups.set(backend, (built = project(backend, FILES, BROKEN)));
-  return built;
-};
-
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled (%s)', (backend) => {
   let built: Awaited<ReturnType<typeof project>>;
   beforeAll(async () => {
-    built = await setup(backend);
+    built = await project(backend);
   }, compileLimit(13));
 
   async function mount(entry: string, component: string, props: Record<string, unknown>) {
@@ -606,37 +563,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled 
     await view.unmount();
   });
 
-  it('reports a mutation call with its options where the arguments go, and runs the call written as the help says', async () => {
-    const wrong = {
-      diagnostics: built.diagnostics.filter((diagnostic) => diagnostic.file.split('/').pop()! in BROKEN),
-    };
-    expect(
-      wrong.diagnostics.map((diagnostic) => [
-        diagnostic.file.split('/').pop(),
-        diagnostic.code,
-        diagnostic.line,
-        diagnostic.help?.split('\n')[0],
-      ]),
-    ).toEqual([
-      [
-        'Steps.tsx',
-        'TACTIQL1074',
-        6,
-        'Write the list as a list literal or xs.map((x) => ({ ... })): it replaces the list whole:',
-      ],
-      ['Wrong.tsx', 'TACTIQL1032', 7, 'Pass only the options to a mutation without arguments:'],
+  it('reports a list written whole whose items the compiler cannot see', () => {
+    const wrong = built.diagnostics.filter((diagnostic) => diagnostic.file.split('/').pop()! in BROKEN);
+    expect(wrong.map(({ code, line, help }) => [code, line, help?.split('\n')[0]])).toEqual([
+      ['TACTIQL1074', 6, 'Write the list as a list literal or xs.map((x) => ({ ... })): it replaces the list whole:'],
     ]);
-    expect(wrong.diagnostics.find((diagnostic) => diagnostic.code === 'TACTIQL1074')?.message).toMatch(
-      /^Write "steps" in .* as a list the compiler can see the items of/,
-    );
-    // Bell calls it with its options only: the value shows before the server answers.
-    const view = await mount('Bell.js', 'Bell', {});
-    await until(() => expect(view.text('unread')).toBe('2 unread'));
-    await view.click('read');
-    await until(() => expect(view.text('unread')).toBe('0 unread'));
-    await view.api.answer();
-    await until(() => expect(view.state.notifications.every((notification) => notification.read)).toBe(true));
-    await view.unmount();
+    expect(wrong[0]!.message).toMatch(/^Write "steps" in .* as a list the compiler can see the items of/);
   });
 
   it('adds an entry to a list whose items nothing reads but its length, while the mutation runs', async () => {

@@ -50,7 +50,8 @@ import {
   type Snapshot,
 } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { bigSchema } from './big-schema.ts';
+import { artifactsIn } from './artifacts.ts';
+import { bigSchema, shapes } from './big-schema.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const examples = join(import.meta.dirname, '..', '..', '..', 'examples');
@@ -210,22 +211,7 @@ describe('a document writes each field once and asks for what it did', () => {
       const schema = bigSchema();
       const { changed, bytes, oracle } = await compare(
         project(schema.sdl, {
-          'shapes.ts': `import { startMutation, startQuery } from './graphql';
-export function nodeTitle(id: string) {
-  const node = startQuery().node({ id });
-  return node?.__typename === 'Issue' ? node.title : node?.id;
-}
-export function timeline(number: number) {
-  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.__typename);
-}
-export function timelineActors(number: number) {
-  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.actor?.login);
-}
-export function act() {
-  const mutation = startMutation();
-  return async (subjectId: string) => (await mutation.${schema.mutation}({ input: { subjectId, body: 'b' } }))?.subject?.id;
-}
-`,
+          'shapes.ts': shapes(schema.mutation),
         }),
       );
       // The `Node` position read by `__typename` wrote `__typename id` again for each of its 300 types.
@@ -538,23 +524,4 @@ function writtenTwice(document: DocumentNode): string[] {
   };
   for (const each of document.definitions) if ('selectionSet' in each && each.selectionSet) visitSet(each.selectionSet);
   return twice;
-}
-
-/** Each artifact compiled code holds, by operation name, as its JSON text. */
-function artifactsIn(code: string): [string, string][] {
-  return [...code.matchAll(/const \$tactiql_(\w+) = \{/g)].map((match) => {
-    let depth = 0;
-    let quoted = false;
-    let end = match.index + match[0].length - 1;
-    for (; end < code.length; end++) {
-      const char = code[end];
-      if (quoted) {
-        if (char === '\\') end++;
-        else if (char === '"') quoted = false;
-      } else if (char === '"') quoted = true;
-      else if (char === '{' || char === '[') depth++;
-      else if ((char === '}' || char === ']') && --depth === 0) break;
-    }
-    return [match[1]!, code.slice(match.index + match[0].length - 1, end + 1)];
-  });
 }

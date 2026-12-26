@@ -58,7 +58,7 @@ export interface HandedOn {
 }
 
 /** What a function does with a value of the data it lets out of its type. */
-export interface LetOut {
+interface LetOut {
   readonly fn: FnNode;
   readonly effects: Effects;
 }
@@ -69,7 +69,7 @@ type Untyped = 'here' | 'handed' | 'key';
 type Part = 'items' | { readonly member: string };
 
 /** A type values are handed on to, and the names of it that are written there over what they hold (see `HandedOn.over`). */
-export interface WiderType {
+interface WiderType {
   readonly type: Sync.Type;
   readonly over: ReadonlySet<string>;
 }
@@ -97,7 +97,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
   const known = mod.handedOnIn.get(id);
   if (known) return known;
   const k = mod.kind;
-  const found: { value: Ast.Node; to: () => Sync.Type | undefined; into: () => readonly FnNode[]; kept: () => Ast.Node | undefined; returned: boolean; also: () => readonly Sync.Type[]; part: Part | undefined; untyped?: Untyped | undefined; over?: ReadonlySet<string> }[] = [];
+  const found: (Omit<HandedOn, 'from' | 'out'> & { readonly value: Ast.Node; readonly untyped?: Untyped | undefined })[] = [];
   const none = (): readonly FnNode[] => [];
   const nothing = (): readonly Sync.Type[] => [];
   const contextual = (node: Ast.Node) => () => mod.checker.getContextualType(node as Ast.Expression);
@@ -222,11 +222,11 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
   visit(fn);
   // What a test of a loosely typed name or member leaves it typed as, where it is read (`'imageUrl' in account && account.imageUrl`).
   const narrowed = (value: Ast.Node, reads: readonly Ast.Node[], part?: Part) =>
-    found.push({ value, to: () => undefined, into: none, kept: () => undefined, returned: false, also: () => reads.map((read) => typeAt(mod, read)), part });
+    found.push({ value, to: () => undefined, into: none, kept: () => undefined, returned: false, also: () => reads.map((read) => typeAt(mod, read)), part, over: NONE_OVER });
   for (const [name, declaration] of names) if (receivers.has(name)) narrowed(declaration, receivers.get(name)!);
   for (const reads of members.values()) narrowed(reads[0]!.expression, reads, { member: reads[0]!.name.text });
   prefetchTypes(mod, found.map((each) => each.value));
-  const kept = found.map(({ value, to: asked, into: runs, kept: keeps, returned, also, part, untyped, over = NONE_OVER }) => {
+  const kept = found.map(({ value, to: asked, into: runs, kept: keeps, returned, also, part, untyped, over }) => {
     const [to, into] = [once(asked), once(runs)];
     const letsOut = () => {
       const place = to();
@@ -326,7 +326,7 @@ const WRAPS = ['ObjectLiteralExpression', 'PropertyAssignment', 'ShorthandProper
   'ParenthesizedExpression', 'AsExpression', 'SatisfiesExpression', 'NonNullExpression', 'ConditionalExpression', 'JsxExpression'] as const satisfies readonly (keyof typeof Ast.SyntaxKind)[];
 
 /** Expressions that are no object and hold none. */
-const NOTHING_HELD = ['StringLiteral', 'NoSubstitutionTemplateLiteral', 'TemplateExpression', 'NumericLiteral', 'TrueKeyword', 'FalseKeyword', 'NullKeyword',
+export const NOTHING_HELD = ['StringLiteral', 'NoSubstitutionTemplateLiteral', 'TemplateExpression', 'NumericLiteral', 'TrueKeyword', 'FalseKeyword', 'NullKeyword',
   'JsxElement', 'JsxSelfClosingElement', 'JsxFragment', 'PrefixUnaryExpression', 'TypeOfExpression', 'VoidExpression'] as const satisfies readonly (keyof typeof Ast.SyntaxKind)[];
 
 function once<T>(make: () => T): () => T {

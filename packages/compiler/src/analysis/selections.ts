@@ -23,10 +23,6 @@ import { writtenTargets } from './resolution/object-members.ts';
 import { typeAt } from './checker-access.ts';
 import { isPure } from './operations/executor-calls.ts';
 
-// ---------------------------------------------------------------------------
-// Selections
-// ---------------------------------------------------------------------------
-
 export function selectField(mod: ModuleAnalysis, 
   targets: readonly Target[],
   typenames: readonly string[],
@@ -249,6 +245,12 @@ function recordCheck(mod: ModuleAnalysis, access: Ast.Node, call: Ast.CallExpres
 /** Compiled code reads the response key instead of calling the field. */
 function rewriteFieldCall(mod: ModuleAnalysis, access: Ast.Node, call: Ast.CallExpression, key: string): void {
   const id = keyOf(access);
+  const clashes = (place: string, { text }: Edit): boolean => {
+    if ((mod.aliasEdits.get(place)?.text ?? text) === text) return false;
+    reportAt(mod, 'error', codes.untraceable, access,
+      'This call feeds more than one query with different arguments. Read it from a single query.', { recipe: 'pass-as-parameter' });
+    return true;
+  };
   // Two separate edits, the member name and the argument list, so everything
   // between them survives: `?.`, and parentheses around the callee.
   let edit: Edit;
@@ -268,23 +270,13 @@ function rewriteFieldCall(mod: ModuleAnalysis, access: Ast.Node, call: Ast.CallE
       // The key has effects (`q[(n++, 'todo')]`): it still runs, then the response key is read.
       edit = { start: bracket, end: bracket + 1, text: '[(' };
       const after: Edit = { start: close, end: access.end, text: `, ${JSON.stringify(key)})]` };
-      const known = mod.aliasEdits.get(`${id}:close`);
-      if (known && known.text !== after.text) {
-        reportAt(mod, 'error', codes.untraceable, access,
-          'This call feeds more than one query with different arguments. Read it from a single query.', { recipe: 'pass-as-parameter' });
-        return;
-      }
+      if (clashes(`${id}:close`, after)) return;
       mod.aliasEdits.set(`${id}:close`, after);
     }
   } else {
     return;
   }
-  const existing = mod.aliasEdits.get(id);
-  if (existing && existing.text !== edit.text) {
-    reportAt(mod, 'error', codes.untraceable, access,
-      'This call feeds more than one query with different arguments. Read it from a single query.', { recipe: 'pass-as-parameter' });
-    return;
-  }
+  if (clashes(id, edit)) return;
   mod.aliasEdits.set(id, edit);
   mod.aliasEdits.set(`${id}:call`, { start: call.expression.end, end: call.end, text: '' });
 }

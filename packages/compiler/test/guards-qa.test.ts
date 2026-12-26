@@ -1,6 +1,6 @@
 /**
- * The guards a QA pass found said wrongly or not at all (fixtures/guards-qa, one module per
- * finding and its neighbours), on every surface a guard is said on: the rows of
+ * Dropped guards (fixtures/guards-qa, one module per
+ * case and its neighbours), on every surface a guard is said on: the rows of
  * `print --fields` (`ignoredGuard`), the summary of `print` (`guards`), `why` on the read
  * and on the guard, the note of `tactiql check` and what a dev server prints on a save.
  */
@@ -19,7 +19,6 @@ import {
   resolveConfig,
   why,
   type BackendName,
-  type FieldRow,
 } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'guards-qa');
@@ -65,7 +64,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
     const summary: string[] = [];
     for (const operation of result.operations) {
       const found = operationFields(compiler, operation, readIndex(compiler, fieldModules([operation])));
-      for (const row of found.rows as FieldRow[]) {
+      for (const row of found.rows) {
         for (const entry of row.because) {
           if ('ignoredGuard' in entry && entry.ignoredGuard)
             fields.push(
@@ -219,7 +218,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
   });
 
   it('#10: a switch with fall-through, with default, on a prop; an else-if chain; a filter before a map', () => {
-    expect(notesOf('n10').filter((note) => !/^4[4-9]|^5/.test(note))).toEqual([
+    expect(notesOf('n10').filter((note) => !/^4[1-9]|^5/.test(note))).toEqual([
       // A switch on a prop: kept by an if or ?:, not by a case.
       `7:11 [write-if] "mode" is tested by a switch case`,
       '12:11 [own-query] "todo.status" is query data, and a query cannot depend on its own answer',
@@ -229,30 +228,30 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
       '38:38 [own-query] "item.done" is query data, and a query cannot depend on its own answer',
     ]);
     // A switch on __typename narrows (... on Todo): no guard.
-    expect(notesOf('n10').filter((note) => Number(note.split(':')[0]) >= 57)).toEqual([]);
+    expect(notesOf('n10').filter((note) => Number(note.split(':')[0]) >= 51)).toEqual([]);
     expect(
       compiler.transform(module('n10'))!.operations.find((operation) => operation.name === 'n10_NarrowedQuery'),
     ).toBeDefined();
   });
 
   it('#22: an optional call of a reader chosen by query data says its guard on every surface', () => {
-    const said = surfaces('f22', at('f22', 'todo.text', 1), [at('f22', 'todo.done')]);
+    const said = surfaces('f22', at('f22', 'todo.text'), [at('f22', 'todo.done')]);
     expect(said).toEqual({
       documents: [
         'query f22_AppQuery { todo { __typename done id ...f22_details_todo } } fragment f22_details_todo on Todo { __typename id text }',
       ],
-      fields: ['todo.text: todo.done @8:11 (query data)'],
-      summary: ['todo.done @8:11: todo.text'],
-      read: ['f22_AppQuery: todo.done @8:11 (query data)'],
+      fields: ['todo.text: todo.done @7:11 (query data)'],
+      summary: ['todo.done @7:11: todo.text'],
+      read: ['f22_AppQuery: todo.done @7:11 (query data)'],
       guard: ['f22_AppQuery: todo.done (query data): todo.text'],
-      notes: ['TACTIQL1342 @8:11 [own-query]'],
-      dev: { first: ['TACTIQL1342 @8:11'], again: 0 },
+      notes: ['TACTIQL1342 @7:11 [own-query]'],
+      dev: { first: ['TACTIQL1342 @7:11'], again: 0 },
     });
   });
 
-  it('#22: ?. on a call, on a member and on an element of a value chosen by query data', () => {
+  it('#22: ?. on a member and on an element of a value chosen by query data', () => {
     const fields = (line: number) => {
-      const name = `n10_${{ 44: 'OptionalCall', 49: 'OptionalMember', 54: 'OptionalElement' }[line]}Query`;
+      const name = `n10_${{ 43: 'OptionalMember', 48: 'OptionalElement' }[line]}Query`;
       const operation = compiler.transform(module('n10'))!.operations.find((each) => each.name === name)!;
       return operationFields(compiler, operation, readIndex(compiler, fieldModules([operation]))).rows.flatMap((row) =>
         row.because.flatMap((entry) =>
@@ -262,13 +261,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
         ),
       );
     };
-    expect(fields(44)).toEqual(['todo.text: todo.done @44']);
-    expect(fields(49)).toEqual(['todo.summary: todo.done @49']);
-    expect(fields(54)).toEqual(['todo.summary: todo.done @54', 'todo.text: todo.done @54']);
-    // A note for the reader (a spread); a scalar read alone is said in print --fields and why only.
-    expect(notesOf('n10').filter((note) => /^4[4-9]|^5/.test(note))).toEqual([
-      '44:11 [own-query] "todo.done" is query data, and a query cannot depend on its own answer',
-    ]);
+    expect(fields(43)).toEqual(['todo.summary: todo.done @43']);
+    expect(fields(48)).toEqual(['todo.summary: todo.done @48', 'todo.text: todo.done @48']);
+    // A scalar read alone is said in print --fields and why only.
+    expect(notesOf('n10').filter((note) => /^4[1-9]|^5/.test(note))).toEqual([]);
   });
 
   it('#17: a const computed from query data is query data, not a value to move before startQuery()', () => {

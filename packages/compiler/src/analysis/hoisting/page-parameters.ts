@@ -17,12 +17,13 @@ import { declarationOf, rootOf, typeAt } from '../checker-access.ts';
 import { readsUndeclared } from './callback-locals.ts';
 import { checkHoist, isInPlace } from './hoisted-arguments.ts';
 import { isConstName } from '../bindings/assignments.ts';
-import { calleeMember, isFunctionBoundary, isFunctionLiteral, isWrapper, textOf } from '../syntax-helpers.ts';
+import { calleeMember, isFunctionLiteral, isWrapper, textOf } from '../syntax-helpers.ts';
 import { isDefinitionCallback, pagesOf } from '../operations/definition-operations.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 import { bindingOf } from '../module/compiled-calls.ts';
 import { operationFor } from '../operations/operation-starts.ts';
 import { textWithEdits } from '../operations/reducer-calls.ts';
+import { functionOf } from '../fragment-arguments.ts';
 
 /** `useContext(Ctx)` or `use(Ctx)` of a library, with `Ctx` a module-level context. */
 export function isModuleContextRead(mod: ModuleAnalysis, call: Ast.CallExpression): boolean {
@@ -124,9 +125,7 @@ export function adhocLocal(mod: ModuleAnalysis, declaration: Ast.Node, callback:
   const variable = node as Ast.VariableDeclaration;
   if (!variable.initializer || !isConstName(mod, variable.name)) return undefined;
   // Declared in the callback itself, not in a function inside it, which may run at any time.
-  let owner: Ast.Node | undefined = variable.parent;
-  while (owner && !isFunctionBoundary(mod, owner)) owner = owner.parent;
-  if (!owner || !same(owner, callback) || readsUndeclared(mod, variable)) return undefined;
+  if (!same(functionOf(mod, variable), callback) || readsUndeclared(mod, variable)) return undefined;
   const initializer = variable.initializer;
   const inner = hoistText(mod, initializer);
   const base = /^[\w$.]+$/.test(inner) ? inner : `(${inner})`;
@@ -220,8 +219,7 @@ export function thisIn(mod: ModuleAnalysis, expression: Ast.Node): boolean {
 
 /** The `api.query()` callback a node is declared in, directly. */
 function adhocCallbackAround(mod: ModuleAnalysis, node: Ast.Node): FnNode | undefined {
-  let owner: Ast.Node | undefined = node.parent;
-  while (owner && !isFunctionBoundary(mod, owner)) owner = owner.parent;
+  const owner = functionOf(mod, node);
   if (!owner || !isFunctionLiteral(mod, owner)) return undefined;
   let call: Ast.Node = owner;
   while (call.parent && isWrapper(mod, call.parent)) call = call.parent;

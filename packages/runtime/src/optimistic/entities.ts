@@ -4,10 +4,6 @@
  */
 import { type Entity, type EntityFields, Ref, Refs, type Store } from './model.ts';
 
-// ---------------------------------------------------------------------------
-// Overlays from literals and results
-// ---------------------------------------------------------------------------
-
 export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 

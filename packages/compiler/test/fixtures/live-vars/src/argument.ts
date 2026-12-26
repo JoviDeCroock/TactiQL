@@ -1,7 +1,7 @@
 import type { Todo } from './graphql';
 import { argued, config, size } from './queries';
 
-// A field argument from a module-level signal (R1): a variable the live query follows.
+// A field argument from a module-level signal: a variable the live query follows.
 function first(todo: Todo) {
   return todo.comments({ first: size.value }).length;
 }

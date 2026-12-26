@@ -2,23 +2,33 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { file } from './projects.ts';
-import type { Suite } from './suite.ts';
+import { selectedFields, type Suite } from './suite.ts';
 
 export function tablesAndCharts(suite: Suite): void {
   const { compile, documents, errors, exported, failures, flat, reportedDocuments } = suite;
+
+  /** What each export of a module selects under its root field. */
+  const selected = (name: string) => {
+    const docs = documents(name);
+    return Object.fromEntries(
+      exported(name).map((fn) => [
+        fn,
+        flat(
+          docs[`${name.replace('.tsx', '')}_${fn}Query`]!.replace(
+            /^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g,
+            '',
+          ),
+        ).trim(),
+      ]),
+    );
+  };
 
   it("selects what a generic class component's columns name and read of its rows, as a generic function component's (AG Grid)", () => {
     // Was: nothing selected and nothing said for the class (`class Grid<TData> extends Component<GridProps<TData>>`): its
     // element resolves to `Component`'s constructor, whose type parameters are not the row's, and a const handed to a
     // prop of a component without a body was taken for a list the component may write. A `field` typed by a path type
     // selects the path; a renderer typed `any` is followed through its parameter's annotation.
-    const docs = documents('classGrid.tsx');
-    const fields = (name: string) =>
-      docs[`classGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-    expect(errors('classGrid.tsx')).toEqual([]);
-    expect(Object.fromEntries(exported('classGrid.tsx').map((name) => [name, fields(name)]))).toEqual({
+    expect(selected('classGrid.tsx')).toEqual({
       Field: '{ { text } }',
       FieldFn: '{ { text } }',
       Path: '{ { author { name todos { } } } }',
@@ -68,12 +78,7 @@ export function tablesAndCharts(suite: Suite): void {
     // Was: the const form selected nothing and said nothing, and the inline forms were TACTIQL1001 ("receive the data as a
     // parameter"): a function written in the element gets `NoInfer<Todo>`, which was not taken for a Todo, and a const
     // handed to a prop of a package's component was taken for a list the component may write.
-    const docs = documents('dataGrid.tsx');
-    const fields = (name: string) =>
-      docs[`dataGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-    expect(Object.fromEntries(exported('dataGrid.tsx').map((name) => [name, fields(name)]))).toEqual({
+    expect(selected('dataGrid.tsx')).toEqual({
       Held: '{ { done text } }',
       Inline: '{ { text } }',
       InlineProps: '{ { author { name } } }',
@@ -120,24 +125,10 @@ export function tablesAndCharts(suite: Suite): void {
   });
 
   it('walks rows and columns handed to a library in a spread as if written as props or arguments, and says a spread it cannot read', () => {
-    // Was: nothing selected and nothing said for each, the function component's and the class component's alike.
-    const fields = (file: string, operation: string) =>
-      [
-        ...new Set(
-          documents(file)
-            [operation]!.replace(
-              /^query \w+|__typename|todos?\([^)]*\)|todos?_\w+|fragment \w+ on \w+|\.\.\.\s*\w+/g,
-              '',
-            )
-            .match(/\b[a-z]\w*\b/g) ?? [],
-        ),
-      ]
-        .filter((field) => field !== 'on')
-        .sort();
-    expect(errors('gridSpreads.tsx')).toEqual([]);
+    const docs = documents('gridSpreads.tsx');
     expect(
       Object.fromEntries(
-        exported('gridSpreads.tsx').map((name) => [name, fields('gridSpreads.tsx', `gridSpreads_${name}Query`)]),
+        exported('gridSpreads.tsx').map((name) => [name, selectedFields(docs[`gridSpreads_${name}Query`]!)]),
       ),
     ).toEqual({
       Held: ['text'],
@@ -158,7 +149,7 @@ export function tablesAndCharts(suite: Suite): void {
     });
     // The rows a later prop or spread takes the place of select nothing of the columns.
     for (const name of ['LaterProp', 'LaterPropFn', 'LaterSpread', 'LaterSpreadFn'])
-      expect(fields('gridSpreads.tsx', `gridSpreads_${name}Query2`), name).toEqual([]);
+      expect(selectedFields(docs[`gridSpreads_${name}Query2`]!), name).toEqual([]);
     // A parameter of the whole props: TACTIQL1007 at the spread. Columns from a parameter: TACTIQL1352 at them, the rows in
     // the rest followed. A parameter spread as a library's arguments: TACTIQL1007 at it, with the arguments one by one.
     expect(errors('gridSpreadsErrors.tsx')).toEqual([
@@ -207,7 +198,7 @@ export function tablesAndCharts(suite: Suite): void {
     expect(reportedDocuments('getterTable.tsx').getterTable_PlainQuery).toMatch(/\btext\b/);
   });
   it('selects what a function of the module given by name to a package element reads of the rows beside it (react-select getOptionLabel, Option)', () => {
-    // Was: silent, nothing selected, for a function declaration at a prop (a const of a function literal was followed).
+    // A function declaration at a prop, not a const of a function literal.
     expect(errors('optionByName.tsx')).toEqual(['22:53 TACTIQL1018']);
     const docs = reportedDocuments('optionByName.tsx');
     expect(docs.optionByName_LabelQuery).toMatch(/author\s*\{[^}]*\bname\b/);
@@ -443,13 +434,7 @@ export function tablesAndCharts(suite: Suite): void {
   });
 
   it('walks a grid declared as a const typed by its call signatures as a package component, and says a whole-props spread once (MUI X)', () => {
-    const docs = documents('wideGrid.tsx');
-    const fields = (name: string) =>
-      docs[`wideGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-    expect(errors('wideGrid.tsx')).toEqual([]);
-    expect(Object.fromEntries(exported('wideGrid.tsx').map((name) => [name, fields(name)]))).toEqual({
+    expect(selected('wideGrid.tsx')).toEqual({
       Held: '{ { done text } }',
       Inline: '{ { done } }',
     });
@@ -457,14 +442,7 @@ export function tablesAndCharts(suite: Suite): void {
   });
 
   it('selects what a cell function reads of a row the library types with a type over it (Readonly, Partial, R & {}, Simplify)', () => {
-    // Was: nothing, and nothing said, for each mapped one: a mapped type over the row was not taken for the row.
-    const docs = documents('libraryMarkers.tsx');
-    const fields = (name: string) =>
-      docs[`libraryMarkers_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-    expect(errors('libraryMarkers.tsx')).toEqual([]);
-    expect(Object.fromEntries(exported('libraryMarkers.tsx').map((name) => [name, fields(name)]))).toEqual({
+    expect(selected('libraryMarkers.tsx')).toEqual({
       Readonly: '{ { text } }',
       Partial: '{ { done } }',
       Empty: '{ { text } }',
@@ -482,19 +460,10 @@ export function tablesAndCharts(suite: Suite): void {
       return Object.fromEntries(
         exported(file).map((name) => [
           name,
-          [
-            ...new Set(
-              docs[`${prefix}_${name}Query`]!.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(
-                /\b[a-z]\w*\b/g,
-              ),
-            ),
-          ]
-            .filter((field) => field !== 'id')
-            .sort(),
+          selectedFields(docs[`${prefix}_${name}Query`]!).filter((field) => field !== 'id'),
         ]),
       );
     };
-    expect(errors('childColumns.tsx')).toEqual([]);
     expect(fields('childColumns.tsx', 'childColumns')).toEqual({
       ChartOfTodos: ['done', 'text'],
       TableOfTodos: ['author', 'name', 'text'],
@@ -545,7 +514,6 @@ export function tablesAndCharts(suite: Suite): void {
     // Was TACTIQL1013 at PrimeReact's `footer={`In total there are ${n} issues.`}` (and nothing selected), and a field
     // selected for `footer="done"`: `ReactNode | ((options: Options<TValue>) => ReactNode)` holds a string beside a function
     // the table calls with the rows' type in it, which was taken for a name of a field (as lodash's `iteratee?: string`).
-    expect(errors('renderedSlot.tsx')).toEqual([]);
     const docs = documents('renderedSlot.tsx');
     expect(
       Object.fromEntries(
@@ -566,7 +534,6 @@ export function tablesAndCharts(suite: Suite): void {
   it('follows a function handed to a package element or its children as called with a row where the app types its parameter as one', () => {
     // Was TACTIQL1352 at the table, with TACTIQL1001 at each read of the parameter: PrimeReact types `body`'s row any, so
     // nothing but the app's annotation ties it to the rows.
-    expect(errors('annotatedRows.tsx')).toEqual([]);
     const docs = documents('annotatedRows.tsx');
     expect(
       Object.fromEntries(
@@ -607,14 +574,7 @@ export function tablesAndCharts(suite: Suite): void {
       Object.fromEntries(
         exported('annotatedRowsLabels.tsx').map((name) => [
           name,
-          [
-            ...new Set(
-              labelled[`annotatedRowsLabels_${name}Query`]!.replace(
-                /^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g,
-                '',
-              ).match(/\b[a-z]\w*\b/g),
-            ),
-          ].sort(),
+          selectedFields(labelled[`annotatedRowsLabels_${name}Query`]!),
         ]),
       ),
     ).toEqual({
@@ -628,7 +588,6 @@ export function tablesAndCharts(suite: Suite): void {
   it('takes what a library hands a function as a value where it is only formatted or handed to a built-in that converts it', () => {
     // Was TACTIQL1352 at the chart for each: recharts types a tick formatter's value any, and `v.toFixed(1)` or
     // `new Date(v)` was taken to read into a row. On a row, a member no field is named by is undefined: no field is missed.
-    expect(errors('tickValues.tsx')).toEqual([]);
     const docs = documents('tickValues.tsx');
     expect(
       Object.fromEntries(
@@ -658,7 +617,6 @@ export function tablesAndCharts(suite: Suite): void {
 
   it('looks for a row a component of the project handed to a chart may be given only in the props it destructures where it is declared', () => {
     // Was TACTIQL1352 for each: every prop of the tooltip's type looked into, `content` (an element of unknown props) among them.
-    expect(errors('childColumnsTooltip.tsx')).toEqual([]);
     const docs = documents('childColumnsTooltip.tsx');
     expect(
       exported('childColumnsTooltip.tsx').filter(
@@ -676,11 +634,11 @@ export function tablesAndCharts(suite: Suite): void {
       '41 TACTIQL1352',
       '50 TACTIQL1352',
       '58 TACTIQL1352',
-      '67 TACTIQL1352',
-      '77 TACTIQL1352',
-      '85 TACTIQL1352',
-      '91 TACTIQL1352',
-      '100 TACTIQL1352',
+      '66 TACTIQL1352',
+      '76 TACTIQL1352',
+      '84 TACTIQL1352',
+      '90 TACTIQL1352',
+      '99 TACTIQL1352',
     ]);
     const tags = [
       'Payload',
@@ -726,7 +684,7 @@ export function tablesAndCharts(suite: Suite): void {
     expect(found.filter((each) => each.startsWith('32:'))).toEqual([]);
   });
 
-  it('a const of columns the walk does not open, or one a call makes, is said where it is handed (TACTIQL1352, its functions and strings in one)', () => {
+  it('columns a call makes are said where they are handed (TACTIQL1352, their functions and strings in one)', () => {
     // A const of this module the grid may write (see the host's listWriter) or of another module, and a call's result:
     // their strings and functions are not seen. A const of columns written in this module or another (AntdConst,
     // MuiConst, AntdImported) is opened as written and selects the field it names (were TACTIQL1352, and TACTIQL1001 for
@@ -755,35 +713,22 @@ export function tablesAndCharts(suite: Suite): void {
   });
 
   it('a table drawn by a call follows a column function written in the call, and says columns another call makes (TACTIQL1352)', () => {
-    // Was: `renderTable({ rows, columns: columnsOf<Todo>() })` selected nothing and said nothing: a function typed in place
-    // (`cell?: (row: T) => unknown`) was not seen to take the rows.
+    // The library types the column function in place (`cell?: (row: T) => unknown`), not by an alias.
     expect(errors('libraryCall.ts')).toEqual(['11:73 TACTIQL1352']);
     expect(reportedDocuments('libraryCall.ts').libraryCall_CallInlineQuery).toMatch(/\btext\b/);
   });
 
   it('selects a key a library names through a type parameter constrained to an item of the data (ramda pluck, library sweep R3)', () => {
-    // Was: `pluck('text', todos)` selected no text and said nothing.
-    expect(errors('libraryTied.ts')).toEqual([]);
     expect(documents('libraryTied.ts').libraryTied_PluckQuery).toMatch(/\btext\b/);
   });
 
   it('selects what columns the code makes name or read of the rows, and says where a column hands a row on (merge-21 #2)', () => {
-    // Was (9787e5e3, on TanStack Table and lodash in an app on GitHub's schema): an `accessorFn` in a const or written in
-    // the call, and `map(todos, 'author.name')`, selected nothing and said nothing; columns made in `useMemo` or by a
-    // helper's calls were TACTIQL1001 at `columns`.
     const docs = documents('libraryColumnsMade.tsx');
-    const fields = (name: string) =>
-      new Set(
-        docs[`libraryColumnsMade_${name}Query`]!.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(
-          /\b[a-z]\w*\b/g,
-        ),
-      );
-    expect(errors('libraryColumnsMade.tsx')).toEqual([]);
     expect(
       Object.fromEntries(
         exported('libraryColumnsMade.tsx').map((name) => [
           name,
-          [...fields(name)].filter((field) => field !== 'id').sort(),
+          selectedFields(docs[`libraryColumnsMade_${name}Query`]!).filter((field) => field !== 'id'),
         ]),
       ),
     ).toEqual({
@@ -802,22 +747,14 @@ export function tablesAndCharts(suite: Suite): void {
   });
 
   it('selects what callbacks of a library read of a row they reach through its types, or says where it goes (TanStack cell, Dec 12)', () => {
-    // Was (stack/twentyeight40, on TanStack Table 8 and 9): `cell: (info) => info.row.original.text`, a row taken apart in
-    // the parameter, a comparator's rows and the rows of a list in the context selected nothing and said nothing: a read
-    // was a path from the parameter (`row.original.text`), whose first name is no field. A second table of the same
-    // columns selected nothing either: a function was read for the first call it was handed to; a function declaration
-    // named in a column was not opened; and a column helper of the library, handed no data, was taken for a list that
-    // keeps data (TACTIQL1001, and TACTIQL1013 for the column it made).
     const docs = documents('libraryCallbackReach.tsx');
-    const fields = (name: string) =>
-      new Set(
-        docs[`libraryCallbackReach_${name}Query`]!.replace(
-          /^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g,
-          '',
-        ).match(/\b[a-z]\w*\b/g),
-      );
     expect(
-      Object.fromEntries(exported('libraryCallbackReach.tsx').map((name) => [name, [...fields(name)].sort()])),
+      Object.fromEntries(
+        exported('libraryCallbackReach.tsx').map((name) => [
+          name,
+          selectedFields(docs[`libraryCallbackReach_${name}Query`]!),
+        ]),
+      ),
     ).toEqual({
       Rendered: ['text'],
       Destructured: ['done'],

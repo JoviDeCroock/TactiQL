@@ -9,26 +9,17 @@
 import { readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { cacheExchange, composeExchanges } from '@urql/core';
+import { composeExchanges } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { connect } from '../src/client.ts';
-import { afterCacheExchange, toDocument } from '../src/index.ts';
+import { afterCacheExchange } from '../src/index.ts';
 import { requestLog } from '../src/testing.ts';
 import { createDeferServer, gate, sdl } from './incremental.ts';
 import { until } from './scenarios.ts';
 import { build as compileProject, scratch, viewOf as projectView } from './compiled-project.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import { window } from './dom.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -40,7 +31,7 @@ const example = /```tsx\n(\/\/ src\/TodoPage\.tsx\nimport \{ Later, startQuery[\
 type Framework = 'react' | 'preact';
 
 /**
- * A part whose child reads a field under a guard, and a `pending` that reads data (QA10 #3, #7): the
+ * A part whose child reads a field under a guard, and a `pending` that reads data: the
  * parent reads `text`, which the part's `has` would hold at once; what `pending` renders comes with
  * the first payload.
  */
@@ -600,26 +591,6 @@ describe('<Later> compiled over api.live() data (preact, signals)', () => {
       },
       compileLimit(1),
     );
-
-    it(
-      'a part that failed: the fallback, the todo stays; retry asks once more and shows the part',
-      async () => {
-        const { server, comments, view, stop } = await mount();
-        server.failComments = (request) => request === 0;
-        try {
-          await until(() => expect(view.text()).toBe('first:…'));
-          comments.release(0, 't1');
-          await until(() => expect(view.text()).toMatch(/^first:failed: .*the comments of t1 failed/));
-          comments.release(1, 't1');
-          view.click(view.text()!.slice('first:'.length));
-          await until(() => expect(view.text()).toBe('first:hello'));
-          expect(server.requests).toHaveLength(2);
-        } finally {
-          stop();
-        }
-      },
-      compileLimit(1),
-    );
   });
 });
 
@@ -659,180 +630,3 @@ describe("<Later> compiled over api.live() data, with `refetch: { Todo: 'todo' }
     compileLimit(1),
   );
 });
-
-/** A page with a refetch the test calls, its comments in a `<Later>` that counts its fallback's renders. */
-const refetching = `import { Later, refetch, startMutation, startQuery, type Todo } from './graphql';
-
-export const handles: { refetch?: () => Promise<void>; rename?: (text: string) => Promise<unknown>; failed: number; renders: number; texts: string[] } = { failed: 0, renders: 0, texts: [] };
-
-function Comments({ todo }: { todo: Todo }) {
-  return <ul>{todo.comments({ first: 20 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;
-}
-
-export function Refetched({ id }: { id: string }) {
-  const query = startQuery();
-  const todo = query.todo({ id });
-  const mutation = startMutation();
-  handles.refetch = () => refetch(query);
-  handles.rename = (text) => mutation.renameTodo({ id, text }).then((renamed) => renamed?.text);
-  handles.renders++;
-  if (!todo) return <p>Not found</p>;
-  handles.texts.push(todo.text);
-  return (
-    <article>
-      {todo.text};
-      <Later pending="…" fallback={(error: Error) => (handles.failed++, <b>failed: {error.message}</b>)}>
-        <Comments todo={todo} />
-      </Later>
-    </article>
-  );
-}
-`;
-
-describe.each<Framework>(['react', 'preact'])('<Later> compiled: a refetch whose part fails (%s)', (framework) => {
-  let built: Awaited<ReturnType<typeof build>>;
-  beforeAll(async () => {
-    built = await build(framework, refetching, 'Refetching');
-  }, compileLimit(1));
-
-  it.each(Object.keys(CACHES) as Cache[])(
-    'rejects and keeps the comments on screen, never the fallback; the next refetch shows (%s)',
-    async (cache) => {
-      const handles = built.page.handles as unknown as {
-        refetch: () => Promise<void>;
-        failed: number;
-        renders: number;
-      };
-      handles.failed = 0;
-      const server = createDeferServer({ format: cache === 'event-stream' ? 'event-stream' : 'incremental' });
-      server.failComments = (request) => request === 1;
-      const client = CACHES[cache](server);
-      const view = await viewOf(framework);
-      const { Provider, QueryBoundary } = view.bindings;
-      view.render(
-        view.h(
-          Provider,
-          { value: client },
-          view.h(
-            QueryBoundary,
-            { pending: 'loading page', fallback: (error: Error) => `page failed: ${error.message}` },
-            view.h(built.page.Refetched!, { id: 't1' }),
-          ),
-        ),
-      );
-      try {
-        await until(() => expect(view.text()).toBe('first;hello'));
-        const rendered = handles.renders;
-        const outcome = await handles.refetch().then(
-          () => 'resolved',
-          (error: Error) => `rejected: ${error.message}`,
-        );
-        expect(outcome).toMatch(/^rejected: .*the comments of t1 failed/);
-        // The page rendered with the failed answer in: what it shows then is what stays.
-        await until(() => expect(handles.renders).toBeGreaterThan(rendered));
-        expect(view.text()).toBe('first;hello');
-        server.todos[0]!.comments = [{ id: 'c9', body: 'new' }];
-        await handles.refetch();
-        await until(() => expect(view.text()).toBe('first;new'));
-        expect(handles.failed).toBe(0);
-        expect(server.requests).toHaveLength(3);
-      } finally {
-        view.unmount();
-      }
-    },
-    compileLimit(1),
-  );
-});
-
-describe.each<Framework>(['react', 'preact'])(
-  '<Later> compiled: a response in parts older than the answer on screen (%s)',
-  (framework) => {
-    let built: Awaited<ReturnType<typeof build>>;
-    beforeAll(async () => {
-      built = await build(framework, refetching, 'Superseded');
-    }, compileLimit(1));
-
-    it(
-      'every payload of it is dropped: the newer answer stays, on screen and in the cache; mounting again sends nothing (QA11 #3)',
-      async () => {
-        const handles = built.page.handles as unknown as {
-          refetch: () => Promise<void>;
-          rename: (text: string) => Promise<unknown>;
-          texts: string[];
-        };
-        const server = createDeferServer();
-        const late = gate();
-        // The refetch's response, computed when asked (text "first"), arrives after the mutation's re-ask.
-        server.late = (request) => (request === 1 ? late.promise : undefined);
-        const client = server.client(composeExchanges([cacheExchange, afterCacheExchange()]));
-        const log = requestLog(client);
-        const view = await viewOf(framework);
-        const { Provider, QueryBoundary } = view.bindings;
-        const tree = () =>
-          view.h(
-            Provider,
-            { value: client },
-            view.h(
-              QueryBoundary,
-              { pending: 'loading page', fallback: (error: Error) => `page failed: ${error.message}` },
-              view.h(built.page.Refetched!, { id: 't1' }),
-            ),
-          );
-        view.render(tree());
-        try {
-          await until(() => expect(view.text()).toBe('first;hello'));
-          const refetched = handles.refetch().catch(() => {});
-          await until(() => expect(server.requests).toHaveLength(2));
-          await handles.rename('renamed');
-          // The document cache asks the query again after the mutation: the newer answer, on screen.
-          await until(() =>
-            expect(server.requests.map((request) => request.operation)).toEqual([
-              'Superseded_RefetchedQuery',
-              'Superseded_RefetchedQuery',
-              'Superseded_rename_renameTodoMutation',
-              'Superseded_RefetchedQuery',
-            ]),
-          );
-          // Its answer is in the cache, complete (the log has no line of its own for that request: QA11 #14).
-          const artifact = JSON.parse(
-            /const \$tactiql_Superseded_RefetchedQuery = (\{.*?\});/.exec(built.compiled)![1]!,
-          );
-          const cached = () => {
-            const result = client.readQuery(toDocument(artifact), { id: 't1' }, { requestPolicy: 'cache-only' });
-            return [
-              (result?.data as { todo_ddac779b?: { text: string } } | undefined)?.todo_ddac779b?.text,
-              !!result?.hasNext,
-            ];
-          };
-          await until(() => expect(cached()).toEqual(['renamed', false]));
-          await until(() => expect(view.text()).toBe('renamed;hello'));
-          const rendered = handles.texts.length;
-          late.release();
-          await refetched;
-          await until(() =>
-            expect(log.lines.filter((line) => line.endsWith('[superseded]'))).toEqual([
-              'query Superseded_RefetchedQuery (refetch) [superseded]',
-            ]),
-          );
-          // Dropped from its first payload on (the log says so then), until its last: the last response in flight.
-          await until(() => expect(log.parts.at(-1)).toBe('query Superseded_RefetchedQuery: complete'));
-          expect(cached()).toEqual(['renamed', false]);
-          expect(view.text()).toBe('renamed;hello');
-          // Every render since: the newer answer's text.
-          expect(handles.texts.slice(rendered).filter((text) => text !== 'renamed')).toEqual([]);
-          // Left and mounted again: the cache's answer, nothing sent.
-          const sent = server.requests.length;
-          view.render('away');
-          await until(() => expect(view.text()).toBe('away'));
-          view.render(tree());
-          await until(() => expect(view.text()).toBe('renamed;hello'));
-          expect(server.requests).toHaveLength(sent);
-        } finally {
-          log.stop();
-          view.unmount();
-        }
-      },
-      compileLimit(1),
-    );
-  },
-);

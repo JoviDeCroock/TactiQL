@@ -17,7 +17,7 @@ import { isFunctionBoundary, isFunctionLiteral, isWrapper, literalKey, reportAt,
 import { declarationOf, primitiveOnly, signatureOf, symbolAt, typeAt } from '../checker-access.ts';
 import { usesOf } from '../argument-sites.ts';
 import { classifyWrite, isAssignment } from '../bindings/assignments.ts';
-import { lineOf, returnsOf } from '../resolution/lost-reads.ts';
+import { lineIn, returnsOf } from '../resolution/lost-reads.ts';
 import { computedNames } from '../places/passed-arguments.ts';
 import { genericFlow } from './generic-calls.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
@@ -42,7 +42,7 @@ import { untraceable } from '../resolution/untraced-reasons.ts';
 import { mayHoldSchema } from '../callbacks/passed-through.ts';
 import { libraryHolds } from '../positions/flow-positions.ts';
 import { looselyReported } from '../resolution/loose-values.ts';
-import { unseenFields, unseenNote } from './unnamed-fields.ts';
+import { UNSEEN_FIELD, unseenNote } from './unnamed-fields.ts';
 import { projectedFrom } from '../contexts/context-shapes.ts';
 import { classComponentReading } from '../resolution/kept-data.ts';
 import { slotTarget } from '../owners/owner-guards.ts';
@@ -365,7 +365,7 @@ function keyListChange(mod: ModuleAnalysis, fn: FnNode, index: number, depth = 0
 function unfollowedKeyItem(mod: ModuleAnalysis, key: Ast.Node, fn: FnNode): string | undefined {
   const each = within(key, fn) ? keyItemOf(mod, key, fn) : undefined;
   if (!each) return undefined;
-  const where = (node: Ast.Node) => `"${shortText(mod, node)}", ${node.getSourceFile().fileName === mod.file ? `line ${lineOf(mod, node)}` : mod.host.position(node)}`;
+  const where = (node: Ast.Node) => `"${shortText(mod, node)}", ${lineIn(mod, node)}`;
   if (each.written) return `it assigns "${each.item.text}" another key (${where(each.written.parent ?? each.written)})`;
   const index = unwrittenParameter(mod, fn, each.list, true);
   if (index === undefined) return `"${each.item.text}" is each item of "${shortText(mod, each.list)}", which is no list of keys the call gives`;
@@ -418,13 +418,12 @@ export function sink(mod: ModuleAnalysis, expression: Ast.Node, expected: Sync.T
   // (`object | null` is as loose as `object`.)
   const bare = withoutNull(mod, expected);
   const container = looseContainer(mod, bare);
-  const { TypeFlags: Flags } = mod.host.backend.sync;
-  const object = !!(constraintOf(mod, bare).flags & Flags.NonPrimitive);
+  const { TypeFlags } = mod.host.backend.sync;
+  const object = !!(constraintOf(mod, bare).flags & TypeFlags.NonPrimitive);
   if (isLoose(mod, expected) || container || object) {
     // `JSON.stringify(todos)`, `Response.json(data)`: whatever the place reads, it reads
     // all of it. Remembered, to warn when nothing selects a field of it (see `checkSerialized`). `object` says as
     // little of what is read as `unknown` does, and so does a Map or Set of them (`Map<string, unknown>`).
-    const { TypeFlags } = mod.host.backend.sync;
     const made = skipOuter(mod, expression);
     if (container && made.kind === mod.kind.NewExpression && isContainer(mod, made)) {
       // `holder.map = new Map([[todo.id, todo]])`: what it is made with is put in a place typed so.
@@ -520,8 +519,8 @@ export function checkSerialized(mod: ModuleAnalysis): void {
     // the key typed as the fields it reads, is this one's too (none of them then an object to serialize).
     if (mod.diagnostics.some((diagnostic) => diagnostic.code === codes.wideKey && diagnostic.start === own && diagnostic.end === expression.end)) continue;
     const name = textOf(mod, expression);
-    // Which fields are meant the compiler cannot see: the fix holds `unseenFields`, not a field of the type.
-    const field = unseenFields()[0]!;
+    // Which fields are meant the compiler cannot see: the fix holds `UNSEEN_FIELD`, not a field of the type.
+    const field = UNSEEN_FIELD;
     const list = mod.facts.isList(mod.checker.getNonNullableType(typeAt(mod, expression)));
     const operand = isPlainOperand(mod, expression) ? name : `(${name})`;
     // A Map or Set of them (`holder.map = new Map([[todo.id, todo]])`): made again of what is meant.

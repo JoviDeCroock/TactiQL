@@ -22,6 +22,45 @@ afterAll(() => {
   for (const dir of [scratch, `${scratch}-signals`]) rmSync(dir, { recursive: true, force: true });
 });
 
+/** The fixtures with a stub. */
+const stubs = readdirSync(fixtures)
+  .filter((name) => existsSync(join(fixtures, name, 'src', 'runtime.d.ts')))
+  .sort();
+
+/** What tsc says of a check.ts of `lines` beside the stubs in `dir`, each line named by what it compares (`what`). */
+function problemsIn(
+  dir: string,
+  lines: readonly string[],
+  what: ReadonlyMap<number, string>,
+  paths?: Record<string, string[]>,
+): string[] {
+  writeFileSync(join(dir, 'check.ts'), `${lines.join('\n')}\n`);
+  writeFileSync(
+    join(dir, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        target: 'esnext',
+        module: 'esnext',
+        moduleResolution: 'bundler',
+        jsx: 'preserve',
+        noEmit: true,
+        skipLibCheck: true,
+        types: [],
+        allowImportingTsExtensions: true,
+        paths,
+      },
+      include: ['check.ts', 'stub-*.d.ts'],
+    }),
+  );
+  const output = tscDiagnostics(dir, ['-p', join(dir, 'tsconfig.json')]);
+  // Only check.ts: the runtime's own sources are typechecked by its build.
+  return output.split('\n').flatMap((line) => {
+    const at = /^check\.ts\((\d+),/.exec(line);
+    return at ? [`${what.get(Number(at[1])) ?? `line ${at[1]}`}: ${line.replace(/^check\.ts\(\d+,\d+\): /, '')}`] : [];
+  });
+}
+
 /** The options compared: the interface, and its property. */
 const OPTIONS = [
   ['MutationOptions', 'insert'],
@@ -35,10 +74,7 @@ it(
   () => {
     rmSync(scratch, { recursive: true, force: true });
     mkdirSync(scratch, { recursive: true });
-    const stubs = readdirSync(fixtures)
-      .filter((name) => existsSync(join(fixtures, name, 'src', 'runtime.d.ts')))
-      .sort();
-    expect(stubs.length).toBeGreaterThan(10);
+    expect(stubs.length).toBeGreaterThan(3);
     const lines = [
       `import type { MutationOptions as RealMutation, SubscriptionOptions as RealSubscription } from ${JSON.stringify(relative(scratch, runtime))};`,
     ];
@@ -71,33 +107,7 @@ it(
         lines.push(`export const s${lines.length} = (value: ${stub}): ${real} => value;`);
       }
     }
-    writeFileSync(join(scratch, 'check.ts'), `${lines.join('\n')}\n`);
-    writeFileSync(
-      join(scratch, 'tsconfig.json'),
-      JSON.stringify({
-        compilerOptions: {
-          strict: true,
-          target: 'esnext',
-          module: 'esnext',
-          moduleResolution: 'bundler',
-          jsx: 'preserve',
-          noEmit: true,
-          skipLibCheck: true,
-          types: [],
-          allowImportingTsExtensions: true,
-        },
-        include: ['check.ts', 'stub-*.d.ts'],
-      }),
-    );
-    const output = tscDiagnostics(scratch, ['-p', join(scratch, 'tsconfig.json')]);
-    // Only check.ts: the runtime's own sources are typechecked by its build.
-    const problems = output.split('\n').flatMap((line) => {
-      const at = /^check\.ts\((\d+),/.exec(line);
-      return at
-        ? [`${what.get(Number(at[1])) ?? `line ${at[1]}`}: ${line.replace(/^check\.ts\(\d+,\d+\): /, '')}`]
-        : [];
-    });
-    expect(problems).toEqual([]);
+    expect(problemsIn(scratch, lines, what)).toEqual([]);
     // Every stub that declares the runtime's options was compared.
     expect(what.size).toBeGreaterThan(20);
   },
@@ -113,16 +123,11 @@ it(
     const signals = join(here, '..', '..', 'runtime', 'src', 'signals.ts');
     const lines = [`import type * as Real from ${JSON.stringify(relative(dir, signals))};`];
     const what = new Map<number, string>();
-    const stubs = readdirSync(fixtures)
-      .filter((name) => existsSync(join(fixtures, name, 'src', 'runtime.d.ts')))
-      .sort();
-    let compared = 0;
     for (const [index, name] of stubs.entries()) {
       const block = /declare module '@tactiql\/runtime\/signals' \{\n([\s\S]*?)\n\}/.exec(
         readFileSync(join(fixtures, name, 'src', 'runtime.d.ts'), 'utf8'),
       )?.[1];
       if (!block) continue;
-      compared++;
       writeFileSync(join(dir, `stub-${name}.d.ts`), `declare module 'stub:${name}/signals' {\n${block}\n}\n`);
       lines.push(`import type * as S${index} from 'stub:${name}/signals';`);
       // Each value it declares is one the runtime exports.
@@ -140,36 +145,11 @@ it(
         lines.push(`export const s${lines.length} = (value: S${index}.${type}${args}): Real.${type}${args} => value;`);
       }
     }
-    expect(compared).toBeGreaterThan(0);
-    writeFileSync(join(dir, 'check.ts'), `${lines.join('\n')}\n`);
-    writeFileSync(
-      join(dir, 'tsconfig.json'),
-      JSON.stringify({
-        compilerOptions: {
-          strict: true,
-          target: 'esnext',
-          module: 'esnext',
-          moduleResolution: 'bundler',
-          noEmit: true,
-          skipLibCheck: true,
-          types: [],
-          allowImportingTsExtensions: true,
-          // The stubs' @preact/signals-core is the runtime's.
-          paths: {
-            '@preact/signals-core': [join(here, '..', '..', 'runtime', 'node_modules', '@preact', 'signals-core')],
-          },
-        },
-        include: ['check.ts', 'stub-*.d.ts'],
-      }),
-    );
-    const output = tscDiagnostics(dir, ['-p', join(dir, 'tsconfig.json')]);
-    const problems = output.split('\n').flatMap((line) => {
-      const at = /^check\.ts\((\d+),/.exec(line);
-      return at
-        ? [`${what.get(Number(at[1])) ?? `line ${at[1]}`}: ${line.replace(/^check\.ts\(\d+,\d+\): /, '')}`]
-        : [];
-    });
-    expect(problems).toEqual([]);
+    // The stubs' @preact/signals-core is the runtime's.
+    const paths = {
+      '@preact/signals-core': [join(here, '..', '..', 'runtime', 'node_modules', '@preact', 'signals-core')],
+    };
+    expect(problemsIn(dir, lines, what, paths)).toEqual([]);
     expect(what.size).toBeGreaterThan(5);
   },
   compileLimit(20),

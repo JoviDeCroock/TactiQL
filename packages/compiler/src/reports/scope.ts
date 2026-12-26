@@ -45,9 +45,10 @@ import { ANY_MEMBER, PROTOTYPE } from '../analysis/analyze-tables.ts';
 import { type ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import type { Ast } from '../checker/backend.ts';
 import { isIdentifierName, tokenize } from '../project/callers.ts';
+import { graphqlName } from '../project/module-names.ts';
 import type { Compiler } from '../compiler/compiler.ts';
 import type { LinkedOperation } from '../compiler/compiler-types.ts';
-import type { FragmentIR, OperationIR, SelectionSet } from '../ir.ts';
+import type { OperationIR, SelectionSet } from '../ir.ts';
 
 /** How a question was answered: by the modules that can reach what it is about, or by the whole project. */
 export type QuestionScope = 'callers' | 'project';
@@ -74,7 +75,7 @@ function stateOf(compiler: Compiler): State {
   return state;
 }
 
-/** Answer every question of this compiler from the whole project, as before these walks (to compare the two). */
+/** Answer every question of this compiler from the whole project: what the walks are compared with. */
 export function answerFromProject(compiler: Compiler, project = true): void {
   const state = stateOf(compiler);
   state.project = project;
@@ -206,11 +207,6 @@ function hasComputedName(source: Ast.SourceFile, ast: typeof Ast): boolean {
   return found;
 }
 
-const graphqlName = (text: string): string => {
-  const name = text.replace(/[^A-Za-z0-9_]/g, '_');
-  return /^[0-9]/.test(name) ? `_${name}` : name;
-};
-
 /**
  * What can follow what in an operation's name (`createOperation`):
  *
@@ -325,7 +321,7 @@ export function mayNameOperation(compiler: Compiler, file: string, names: readon
   if (!fields) {
     fields = [compiler.schema.mutationType, compiler.schema.subscriptionType].flatMap((type) => {
       const found = type ? compiler.schema.schema.getType(type) : undefined;
-      return found && 'getFields' in found ? Object.keys((found as { getFields(): Record<string, unknown> }).getFields()).map(graphqlName) : [];
+      return found && 'getFields' in found ? Object.keys(found.getFields()).map(graphqlName) : [];
     });
     executorFields.set(compiler, fields);
   }
@@ -530,9 +526,4 @@ function walk(compiler: Compiler, fragments: readonly { name: string; file: stri
     for (const operation of analysis.operations) if (spreadsOne(operation.set, targets)) out.push(operation);
   }
   return out;
-}
-
-/** The fragments of a module, for `operationsIncluding` of all of them. */
-export function fragmentsOf(compiler: Compiler, file: string): FragmentIR[] {
-  return [...(compiler.analyze(file)?.fragments.values() ?? [])];
 }

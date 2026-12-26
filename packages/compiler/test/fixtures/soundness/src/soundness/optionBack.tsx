@@ -3,7 +3,7 @@ import { Item } from 'option-other';
 import { startQuery, type Todo } from '../graphql';
 
 // Props a package hands an `Option` component, spread back into the same package's `components.Option`: the package
-// holds the data already, and what the component reads of it is selected. Was: TACTIQL1007 at each spread.
+// holds the data already, and what the component reads of it is selected.
 function TodoOption(props: OptionProps<Todo>) {
   return <components.Option {...props}>{props.data.author?.name}</components.Option>;
 }

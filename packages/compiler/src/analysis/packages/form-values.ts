@@ -31,13 +31,10 @@ import { mergeValues, resolve, union } from '../resolution/traced-values.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
 import { memberOf } from '../resolution/member-types.ts';
 import { mayCarry, writtenAnew } from '../resolution/object-members.ts';
-import { keyExample, selectPath, selectWritten, unseenFields, unseenNote } from './unnamed-fields.ts';
+import { keyExample, selectPath, selectWritten, UNSEEN_FIELD, unseenNote } from './unnamed-fields.ts';
 import { isPlainOperand } from './sinks.ts';
 import { outermost } from '../owners/comparators.ts';
-
-// ---------------------------------------------------------------------------
-// Forms a package makes of schema data (react-hook-form's `useForm`)
-// ---------------------------------------------------------------------------
+import { mayBeObject } from '../places/defaults.ts';
 
 /**
  * Whether a call of a package makes a form of the data it is given or later takes (react-hook-form's `useForm`): a
@@ -145,14 +142,6 @@ function formHolds(mod: ModuleAnalysis, type: Sync.Type, depth: number, seen: Se
   if (mod.facts.isList(own) || mod.checker.isTupleType(own)) return listItemTypes(mod, own).some((item) => formHolds(mod, item, depth + 1, seen));
   if (mod.checker.getIndexInfosOfType(own).some((info) => formHolds(mod, info.valueType, depth + 1, seen))) return true;
   return mod.checker.getPropertiesOfType(own).some((property) => formHolds(mod, mod.checker.getTypeOfSymbol(property), depth + 1, seen));
-}
-
-/** Whether a type holds no object: strings, numbers, booleans, null and undefined, and unions of them. */
-function plainType(mod: ModuleAnalysis, type: Sync.Type): boolean {
-  const { TypeFlags } = mod.host.backend.sync;
-  const loose = TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter | TypeFlags.NonPrimitive |
-    TypeFlags.IndexedAccess | TypeFlags.Conditional | TypeFlags.Substitution;
-  return unionMembers(mod, [type]).every((member) => !(member.flags & loose));
 }
 
 /**
@@ -399,7 +388,7 @@ function formUse(mod: ModuleAnalysis, node: Ast.Node, path: readonly string[], u
     // A value the form gives back (`formState.defaultValues`), or one that holds no data (`formState.isDirty`): read as
     // the ordinary rules say (see `formValue`).
     if (steps.length && !mod.facts.callSignaturesOf(withoutNullish(mod, typeAt(mod, at))).length &&
-      (plainType(mod, typeAt(mod, at)) || dataTypenames(mod, withoutNullish(mod, typeAt(mod, at))).length)) return;
+      (!mayBeObject(mod, typeAt(mod, at)) || dataTypenames(mod, withoutNullish(mod, typeAt(mod, at))).length)) return;
     const parent = at.parent;
     if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, at) &&
       (parent as Ast.PropertyAccessExpression).name.kind === k.Identifier &&
@@ -602,13 +591,13 @@ function formHandedSite(mod: ModuleAnalysis, fn: Ast.Node): Ast.Node | undefined
 }
 
 /** The form a call or element is a method or hook of, and the paths it is given; undefined when it is none. */
-export function formSiteOf(mod: ModuleAnalysis, site: Ast.Node): { made: Ast.CallExpression; keys: FormKey[]; runtime: Ast.Node[] } | undefined {
+export function formSiteOf(mod: ModuleAnalysis, site: Ast.Node): { made: Ast.CallExpression; keys: FormKey[] } | undefined {
   if (!formsPossible(mod)) return undefined;
   const k = mod.kind;
   let made: Ast.CallExpression | undefined;
   let except: Ast.Node | undefined;
   if (site.kind === k.CallExpression) {
-    if (formMade(mod, site)) return { made: site as Ast.CallExpression, keys: [], runtime: [] };
+    if (formMade(mod, site)) return { made: site as Ast.CallExpression, keys: [] };
     const part = formPart(mod, (site as Ast.CallExpression).expression);
     if (part?.path.length) made = part.made;
   }
@@ -619,9 +608,8 @@ export function formSiteOf(mod: ModuleAnalysis, site: Ast.Node): { made: Ast.Cal
   }
   if (!made) return undefined;
   const keys: FormKey[] = [];
-  const runtime: Ast.Node[] = [];
-  for (const value of formSiteValues(mod, site, site.kind === k.CallExpression ? undefined : except)) formKeys(mod, value, keys, runtime, 0);
-  return { made, keys, runtime };
+  for (const value of formSiteValues(mod, site, site.kind === k.CallExpression ? undefined : except)) formKeys(mod, value, keys, [], 0);
+  return { made, keys };
 }
 
 /**
@@ -825,7 +813,7 @@ export function formReturned(mod: ModuleAnalysis, call: Ast.CallExpression, inpu
 /** TACTIQL1352 at data given to a form that goes out of sight, at `where`. */
 function formLeaves(mod: ModuleAnalysis, at: Ast.Node, typenames: readonly string[], callee: string, where: string): void {
   const text = shortText(mod, at);
-  const fields = unseenFields();
+  const fields = [UNSEEN_FIELD];
   const object = isPlainOperand(mod, skipOuter(mod, at)) ? text : `(${text})`;
   const fix = `{ ${fields.map((field) => `${field}: ${object}.${field}`).join(', ')} }`;
   reportAt(mod, 'error', codes.libraryAny, at,

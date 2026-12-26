@@ -12,7 +12,7 @@ import { type OperationResult, stringifyVariables } from '@urql/core';
 import { pageError } from '../parts.ts';
 import { errorEntries, type FeedError, NO_ERRORS } from '../errors.ts';
 import { directionOf, type PageCallback, type PagesSource, type PagesThen, type PageVariables } from '../pages.ts';
-import { type Callbacks, type Feed, NO_ERROR, type Pager, type Shown, type Site } from './feed.ts';
+import { type Callbacks, type Feed, type Pager, type Shown, type Site } from './feed.ts';
 import { asServer, repatched, shownNow } from './values.ts';
 import { asking, stamp, type Why } from './requests.ts';
 import { owners, settleOutside, show } from './settle.ts';
@@ -32,9 +32,6 @@ export const watchPages = (feed: Feed, told: () => void): (() => void) => {
   const stops = feed.pages.map((page) => watchRefreshing(feed.client, page.key, told));
   return () => stops.forEach((stop) => stop());
 };
-
-/** What a `Pages` object handed out last said (`handed` is another name inside `startPages`). */
-const saidOf = (pager: Pager, pages: Pages<unknown> | undefined) => (pages ? pager.handed.get(pages) : undefined);
 
 export const startPages = (
   pager: Pager,
@@ -157,7 +154,7 @@ export const startPages = (
   host.useLayoutEffect(() => {
     if (!rendered.complete || feed.skipped) return () => {};
     return watchPages(current, () => {
-      const last = saidOf(pager, site.last);
+      const last = site.last && pager.handed.get(site.last);
       if (site.feed === current && last && !last.stale && refreshingPages(current) !== last.refreshing) site.update();
     });
   }, [site, current, rendered]);
@@ -199,7 +196,7 @@ export const startPages = (
     // Every root field of the first page is excluded: nothing is sent, and there are no pages.
     site.previous = undefined;
     rendered.complete = true;
-    return handOutPages(pager, site, { values: [], hasMore: false, sources: [] }, false, NO_ERROR, false, partial, backward);
+    return handOutPages(pager, site, { values: [], hasMore: false, sources: [] }, false, undefined, false, partial, backward);
   }
 
   // The first page suspends, like `startQuery()`; later pages arrive through their subscriptions.
@@ -244,9 +241,8 @@ export const startPages = (
   }
   site.previous = undefined;
   const before = feed.shown;
-  let shown: Shown;
   const handed = feed.nested && feed.nested.source !== source!.value ? handedOver(feed, feed.nested, source!.value, callbacks, before) : undefined;
-  shown = handed ?? shownNow(feed, callbacks, before);
+  const shown = handed ?? shownNow(feed, callbacks, before);
   // Page one handed over with errors inside its list (the parent shows it with `partial`): a
   // first page with errors, which only a feed with `partial` shows, like a feed's own.
   const head = shown.sources[0];

@@ -53,6 +53,7 @@ import {
 import { SyntaxKind, type Node, type SourceFile } from 'typescript/ast';
 import { BuildSession, type BackendName, type CheckResult } from '../src/index.ts';
 import { closeJsxParser, withTsx } from './jsxCalls.ts';
+import { copyTaken } from './projectRuntime.ts';
 
 export { closeJsxParser as closeMatrixParser };
 
@@ -85,14 +86,9 @@ export interface MatrixCounts {
   outputs: number;
   /** Snapshots compared after an edit, before undoing it (a project with errors writes none). */
   snapshots: number;
-  /** Whether each group's project holds the module that reads what the whole project reads (see `anchorModule`). */
-  anchored: boolean;
   /** Groups, and those edited in the whole project because their own project compiles them otherwise. */
   groups: number;
-  /** The modules in each group, largest first. */
-  sizes: number[];
-  /** Modules edited in a project with the groups their outputs depend on, and those edited in the whole project. */
-  grown: string[];
+  /** Modules edited in the whole project. */
   entangled: string[];
 }
 
@@ -691,6 +687,9 @@ async function coldBuild(
   }
 }
 
+/** Where a group's project holds the module `anchorModule` writes. */
+const ANCHOR = join('src', 'matrixAnchor.ts');
+
 /**
  * A module that reads, type by type, the fields queries select across the whole project
  * (`Compiler.sharedFields`): with `mutationResults: 'shared'` a mutation's result holds them,
@@ -698,12 +697,6 @@ async function coldBuild(
  * where a type is out of its reach (each type is read once, through fields with arguments or
  * fields the project reads anyway, so that it adds no field of its own).
  */
-/** Where a group's project holds the module `anchorModule` writes. */
-const ANCHOR = join('src', 'matrixAnchor.ts');
-
-/** A fixture project's schema. */
-export const schemaOf = (fixture: string) => buildSchema(readFileSync(join(fixture, 'schema.graphql'), 'utf8'));
-
 export function anchorModule(
   schema: ReturnType<typeof buildSchema>,
   fieldsOf: (type: string) => readonly string[],
@@ -882,8 +875,6 @@ export interface MatrixOptions {
   readonly onGroup?: (done: number, total: number, counts: MatrixCounts, differences: number) => void;
   /** The groups to edit, by index (all by default): those of one part of a run split over machines. */
   readonly groups?: (index: number) => boolean;
-  /** Only place the groups (no edits): for exploring, never in a test. */
-  readonly placeOnly?: boolean;
   /** Whether to make each kind of edit in every module at once in the whole project (by default), or which kinds, by index. */
   readonly wholeProject?: boolean | ((kind: number) => boolean);
 }
@@ -1056,6 +1047,7 @@ function copyFixture(fixture: string, files?: readonly string[]): string {
       mkdirSync(dirname(join(root, file)), { recursive: true });
       cpSync(join(fixture, file), join(root, file));
     }
+  copyTaken(fixture, root);
   return root;
 }
 
@@ -1070,9 +1062,6 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
     outputs: 0,
     snapshots: 0,
     groups: 0,
-    anchored: false,
-    sizes: [],
-    grown: [],
     entangled: [],
   };
   const findings: MatrixFinding[] = [];
@@ -1101,10 +1090,9 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
         }
       },
     });
-    counts.anchored = anchor !== undefined;
     // A diagnostic in the files every group sees can leave the entire run comparing
     // absent snapshots. Check them alone before spending hours on the full matrix.
-    if (anchor && options.wholeProject !== false && !options.placeOnly) {
+    if (anchor && options.wholeProject !== false) {
       const root = copyFixture(fixture, shared.map(rel));
       try {
         for (const body of new Set([anchor, withSingles, withLeaves])) {
@@ -1121,7 +1109,6 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
       }
     }
     counts.groups = groups.length;
-    counts.sizes = groups.map((group) => group.length).sort((a, b) => b - a);
     const groupOf = new Map<string, readonly string[]>();
     for (const group of groups) for (const file of group) groupOf.set(file, group);
     const editsIn = (group: readonly string[], at: (file: string) => string, files: ReadonlySet<string>) => {
@@ -1190,19 +1177,17 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
           );
           if (!same) continue;
           placed = members.length;
-          if (members !== group) counts.grown.push(...group.map(rel));
-          if (!options.placeOnly)
-            await editProject(
-              'group',
-              root,
-              scratch,
-              backend,
-              editsIn(group, there, new Set(listSources(root))),
-              cold,
-              counts,
-              report,
-              config,
-            );
+          await editProject(
+            'group',
+            root,
+            scratch,
+            backend,
+            editsIn(group, there, new Set(listSources(root))),
+            cold,
+            counts,
+            report,
+            config,
+          );
           break;
         } finally {
           rmSync(root, { recursive: true, force: true });
@@ -1219,13 +1204,11 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
     // Always replay this session from the start, including modules deferred by a previous run.
     const files = new Set(listSources(whole));
     const deferred = new Set(counts.entangled);
-    const wholeEdits = options.placeOnly
-      ? []
-      : editsIn(
-          groups.flat().filter((file) => deferred.has(rel(file))),
-          (file) => file,
-          files,
-        );
+    const wholeEdits = editsIn(
+      groups.flat().filter((file) => deferred.has(rel(file))),
+      (file) => file,
+      files,
+    );
     // What reaches a module other than through imports: each kind of edit in every module at once.
     const { wholeProject = true } = options;
     for (const kind of kinds.filter((_kind, index) =>

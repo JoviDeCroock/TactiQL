@@ -6,29 +6,29 @@
  * (its twin). React and Preact, urql's document cache and Graphcache, a compiled app
  * (`later-mount.ts`) on a server that counts every request.
  *
- * The rows are of two kinds. "Asked": the twin asks the server (a list of the mutation's type, a
+ * The rows are of two kinds. "Asked" (A): the twin asks the server (a list of the mutation's type, a
  * field the result does not carry, `refetch: ['User']`, other directive values, a patch of a field
- * the result lacks), and so does the later mount. "Not asked": the twin is patched in place and
+ * the result lacks), and so does the later mount. "Not asked" (N): the twin is patched in place and
  * sends nothing (a feed stable under the field, another todo's toggle, the todo's own toggle,
- * `refetch: false`, a subscription's event).
+ * `refetch: false`, a subscription's event). Three twins do otherwise: N1 on the document cache asks
+ * page one (the result carries a field the feed does not show), N2 on Graphcache asks the todo, and
+ * A1 on Graphcache asks nothing. The M rows are other changes.
  *
  * The invariant: a later mount is answered without a request only where a view that had stayed
  * mounted would show the same data without being asked. Each row pins what both show and send;
  * `'as mounted'` is a row where the invariant holds. Where it does not today:
  *
- * - Document cache: in M2 the later mount starts the feed over at page one (React keeps the
- *   screen it replaces mounted for a moment; Preact does not). Where the twin is patched in place
- *   (N2, N3, N4, N5, M1, M3), what the view showed when it left answers the next mount, with the
- *   patches over it (`Retired` in optimistic.ts).
+ * - Both caches: in M2 the later mount starts the feed over at page one.
+ * - Document cache: where the twin is patched in place (N2, N3, N4, N5, M1, M3), what the view
+ *   showed when it left answers the next mount, with the patches over it (`Retired` in optimistic.ts).
  * - Graphcache: the later mount asks where its twin does not (N1, N4, N5, A1) and does not ask
  *   where its twin does (M1).
  */
 import { cacheExchange, fetchExchange, subscriptionExchange, type Client, type Exchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { appendFileSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { lineOf, requestLog } from '../src/testing.ts';
 import { build, scratch } from './compiled-project.ts';
 import { frameworks, mount, sleep, type Framework } from './framework-views.ts';
 import { CONFIG, createServer, FILES, SDL, type Handles, type Sent } from './later-mount.ts';
@@ -80,7 +80,7 @@ interface Pin {
   mounted: Seen;
 }
 
-/** Where a row's screens differ from the plain case. */
+/** What a row's `before`, `act` and `back` get. */
 interface World {
   app: App;
   handles: Handles;
@@ -92,9 +92,6 @@ interface World {
 
 interface Row {
   name: string;
-  kind: 'asked' | 'not asked' | 'more';
-  /** The caches the case exists under. */
-  caches: readonly Cache[];
   /** The first screen. */
   screen(app: App): [unknown, object?][];
   /** The screen in between (the Mutator is always there). */
@@ -105,20 +102,17 @@ interface Row {
   act(world: World): Promise<void>;
   /** The client of the screen when it is back (the Provider switch). */
   back?(world: World): Client;
-  /** Today, by cache (and by framework where the two differ). */
-  today: Partial<Record<Cache, Pin | Record<Framework, Pin>>>;
+  /** Today, by cache. */
+  today: Record<Cache, Pin>;
 }
 
 const ROWS: Row[] = [];
 
-const both = ['document cache', 'Graphcache'] as const;
 const ById = (app: App, id = 't1'): [unknown, object?] => [app.ById, { id }];
 
 ROWS.push(
   {
     name: 'N1 a feed stable under done, toggle(t1)',
-    kind: 'not asked',
-    caches: both,
     screen: (app) => [[app.Feed]],
     away: () => [],
     act: async ({ handles }) => void (await handles.toggle('t1')),
@@ -135,8 +129,6 @@ ROWS.push(
   },
   {
     name: 'N2 the todo t1, toggle(t2): another todo',
-    kind: 'not asked',
-    caches: both,
     screen: (app) => [ById(app)],
     away: () => [],
     act: async ({ handles }) => void (await handles.toggle('t2')),
@@ -150,8 +142,6 @@ ROWS.push(
   },
   {
     name: 'N3 the todo t1, toggle(t1): its result carries what the screen reads',
-    kind: 'not asked',
-    caches: both,
     screen: (app) => [ById(app)],
     away: () => [],
     act: async ({ handles }) => void (await handles.toggle('t1')),
@@ -162,8 +152,6 @@ ROWS.push(
   },
   {
     name: 'N4 the list, toggle(t1) with refetch: false',
-    kind: 'not asked',
-    caches: both,
     screen: (app) => [[app.List]],
     away: () => [],
     act: async ({ handles }) => void (await handles.toggleKeep('t1')),
@@ -180,8 +168,6 @@ ROWS.push(
   },
   {
     name: 'N5 the todo t1, a subscription on the other screen sends t1 changed',
-    kind: 'not asked',
-    caches: both,
     screen: (app) => [ById(app)],
     away: (app) => [[app.Watch, { id: 't1' }]],
     act: async ({ server }) => {
@@ -195,8 +181,6 @@ ROWS.push(
   },
   {
     name: "A1 the list, toggle(t1): a list of the mutation's type",
-    kind: 'asked',
-    caches: both,
     screen: (app) => [[app.List]],
     away: () => [],
     act: async ({ handles }) => void (await handles.toggle('t1')),
@@ -213,8 +197,6 @@ ROWS.push(
   },
   {
     name: 'A2 the comments of t1, toggle(t1): a field the result does not carry',
-    kind: 'asked',
-    caches: both,
     screen: (app) => [[app.Comments, { id: 't1' }]],
     away: () => [],
     act: async ({ handles }) => void (await handles.toggle('t1')),
@@ -231,8 +213,6 @@ ROWS.push(
   },
   {
     name: 'A3 the viewer, toggle(t1) with refetch: [User]',
-    kind: 'asked',
-    caches: both,
     screen: (app) => [[app.Viewer]],
     away: () => [],
     act: async ({ handles }) => void (await handles.toggleUsers('t1')),
@@ -249,8 +229,6 @@ ROWS.push(
   },
   {
     name: 'A4 the todo t1 in CA, toggle(t1) in US',
-    kind: 'asked',
-    caches: both,
     screen: (app) => [ById(app)],
     away: () => [],
     act: async ({ handles }) => void (await handles.toggleUS('t1')),
@@ -266,29 +244,9 @@ ROWS.push(
     },
   },
   {
-    name: 'A5 the viewer, toggle(t1) with a patch of todoCount (one open todo less), a field the result lacks',
-    kind: 'asked',
-    caches: both,
-    screen: (app) => [[app.Viewer]],
-    away: () => [],
-    act: async ({ handles }) => void (await handles.togglePatched('t1', 1)),
-    today: {
-      'document cache': {
-        later: 'as mounted',
-        mounted: seen('viewer: Ada 1;', 'togglePatched_toggleMutation t1', 'ViewerQuery'),
-      },
-      Graphcache: {
-        later: 'as mounted',
-        mounted: seen('viewer: Ada 1;', 'togglePatched_toggleMutation t1', 'ViewerQuery'),
-      },
-    },
-  },
-  {
     // The result returns the author without todoCount (the operation does not select it), and the
     // patch's count is wrong: the server's count (1) is what both show, the patch's never stays.
-    name: 'A5b the viewer, toggle(t1) with a patch of todoCount the server does not agree with (7)',
-    kind: 'asked',
-    caches: both,
+    name: 'A5b the viewer, toggle(t1) with a patch of todoCount (a field the result lacks) the server does not agree with (7)',
     screen: (app) => [[app.Viewer]],
     away: () => [],
     act: async ({ handles }) => void (await handles.togglePatched('t1', 7)),
@@ -305,8 +263,6 @@ ROWS.push(
   },
   {
     name: 'M1 the todo t1, toggle(t2) then setAuthor(t1): the second asks',
-    kind: 'more',
-    caches: both,
     screen: (app) => [ById(app)],
     away: () => [],
     act: async ({ handles }) => {
@@ -332,8 +288,6 @@ ROWS.push(
   },
   {
     name: 'M2 a feed of two pages, a todo added to the list on the other screen',
-    kind: 'more',
-    caches: both,
     screen: (app) => [[app.Feed]],
     away: (app) => [[app.List]],
     before: async ({ handles }) => {
@@ -366,8 +320,6 @@ ROWS.push(
   },
   {
     name: 'M3 the todo t1 shown on the other screen too, toggle(t1)',
-    kind: 'more',
-    caches: both,
     screen: (app) => [ById(app)],
     away: (app) => [ById(app)],
     act: async ({ handles }) => void (await handles.toggle('t1')),
@@ -378,8 +330,6 @@ ROWS.push(
   },
   {
     name: 'M4 the todo t1, toggle(t1), back under another client',
-    kind: 'more',
-    caches: both,
     screen: (app) => [ById(app)],
     away: () => [],
     act: async ({ handles }) => void (await handles.toggle('t1')),
@@ -397,8 +347,6 @@ ROWS.push(
   },
   {
     name: "M5 the todo t1, toggle(t1), then the api's directives set to US",
-    kind: 'more',
-    caches: both,
     screen: (app) => [ById(app)],
     away: () => [],
     act: async ({ handles, api }) => {
@@ -419,9 +367,6 @@ ROWS.push(
   },
 );
 
-/** A file to write what each row saw to, instead of comparing it (how the table was measured). */
-const measured = process.env.LATER_MOUNT_MEASURE;
-
 describe.each(frameworks)('a query mounted later: %s', (framework) => {
   const world = (cache: Cache): World => {
     const app = apps.get(framework)!;
@@ -441,7 +386,7 @@ describe.each(frameworks)('a query mounted later: %s', (framework) => {
     return { app, handles: app.handles, server, api: connect(), other: connect };
   };
 
-  const run = async (row: Row, cache: Cache, kept: boolean): Promise<Seen & { log: string[] }> => {
+  const run = async (row: Row, cache: Cache, kept: boolean): Promise<Seen> => {
     // One view at a time: the twin runs once the later mount's view is gone.
     const view = mount(framework);
     try {
@@ -451,12 +396,7 @@ describe.each(frameworks)('a query mounted later: %s', (framework) => {
     }
   };
 
-  const runIn = async (
-    view: ReturnType<typeof mount>,
-    row: Row,
-    cache: Cache,
-    kept: boolean,
-  ): Promise<Seen & { log: string[] }> => {
+  const runIn = async (view: ReturnType<typeof mount>, row: Row, cache: Cache, kept: boolean): Promise<Seen> => {
     const { h } = view;
     const each = (list: [unknown, object?][], prefix: string) =>
       list.map(([component, props], index) => h(component, { key: `${prefix}${index}`, ...props }));
@@ -481,7 +421,6 @@ describe.each(frameworks)('a query mounted later: %s', (framework) => {
         await sleep(80);
       }
     };
-    const log = requestLog(w.api.client);
     show(w.api.client, screen());
     await settled();
     await row.before?.(w);
@@ -494,7 +433,6 @@ describe.each(frameworks)('a query mounted later: %s', (framework) => {
       await settled();
     }
     const from = w.server.requests.length;
-    const logged = log.length;
     await row.act(w);
     await sleep(60);
     const client = row.back?.(w) ?? w.api.client;
@@ -502,27 +440,20 @@ describe.each(frameworks)('a query mounted later: %s', (framework) => {
     else show(client, screen(), h('div', { key: 'away' }, ...each(row.away(w.app), 'a')));
     await settled();
     // Sorted: requests sent together arrive in either order.
-    return { shows: first(), sent: w.server.requests.slice(from).map(line).sort(), log: log.slice(logged).map(lineOf) };
+    return { shows: first(), sent: w.server.requests.slice(from).map(line).sort() };
   };
 
   describe.each(Object.keys(caches) as Cache[])('%s', (cache) => {
-    const rows = ROWS.filter((row) => row.caches.includes(cache));
-    it.each(rows.map((row) => [row.name, row] as const))(
+    it.each(ROWS.map((row) => [row.name, row] as const))(
       '%s',
       async (_name, row) => {
         const later = await run(row, cache, false);
         const mounted = await run(row, cache, true);
-        const saw = {
-          later: { shows: later.shows, sent: later.sent },
-          mounted: { shows: mounted.shows, sent: mounted.sent },
-        };
-        if (measured) {
-          appendFileSync(measured, `${JSON.stringify({ framework, cache, row: row.name, ...saw, log: later.log })}\n`);
-          return;
-        }
-        const pinned = row.today[cache]!;
-        const pin = 'react' in pinned ? pinned[framework] : pinned;
-        expect(saw).toEqual({ later: pin.later === 'as mounted' ? pin.mounted : pin.later, mounted: pin.mounted });
+        const pin = row.today[cache];
+        expect({ later, mounted }).toEqual({
+          later: pin.later === 'as mounted' ? pin.mounted : pin.later,
+          mounted: pin.mounted,
+        });
       },
       compileLimit(2),
     );

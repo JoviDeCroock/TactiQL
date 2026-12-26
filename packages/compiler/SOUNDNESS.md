@@ -21,7 +21,7 @@ A **site** is a line of a file of `src/` that does one of these:
 - reads `signature.declaration`.
 
 `signatureOf`, `prefetchSignatures` and `calleeFunction` are the primitives the sites go through,
-so they are not rows (the first two are in `analysis/checker-access.ts`, the third in `analysis/fragment-spreads.ts`). The
+so they are not rows (the first two are in `analysis/checker-access.ts`, the third in `analysis/spreads/actions.ts`). The
 table has a heading for each file with a site; a site in a function (or a
 method) is a row under its file's heading.
 
@@ -61,7 +61,7 @@ The **Takes** column says which of three things a place uses:
 
 | Method | Sites | Takes | A callee that is a value | Pinned by |
 | --- | --- | --- | --- | --- |
-| `callMayThrow` | 2 | code, type | `asserts` throws. A missing declaration throws. A library throws unless it is one of the few that cannot (`quietLibraryCall`). A value throws if the code of any function it may be throws (`valueCandidates`); one it cannot find throws. A function's code is its body and its parameters' defaults and patterns (QA12 #3), walked by the closed list below (`codeMayThrow`). | `soundness/src/soundness/qa10Library.ts` |
+| `callMayThrow` | 2 | code, type | `asserts` throws. A missing declaration throws. A library throws unless it is one of the few that cannot (`quietLibraryCall`). A value throws if the code of any function it may be throws (`valueCandidates`); one it cannot find throws. A function's code is its body and its parameters' defaults and patterns, walked by the closed list below (`codeMayThrow`). | `soundness/src/soundness/qa10Library.ts` |
 
 ### `analysis/owners/comparators.ts`
 
@@ -118,7 +118,7 @@ The **Takes** column says which of three things a place uses:
 
 | Method | Sites | Takes | A callee that is a value | Pinned by |
 | --- | --- | --- | --- | --- |
-| `anyParameter` | 4 | code | The function whose parameter, or the member of its type a prop lands in, the checker types `any`: written `any`, implicit any, a type that does not resolve; for a call, a tagged template and a JSX element (an attribute, a child, a property of a spread). For a value, `spreadEach` asks for each function (ef52e601: `showAny`'s was passed over). | `soundness/src/soundness/erased.ts` |
+| `anyParameter` | 4 | code | The function whose parameter, or the member of its type a prop lands in, the checker types `any`: written `any`, implicit any, a type that does not resolve; for a call, a tagged template and a JSX element (an attribute, a child, a property of a spread). For a value, `spreadEach` asks for each function. | `soundness/src/soundness/erased.ts` |
 
 ### `analysis/resolution/untraced-reasons.ts`
 
@@ -154,7 +154,7 @@ The **Takes** column says which of three things a place uses:
 
 | Method | Sites | Takes | A callee that is a value | Pinned by |
 | --- | --- | --- | --- | --- |
-| `fillCall` | 1 | code | What a list is filled with by a helper: `valueCallees` first, each helper's puts (ef52e601: `addSecond`'s were missed). One it cannot follow is a hand-off. | `soundness/src/soundness/grouping.ts` |
+| `fillCall` | 1 | code | What a list is filled with by a helper: `valueCallees` first, each helper's puts. One it cannot follow is a hand-off. | `soundness/src/soundness/grouping.ts` |
 
 ### `analysis/returns/returned-values.ts`
 
@@ -254,7 +254,7 @@ The **Takes** column says which of three things a place uses:
 
 | Method | Sites | Takes | A callee that is a value | Pinned by |
 | --- | --- | --- | --- | --- |
-| `spreadFunctions` | 1 | type | Structural selection by the checker's parameter types. Each function's own parameter types are selected by `spreadEach`, and one typed `any` is TACTIQL1160 (ef52e601). | `soundness/src/soundness/valueCalleeSites.tsx` |
+| `spreadFunctions` | 1 | type | Structural selection by the checker's parameter types. Each function's own parameter types are selected by `spreadEach`, and one typed `any` is TACTIQL1160. | `soundness/src/soundness/valueCalleeSites.tsx` |
 
 ### `analysis/callbacks/feed-callbacks.ts`
 
@@ -292,7 +292,7 @@ The **Takes** column says which of three things a place uses:
 | Method | Sites | Takes | A callee that is a value | Pinned by |
 | --- | --- | --- | --- | --- |
 | `unseenAt` | 1 | type | Wording of the error only, for an action's `run` or a callee with no declaration. | `app/src/soundness/declared.ts` |
-| `blindCallee` | 1 | type | A callee typed `Function` (or `unknown` narrowed to it) or `(...args: any[]) => any` says nothing of the function that runs: schema data handed to it is TACTIQL1007 whatever else is read of it (QA12 #8). The declared signature's parameters, of each call signature of the value's type. | `soundness/src/soundness/opaqueCalleeErrors.ts` |
+| `blindCallee` | 1 | type | A callee typed `Function` (or `unknown` narrowed to it) or `(...args: any[]) => any` says nothing of the function that runs: schema data handed to it is TACTIQL1007 whatever else is read of it. The declared signature's parameters, of each call signature of the value's type. | `soundness/src/soundness/opaqueCalleeErrors.ts` |
 
 ### `analysis/callbacks/whole-reads.ts`
 
@@ -340,7 +340,7 @@ The **Takes** column says which of three things a place uses:
 
 | Method | Sites | Takes | A callee that is a value | Pinned by |
 | --- | --- | --- | --- | --- |
-| `spreadsForTag` | 1 | type | A tagged template is a call of its tag (QA12 #1): each function the tag may be (`functionsCalled`) gets what each substitution passes, its strings first; a tag it cannot follow is TACTIQL1055. The signature only for a tag of no function found, a library's or one declared without a value: what its type says each parameter takes. | `soundness/src/soundness/taggedTemplateCalls.ts` |
+| `spreadsForTag` | 1 | type | A tagged template is a call of its tag: each function the tag may be (`functionsCalled`) gets what each substitution passes, its strings first; a tag it cannot follow is TACTIQL1055. The signature only for a tag of no function found, a library's or one declared without a value: what its type says each parameter takes. | `soundness/src/soundness/taggedTemplateCalls.ts` |
 
 ### `analysis/spreads/handed-functions.ts`
 
@@ -364,16 +364,8 @@ The **Takes** column says which of three things a place uses:
 
 ## Open
 
-These places take the checker's one function and have no fixture for a value of several:
-
-- `guardContext`: tooling only.
-- `feedCalls`: probed, followed elsewhere.
-- `isMockValue`
-- `liveHandoff`
-- `valueBodies`
-- `unreadUse`
-- `registryHandedOut`, `nestedExpected`, `passCallbacks`: these read the checker's one declared type.
-- `libraryKeys`, `libraryReadsAnything`: the checker's one library function's declared types.
+The rows whose value column says "open" or "Not probed" take the checker's one function and have no fixture for a value
+of several.
 
 None is known to be wrong. A fixture that shows one wrong moves it into the table with its fix.
 
@@ -417,7 +409,7 @@ A parameter typed by the plain values it reads (`(t: { text: string }) => ...`, 
 of a function handed to a place that calls it with schema data through a type parameter of a function of the project, or
 a library's (a listener `(v: E[K]) => void` of a `Bus<{ pick: Todo }>`, a member of an object of callbacks `{ [key:
 string]: (value: V) => string }`, a callback written in place for a library's list method) is read as that data
-(`parameterDataType` in `analysis/fragment-owners.ts`): followed where the place gives it the data, or said here, as if it were
+(`parameterDataType` in `analysis/owners/parameter-types.ts`): followed where the place gives it the data, or said here, as if it were
 typed with the generated type. Its message offers the plain values only where they select: the function handed straight
 (or in an object or list) to a function of the project that takes it at a type parameter of its own no other parameter
 names (a wrapper, a debounce, a registry it makes of the functions), so that its type comes from the function. And data
@@ -426,8 +418,8 @@ type names (`instantiatedAt`), as one the function declares does. `orphanReadsSt
 hold both.
 
 A module compiled alone (a dev server, the editor) does not see every operation, and says nothing: right on a whole
-check and silent in dev, never a false alarm. `orphanReadsErrors.tsx` holds a case of each hand-over of review 7's
-findings 1, 3 and 4, used once and also called by name elsewhere; `orphanReadsQuiet.tsx` holds what stays quiet; `soundness.test.ts` holds the whole check of the
+check and silent in dev, never a false alarm. `orphanReadsErrors.tsx` holds a case of each hand-over,
+used once and also called by name elsewhere; `orphanReadsQuiet.tsx` holds what stays quiet; `soundness.test.ts` holds the whole check of the
 soundness project to exactly the first file's list, so a new fixture anywhere that gets TACTIQL1020 fails it.
 
 ## Summaries that follow calls through rings
@@ -440,27 +432,11 @@ following every path is 2^8 times.
 
 | Summary | Kept | A function still being worked on | Ring cost | Count test |
 | --- | --- | --- | --- | --- |
-| `fieldWrites` | Each module keeps its functions’ completed summaries. | A recursive call writes what the previous round found. It also assumes a write under each parameter and `this` (`assumed`, which the write rule ignores). [FieldWriteCycles](src/field-writes.ts) shares provisional summaries across modules in one compiler, only within the same round and while each function they depend on is still in progress. Rounds stop when a pass finds no new writes or callbacks. Deeper than `RING_DEPTH` (4), a write can change anything under that path. | Linear, also with every function of the ring as an entry, and with a deeper object handed each round (`fieldSitesIn` 78 → 110 from 4 to 12; ran out of memory at 12). | `writes`, `writesEach`, `deepWrites`, `deepRuns`; soundness `fieldWritesRing.ts`, `fieldWritesRingLeak.ts`, `fieldWritesRingDeep.ts` |
+| `fieldWrites` | Each module keeps its functions’ completed summaries. | A recursive call writes what the previous round found. It also assumes a write under each parameter and `this` (`assumed`, which the write rule ignores). [FieldWriteCycles](src/analysis/field-writes.ts) shares provisional summaries across modules in one compiler, only within the same round and while each function they depend on is still in progress. Rounds stop when a pass finds no new writes or callbacks. Deeper than `RING_DEPTH` (4), a write can change anything under that path. | Linear, also with every function of the ring as an entry, and with a deeper object handed each round (`fieldSitesIn` 78 → 110 from 4 to 12; ran out of memory at 12). | `writes`, `writesEach`, `deepWrites`, `deepRuns`; soundness `fieldWritesRing.ts`, `fieldWritesRingLeak.ts`, `fieldWritesRingDeep.ts` |
 | `callMayThrow` / `bodyMayThrow` | By body, and by call once final. | Taken not to throw; whatever was found with that waits until the walk that started the cycle ends, then gets its answer. Every function of a cycle reaches all the others, so they throw alike. | Linear. | `throws`; soundness `throwingRings.ts` |
 | `returnedFunctions` (`callbacksIn` through calls) | By call. | What the call returns cannot be told (`unknown`: TACTIQL1055 at the call), as a recursion followed to `CALLS_DEEP` was. | Linear. | `returned` |
-| `bindersOf` (`valueBodies`, `calleeBodies` of a parameter) | By function and parameter. | Each caller once in one search, `MAX_CALLBACK_HOPS` hops: past that, `overflow` (TACTIQL1055). | Linear for one search, quadratic over all the ring's parameters (`callSitesOf` 16 → 135 from 4 to 12). A ring of 12 handing a callback on is refused past 8 hops. Functions that hand each other the same object make fragments that spread each other on it: linked as one flat selection (`sameLevelCycle`), TACTIQL2002 only for a cycle through a field (QA12 #10, `sameObjectRing.ts`). | `callbacks` (counts `calleeBodies`) |
+| `bindersOf` (`valueBodies`, `calleeBodies` of a parameter) | By function and parameter. | Each caller once in one search, `MAX_CALLBACK_HOPS` hops: past that, `overflow` (TACTIQL1055). | Linear for one search, quadratic over all the ring's parameters (`callSitesOf` 16 → 135 from 4 to 12). A ring of 12 handing a callback on is refused past 8 hops. Functions that hand each other the same object make fragments that spread each other on it: linked as one flat selection (`sameLevelCycle`), TACTIQL2002 only for a cycle through a field (`sameObjectRing.ts`). | `callbacks` (counts `calleeBodies`) |
 | `returnedValues` / `propertyValues` | Not kept. | Depth-bounded (`depth`): past it, unknown. | Bounded by the depth, not by the ring. | none (measured: the same counts for 4, 8 and 12) |
-
-Before this round:
-- **`fieldWrites` (80792dc6):** a provisional summary was reused after the function it assumed was done.
-  `fieldWritesRingLeak.ts` `Both` hoisted `b.n` silently.
-- **`callMayThrow`:**
-  - A call five functions down was taken not to throw, because of a depth limit of 4.
-  - A call reached inside a ring was cached as not throwing.
-  - `throwingRings.ts` `DeepBefore` and `Answer` were both hoisted.
-  - A function's parameters' defaults were not walked (QA12 #3): `peer(depth, value = JSON.parse('invalid'))` in a
-    ring was taken not to throw (`throwingKindsErrors.ts` `DefaultInRing`).
-- **`returnedFunctions`:** followed every path, and overflowed the stack on a ring of 7.
-- **`fieldWrites`, a ring that hands a deeper object each round** (`walkB(p)` -> `walkA(box)` -> `walkB(box.child)`):
-  what the ring writes one step down was the assumption for a function in progress, which the rule does not count.
-  `fieldWritesRingDeep.ts`'s eight hoisted `$n` silently. With two ways down (`child`, `other`), a summary named the
-  object of every path through the ring: a ring of 12 ran out of memory, and with a callback, 150,000 summaries were
-  asked at 8.
 
 ## Libraries that read fields by name
 
@@ -481,8 +457,7 @@ and is not a diagnostic, as for `Object.freeze`. A field the package enumerates 
 reads is not fetched: a limit, stated in the guide's assumptions. A function given the data at such
 a type parameter that gives back anything else (`void`, `string`) is TACTIQL1352, as above. The
 generated types are aliases of object types, so `T extends Record<string, unknown>` infers them and
-`T → T` there is followed as well (a module generated as interfaces does not infer there: TACTIQL1352,
-the one row of `passThrough.ts` that the aliases changed).
+`T → T` there is followed as well.
 
 The rule ties key and data through the type parameter, so they may meet in different statements
 (`const columns: ColumnDef<Todo>[]` at module level, handed with `data` to `useReactTable`). A const
@@ -760,7 +735,7 @@ A value that may throw other than on a missing object (`1n / divisor`, `'n' in p
 only where nothing run between that and its read may throw first: evaluated early, it would throw its own error in place
 of the code's. One model says what may throw, for the value (`throwsOtherwise`), the statements before it
 (`throwingCallIn`) and the functions they call (`bodyMayThrow`): `codeMayThrow`. It lists the kinds that cannot throw
-by themselves; any other kind may (QA12 #2; it listed the kinds that may, and missed some).
+by themselves; any other kind may, so a kind the list misses is refused, not hoisted.
 
 | Cannot throw | On what |
 | --- | --- |
@@ -773,18 +748,18 @@ by themselves; any other kind may (QA12 #2; it listed the kinds that may, and mi
 | `[...x]`, `f(...x)`, `for (... of x)`, `const [a] = x` | a list (the library's `Array`, not a class of the project that extends it), a string, a library's `Set`, `Map` or what their methods return (`QUIET_ITERABLES`) |
 | `const { a } = x` | what is there by its type, not by `x!` or an element of a list (as `readOfMissing`) |
 | `'k' in x` | an object by its type, or proved one by `typeof x === 'object'` (and `x &&`) to its left |
-| A property read or assignment: `o.p`, `o['p']`, `o[key]`, `{ ...o }`, `const { p, ...rest } = o`, `({ p } = o)` | anything, but a getter or setter of the project runs: the one of each property named (by a constant's key too), any of the type's where the key is not known, an object's own for a spread or a rest element, not a class's, which are its prototype's (`accessorMayThrow`, `propertiesMayThrow`; QA13 #1, #2) |
-| A call, `new`, a tag | as `callMayThrow`: the function's code, and a parameter's default where the call leaves the argument out or may pass `undefined` by its type (`defaultsMayThrow`, QA13 #5) |
+| A property read or assignment: `o.p`, `o['p']`, `o[key]`, `{ ...o }`, `const { p, ...rest } = o`, `({ p } = o)` | anything, but a getter or setter of the project runs: the one of each property named (by a constant's key too), any of the type's where the key is not known, an object's own for a spread or a rest element, not a class's, which are its prototype's (`accessorMayThrow`, `propertiesMayThrow`) |
+| A call, `new`, a tag | as `callMayThrow`: the function's code, and a parameter's default where the call leaves the argument out or may pass `undefined` by its type (`defaultsMayThrow`) |
 | A call in a hoisted value: a signal's read, or one of the language's conversions that cannot throw (`pureCall`: `Number(x)`, `parseInt(x)`, `Math.max(a, b)`, `text.trim()`, by `PURE_GLOBALS`, `QUIET_PRIMITIVE_METHODS`) | strings, numbers, booleans, null or undefined by their declared types; a bigint may throw, and so may the other conversions on anything (`n.toFixed(digits)`, `BigInt(text)`, `encodeURIComponent(text)`) |
-| A hook of React's or Preact's that does not suspend (`useState`, `useMemo`, `useRef`, `useEffect`, ... not `use()`), imported from the library | what it runs during the call: `useMemo`'s function, `useState`'s initializer, `useReducer`'s `init`, `useSyncExternalStore`'s snapshot (`libraryHook`, QA13 #6) |
+| A hook of React's or Preact's that does not suspend (`useState`, `useMemo`, `useRef`, `useEffect`, ... not `use()`), imported from the library | what it runs during the call: `useMemo`'s function, `useState`'s initializer, `useReducer`'s `init`, `useSyncExternalStore`'s snapshot (`libraryHook`) |
 
 What may throw: `instanceof`, `delete`, `await`, `yield`, a class, a decorator, `using`, `for await`, a pattern in a
 `catch`, `with`, and the kinds above on anything else, including a value typed `any` or `unknown`, or a type parameter
 by its constraint. In the code before the value, a `throw` and an `if` that exits are guards (`guardsOnPath`).
 
 **Assumed:**
-- **A proxy** is not handed where a type is declared: its traps would make any property read, and `in`, throw. QA12's
-  `in` on a proxy (`InOperator`) compiles by this.
+- **A proxy** is not handed where a type is declared: its traps would make any property read, and `in`, throw.
+  `throwingAccessorQuiet.ts` `ConstantIn` compiles by this.
 - **A binding read before its declaration** (`let`'s temporal dead zone) is TypeScript's to report.
 - **A library's iterator** (`Array`, `Set`, `Map`) is the language's, not patched.
 - **A library type the project adds to** (`declare global { interface Map<K, V> { ... } }`, a member or an overload in
@@ -795,8 +770,8 @@ by its constraint. In the code before the value, a `throw` and an `if` that exit
   has its code in a patched prototype the compiler does not see: read or called on schema data, a getter, a method,
   one handed a callback, it is TACTIQL1007 at the access (`reportAddedMember`, `libraryAugmentedErrors.ts`).
 - **An accessor added at runtime** (`Object.defineProperty(list, '0', { get })`, on an index or any property) is outside
-  the model, like a patched prototype: a property read runs what the value's type declares. QA13's `SpreadListGetter`
-  compiles by this.
+  the model, like a patched prototype: a property read runs what the value's type declares.
+  `throwingAccessorQuiet.ts` `DefinedIndexGetter` compiles by this.
 - **The language's globals are the language's** (`Number`, `Math`, `parseInt`, `String.prototype.trim`, ...): a conversion in an
   argument is computed where the query starts (`pureCall`) when no binding of the module has its name and the module assigns
   nothing to it or through it (`Math.max = f`, `globalThis.Number = f`, `String.prototype.trim = f`). Another module's
@@ -814,7 +789,7 @@ cannot throw on (12) compile.
 ## What the compiled code evaluates again
 
 A getter or a call in a source expression the output writes a second time runs twice, and may answer otherwise the
-second time (QA13 #16). Each place, with its test:
+second time. Each place, with its test:
 
 - **A guard before the call that starts the query** (an early return, `&&`, `? :` around the call) held when it
   started: no variable, read once (`heldAtStart`; `guardHeldAtStart.ts` usePreviousGuard, useTernaryGuard,
@@ -842,7 +817,7 @@ definition's parameter (destructured once in `variables`), a page's variables (c
 
 [`test/soundnessSites.test.ts`](test/soundnessSites.test.ts) checks three things:
 
-1. **The sites match the table.** It scans `src/*.ts` for the patterns above and counts sites per
+1. **The sites match the table.** It scans every `.ts` file under `src/` for the patterns above and counts sites per
    method (or function) in each file. That count must equal the table's `Sites`, row for row,
    under the file's heading. A new site in any file in a method without a row fails, and so does a
    site added to or removed from a row's method.
@@ -862,7 +837,7 @@ definition's parameter (destructured once in `variables`), a page's variables (c
   no longer reaches the site.
 - **A renamed method**: its row's name.
 - **Run time**: one copy of `src/` and the compilation of the pinned fixtures, in four projects
-  (app, soundness, live, optimistic), on one backend. About fifteen seconds alone on a quiet
+  (app, soundness, live, libraries), on one backend. About fifteen seconds alone on a quiet
   machine.
 - **What it does not check**: that the value column is true. That is what each row's fixture
   and the soundness tests it names are for. The test only keeps the list complete and each row
@@ -915,7 +890,7 @@ an imported component, that M hands a value to. Then the references resolved are
 nodes, and M's analysis has read that file's text: a **nodes** read, by the definition above,
 though no row counts it. `columnsChangedElsewhere.tsx` in the soundness fixture project is one:
 whether its columns get TACTIQL1055 depends on what `ColumnAdder` and `addColumn`, in another
-module, do with them (`propUse` and `through`). `usesOf` crosses files in many fixtures
+module, do with them (`propUse` and `unreadThrough`). `usesOf` crosses files in many fixtures
 (`dataGridErrors.tsx` into `dataGridColumns.ts`). That file is in the import closure of M or of
 a module it reached, so `depends.files` covers its text, and today `update` drops every
 analysis.
@@ -1047,10 +1022,9 @@ analysis.
 | `readRoots` | 1 | nodes | a declaration's position (its key) |
 | `fieldSitesIn` | 2 | nodes | the bodies of accessors declared in other files |
 | `runByHidden` | 1 | path |  |
-| `callWrites` | 2 | path |  |
-| `boundOf` | 2 | mixed | a const's initializer; and whether the bound function is a library's (path) |
+| `boundOf` | 1 | nodes | a const's initializer |
 | `libraryFunction` | 1 | path |  |
-| `invokedBy` | 1 | path |  |
+| `declaredInProject` | 1 | path |  |
 | `heldClass` | 2 | nodes | a const's initializer (the class it holds) |
 | `classesOf` | 2 | nodes | a class declaration's members |
 | `writeTarget` | 1 | own |  |
@@ -1058,7 +1032,6 @@ analysis.
 | `dataReach` | 1 | path | whether a type is a package's |
 | `handedWithRefused` | 1 | own | a parameter of a function of the module |
 | `bindingDiffers` | 1 | own |  |
-| `keepsInside` | 1 | path |  |
 | `builtinKeeps` | 1 | path |  |
 | `memberWritten` | 1 | identity |  |
 | `slotDefaults` | 1 | nodes | a parameter's or binding's default expression |
@@ -1234,8 +1207,7 @@ analysis.
 | `staysLocal` | 2 | own |  |
 | `writtenMembers` | 1 | nodes | a const's initializer |
 | `providedFunctionContexts` | 1 | nodes | a const's initializer (`createContext`) |
-| `listItems` | 1 | nodes | a const's initializer (an array literal, `.apply()`'s list), where `unchangedList` finds nothing changes it (this module: `assignedWrite`; another: the host's `listWriter`) |
-| `expandArguments` | 1 | nodes | a const's initializer (an array literal spread into a call), where `unchangedList` finds nothing changes it (this module: `assignedWrite`; another: the host's `listWriter`) |
+| `writtenList` | 1 | nodes | a const's initializer (an array literal, spread into a call or `.apply()`'s list), where `unchangedList` finds nothing changes it (this module: `assignedWrite`; another: the host's `listWriter`) |
 | `passCallbacks` | 1 | nodes | the function a call runs |
 | `bindCallbacks` | 4 | nodes | the function a call runs |
 | `bindListedCallbacks` | 1 | nodes | the kind of a held list's declaration (a message only: where a module changes it, the host's `listWriter`) |

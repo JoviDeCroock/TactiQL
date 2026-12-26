@@ -15,12 +15,12 @@
  */
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Browser, type BrowserPage } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { compileLimit, lookUntil } from '../../../vitest.shared';
+import { compileLimit } from '../../../vitest.shared';
+import { $, alive, click, freePort, isHydrated, text, treeOf, until, untilAnswered } from './helpers';
 
 const example = join(dirname(fileURLToPath(import.meta.url)), '..');
 const root = join(example, 'e2e', 'countries');
@@ -28,26 +28,6 @@ const nextBin = join(example, 'node_modules', 'next', 'dist', 'bin', 'next');
 
 /** The servers a run started (gitignored, as `.next-e2e-*`): a run killed before its `afterAll` stops them next time. */
 const pidsDir = join(root, '.next-e2e-journal', 'pids');
-
-function treeOf(pid: number): number[] {
-  const children = new Map<number, number[]>();
-  for (const line of execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n')) {
-    const [child, parent] = line.trim().split(/\s+/).map(Number);
-    children.set(parent!, [...(children.get(parent!) ?? []), child!]);
-  }
-  const all = [pid];
-  for (let index = 0; index < all.length; index++) all.push(...(children.get(all[index]!) ?? []));
-  return all.reverse();
-}
-
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 // The servers an earlier run left: only a `next` started by this test, by its pid file and its command.
 if (existsSync(pidsDir)) {
@@ -91,50 +71,6 @@ function build(bundler: Bundler, distDir: string): Promise<string> {
       else reject(new Error(`next build exited with ${code}:\n${output}`));
     });
   });
-}
-
-async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => resolve(port));
-    });
-  });
-}
-
-/**
- * Waits for a check of what this process holds (the page happy-dom runs here, a child's output or
- * exit, a file): `lookUntil`'s rule, a look every 100 ms, given up only after `timeout` ms and
- * `timeout / 100` looks, so a stall of this process does not use up the wait of the page's work.
- */
-async function until(check: () => boolean, timeout: number, describe: () => string = () => ''): Promise<void> {
-  const passed = (): boolean => {
-    try {
-      return check();
-    } catch {
-      return false;
-    }
-  };
-  if (!(await lookUntil(passed, (seen) => seen, { timeout, every: 100 }))) throw new Error(`Timed out. ${describe()}`);
-}
-
-/**
- * Waits for an answer of the server, on the clock: each look is a request the server answers, which
- * can take seconds while it compiles, so a count of looks would stretch the wait as much; and the
- * work waited for is the server's, in its own process, while a look still comes after any stall of
- * this one before the wait ends.
- */
-async function untilAnswered(check: () => Promise<boolean>, timeout: number, describe: () => string = () => ''): Promise<void> {
-  const deadline = Date.now() + timeout;
-  for (;;) {
-    try {
-      if (await check()) return;
-    } catch {}
-    if (Date.now() > deadline) throw new Error(`Timed out. ${describe()}`);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
 }
 
 interface Server {
@@ -199,12 +135,6 @@ function visitor(cookie?: { url: string; country: string }): { browser: Browser;
   if (cookie) browser.defaultContext.cookieContainer.addCookies([{ key: 'country', value: cookie.country, originURL: new URL(cookie.url), path: '/' }]);
   return { browser, sent };
 }
-
-const $ = (page: BrowserPage, selector: string) => page.mainFrame.document.querySelector(selector);
-const text = (page: BrowserPage, selector: string) => $(page, selector)?.textContent ?? null;
-const click = (page: BrowserPage, selector: string) => ($(page, selector) as unknown as { click(): void }).click();
-/** React attaches its fiber to elements it hydrated. */
-const isHydrated = (element: object | null) => !!element && Object.keys(element).some((key) => key.startsWith('__reactFiber'));
 
 async function open(browser: Browser, url: string, hydrated = '#next'): Promise<BrowserPage> {
   const page = browser.newPage();

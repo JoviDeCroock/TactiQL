@@ -3,18 +3,10 @@
  * is not installed here: the component subscribes the way its `useSignals()` does, with an
  * `effect` behind `useSyncExternalStore`, and records every value it renders.
  */
-import { Window } from 'happy-dom';
 import { computed, effect } from '@preact/signals-core';
 import { sessionScenarios, type SessionReader } from './session.ts';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const { StrictMode, act, createElement: h, useEffect, useState, useSyncExternalStore } = await import('react');

@@ -17,7 +17,7 @@ import { isConstName } from '../bindings/assignments.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 import { shortText } from '../provenance.ts';
 import { constraintOf, withoutNullish } from './expected-types.ts';
-import { unseenFields } from '../packages/unnamed-fields.ts';
+import { UNSEEN_FIELD } from '../packages/unnamed-fields.ts';
 import { isLoose } from '../packages/selected-types.ts';
 import { isGenericData, recordSlots } from '../owners/record-slots.ts';
 import { functionsCalled, mayBeProjectFunction } from './function-values.ts';
@@ -30,10 +30,6 @@ import { membersNamed } from './member-writes.ts';
 import { computedNames } from '../places/passed-arguments.ts';
 import { thisOwner } from '../module/captures.ts';
 import { isGlobalObject, objectValues, propertyValues } from '../spreads/held-values.ts';
-
-// ---------------------------------------------------------------------------
-// Callbacks: functions handed to project code that calls them with schema data
-// ---------------------------------------------------------------------------
 
 /**
  * The parameter of the function around an expression that it is, as a path: a
@@ -159,12 +155,20 @@ function elementOfParam(mod: ModuleAnalysis, fn: FnNode, index: number, depth: n
   return base && { ...base, path: [...base.path, ELEMENT] };
 }
 
-/**
- * The parameters of a function type that take schema data of fixed types
- * (`(todo: Todo) => void`, `(info: { item: Todo }) => ...`): what a function passed for
- * it reads of them can only be known from its own code. Parameters typed generically
- * (`(item: T) => ...`) or only structurally (`Pick<Todo, 'id'>`) are not among them.
- */
+/** The `const` of a name among some statements. */
+function constIn(mod: ModuleAnalysis, statements: readonly Ast.Statement[], name: string): Ast.VariableDeclaration | undefined {
+  const k = mod.kind;
+  for (const statement of statements) {
+    if (statement.kind !== k.VariableStatement) continue;
+    const declarationList = (statement as Ast.VariableStatement).declarationList;
+    if (!(declarationList.flags & mod.host.backend.ast.NodeFlags.Const)) continue;
+    for (const declaration of declarationList.declarations) {
+      if (declaration.name.kind === k.Identifier && textOf(mod, declaration.name) === name) return declaration;
+    }
+  }
+  return undefined;
+}
+
 /**
  * The components a const of an enclosing function or the module holds, by name, found among the statements (for a
  * message): `const Alias = Row` holds Row; `const Row = rows[density] ?? Compact` the components of `rows` written out and
@@ -172,20 +176,9 @@ function elementOfParam(mod: ModuleAnalysis, fn: FnNode, index: number, depth: n
  */
 export function heldComponents(mod: ModuleAnalysis, name: string, from: Ast.Node): { text: string; names: string[] } | undefined {
   const k = mod.kind;
-  const constIn = (statements: readonly Ast.Statement[], wanted: string): Ast.Expression | undefined => {
-    for (const statement of statements) {
-      if (statement.kind !== k.VariableStatement) continue;
-      const declarationList = (statement as Ast.VariableStatement).declarationList;
-      if (!(declarationList.flags & mod.host.backend.ast.NodeFlags.Const)) continue;
-      for (const declaration of declarationList.declarations) {
-        if (declaration.name.kind === k.Identifier && textOf(mod, declaration.name) === wanted) return declaration.initializer;
-      }
-    }
-    return undefined;
-  };
   let initializer: Ast.Expression | undefined;
   for (let scope: Ast.Node | undefined = from.parent; scope && !initializer; scope = scope.parent) {
-    if (scope.kind === k.Block || scope.kind === k.SourceFile) initializer = constIn((scope as Ast.Block).statements, name);
+    if (scope.kind === k.Block || scope.kind === k.SourceFile) initializer = constIn(mod, (scope as Ast.Block).statements, name)?.initializer;
   }
   if (!initializer) return undefined;
   const value = skipOuter(mod, initializer);
@@ -196,7 +189,7 @@ export function heldComponents(mod: ModuleAnalysis, name: string, from: Ast.Node
       const text = textOf(mod, node);
       if (/^[A-Z]/.test(text)) names.add(text);
       // An object of the module written out (`rows` of `rows[density]`): the components it holds.
-      const object = constIn(mod.sourceFile.statements, text);
+      const object = constIn(mod, mod.sourceFile.statements, text)?.initializer;
       if (object && skipOuter(mod, object).kind === k.ObjectLiteralExpression) {
         for (const property of (skipOuter(mod, object) as Ast.ObjectLiteralExpression).properties) {
           const held = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
@@ -221,7 +214,7 @@ export function pickOf(mod: ModuleAnalysis, declared: Sync.Type): string {
   const index = fixedDataParameters(mod, declared)[0];
   const signature = index === undefined ? undefined : mod.facts.callSignaturesOf(callable)[0];
   const typename = signature ? mod.facts.carried(mod.facts.parameterType(signature, index!))[0] : undefined;
-  return typename ? `Pick<${typename}, ${unseenFields().map((field) => `'${field}'`).join(' | ')}>` : 'a type with the fields it reads';
+  return typename ? `Pick<${typename}, '${UNSEEN_FIELD}'>` : 'a type with the fields it reads';
 }
 
 /**
@@ -237,19 +230,17 @@ export function pickedFromWritten(mod: ModuleAnalysis, node: Ast.Node): { object
   const object = skipOuter(mod, access.expression);
   if (object.kind !== k.Identifier) return undefined;
   const name = textOf(mod, object);
-  for (const statement of mod.sourceFile.statements) {
-    if (statement.kind !== k.VariableStatement) continue;
-    const declarationList = (statement as Ast.VariableStatement).declarationList;
-    if (!(declarationList.flags & mod.host.backend.ast.NodeFlags.Const)) continue;
-    for (const declaration of declarationList.declarations) {
-      if (declaration.name.kind !== k.Identifier || textOf(mod, declaration.name) !== name) continue;
-      if (!declaration.initializer || skipOuter(mod, declaration.initializer).kind !== k.ObjectLiteralExpression) return undefined;
-      return { object: name, key: textOf(mod, skipOuter(mod, access.argumentExpression)), typed: !!declaration.type };
-    }
-  }
-  return undefined;
+  const declaration = constIn(mod, mod.sourceFile.statements, name);
+  if (!declaration?.initializer || skipOuter(mod, declaration.initializer).kind !== k.ObjectLiteralExpression) return undefined;
+  return { object: name, key: textOf(mod, skipOuter(mod, access.argumentExpression)), typed: !!declaration.type };
 }
 
+/**
+ * The parameters of a function type that take schema data of fixed types
+ * (`(todo: Todo) => void`, `(info: { item: Todo }) => ...`): what a function passed for
+ * it reads of them can only be known from its own code. Parameters typed generically
+ * (`(item: T) => ...`) or only structurally (`Pick<Todo, 'id'>`) are not among them.
+ */
 export function fixedDataParameters(mod: ModuleAnalysis, type: Sync.Type): readonly number[] {
   const { TypeFlags } = mod.host.backend.sync;
   const callable = withoutNullish(mod, constraintOf(mod, type));

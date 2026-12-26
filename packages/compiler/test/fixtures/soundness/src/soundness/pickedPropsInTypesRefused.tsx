@@ -2,8 +2,8 @@ import { Component } from 'react';
 import { startQuery, type Todo } from '../graphql';
 
 // A prop typed with some of a schema type's fields (pickedProps.tsx) inside a list, a tuple, a map or a promise, or as a
-// class component's props. Each is refused where the field is read and where the data is passed; a check that skips
-// library types must leave them so (pickedPropsInTypes.tsx has the shapes that are followed).
+// class component's props. Each is refused where the field is read and where the data is passed (a class component's only
+// at the read); a check that skips library types must leave them so (pickedPropsInTypes.tsx has the shapes that are followed).
 type Picked = Pick<Todo, 'text' | 'author'>;
 
 function ListedRows({ todos }: { todos: ReadonlyArray<Picked> }) {

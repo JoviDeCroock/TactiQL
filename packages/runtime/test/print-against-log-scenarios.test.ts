@@ -20,38 +20,29 @@
  * type of the result at a link or in a list of it, `link to User from Todo`: in the log's words too),
  * the call's own (its `refetch`, `remove`, `insert`) and Graphcache's own asks (see `verdicts`).
  */
-import { appendFileSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { effect } from '@preact/signals-core';
 import { cacheExchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { buildSchema, printSchema } from 'graphql';
-import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import {
   Compiler,
   mutationAsks,
   resolveConfig,
-  type AfterMutation,
   type LinkedOperation,
   type MutationAsk,
-  type MutationCache,
 } from '../../compiler/src/index.ts';
+import { type Rule, writeModules } from './compiled-project.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
 import { requestLog } from '../src/testing.ts';
 import { createServer, optimisticSDL } from './optimistic.ts';
 import { until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const { Suspense, createElement: h } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { act } = await import('react');
@@ -60,13 +51,10 @@ const { Provider } = await import('../src/react.ts');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, '../../compiler/test/fixtures/print-scenarios');
-const sources = join(here, '..', 'src');
 const scratch = join(here, '.scratch', `print-scenarios-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 type Backend = 'tsrs' | 'typescript';
-
-type Rule = { readonly cache: MutationCache; readonly rows: readonly AfterMutation[] };
 
 /**
  * The fixture compiled by one backend: its operations, the rule after each mutation as print has
@@ -80,33 +68,18 @@ async function compile(backend: Backend, out?: string, graphcache = false) {
   cpSync(fixture, root, { recursive: true });
   // Said either way: the copy is under a package that depends on Graphcache, which the compiler would take as the app's.
   const config = resolveConfig({ root, schema: 'schema.graphql', backend, signals: true, graphcache });
-  const started = performance.now();
   const compiler = await Compiler.create(config);
   try {
     const result = compiler.check();
     const files = readdirSync(join(root, 'src')).filter((file) => /\.tsx?$/.test(file) && !file.startsWith('graphql'));
-    if (out) {
-      mkdirSync(out, { recursive: true });
-      for (const file of ['graphql.ts', ...files]) {
-        const path = join(root, 'src', file);
-        const code =
-          (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
-          readFileSync(path, 'utf8');
-        const resolved = code.replace(
-          /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-          (_match, quote: string, entry: string | undefined) =>
-            `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
-        );
-        writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
-      }
-    }
+    if (out) writeModules(compiler, root, ['graphql.ts', ...files], out);
     const queries = queriesOf(result.operations);
     const rules = new Map<string, Rule>(
       result.operations
         .filter((each) => each.kind === 'mutation')
         .map((each) => [each.name, compiler.afterMutation(each, queries)] as const),
     );
-    return { diagnostics: result.diagnostics, operations: result.operations, rules, ms: performance.now() - started };
+    return { diagnostics: result.diagnostics, operations: result.operations, rules };
   } finally {
     compiler.close();
   }
@@ -221,12 +194,6 @@ const apps = {
 };
 const operations = tsrs.operations;
 
-/** With `TACTIQL_PRINT_TABLE=<file>`, the tables and the compile times go to that file. */
-const report = (text: string) => {
-  const file = process.env.TACTIQL_PRINT_TABLE;
-  if (file) appendFileSync(file, `${text}\n\n`);
-};
-
 const wait = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
 /**
@@ -269,7 +236,6 @@ describe('tactiql print <mutation> against the request log: optimistic values, i
         mutationAsks(operationOf(linked, scenario.call), queriesOf(linked));
       expect(of(typescript.operations), scenario.name).toEqual(of(operations));
     }
-    report(`compiled in ${Math.round(tsrs.ms)} ms (tsrs), ${Math.round(typescript.ms)} ms (typescript)`);
   });
 
   it('says an insert with refetch: false asks no query again, its list included', () => {
@@ -290,10 +256,6 @@ describe('tactiql print <mutation> against the request log: optimistic values, i
     it(
       `[${cache}] every scenario: print's yes is asked, no is not, may is either; each ask says why`,
       async () => {
-        const table: string[] = [
-          '| scenario | query | print says | request log says | agree |',
-          '| --- | --- | --- | --- | --- |',
-        ];
         const disagreements: string[] = [];
         const { operations, queries, rules, Todos, Detail, Feed, Calls, liveFor } = apps[cache];
         for (const scenario of scenarios) {
@@ -381,9 +343,6 @@ describe('tactiql print <mutation> against the request log: optimistic values, i
                   ? `left alone: ${skipped.get(verdict.query)!.join('; ')}`
                   : 'not asked';
               const agree = says === 'may' || (says === 'yes') === was;
-              table.push(
-                `| ${scenario.name} | ${verdict.query} | ${printed} | ${ran} | ${agree ? (says === 'may' ? 'conditional' : 'yes') : '**NO**'} |`,
-              );
               if (!agree)
                 disagreements.push(`${scenario.name} › ${verdict.query}: print "${printed}", runtime "${ran}"`);
               // A feed asked again is asked for both pages it has.
@@ -425,7 +384,6 @@ describe('tactiql print <mutation> against the request log: optimistic values, i
             await act(async () => screen.unmount());
           }
         }
-        report(`[${cache}]\n${table.join('\n')}`);
         expect(disagreements).toEqual([]);
       },
       compileLimit(7),

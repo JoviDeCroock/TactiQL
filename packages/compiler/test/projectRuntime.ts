@@ -1,5 +1,5 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -9,6 +9,21 @@ const here = dirname(fileURLToPath(import.meta.url));
  * copies it into its src, so the runtime resolves there without a build (else TACTIQL1353).
  */
 export const runtimeStub = join(here, 'fixtures', 'app', 'src', 'runtime.d.ts');
+
+/** Copies the project `fixtures/<name>` to `root`, without the modules a compile generated in it. */
+export function copyFixture(name: string, root: string): void {
+  const fixture = join(here, 'fixtures', name);
+  cpSync(fixture, root, { recursive: true, filter: (path) => !basename(path).startsWith('graphql.') });
+  copyTaken(fixture, root);
+}
+
+/** Gives a copy of a fixture project what its tsconfig.json takes from `fixtures/app`: the compiler options, the stubs. */
+export function copyTaken(fixture: string, root: string): void {
+  const config = JSON.parse(readFileSync(join(fixture, 'tsconfig.json'), 'utf8'));
+  if (!config.extends) return;
+  cpSync(join(fixture, config.extends), join(root, 'tsconfig.json'));
+  for (const path of config.include.slice(1)) cpSync(join(fixture, path), join(root, 'src', basename(path)));
+}
 
 /** Links the built runtime into a project outside the repository, as an app installs it. */
 export function linkRuntime(root: string): void {

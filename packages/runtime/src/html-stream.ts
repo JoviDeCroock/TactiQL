@@ -257,7 +257,7 @@ const servedBy = new WeakMap<Client, HtmlStreamScope>();
  * too) holds what an earlier visitor's render fetched, and its cache would answer this one
  * with it: refused, in development and production alike.
  */
-export function claim(client: Client, scope: HtmlStreamScope, what: string): void {
+function claim(client: Client, scope: HtmlStreamScope, what: string): void {
   if (isSharedClient(client)) return;
   const first = servedBy.get(client);
   if (first === undefined) return void servedBy.set(client, scope);

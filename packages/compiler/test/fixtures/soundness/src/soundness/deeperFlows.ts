@@ -1,6 +1,6 @@
 import { startQuery, type Todo, type User } from '../graphql';
 
-// One step deeper than the built-ins and filled containers of boxes.ts (review L4): each
+// One step deeper than the built-ins and filled containers of boxes.ts: each
 // runs against the server with the guard on.
 
 // Nested values through built-ins that box data again.

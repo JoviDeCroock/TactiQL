@@ -8,10 +8,10 @@ import { effect, signal } from '@preact/signals-core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { cacheExchange } from '@urql/core';
 import { describe, expect, it } from 'vitest';
-import { mutationExecutor, type CompiledDefinition, type CompiledFeedDefinition } from '../src/client.ts';
+import { mutationExecutor, type CompiledFeedDefinition } from '../src/client.ts';
 import { afterCacheExchange, type OperationArtifact } from '../src/index.ts';
 import { connect, isRefreshing, isStale, refetch } from '../src/signals.ts';
-import { helpdeskServer, noteQuery, setStatus, ticketQuery } from './helpdesk.ts';
+import { byId, helpdeskServer, noteQuery, setStatus, ticketQuery } from './helpdesk.ts';
 import { gate } from './optimistic.ts';
 import { createServer, until } from './scenarios.ts';
 
@@ -21,13 +21,6 @@ interface Shown {
   status: string;
   internalNote?: string;
 }
-
-const byId = (artifact: OperationArtifact): CompiledDefinition => ({
-  artifact,
-  arity: 1,
-  variables: (id) => [{ id }, id],
-  read: (data) => (data as { ticket: Shown }).ticket,
-});
 
 /** A live query of a ticket, and what an effect saw each time it ran: the text, and `[refreshing]` while the helper says so. */
 function watchTicket(client: Parameters<typeof connect>[0], artifact: OperationArtifact, id: string, options?: object) {

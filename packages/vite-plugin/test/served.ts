@@ -1,23 +1,14 @@
 /**
  * The project the tests of what a running tool serves edit (`served.test.ts`, the unplugin's
- * `served.test.ts`, the manifest tests): a generated app of about `22 + lists + widgets` modules with
+ * `served.test.ts`, the manifest tests): a generated app of about 30 modules with
  * React linked in, and the edits a step makes to its files. The steps are in `served-scenarios.ts`, the
  * cold build a tool is held to in `served-reference.ts`, and `play` in `served-play.ts`.
  */
 import type { BackendName } from '@tactiql/compiler';
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { linkReact } from './link-react.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** Inside the package, so the projects resolve the runtime, `@urql/core` and `graphql`. */
@@ -34,10 +25,6 @@ export function replace(root: string, file: string, from: string, to: string): v
   write(root, file, text.replace(from, to));
 }
 export const remove = (root: string, file: string) => rmSync(join(root, file), { recursive: true, force: true });
-export function rename(root: string, from: string, to: string): void {
-  mkdirSync(dirname(join(root, to)), { recursive: true });
-  renameSync(join(root, from), join(root, to));
-}
 
 /** The source modules of a project (from its root), the generated module and declaration files aside. */
 export function sources(root: string): string[] {
@@ -60,23 +47,13 @@ export function sources(root: string): string[] {
 }
 
 /** A generated project at `name` for a backend, with React linked from the runtime's dependencies. */
-export function makeProject(name: string, backend: BackendName, lists = 2, widgets = 6): string {
+export function makeProject(name: string, backend: BackendName): string {
   const root = join(scratch, name);
   rmSync(root, { recursive: true, force: true });
   mkdirSync(root, { recursive: true });
-  generate(root, backend, lists, widgets);
-  linkModules(root);
+  generate(root, backend);
+  linkReact(root);
   return realpathSync(root);
-}
-
-function linkModules(root: string): void {
-  const runtime = join(here, '..', '..', 'runtime', 'node_modules');
-  mkdirSync(join(root, 'node_modules', '@types'), { recursive: true });
-  for (const dependency of ['react', 'react-dom', '@types/react', '@types/react-dom']) {
-    if (existsSync(join(runtime, dependency)) && !existsSync(join(root, 'node_modules', dependency))) {
-      symlinkSync(realpathSync(join(runtime, dependency)), join(root, 'node_modules', dependency), 'dir');
-    }
-  }
 }
 
 const SCHEMA = `type Query {
@@ -129,8 +106,8 @@ export function Avatar({ user }: { user: User }) {
 const FIELDS = ['todo.text', 'todo.status', 'todo.note', 'todo.due', 'todo.priority', 'todo.tags.join()'];
 const groupOf = (n: number) => `g${n % 3}`;
 
-/** Writes the project: about `22 + lists + widgets` modules. */
-export function generate(root: string, backend: BackendName, lists: number, widgets: number): void {
+/** Writes the project. */
+function generate(root: string, backend: BackendName): void {
   const files: Record<string, string> = {};
   const add = (file: string, text: string) => (files[file] = text);
   add('schema.graphql', SCHEMA);
@@ -166,7 +143,7 @@ export default defineConfig({
     ) + '\n',
   );
   add('tsconfig.json', JSON.stringify({ extends: './tsconfig.base.json', include: ['src'] }, null, 2) + '\n');
-  const listNames = Array.from({ length: lists }, (_, k) => `List${k}`);
+  const listNames = ['List0', 'List1'];
   add(
     'src/main.tsx',
     `import { createRoot } from 'react-dom/client';
@@ -380,7 +357,7 @@ export function SearchPage({ text, wide = false }: { text: string; wide?: boolea
 }
 `,
   );
-  for (let n = 0; n < widgets; n++) {
+  for (let n = 0; n < 6; n++) {
     add(
       `src/widgets/${groupOf(n)}/W${n}.tsx`,
       `import type { Todo } from '../../graphql';
@@ -391,9 +368,8 @@ export function W${n}({ todo }: { todo: Todo }) {
 `,
     );
   }
-  for (let k = 0; k < lists; k++) {
-    const per = Math.max(1, Math.floor(widgets / Math.max(1, lists)));
-    const mine = Array.from({ length: per }, (_, i) => k * per + i).filter((n) => n < widgets);
+  for (let k = 0; k < 2; k++) {
+    const mine = [0, 1, 2].map((i) => k * 3 + i);
     add(
       `src/lists/List${k}.tsx`,
       `import { startQuery } from '../graphql';

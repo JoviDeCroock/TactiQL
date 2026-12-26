@@ -68,3 +68,6 @@ export function placeholderFor(type: GraphQLInputType, depth = 0): JsLiteral | u
   }
   return undefined;
 }
+
+/** A text as a single-quoted JavaScript string. */
+export const quote = (text: string): string => `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;

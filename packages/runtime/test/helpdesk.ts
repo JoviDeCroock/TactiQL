@@ -7,6 +7,7 @@
  */
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
 import { buildSchema, execute, parse } from 'graphql';
+import type { CompiledDefinition } from '../src/client.ts';
 import type { OperationArtifact } from '../src/index.ts';
 
 /** The help desk's schema; the compiler's fixture `patch-print` compiles against the same text. */
@@ -295,6 +296,14 @@ export const noteQuery = query(
   'query NoteQuery($id: ID!, $run: Int) { ticket(id: $id, run: $run) { __typename id status internalNote } }',
   { typenames: ['Ticket'], reads: { Ticket: ['internalNote', 'status'] } },
 );
+/** `defineQuery((query, id: string) => query.ticket({ id }))`, over one of the help desk's ticket queries. */
+export const byId = (artifact: OperationArtifact): CompiledDefinition => ({
+  artifact,
+  arity: 1,
+  variables: (id) => [{ id }, id],
+  read: (data) => (data as { ticket: unknown }).ticket,
+});
+
 /** The ticket's timeline: a field with arguments. */
 export const timelineQuery = query(
   'TimelineQuery',

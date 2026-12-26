@@ -3,10 +3,9 @@
  * diagnostics as the worker sends them: the compiler's, with every offset also as a range in the
  * text the checker had (the server may no longer hold that text, for a file it never opened).
  */
-import { readFileSync } from 'node:fs';
 import { BYTE_ORDER_MARK, hasByteOrderMark, type Diagnostic } from '@tactiql/compiler';
 import type { Kind, Stage } from './stages.ts';
-import { LineIndex, textHash, type Position, type Range } from './text.ts';
+import { LineIndex, readText, textHash, type Position, type Range } from './text.ts';
 
 export interface Job {
   type: 'job';
@@ -144,7 +143,6 @@ export interface QuestionAnswer {
   id: number;
   /** Undefined: nothing there, or the compiler holds other text. */
   answer: Questions[QuestionKind]['answer'] | undefined;
-  ms: number;
 }
 
 export type FromWorker =
@@ -152,7 +150,7 @@ export type FromWorker =
   | JobResult
   | QuestionAnswer
   | { type: 'failed'; message: string }
-  | { type: 'error'; message: string; generation: number; stage: Stage; ended: boolean }
+  | { type: 'error'; message: string; stage: Stage; ended: boolean }
   | { type: 'closed'; watchdogs: number; timers: number };
 
 export type ToWorker = Job | QuestionAsk | { type: 'close' };
@@ -163,7 +161,7 @@ export type ToWorker = Job | QuestionAsk | { type: 'close' };
  * mark (see the compiler's `sourceText`); where the text the editor and the disk have starts with
  * one (`marked`, or the disk's text read here), they are moved into the text with it.
  */
-export function placesOf(textOf: (file: string) => string | undefined, marked: (file: string) => boolean = () => false) {
+export function placesOf(textOf: (file: string) => string | undefined, marked: (file: string) => boolean) {
   const texts = new Map<string, { index: LineIndex; hash: string | undefined; text: string; shift: number }>();
   const read = (file: string) => {
     let found = texts.get(file);
@@ -171,11 +169,7 @@ export function placesOf(textOf: (file: string) => string | undefined, marked: (
       let text = textOf(file);
       let shift = 0;
       if (text === undefined) {
-        try {
-          text = readFileSync(file, 'utf8');
-        } catch {
-          text = '';
-        }
+        text = readText(file) ?? '';
         if (hasByteOrderMark(text)) shift = 1;
       } else if (marked(file)) {
         text = BYTE_ORDER_MARK + text;
@@ -203,7 +197,7 @@ export function placesOf(textOf: (file: string) => string | undefined, marked: (
 }
 
 /** The worker's side: ranges for one result's diagnostics, in the text the editor has (`placesOf`). */
-export function wireOf(textOf: (file: string) => string | undefined, marked: (file: string) => boolean = () => false) {
+export function wireOf(textOf: (file: string) => string | undefined, marked: (file: string) => boolean) {
   const { at, index, hash } = placesOf(textOf, marked);
   return (found: Diagnostic, kind: Kind): WireDiagnostic => {
     // Offsets in the text the editor has.
@@ -227,10 +221,5 @@ export function wireOf(textOf: (file: string) => string | undefined, marked: (fi
 
 /** Whether a file on disk starts with a byte order mark. */
 export function markedOnDisk(file: string): boolean {
-  try {
-    const head = readFileSync(file).subarray(0, 3);
-    return head.length === 3 && head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf;
-  } catch {
-    return false;
-  }
+  return hasByteOrderMark(readText(file) ?? '');
 }

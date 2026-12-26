@@ -1,6 +1,6 @@
 /**
  * What a view that left the screen leaves behind under urql's document cache (`Retired` in
- * optimistic.ts): the bounds (50 views a client, 8 patches over one key), and what lets it go
+ * views.ts): the bounds (50 views a client, 8 patches over one key), and what lets it go
  * (a server's payload for the key, the client being replaced). Let go, the key's next mount is a
  * plain miss, as without it: it asks. Nothing is kept on a server. The cases where it answers a
  * later mount are the table of later-mount.test.ts.

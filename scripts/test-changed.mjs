@@ -131,19 +131,27 @@ function readersOf(file) {
     );
   const fixture = /^(packages|examples)\/([^/]+)\/test\/fixtures\/([^/]+)/.exec(file);
   if (fixture) {
-    const name = fixture[3];
-    return named([
-      `fixtures', '${name}'`,
-      `fixtures/${name}`,
-      (text) => text.includes(`'${name}'`) && text.includes("'fixtures'"),
-    ]);
+    // Its project, and those whose tsconfig.json takes the file from it (`"../app/src/runtime.d.ts"`).
+    const dir = file.slice(0, file.indexOf('/fixtures/') + '/fixtures/'.length);
+    const taken = `"../${file.slice(dir.length)}"`;
+    const takes = (name) => {
+      const config = `${dir}${name}/tsconfig.json`;
+      return exists(config) && readFileSync(join(root, config), 'utf8').includes(taken);
+    };
+    return named(
+      [fixture[3], ...(exists(dir) ? readdirSync(join(root, dir)).filter(takes) : [])].flatMap((name) => [
+        `fixtures', '${name}'`,
+        `fixtures/${name}`,
+        (text) => text.includes(`'${name}'`) && text.includes("'fixtures'"),
+      ]),
+    );
   }
   const example = /^examples\/([^/]+)\//.exec(file);
   if (example)
     return [
       ...new Set([
         ...all.filter((test) => test.startsWith(`examples/${example[1]}/test/`)),
-        ...named([`examples', '${example[1]}'`, `examples/${example[1]}`, 'readdirSync(examples']),
+        ...named([`examples', '${example[1]}'`, `examples/${example[1]}`, 'readdirSync(examples', "inside('examples'"]),
       ]),
     ];
   const inTest = /^(packages\/([^/]+)\/test)\/(.+)$/.exec(file);

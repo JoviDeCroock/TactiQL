@@ -1,7 +1,7 @@
 
 import { type AnyVariables, type Client, CombinedError, createRequest, type DocumentInput, type Operation, type OperationContext, type OperationResult, stringifyVariables } from '@urql/core';
 import { type MutationOptions, notCompiled, type OperationArtifact, type Pages, type PagesOptions, type QueryErrorEntry, type QueryOptions, type RefetchOptions, type SubscriptionOptions, toDocument } from './index.ts';
-import { addRenderCheck, answerOf, cachelessFrom, cachePartial, callsFor, carried, checkSessionClient, type CompiledDefinition, type CompiledFeedDefinition, completeResult, consumePreload, feedMisuse, firstPart, fromNetwork, guardUncompiled, isDefinition, isFeedDefinition, missedElsewhere, mutationExecutor, networkAnswer, onAnswer, preloaded, readCache, requestPolicyOf, sameShape, skippedBy, targetOf, warnPreloadMismatch } from './client.ts';
+import { addRenderCheck, answerOf, cachelessFrom, cachePartial, callsFor, carried, checkSessionClient, type CompiledDefinition, type CompiledFeedDefinition, completeResult, consumePreload, emptyRoot, feedMisuse, firstPart, fromNetwork, guardUncompiled, isDefinition, isFeedDefinition, missedElsewhere, mutationExecutor, networkAnswer, NO_VARIABLES, onAnswer, preloaded, readCache, requestPolicyOf, sameShape, skippedBy, targetOf, warnPreloadMismatch } from './client.ts';
 import { sharedRender } from './hydration.ts';
 import { isRestored, streams } from './hydration-reads.ts';
 import { answeredSince, lastWrite, now as tickNow, shownAgain } from './ledger.ts';
@@ -182,10 +182,6 @@ export interface Bindings {
  */
 const committed = new WeakSet<Client>();
 
-export { skippedBy };
-
-export { sameShape };
-const NO_VARIABLES: Record<string, unknown> = Object.freeze({}) as Record<string, unknown>;
 const IDLE = Object.freeze({ pending: false, error: undefined });
 const NOT_STALE: Handed = Object.freeze({ errors: NO_ERRORS, stale: false, refreshing: false });
 
@@ -202,7 +198,7 @@ const NETWORK_POLICIES: ReadonlySet<string> = new Set(['network-only', 'cache-an
 const waited = new WeakMap<Client, Map<number, number>>();
 
 /** A render waited for this request, which came in without an error. */
-export function waitedFor(client: Client, key: number): void {
+function waitedFor(client: Client, key: number): void {
   let byKey = waited.get(client);
   if (!byKey) waited.set(client, (byKey = new Map()));
   byKey.set(key, now());
@@ -215,7 +211,7 @@ function justWaited(client: Client, key: number): boolean {
 }
 
 /** A render that mounted with what was waited for committed: the next request follows its policy. */
-export function mountedWith(client: Client, key: number): void {
+function mountedWith(client: Client, key: number): void {
   waited.get(client)?.delete(key);
 }
 
@@ -354,7 +350,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     again = false,
     /** The operation's artifact when it has parts (see parts.ts), in the browser. */
     parts?: OperationArtifact,
-    /** The query's artifact: the refetch rule says whether a mutation that settled meanwhile makes its answer older (see `stale` in optimistic.ts). */
+    /** The query's artifact: the refetch rule says whether a mutation that settled meanwhile makes its answer older (see `stale` in optimistic/staleness.ts). */
     places?: OperationArtifact,
     /**
      * The call site's hook reads this request (it subscribes as the render commits): the read
@@ -417,7 +413,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
           // suspending) tore it down, which ends every source of it. The next render asks again.
           if (result) {
             // As new as when it went to the network: the hook that shows it next gets it from
-            // the cache, which says nothing of that (see `watch` in optimistic.ts).
+            // the cache, which says nothing of that (see `mounted` in optimistic/staleness.ts).
             optimism.fetched(client, key, result);
             // A mutation (or event) that changed one of its types settled while it was on its
             // way: the answer may be older than that result, and the call site is no view yet
@@ -602,12 +598,6 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     };
   };
 
-  /**
-   * Every piece of data `startQuery()` and `startPages()` hand out passes here: the
-   * development guard wraps it.
-   */
-  const handOut = (data: unknown, artifact: OperationArtifact, variables: Record<string, unknown>): unknown => guardData(data, artifact, variables);
-
   /** Remembers which call site showed a query's data, so `refetch` can find what to run again. */
   const remember = (value: unknown, data: unknown, site: QuerySite, request: Fetch) => {
     if (typeof data !== 'object' || data === null) return;
@@ -655,9 +645,9 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       const stopParts = hearParts(client, key, listener);
       return { latest, stop: () => { stopParts(); stopAnswers(); } };
     },
-    handOut,
-    queryContext: (client, artifact) => queryContext(client, artifact),
-    toDocument: (artifact) => toDocument(artifact),
+    handOut: guardData,
+    queryContext,
+    toDocument,
     skipped: skippedBy,
     sameShape,
     useHydrating: hooks.useHydrating,
@@ -1046,7 +1036,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       // Every root field is excluded: nothing is sent, and the root holds nothing. What
       // the call site had is let go, so asking again later is a first load.
       site.good = undefined;
-      const empty = (site.empty ??= Object.freeze({ __typename: artifact.skip!.root }));
+      const empty = (site.empty ??= emptyRoot(artifact));
       // As many dependencies as the effect of a call site that is sent (`[site, good, stale]`, below).
       useLayoutEffect(() => {
         site.shown = undefined;
@@ -1056,7 +1046,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       useLayoutEffect(() => () => {}, [site, client, key, held, parts]);
       // In place of the render after a hydrating one (below): an empty root is the same on the server.
       useLayoutEffect(() => () => {}, [hydratingHTML]);
-      const value = handOut(empty, artifact, variables);
+      const value = guardData(empty, artifact, variables);
       handed.set(value as object, NOT_STALE);
       rememberSkipped(value);
       if (!read) return value;
@@ -1272,14 +1262,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     } else staleSites?.delete(site);
     // Stale data was fetched with the earlier variables: the guard compares reads with those, and
     // does not check the arguments of reads made on it (they are the new ones).
-    const value = handOut(patched, artifact, good.variables);
+    const value = guardData(patched, artifact, good.variables);
     markStale(value, stale);
     // Asked again for these arguments while they show: not for data of earlier ones (`isStale`'s), not
     // on the server, nor in the render that hydrates the server's HTML (it shows what the server did).
     const refreshing = !stale && !hydratingHTML && typeof document !== 'undefined' && refreshingKey(client, good.key);
     site.refreshing = refreshing;
     // The objects the parts arrive on, for `<Later>`: retrying asks the request again, as `refetch` does.
-    // A `<Later>` that retries asks the request again, as `refetch` does (`refetch: retry`).
     if (partsOwnErrors && request) {
       // Sent at once: the part's response ended, and an ask still on its way for the key is no answer
       // to wait for (Graphcache asks again by itself while its cache lacks a deferred field, and its

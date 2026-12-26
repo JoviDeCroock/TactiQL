@@ -8,22 +8,14 @@
  */
 import { rmSync } from 'node:fs';
 import { cacheExchange as documentCache, Client, fetchExchange, mapExchange } from '@urql/core';
-import { Window } from 'happy-dom';
 import { buildSchema, graphql } from 'graphql';
 import { afterAll, describe, expect, it } from 'vitest';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterCacheExchange } from '../src/index.ts';
 import { quiet, until } from './scenarios.ts';
 import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const sdl = `
@@ -58,7 +50,6 @@ export function Screen() {
   handles.addNoRefetch = (text: string) => mutation.addTodo({ tag: 'a', text }, { insert: { into: query.todos({ tag: 'a' }), value: { id: temporaryId(), text, done: false } }, refetch: false });
   handles.save = (text: string) => mutation.saveTodo({ tag: 'a', text }, { insert: { into: query.todos({ tag: 'a' }), value: { id: temporaryId(), text, done: false } }, refetch: false });
   handles.quickAdd = (text: string) => mutation.quickAdd({ tag: 'a', text }, { insert: { into: query.todos({ tag: 'a' }), value: { id: temporaryId(), text, done: false } } });
-  handles.remove = (i: number) => { const todo = todos[i]!; return mutation.removeTodo({ id: todo.id }, { remove: todo }); };
   handles.removeNoRefetch = (i: number) => { const todo = todos[i]!; return mutation.removeTodo({ id: todo.id }, { remove: todo, refetch: false }); };
   handles.removeByKey = (id: string) => mutation.removeTodo({ id }, { remove: { __typename: 'Todo', id }, refetch: false });
   handles.rename = (i: number, text: string) => { const todo = todos[i]!; return mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text } }); };

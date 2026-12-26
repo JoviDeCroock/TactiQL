@@ -24,15 +24,11 @@ export function applyFixes(diagnostics: readonly Diagnostic[], read: (file: stri
   const chosen: { diagnostic: Diagnostic; fix: Fix }[] = [];
   // Two edits overlap when their ranges share text, or start at one offset (which goes first is unknown).
   const overlaps = (a: TextEdit, b: TextEdit) => a.file === b.file && (a.start < b.end && b.start < a.end || a.start === b.start);
-  const seen = new Set<string>();
   for (const diagnostic of diagnostics) {
     const fix = diagnostic.fix;
     if (!fix?.edits.length) continue;
-    // The same fix reported twice (a value read by two queries) is applied once.
-    const key = JSON.stringify(fix.edits);
-    if (seen.has(key)) continue;
+    // (The same fix reported twice, for a value read by two queries, overlaps itself: applied once.)
     if (fix.edits.some((edit) => taken.some((other) => overlaps(edit, other)))) continue;
-    seen.add(key);
     taken.push(...fix.edits);
     chosen.push({ diagnostic, fix });
   }

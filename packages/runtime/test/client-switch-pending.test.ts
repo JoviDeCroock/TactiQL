@@ -4,23 +4,11 @@
  */
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { Window } from 'happy-dom';
 import { describe, expect, it } from 'vitest';
 import type { OperationArtifact, Pages } from '../src/index.ts';
 import { overlayCount } from '../src/optimistic.ts';
-import { until } from './scenarios.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
-const react = await import('react');
-const reactDOM = await import('react-dom/client');
-const preact = await import('preact');
+import { gate, until } from './scenarios.ts';
+import { frameworks, mount } from './framework-views.ts';
 
 const artifact: OperationArtifact = {
   kind: 'query',
@@ -40,15 +28,7 @@ const edit: OperationArtifact = {
   optimistic: { keys: { Todo: ['id'] } },
 };
 
-function gate() {
-  let release!: () => void;
-  const wait = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { wait, release };
-}
-
-describe.each(['React StrictMode', 'Preact'] as const)('%s', (framework) => {
+describe.each(frameworks)('%s', (framework) => {
   describe.each(['next', 'previous'] as const)('%s', (direction) => {
     it.each([
       ['document cache', () => cacheExchange],
@@ -56,9 +36,7 @@ describe.each(['React StrictMode', 'Preact'] as const)('%s', (framework) => {
     ] as const)(
       'isolates same-key feeds and detaches the old one with a page and mutation pending (%s)',
       async (_name, cache) => {
-        const isReact = framework === 'React StrictMode';
-        const bindings = isReact ? await import('../src/react.ts') : await import('../src/preact.ts');
-        const h = (isReact ? react.createElement : preact.h) as (...args: any[]) => any;
+        const { bindings, h, StrictMode, commit, container, unmount } = mount(framework);
         const pageReply = gate();
         const mutationReply = gate();
 
@@ -73,12 +51,12 @@ describe.each(['React StrictMode', 'Preact'] as const)('%s', (framework) => {
               const input = JSON.parse(String(init?.body)) as { operationName: string; variables: { offset: number } };
               if (input.operationName === edit.name) {
                 requests.push('mutation');
-                await mutationReply.wait;
+                await mutationReply.promise;
                 return Response.json({ data: { editTodo: todo(0, 'A saved') } });
               }
               const offset = input.variables.offset;
               requests.push(String(offset));
-              if (name === 'A' && offset === 1) await pageReply.wait;
+              if (name === 'A' && offset === 1) await pageReply.promise;
               return Response.json({ data: { todos: [todo(offset, `${name}${offset}`)] } });
             },
           });
@@ -116,9 +94,6 @@ describe.each(['React StrictMode', 'Preact'] as const)('%s', (framework) => {
           );
         }
 
-        const container = document.createElement('div');
-        document.body.appendChild(container);
-        const root = isReact ? reactDOM.createRoot(container) : undefined;
         function render(leftClient: Client) {
           const provider = (side: string, client: Client) =>
             h(
@@ -127,8 +102,7 @@ describe.each(['React StrictMode', 'Preact'] as const)('%s', (framework) => {
               h(bindings.QueryBoundary, { pending: 'loading', fallback: 'failed' }, h(List, { side })),
             );
           const tree = h('main', null, provider('left', leftClient), provider('right', b.client));
-          if (root) root.render(h(react.StrictMode, null, tree));
-          else preact.render(tree, container);
+          commit(h(StrictMode, null, tree));
         }
         const screen = () => [...container.querySelectorAll('p')].map((p) => p.textContent);
         let more: Promise<void> | undefined;
@@ -151,9 +125,7 @@ describe.each(['React StrictMode', 'Preact'] as const)('%s', (framework) => {
           expect(a.requests).toEqual(['0', '1', 'mutation']);
           expect(b.requests).toEqual(['0']);
         } finally {
-          if (root) root.unmount();
-          else preact.render(null, container);
-          container.remove();
+          unmount();
           mutationReply.release();
           pageReply.release();
           await Promise.all([more, mutation]);

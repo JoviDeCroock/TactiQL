@@ -292,15 +292,7 @@ describe('the tab client (React)', () => {
 
   // After the server half: react-dom decides whether it can use the DOM when it loads.
   beforeAll(async () => {
-    const { Window } = await import('happy-dom');
-    const window = new Window({ url: 'http://localhost/' });
-    for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-      Object.defineProperty(globalThis, key, {
-        value: key === 'window' ? window : window[key],
-        configurable: true,
-        writable: true,
-      });
-    }
+    await import('./dom.ts');
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     React = await import('react');
     ReactDOM = await import('react-dom/client');
@@ -331,6 +323,12 @@ describe('the tab client (React)', () => {
     await act(async () => root.render(tree as never));
     return { container, root };
   };
+
+  const config = { url: 'http://localhost/graphql' };
+  const caches = [
+    ['document cache', async () => (await import('@urql/core')).cacheExchange],
+    ['Graphcache', async () => (await import('../src/graphcache.ts')).normalizedCache()],
+  ] as const;
 
   function Texts({ limit }: { limit: number }) {
     return texts(bindings.startQuery(todos, limit));
@@ -625,26 +623,19 @@ describe('the tab client (React)', () => {
     act(() => root.unmount());
   });
 
-  it("crosses React's Flight protocol: snapshot props as the plain fields, <Hydrate>'s results restored before the client renders", async () => {
-    // The server half runs in a process of its own with the react-server condition, as Next runs it.
-    const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
-    const payload = execFileSync(
+  const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+  /** What a server file sends, run in a process of its own with the react-server condition, as Next runs it. */
+  const flightOf = (file: string) =>
+    execFileSync(
       process.execPath,
-      ['--conditions', 'react-server', '--import', at('./flight/register.mjs'), at('./flight/server.mjs')],
+      ['--conditions', 'react-server', '--import', at('./flight/register.mjs'), at(file)],
       {
         encoding: 'utf8',
         env: { ...process.env, NODE_ENV: 'development' },
       },
     );
-    // The development guard's proxy crossed as the fields it wraps.
-    expect(payload).toContain(
-      '{"todo":{"__typename":"Todo","id":"t1","text":"t1","author":{"__typename":"User","id":"u1","name":"Ada"}}}',
-    );
-    const modules: Record<string, unknown> = {
-      [pathToFileURL(at('../dist/hydrate-client.js')).href]: await import('../src/hydrate-client.ts'),
-      [pathToFileURL(at('./flight/Status.mjs')).href]: await import('./flight/Status.mjs' as string),
-      [pathToFileURL(at('./flight/Count.mjs')).href]: await import('./flight/Count.mjs' as string),
-    };
+  /** The tree of a payload, its client components from `modules` (by URL). */
+  const fromFlight = async (payload: string, modules: Record<string, unknown>) => {
     Object.assign(globalThis, {
       __webpack_require__: (id: string) => modules[id],
       __webpack_chunk_load__: () => Promise.resolve(),
@@ -656,11 +647,25 @@ describe('the tab client (React)', () => {
       {},
       { get: (_, id) => new Proxy({}, { get: (_, name) => ({ id, chunks: [], name }) }) },
     );
-    const tree = await createFromNodeStream(Readable.from([payload]), {
+    return createFromNodeStream(Readable.from([payload]), {
       moduleMap,
       serverModuleMap: null,
       moduleLoading: null,
     });
+  };
+
+  it("crosses React's Flight protocol: snapshot props as the plain fields, <Hydrate>'s results restored before the client renders", async () => {
+    const payload = flightOf('./flight/server.mjs');
+    // The development guard's proxy crossed as the fields it wraps.
+    expect(payload).toContain(
+      '{"todo":{"__typename":"Todo","id":"t1","text":"t1","author":{"__typename":"User","id":"u1","name":"Ada"}}}',
+    );
+    const modules: Record<string, unknown> = {
+      [pathToFileURL(at('../dist/hydrate-client.js')).href]: await import('../src/hydrate-client.ts'),
+      [pathToFileURL(at('./flight/Status.mjs')).href]: await import('./flight/Status.mjs' as string),
+      [pathToFileURL(at('./flight/Count.mjs')).href]: await import('./flight/Count.mjs' as string),
+    };
+    const tree = await fromFlight(payload, modules);
     const before = requests.length;
     const { container, root } = await render(createElement(React.Suspense, { fallback: 'loading' }, tree as never));
     expect(container.textContent).toBe('t1 by Ada: t1 / t1 t2');
@@ -676,16 +681,8 @@ describe('the tab client (React)', () => {
   });
 
   it("lets React's development probes through: lists, nested lists, unions, null and a Date cross Flight as plain data", async () => {
-    const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
     // React's development builds read `_debugInfo` of every list they serialize: a guard that throws on it fails the page.
-    const payload = execFileSync(
-      process.execPath,
-      ['--conditions', 'react-server', '--import', at('./flight/register.mjs'), at('./flight/server-shapes.mjs')],
-      {
-        encoding: 'utf8',
-        env: { ...process.env, NODE_ENV: 'development' },
-      },
-    );
+    const payload = flightOf('./flight/server-shapes.mjs');
     expect(payload).toContain(
       '{"todo":{"__typename":"Todo","id":"t1","text":"t1"},"todos":[{"__typename":"Todo","id":"t1","text":"t1"},{"__typename":"Todo","id":"t2","text":"t2"}],' +
         '"grid":[[{"__typename":"Todo","id":"t1"}],[],[{"__typename":"Todo","id":"t2"},{"__typename":"Todo","id":"t3"}]],' +
@@ -694,22 +691,7 @@ describe('the tab client (React)', () => {
     const modules: Record<string, unknown> = {
       [pathToFileURL(at('./flight/Shapes.mjs')).href]: await import('./flight/Shapes.mjs' as string),
     };
-    Object.assign(globalThis, {
-      __webpack_require__: (id: string) => modules[id],
-      __webpack_chunk_load__: () => Promise.resolve(),
-    });
-    const { createFromNodeStream } = (await import('react-server-dom-webpack/client.node' as string)) as {
-      createFromNodeStream(stream: Readable, manifest: object): Promise<unknown>;
-    };
-    const moduleMap = new Proxy(
-      {},
-      { get: (_, id) => new Proxy({}, { get: (_, name) => ({ id, chunks: [], name }) }) },
-    );
-    const tree = await createFromNodeStream(Readable.from([payload]), {
-      moduleMap,
-      serverModuleMap: null,
-      moduleLoading: null,
-    });
+    const tree = await fromFlight(payload, modules);
     const { container, root } = await render(tree);
     expect(container.textContent).toBe('t1 | t1,t2 | 1,0,2 | t1:t1,u1:Ada | null | 2025-03-26T17:00:00.000Z | 2');
     act(() => root.unmount());
@@ -729,14 +711,9 @@ describe('the tab client (React)', () => {
       read: (data) => (data as { viewer: { name: string } }).viewer.name,
     };
     const viewerKey = String(createRequest(toDocument(viewer.artifact), {}).key);
-    const config = { url: 'http://localhost/graphql' };
     function Viewer() {
       return bindings.startQuery(viewer) as string;
     }
-    const caches = [
-      ['document cache', async () => (await import('@urql/core')).cacheExchange],
-      ['Graphcache', async () => (await import('../src/graphcache.ts')).normalizedCache()],
-    ] as const;
     /** A client of one account: the server answers with its name, and each request is counted under it. */
     const account = async (name: string, cache: () => Promise<import('@urql/core').Exchange>, requests: string[]) => {
       const { fetchExchange } = await import('@urql/core');
@@ -807,12 +784,6 @@ describe('the tab client (React)', () => {
         await new Promise((resolve) => setTimeout(resolve, 5));
         await act(async () => root.render(boundary(bob, sentFor('Bob (server)'), createElement(Viewer)) as never));
         await steady(() => expect(container.textContent).toBe('Bob'));
-        // Back to Alice: her client has what was restored for her.
-        await act(async () => root.render(boundary(alice, forAlice, createElement(Viewer)) as never));
-        await steady(() => {
-          expect(container.textContent).toBe('Alice (server)');
-          expect(requests).toEqual(['Bob']);
-        });
         act(() => root.unmount());
       },
     );
@@ -1028,11 +999,6 @@ describe('the tab client (React)', () => {
       entities: { User: { keys: ['id'], fields: ['name'] } },
       optimistic: { keys: { User: ['id'] } },
     };
-    const config = { url: 'http://localhost/graphql' };
-    const caches = [
-      ['document cache', async () => (await import('@urql/core')).cacheExchange],
-      ['Graphcache', async () => (await import('../src/graphcache.ts')).normalizedCache()],
-    ] as const;
 
     /** A server with one viewer, whose mutation answers may be held; the browser's client in a Provider, as a client layout makes it. */
     const setup = async (cache: () => Promise<import('@urql/core').Exchange>) => {

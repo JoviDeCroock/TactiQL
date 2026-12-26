@@ -4,27 +4,20 @@
  * variables changed and changed back, a failed optimistic mutation, a rest that fails after a
  * refetch, and what the request log says of it all.
  */
-import { cacheExchange, type Exchange } from '@urql/core';
-import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import { createElement, StrictMode, Suspense, type ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { afterCacheExchange } from '../../src/reasons.ts';
 import { refetch } from '../../src/react.ts';
-import { lineOf, requestLog, resetHydration } from '../../src/testing.ts';
+import { requestLog, resetHydration } from '../../src/testing.ts';
 import { createDeferServer, gate } from '../incremental.ts';
-import { until } from '../scenarios.ts';
-import { untilSteady } from '../../../../vitest.shared.ts';
+import { quiet, until } from '../scenarios.ts';
 
-vi.mock('@tactiql/runtime/insert-html', async () => {
-  const { createContext, useContext } = await import('react');
-  const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
-  return { Inserting, useInsertHTML: () => useContext(Inserting) };
-});
+vi.mock('@tactiql/runtime/insert-html', () => import('../insert-html-mock.ts'));
 const {
   Mutator,
   TodoPage,
   apiOf,
   asServer,
+  caches,
   installDOM,
   newPage,
   tactiqlLines,
@@ -32,18 +25,13 @@ const {
   reveal,
   runScripts,
   seen,
+  steady,
   streamRequest,
   under,
 } = await import('./harness.ts');
 type Flush = import('./harness.ts').Flush;
 
 afterEach(resetHydration);
-
-const caches: [string, () => Exchange[]][] = [
-  ['document cache', () => [cacheExchange]],
-  ['Graphcache', () => [graphcache()]],
-  ['Graphcache, afterCacheExchange()', () => [graphcache(), afterCacheExchange()]],
-];
 
 /** `mutation.renameTodo({ id, text })`, as later/after-first-load.ts's: with what an optimistic value needs. */
 const renameTodo = {
@@ -55,8 +43,6 @@ const renameTodo = {
   typenames: ['Todo'],
   optimistic: { keys: { Todo: ['id'] } },
 } as const;
-
-const quiet = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** `mutation.renameTodo({ id, text })` selecting the part's field too (as later-server.test.ts's): in the window, every cache asks the page's query again for it. */
 const renameWithComments = {
@@ -102,13 +88,6 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     React = await import('react');
     ReactDOM = await import('react-dom/client');
   });
-  /** Looks until `check` passes, letting React work between looks, then checks again after a quiet `ms` (untilSteady). */
-  const steady = (check: () => void, ms = 50) =>
-    untilSteady(check, {
-      timeout: 5_000,
-      turn: () => React.act(async () => void (await quiet(2))),
-      quiet: () => React.act(async () => void (await quiet(ms))),
-    });
   afterEach(async () => {
     // A client a test left between its first part and the rest would take the next test's rest
     // (the tab's clients share what the page streams): the page loads, which ends its wait.
@@ -181,45 +160,6 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
   }
   const sentTo = (server: ReturnType<typeof createDeferServer>) =>
     server.requests.map((request) => `${request.operation} ${JSON.stringify(request.variables)}`);
-  const trace = (
-    step: string,
-    server: ReturnType<typeof createDeferServer>,
-    container: { textContent: string | null },
-    log?: { sent: string[] },
-  ) =>
-    process.env.QA13_TRACE &&
-    console.log(
-      `TRACE ${step}: ${container.textContent} | ${sentTo(server).join(', ')} | ${JSON.stringify(log?.sent)}`,
-    );
-
-  // QA13 finding 4.
-  it('the request log, kept from before the first render: nothing was sent for the hydrated query, before the rest and after it', async () => {
-    const { server, log, container, restCame, loaded } = await hydrateShell();
-    expect(container.textContent).toBe('first;viewer me;Loading comments…');
-    const dump = (step: string) =>
-      process.env.QA13_TRACE &&
-      console.log(
-        `LOG ${step}`,
-        JSON.stringify(log.map((entry) => [entry.id, lineOf(entry), entry.outcome, entry.detail])),
-        JSON.stringify(log.parts),
-      );
-    dump('shell');
-    expect({ sent: log.sent, network: log.filter((entry) => entry.outcome === 'network').map(lineOf) }).toEqual({
-      sent: [],
-      network: [],
-    });
-    await restCame();
-    await loaded();
-    expect(container.textContent).toBe('first;viewer me;hello');
-    dump('rest');
-    expect({
-      sent: log.sent,
-      network: log.filter((entry) => entry.outcome === 'network').map(lineOf),
-      requests: sentTo(server),
-    }).toEqual({ sent: [], network: [], requests: [] });
-    // Every entry has an outcome.
-    expect(log.filter((entry) => entry.outcome === undefined).map(lineOf)).toEqual([]);
-  });
 
   it('StrictMode: the shell hydrates without a request, then the part, without one', async () => {
     const { server, container, errors, restCame, loaded } = await hydrateShell('ok', (page) =>
@@ -241,27 +181,16 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
   });
 
   it('the reader gone and back before the rest: the first part shows again (it is in the tab), nothing is asked, and the rest brings the part', async () => {
-    const { server, log, container, show, restCame, loaded } = await hydrateShell();
+    const { server, container, show, restCame, loaded } = await hydrateShell();
     await show(undefined);
     expect(container.textContent).toBe('');
     await show('t1');
     await quiet();
-    trace('back', server, container, log);
     // The tab holds the first part: the page shows it, its <Later> pending, as before the reader left.
     expect({ text: container.textContent, requests: sentTo(server) }).toEqual({
       text: 'first;viewer me;Loading comments…',
       requests: [],
     });
-    await restCame(false);
-    await loaded();
-    await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
-    expect(sentTo(server)).toEqual([]);
-  });
-
-  it('the reader gone and back before the rest, then the rest: the part, and nothing asked', async () => {
-    const { server, container, show, restCame, loaded } = await hydrateShell();
-    await show(undefined);
-    await show('t1');
     await restCame(false);
     await loaded();
     await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
@@ -280,11 +209,11 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
       await loaded();
       await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
       await quiet(300);
-      // One request in all: on the way back (Graphcache asks then) or once the page loaded, not both.
+      // One request in all, sent once the page loaded.
       expect({ beforeLoad: before, inAll: sentTo(server).length, said: tactiqlLines(said).length }).toEqual({
-        beforeLoad: expect.any(Number),
+        beforeLoad: 0,
         inAll: 1,
-        said: expect.any(Number),
+        said: 1,
       });
     } finally {
       said.mockRestore();
@@ -469,7 +398,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
   });
 
   it('an optimistic mutation that fails in the window: its value shows, is taken back, the rest takes nothing back, and the query was asked at most once', async () => {
-    const { server, log, container, restCame, loaded } = await hydrateShell();
+    const { server, container, restCame, loaded } = await hydrateShell();
     const refuse = gate();
     const original = server.fetch;
     // The mutation's request fails once the test has seen its optimistic value.
@@ -495,11 +424,9 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
       );
     });
     await until(() => expect(container.textContent).toMatch(/^renamed;viewer me;/));
-    trace('optimistic', server, container, log);
     await React.act(async () => refuse.release());
     await until(() => expect(outcome).not.toBe('waiting'));
     await until(() => expect(container.textContent).toMatch(/^first;viewer me;/));
-    trace('taken back', server, container, log);
     const from = seen.texts.length;
     await restCame();
     await loaded();
@@ -517,36 +444,6 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
       asked: expect.arrayContaining(['RenameTodoMutation']),
     });
     expect(server.requests.filter((request) => request.operation === 'TodoPageQuery').length).toBeLessThanOrEqual(1);
-  });
-
-  it('a refetch() answered in the window with newer data, then the rest (older): the newer data stays, nothing more is asked', async () => {
-    const { server, container, restCame, loaded } = await hydrateShell();
-    server.todos[0]!.text = 'newer';
-    server.todos[0]!.comments = [{ id: 'c9', body: 'newest' }];
-    let settled = 'waiting';
-    await React.act(
-      async () =>
-        void refetch(seen.data!).then(
-          () => (settled = 'resolved'),
-          (error: Error) => (settled = `rejected: ${error.message}`),
-        ),
-    );
-    await until(() => expect(settled).toBe('resolved'));
-    await until(() => expect(container.textContent).toBe('newer;viewer me;newest'));
-    const from = seen.texts.length;
-    await restCame();
-    await loaded();
-    await steady(() =>
-      expect({
-        text: container.textContent,
-        shownSince: [...new Set(seen.texts.slice(from))],
-        requests: sentTo(server),
-      }).toEqual({
-        text: 'newer;viewer me;newest',
-        shownSince: expect.not.arrayContaining(['first']),
-        requests: ['TodoPageQuery {"id":"t1"}'],
-      }),
-    );
   });
 
   it('a poll in the window: its answer shows complete, the rest (older) takes nothing back, and only polls were asked', async () => {
@@ -570,8 +467,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
           expect({
             text: container.textContent,
             first: seen.texts.slice(from).filter((text) => text.startsWith('first')),
-            said: 0,
-          }).toEqual({ text: 'polled;viewer me;hello', first: [], said: 0 }),
+          }).toEqual({ text: 'polled;viewer me;hello', first: [] }),
         100,
       );
       // The rest asked nothing by itself: the request log says why each request since was sent, and

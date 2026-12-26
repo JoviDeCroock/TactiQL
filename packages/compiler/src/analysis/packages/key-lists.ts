@@ -116,7 +116,7 @@ export function consumedWhole(mod: ModuleAnalysis, call: Ast.CallExpression, dec
   // is followed, or said where it is not (TACTIQL1055).
   const hands = (call.arguments ?? []).some((argument, index) => index !== input.index && argument.kind !== k.SpreadElement &&
     unionMembers(mod, [mod.facts.parameterType(declared, index)]).some((member) => mod.facts.callSignaturesOf(member).some((each) =>
-      each.parameters.some((_, at) => [...tied].some((parameter) => typeMentions(mod, mod.facts.parameterType(each, at), parameter, 0))))));
+      each.parameters.some((_, at) => mentions(mod.facts.parameterType(each, at))))));
   if (hands) return false;
   // The same in the object the data is given in, at a member the call gives (`useReactTable({ data, columns })`, whose
   // columns take a row in `accessorFn`), in a list or an object there. Not a member it leaves out (react-hook-form's
@@ -126,7 +126,7 @@ export function consumedWhole(mod: ModuleAnalysis, call: Ast.CallExpression, dec
     const takesData = (type: Sync.Type, depth: number): boolean => depth <= 3 && unionMembers(mod, [type]).some((member) => {
       const signatures = mod.facts.callSignaturesOf(member);
       if (signatures.length) return !handlerType(mod, [member]) && signatures.some((each) =>
-        each.parameters.some((_, at) => [...tied].some((parameter) => typeMentions(mod, mod.facts.parameterType(each, at), parameter, 0))));
+        each.parameters.some((_, at) => mentions(mod.facts.parameterType(each, at))));
       const items = listItemTypes(mod, member);
       if (items.length) return items.some((item) => takesData(item, depth + 1));
       return !!(member.flags & TypeFlags.Object) &&

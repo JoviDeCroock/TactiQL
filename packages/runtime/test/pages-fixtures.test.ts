@@ -6,22 +6,14 @@
  */
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SchemaModel, schemaTable, screenFixtureOf } from '../../compiler/src/index.ts';
 import { compileLimit, tscDiagnostics } from '../../../vitest.shared.ts';
 import { mockClientOf, requestLog, type SchemaTable } from '../src/testing.ts';
 import { build, scratch } from './compiled-project.ts';
 import { quiet, until } from './scenarios.ts';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const { Suspense, createElement: h, act } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { Provider } = await import('../src/react.ts');

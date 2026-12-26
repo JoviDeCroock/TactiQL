@@ -10,7 +10,6 @@ import { describe, expect, it } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { afterCacheExchange } from '../src/index.ts';
 
-const K = gql`query K { viewer { __typename id name } }`;
 const M = gql`mutation M { rename { __typename id name } }`;
 const viewerOfK: CompiledDefinition = {
   arity: 0,
@@ -73,14 +72,7 @@ describe.each([
     { operation: 'M', authorization: 'Bearer token', trace: '1', credentials: 'include' },
   ];
 
-  it("urql alone: a query and a mutation go out with the client's credentials and authorization, and the trace header", async () => {
-    const { client, seen } = setup();
-    await client.query(K, {}).toPromise();
-    await client.mutation(M, {}).toPromise();
-    expect(seen).toEqual(both);
-  });
-
-  it('the same client through tactiql (api.fetch): the query goes out with them too, and its fetchOptions is the object', async () => {
+  it("a query of api.fetch and a mutation of urql's own go out with the client's credentials and headers and the trace header, and fetchOptions is the object", async () => {
     const { client, seen } = setup();
     const api = connect(client);
     const options: unknown[] = [];

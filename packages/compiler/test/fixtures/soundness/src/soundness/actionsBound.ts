@@ -12,7 +12,7 @@ export async function Bound() {
   const go = remove.bind(null);
   return go(todo);
 }
-// What TACTIQL1055 says to write for data bound with it (actionsBoundData.ts).
+// An arrow in place of binding the data (actionsBoundData.ts).
 export async function BoundAdvised() {
   const todo = startQuery().todos({ limit: 2 })[1]!;
   const { remove } = useRemove();

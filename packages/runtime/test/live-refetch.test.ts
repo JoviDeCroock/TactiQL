@@ -12,6 +12,35 @@ import { connect, errorsOf, isStale, refetch } from '../src/signals.ts';
 import { artifact, sleep, texts, tick, todos, type Todo } from './live-todos.ts';
 import { createServer, until } from './scenarios.ts';
 
+const clientCaches = [
+  ['document cache', (): true => true],
+  ['Graphcache', () => graphcache()],
+] as const;
+const cacheExchanges = [
+  ['document cache', () => cacheExchange],
+  ['Graphcache', () => graphcache()],
+] as const;
+
+/** A client whose second and later requests wait for `release`, and record their abort signal. */
+function held(cache: () => Exchange) {
+  const signals: AbortSignal[] = [];
+  let requests = 0;
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const answer = (text: string) => Response.json({ data: { todos_1: [{ __typename: 'Todo', id: 't1', text }] } });
+  const client = new Client({
+    url: 'http://localhost/graphql',
+    exchanges: [cache(), fetchExchange],
+    fetch: async (_url, init) => {
+      if (++requests === 1) return answer('before');
+      signals.push(init!.signal!);
+      await released;
+      return answer('after');
+    },
+  });
+  return { client, signals, release, requests: () => requests };
+}
+
 describe('api.live(): what nobody watches', () => {
   it('an unwatched computed reads what api.fetch() put in the cache', async () => {
     const server = createServer();
@@ -145,11 +174,7 @@ describe('api.live(): what nobody watches', () => {
 });
 
 describe('api.live(): what refetch() learns with nothing subscribed', () => {
-  const caches = [
-    ['document cache', (): true => true],
-    ['Graphcache', () => graphcache()],
-  ] as const;
-  const kinds = caches.flatMap(
+  const kinds = clientCaches.flatMap(
     ([name, cache]) =>
       [
         [name, 'a GraphQL error', cache, false],
@@ -184,7 +209,7 @@ describe('api.live(): what refetch() learns with nothing subscribed', () => {
     },
   );
 
-  it.each(caches)(
+  it.each(clientCaches)(
     'data with errors (%s): partial shows it with the error, strict keeps the data it had and shows the error',
     async (_name, cache) => {
       const server = createServer();
@@ -223,12 +248,7 @@ describe('api.live(): what refetch() learns with nothing subscribed', () => {
 });
 
 describe('api.live(): one key is one result, whoever reads it', () => {
-  const caches = [
-    ['document cache', (): true => true],
-    ['Graphcache', () => graphcache()],
-  ] as const;
-
-  it.each(caches)(
+  it.each(clientCaches)(
     'a failed refetch of one live query shows its error on another of the same key, watched or not, keeping the data (%s)',
     async (_name, cache) => {
       const server = createServer();
@@ -263,7 +283,7 @@ describe('api.live(): one key is one result, whoever reads it', () => {
     },
   );
 
-  it.each(caches)(
+  it.each(clientCaches)(
     'a first load that failed elsewhere (api.fetch) shows its error on a live query nobody observes: no data, not loading (%s)',
     async (_name, cache) => {
       const server = createServer();
@@ -285,31 +305,7 @@ describe('api.live(): one key is one result, whoever reads it', () => {
 });
 
 describe('api.live(): the request of refetch() is let go of with the live query', () => {
-  /** A client whose second and later requests wait for `release`, and record their abort signal. */
-  function held(cache: () => Exchange) {
-    const signals: AbortSignal[] = [];
-    let requests = 0;
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
-    const answer = (text: string) => Response.json({ data: { todos_1: [{ __typename: 'Todo', id: 't1', text }] } });
-    const client = new Client({
-      url: 'http://localhost/graphql',
-      exchanges: [cache(), fetchExchange],
-      fetch: async (_url, init) => {
-        if (++requests === 1) return answer('before');
-        signals.push(init!.signal!);
-        await released;
-        return answer('after');
-      },
-    });
-    return { client, signals, release };
-  }
-  const caches = [
-    ['document cache', () => cacheExchange],
-    ['Graphcache', () => graphcache()],
-  ] as const;
-
-  it.each(caches)(
+  it.each(cacheExchanges)(
     'dispose() lets go of a refetch made while subscribed: the fetch aborts and the promise rejects with an AbortError (%s)',
     async (_name, cache) => {
       const { client, signals, release } = held(cache);
@@ -327,7 +323,7 @@ describe('api.live(): the request of refetch() is let go of with the live query'
     },
   );
 
-  it.each(caches)(
+  it.each(cacheExchanges)(
     'the last subscriber leaving lets go of it too; leaving and coming back in the same turn does not (%s)',
     async (_name, cache) => {
       const { client, signals, release } = held(cache);
@@ -349,7 +345,7 @@ describe('api.live(): the request of refetch() is let go of with the live query'
     },
   );
 
-  it.each(caches)(
+  it.each(cacheExchanges)(
     'a refetch made with nothing subscribed is let go of by dispose() only, not by a subscriber that comes and goes (%s)',
     async (_name, cache) => {
       const { client, signals, release } = held(cache);
@@ -371,54 +367,15 @@ describe('api.live(): the request of refetch() is let go of with the live query'
       release();
     },
   );
-
-  it.each(caches)(
-    'a refetch answered before the live query goes resolves, with the data in the signals (%s)',
-    async (_name, cache) => {
-      const { client, signals, release } = held(cache);
-      const live = connect(client).live(todos, 1);
-      const stop = effect(() => void live.data.value);
-      await until(() => expect(texts(live.data.peek())).toBe('before'));
-      const pending = refetch(live);
-      await until(() => expect(signals).toHaveLength(1));
-      release();
-      await pending;
-      expect(texts(live.data.peek())).toBe('after');
-      stop();
-      live.dispose();
-    },
-  );
 });
 
 describe('api.live(): refetch() shares a request of the key on its way', () => {
-  /** A client whose second and later requests wait for `release`. */
-  function held(cache: () => Exchange) {
-    let requests = 0;
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
-    const answer = (text: string) => Response.json({ data: { todos_1: [{ __typename: 'Todo', id: 't1', text }] } });
-    const client = new Client({
-      url: 'http://localhost/graphql',
-      exchanges: [cache(), fetchExchange],
-      fetch: async () => {
-        if (++requests === 1) return answer('before');
-        await released;
-        return answer('after');
-      },
-    });
-    return { client, release, requests: () => requests };
-  }
-  const caches = [
-    ['document cache', () => cacheExchange],
-    ['Graphcache', () => graphcache()],
-  ] as const;
-
   // Forced: another reader's network-only request of the key is held; refetch(live) takes its
   // answer and sends nothing, subscribed or not, as refetch(query) and refetch(feed) do. (With
   // nothing subscribed urql shares it itself; subscribed, it handed the live query's result out
   // again as stale, and would send one more.)
   it.each(
-    caches.flatMap(([name, cache]) => [
+    cacheExchanges.flatMap(([name, cache]) => [
       [name, 'subscribed', cache] as const,
       [name, 'with nothing subscribed', cache] as const,
     ]),
@@ -447,6 +404,33 @@ describe('api.live(): refetch() shares a request of the key on its way', () => {
       live.dispose();
     }
   });
+
+  it.each(cacheExchanges)(
+    "a second live reader's read of the cache does not settle a refetch (%s)",
+    async (_name, cache) => {
+      const { client, release, requests } = held(cache);
+      const api = connect(client);
+      const live = api.live(todos, 1);
+      const other = api.live(todos, 1);
+      const stop = effect(() => void live.data.value);
+      try {
+        await until(() => expect(texts(live.data.peek())).toBe('before'));
+        let settled = false;
+        const pending = refetch(live, { requestPolicy: 'cache-and-network' }).then(() => (settled = true));
+        expect(texts(other.data.peek())).toBe('before');
+        await until(() => expect(requests()).toBe(2));
+        expect({ settled, value: texts(live.data.peek()) }).toEqual({ settled: false, value: 'before' });
+        release();
+        await pending;
+        expect(texts(live.data.peek())).toBe('after');
+      } finally {
+        release();
+        stop();
+        live.dispose();
+        other.dispose();
+      }
+    },
+  );
 });
 
 describe('api.live(): a response with neither data nor errors', () => {
@@ -477,10 +461,7 @@ describe('api.live(): a response with neither data nor errors', () => {
     return { server, api };
   };
 
-  it.each([
-    ['document cache', () => cacheExchange],
-    ['Graphcache', () => graphcache()],
-  ] as const)(
+  it.each(cacheExchanges)(
     'is a failure (%s): a first load sets error and stops loading, refetch rejects, and asks again',
     async (_name, cache) => {
       const { server, api } = setup(cache);
@@ -506,45 +487,45 @@ describe('api.live(): a response with neither data nor errors', () => {
     },
   );
 
-  it.each([
-    ['document cache', () => cacheExchange],
-    ['Graphcache', () => graphcache()],
-  ] as const)('is a failed refresh (%s): the data stays, error is set, refetch rejects', async (_name, cache) => {
-    const { server, api } = setup(cache);
-    server.response = ada;
-    const current = api.live(viewer);
-    const stop = effect(() => void current.data.value);
-    try {
-      await until(() => expect(current.data.peek()).toBe('Ada'));
-      server.response = { data: null };
-      await expect(refetch(current)).rejects.toThrow(/neither data nor errors/);
-      await until(() => expect(current.error.peek()?.message).toMatch(/neither data nor errors/));
-      expect(current.data.peek()).toBe('Ada');
-      expect(current.loading.peek()).toBe(false);
-    } finally {
-      stop();
-      current.dispose();
-    }
-  });
+  it.each(cacheExchanges)(
+    'is a failed refresh (%s): the data stays, error is set, refetch rejects',
+    async (_name, cache) => {
+      const { server, api } = setup(cache);
+      server.response = ada;
+      const current = api.live(viewer);
+      const stop = effect(() => void current.data.value);
+      try {
+        await until(() => expect(current.data.peek()).toBe('Ada'));
+        server.response = { data: null };
+        await expect(refetch(current)).rejects.toThrow(/neither data nor errors/);
+        await until(() => expect(current.error.peek()?.message).toMatch(/neither data nor errors/));
+        expect(current.data.peek()).toBe('Ada');
+        expect(current.loading.peek()).toBe(false);
+      } finally {
+        stop();
+        current.dispose();
+      }
+    },
+  );
 
-  it.each([
-    ['document cache', () => cacheExchange],
-    ['Graphcache', () => graphcache()],
-  ] as const)('is never what an unwatched read or a new reader takes from the cache (%s)', async (_name, cache) => {
-    const { server, api } = setup(cache);
-    await expect(api.fetch(viewer)).rejects.toThrow(/neither data nor errors/);
-    const current = api.live(viewer);
-    expect(current.data.peek()).toBeUndefined();
-    server.response = ada;
-    const stop = effect(() => void current.data.value);
-    try {
-      await until(() => expect(current.data.peek()).toBe('Ada'));
-      expect(server.requests).toBe(2);
-    } finally {
-      stop();
-      current.dispose();
-    }
-  });
+  it.each(cacheExchanges)(
+    'is never what an unwatched read or a new reader takes from the cache (%s)',
+    async (_name, cache) => {
+      const { server, api } = setup(cache);
+      await expect(api.fetch(viewer)).rejects.toThrow(/neither data nor errors/);
+      const current = api.live(viewer);
+      expect(current.data.peek()).toBeUndefined();
+      server.response = ada;
+      const stop = effect(() => void current.data.value);
+      try {
+        await until(() => expect(current.data.peek()).toBe('Ada'));
+        expect(server.requests).toBe(2);
+      } finally {
+        stop();
+        current.dispose();
+      }
+    },
+  );
 });
 
 describe('api.live(): errors a cache kept the data of', () => {

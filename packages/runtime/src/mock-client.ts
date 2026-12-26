@@ -19,6 +19,7 @@ import { cacheExchange, makeErrorResult, makeResult, type Client, type Exchange,
 import { filter, make, mergeMap, pipe, share, takeUntil } from 'wonka';
 import { createClient } from './hydration.ts';
 import { mockClients } from './mock-mark.ts';
+import { type ValueNode, valueOf } from './optimistic.ts';
 import type { DirectiveValues } from './directives.ts';
 import type { PartAsked } from './parts.ts';
 
@@ -150,7 +151,6 @@ class FixtureError extends Error {}
 // Minimal shapes of a GraphQL document: the runtime does not depend on `graphql`.
 interface Node { readonly kind: string }
 interface Name { readonly value: string }
-interface ValueNode extends Node { readonly value?: string; readonly name?: Name; readonly values?: readonly ValueNode[]; readonly fields?: readonly { readonly name: Name; readonly value: ValueNode }[] }
 interface Directive { readonly name: Name; readonly arguments?: readonly { readonly name: Name; readonly value: ValueNode }[] }
 interface Selection extends Node {
   readonly name?: Name;
@@ -222,18 +222,6 @@ function mergeAt(data: unknown, path: readonly (string | number)[], part: Record
   return out;
 }
 
-function valueOf(node: ValueNode, variables: Record<string, unknown>): unknown {
-  switch (node.kind) {
-    case 'Variable': return variables[node.name!.value];
-    case 'IntValue': case 'FloatValue': return Number(node.value);
-    case 'BooleanValue': return (node as unknown as { value: boolean }).value;
-    case 'NullValue': return null;
-    case 'ListValue': return node.values!.map((value) => valueOf(value, variables));
-    case 'ObjectValue': return Object.fromEntries(node.fields!.map((field) => [field.name.value, valueOf(field.value, variables)]));
-    default: return node.value; // strings and enums
-  }
-}
-
 function included(node: Selection, variables: Record<string, unknown>): boolean {
   for (const directive of node.directives ?? []) {
     const condition = directive.arguments?.find((argument) => argument.name.value === 'if');
@@ -251,7 +239,7 @@ const named = (type: string) => type.replace(/[[\]!]/g, '');
 class Executor {
   private readonly table: SchemaTable;
   private readonly report: (error: FixtureError) => void;
-  constructor(table: SchemaTable, report: (error: FixtureError) => void = () => {}) {
+  constructor(table: SchemaTable, report: (error: FixtureError) => void) {
     this.table = table;
     this.report = report;
   }

@@ -3,29 +3,25 @@
  * differently (`Run.status: RunStatus!`, `Backfill.status: BulkStatus!`), which GraphQL does not let one key hold: the
  * compiler sends each under a key of its own (`status_3f1c09ab: status`) and writes which name each stands for
  * (`OperationArtifact.names`). Every result gets the names back as the client hands it out, before the cache's data
- * reaches a view or a store, so nothing else knows of those keys. Code the compiler writes calls `installNames()` in
- * the modules whose operations have such fields; an app without any does not ship this.
+ * reaches a view or a store. Code that reads the document as it is sent looks the keys up in `names` too. Code the
+ * compiler writes calls `installNames()` in the modules whose operations have such fields; an app without any does not
+ * ship this.
  */
 import type { OperationResult } from '@urql/core';
 import { features } from './features.ts';
+import { isPlain } from './guard.ts';
 
 type Names = Readonly<Record<string, string>>;
 
 /** Per operation, the data each object of a result became: a cache hands out the same objects again. */
 const named = new WeakMap<Names, WeakMap<object, unknown>>();
 
-const isPlain = (value: unknown): value is Record<string, unknown> => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const prototype: unknown = Object.getPrototypeOf(value);
-  return prototype === null || prototype === Object.prototype;
-};
-
 /** Two selections of one field, under its name and under a key of its own: what each has of it. */
 function together(one: unknown, other: unknown): unknown {
   if (Array.isArray(one) && Array.isArray(other)) return one.map((item, index) => together(item, other[index]));
   if (!isPlain(one) || !isPlain(other)) return one ?? other;
-  const out = { ...one };
-  for (const key of Object.keys(other)) out[key] = key in out ? together(out[key], other[key]) : other[key];
+  const out: Record<string, unknown> = { ...one };
+  for (const [key, field] of Object.entries(other)) out[key] = key in out ? together(out[key], field) : field;
   return out;
 }
 
@@ -42,10 +38,10 @@ function restored(names: Names, value: unknown, known: WeakMap<object, unknown>)
   } else {
     const fields: Record<string, unknown> = {};
     let changed = false;
-    for (const key of Object.keys(value)) {
+    for (const [key, given] of Object.entries(value)) {
       const name = Object.hasOwn(names, key) ? names[key]! : key;
-      const field = restored(names, value[key], known);
-      changed ||= name !== key || field !== value[key];
+      const field = restored(names, given, known);
+      changed ||= name !== key || field !== given;
       fields[name] = Object.hasOwn(fields, name) ? together(fields[name], field) : field;
     }
     if (changed) out = fields;

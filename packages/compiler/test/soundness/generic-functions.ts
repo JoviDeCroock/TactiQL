@@ -30,7 +30,6 @@ export function genericFunctions(suite: Suite): void {
       '23:10 TACTIQL1001',
       '29:10 TACTIQL1001',
     ]);
-    // (Out of sight, passed on: write the function in sight. Was the fallback, "Receive the data as a parameter".)
     expect(
       failures(compile('heldCallbackErrors.ts').diagnostics)
         .filter((diagnostic) => diagnostic.line < 29)
@@ -56,7 +55,7 @@ export function genericFunctions(suite: Suite): void {
   });
 
   it('follows a method of an object literal handed to a generic function of the project as a function in a property', async () => {
-    // Was TACTIQL1020 at each (and for `McStructural`, typed by the plain values it reads, nothing read and nothing said).
+    // McStructural is typed by the plain values it reads.
     for (const name of [
       'McExplicit',
       'McInferred',
@@ -181,7 +180,6 @@ export function genericFunctions(suite: Suite): void {
     expect(compile('erased.ts').diagnostics[2]!.message).toContain(
       '"todo" passes through Object.entries and Object.fromEntries here and comes back typed as { text: string; }',
     );
-    // (Through any or an index signature of any, as through unknown: was the fallback, "Receive the data as a parameter".)
     expect(compile('erased.ts').diagnostics[3]!.message).toContain('A cast hides schema data');
     expect(compile('erased.ts').diagnostics.map((diagnostic) => diagnostic.recipe)).toEqual(
       Array(5).fill('drop-the-cast'),
@@ -195,8 +193,7 @@ export function genericFunctions(suite: Suite): void {
   });
 
   it("follows a function of the project named as a render hook for what its code does, not as React's hook", () => {
-    // Found by AN's probes of group C (9b). Was: a provider's value made by the project's own useMemo, which wraps what
-    // its function returns, was taken for what the function returns, and what its readers read was in no query (no author).
+    // The project's own useMemo wraps what its function returns.
     const sent = documents('ownRenderHooks.tsx');
     for (const name of ['OwnHookHeld', 'OwnHookStraight']) {
       expect([name, flat(sent[`ownRenderHooks_${name}Query`]!)]).toEqual([
@@ -248,7 +245,7 @@ export function genericFunctions(suite: Suite): void {
       '"make" is a function whose code the compiler cannot see',
     );
     expect(compile('factoryErrors.ts').diagnostics[0]!.recipe).toBe('write-the-function-inline');
-    expect(documents('factoriesJsx.tsx').factoriesJsx_PropFactoryQuery!.replace(/\s+/g, ' ')).toContain(
+    expect(flat(documents('factoriesJsx.tsx').factoriesJsx_PropFactoryQuery!)).toContain(
       'todo(id: "2") { __typename text }',
     );
   });

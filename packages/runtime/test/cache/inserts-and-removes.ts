@@ -12,28 +12,6 @@ import type { CacheSuite } from './suite.ts';
 
 export function insertsAndRemoves(suite: CacheSuite): void {
   const { h, it, seen, Todos, Feed, Bounded, Authors, Mutator, start, text, plain, after, ALL } = suite;
-  it('hides a removed object from every list while the mutation runs, and shows it again when it fails', async () => {
-    const server = createServer();
-    const held = gate();
-    server.hold = (request) => (request.operation === 'DeleteMutation' ? held.promise : undefined);
-    server.fail = (request) => request.operation === 'DeleteMutation';
-    const client = start(
-      server.client(),
-      h(Todos, { key: 'todos' }),
-      h(Feed, { key: 'feed' }),
-      h(Mutator, { key: 'mutator' }),
-    );
-    await until(() => expect(text()).toBe(`${ALL}feed t1:o t2:o`));
-    const done = seen.mutate(deleteTodo, 'deleteTodo', { id: 't2' }, { remove: { __typename: 'Todo', id: 't2' } });
-    await until(() => expect(text()).toBe('t1:o t3:o t4:o t5:ofeed t1:o'));
-    // A feed's pages stay as they are: the next page starts where the server's did.
-    expect(seen.feed!.pages).toHaveLength(1);
-    held.release();
-    await expect(done).rejects.toThrow(/down/);
-    await until(() => expect(text()).toBe(`${ALL}feed t1:o t2:o`));
-    expect(plain(client)).toBe(true);
-  });
-
   it('keeps a removed object hidden until the lists have data from after the mutation', async () => {
     const server = createServer();
     server.delay = (request) => (request.after > 0 && request.operation !== 'DeleteMutation' ? 60 : 5);

@@ -4,11 +4,6 @@
  */
 import type { CodeInfo } from './diagnostics.ts';
 
-/**
- * The registry's entries for TACTIQL1100 to TACTIQL1129, and TACTIQL1271, TACTIQL1295, TACTIQL1296, TACTIQL1360 to
- * TACTIQL1364 and TACTIQL1276, which the registry keeps among them, in the registry's order (19 codes): what each code
- * means and how to fix it. `entries` in diagnostics.ts joins this file with the other registry-*.ts files.
- */
 export const registry1100 = {
   TACTIQL1100: {
     title: '`errorsOf()` is given a query not started with `partial: true`',

@@ -9,7 +9,6 @@ import {
   documentedRows,
   kb,
   measure,
-  readJson,
   rowKb,
   SLACK,
   sizeProjects,
@@ -32,7 +31,7 @@ describe('the size of an app', () => {
   it(
     'stays within the budget of size-budget.json, and the table in docs/guide/costs.md says what was measured',
     async () => {
-      const budget = readJson<Record<string, number>>(BUDGET);
+      const budget = JSON.parse(readFileSync(BUDGET, 'utf8')) as Record<string, number>;
       const results = new Map<string, Measured>();
       for (const app of APPS) results.set(app.name, await measure(scratch, app));
       const over: string[] = [];

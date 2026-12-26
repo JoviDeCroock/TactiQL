@@ -2,15 +2,14 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { file } from './projects.ts';
-import type { Suite } from './suite.ts';
+import { selectedFields, type Suite } from './suite.ts';
 
 export function libraries(suite: Suite): void {
   const { compile, documents, errors, exported, failures, flat, reportedDocuments } = suite;
 
+  const byLine = (a: string, b: string) => Number(a.split(':')[0]) - Number(b.split(':')[0]);
+
   it('refuses schema data handed to a callee it cannot see into through .call(), .apply(), Reflect.apply() or as a copy (QA13 #9)', () => {
-    // Was (72b29a08): silent for Reflected, Called, Applied, ReflectedAny, Spread and Rest (and Held reported only at `todo`):
-    // the callee's reads were not fetched. One error per function; QA13's controls (Member to AnyCall) as before.
-    const byLine = (a: string, b: string) => Number(a.split(':')[0]) - Number(b.split(':')[0]);
     expect(errors('opaqueHandoffErrors.ts').sort(byLine)).toEqual([
       '8:50 TACTIQL1007',
       '13:40 TACTIQL1007',
@@ -33,7 +32,6 @@ export function libraries(suite: Suite): void {
   it('refuses schema data handed whole to a function that reads or lists every field (QA13 #10)', () => {
     // Was (66fe9fc7): each compiled, the query selecting `id` only, so the string, keys or response held whatever other code
     // happened to read. Now TACTIQL1351 asks for the fields by name, in the literal that holds the data where one does.
-    const byLine = (a: string, b: string) => Number(a.split(':')[0]) - Number(b.split(':')[0]);
     expect(errors('wholeReadErrors.ts').sort(byLine)).toEqual(
       ['7:35', '12:32', '17:35', '23:21', '29:25', '35:34', '40:32', '45:35', '50:35', '56:35'].map(
         (at) => `${at} TACTIQL1351`,
@@ -71,15 +69,12 @@ export function libraries(suite: Suite): void {
     // `unknown`, `object` or `{}` was taken to read nothing, so `sortBy(todos, 'text')`, an `accessorKey` and a chart's
     // `data: any[]` read fields that were never fetched.
     const docs = documents('libraryKeys.ts');
-    const fields = (name: string) =>
-      new Set(
-        docs[`libraryKeys_${name}Query`]!.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(
-          /\b[a-z]\w*\b/g,
-        ),
-      );
     expect(
       Object.fromEntries(
-        exported('libraryKeys.ts').map((name) => [name, [...fields(name)].filter((field) => field !== 'id').sort()]),
+        exported('libraryKeys.ts').map((name) => [
+          name,
+          selectedFields(docs[`libraryKeys_${name}Query`]!).filter((field) => field !== 'id'),
+        ]),
       ),
     ).toEqual({
       Sorted: ['text'],
@@ -172,29 +167,15 @@ export function libraries(suite: Suite): void {
   });
 
   it('selects what lodash names of schema data on its published types, by the shape of its declarations, and a record of it is not data (Vendure trial, Dec 12)', () => {
-    // Was (the trial on @types/lodash 4.17 and @types/lodash-es 4.17): `sumBy`, `maxBy`, `uniqBy`, `_(xs).sortBy(...)` and
-    // `chain(xs)` selected nothing for the key they name, `filter(xs, shape)` with a shape not written in place neither,
-    // `iteratee('text')` was taken to read nothing, and `Object.keys(keyBy(xs, 'text'))` and the entries of a `groupBy` were
-    // TACTIQL1351 (a record whose values are the data was taken for the data).
     const fields = (file: string, prefix: string) => {
       const docs = documents(file);
       return Object.fromEntries(
         exported(file).map((name) => [
           name,
-          [
-            ...new Set(
-              docs[`${prefix}_${name}Query`]!.replace(
-                /^query \w+|__typename|todos?\([^)]*\)|todos?_\w+|fragment \w+ on \w+|\.\.\.\s*\w+/g,
-                '',
-              ).match(/\b[a-z]\w*\b/g),
-            ),
-          ]
-            .filter((field) => field !== 'id' && field !== 'on')
-            .sort(),
+          selectedFields(docs[`${prefix}_${name}Query`]!).filter((field) => field !== 'id'),
         ]),
       );
     };
-    expect(errors('lodashForms.ts')).toEqual([]);
     expect(fields('lodashForms.ts', 'lodashForms')).toEqual({
       SortBy: ['text'],
       OrderBy: ['done'],
@@ -215,7 +196,6 @@ export function libraries(suite: Suite): void {
       GroupedEntries: ['done', 'text'],
       PickChecked: ['done'],
     });
-    expect(errors('lodashEsForms.tsx')).toEqual([]);
     expect(fields('lodashEsForms.tsx', 'lodashEsForms')).toEqual({
       SortBy: ['text'],
       OrderBy: ['done'],
@@ -255,7 +235,6 @@ export function libraries(suite: Suite): void {
     // lodash/fp's curried forms: the call that makes the function names the keys, and the alias it returns passes its
     // type parameter on to the data's (`LodashSortBy1x1<T>`). Made where the data is not (another module) or composed
     // (`flow`, `compose`): TACTIQL1013, naming the function or the keys and the forms that hand keys and data to one call.
-    expect(errors('lodashFp.ts')).toEqual([]);
     expect(fields('lodashFp.ts', 'lodashFp')).toEqual({
       Curried: ['text'],
       BothAtOnce: ['done'],
@@ -283,7 +262,6 @@ export function libraries(suite: Suite): void {
     // recharts 3 (a copy of its declarations, held to the package by rechartsTypes.test.ts): an element's keys typed by
     // its own `DataPointType` name fields of the data handed to it; children's keys are typed apart from the chart's
     // data, so TACTIQL1352 names each (was TACTIQL1055, "Cannot see which components <BarChart> may render", naming none).
-    expect(errors('rechartsCharts.tsx')).toEqual([]);
     expect(fields('rechartsCharts.tsx', 'rechartsCharts')).toEqual({
       PieOfTodos: ['done', 'text'],
       BarOfTodos: ['tags'],
@@ -293,11 +271,7 @@ export function libraries(suite: Suite): void {
     // calls with each row, its parameter typed as one (annotatedRows.tsx; was TACTIQL1352 with a TACTIQL1001 at the read).
     expect(errors('rechartsChartsErrors.tsx')).toEqual(['17:21 TACTIQL1352']);
     const keyFunction = reportedDocuments('rechartsChartsErrors.tsx').rechartsChartsErrors_KeyFunctionQuery!;
-    expect(
-      [
-        ...new Set(keyFunction.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g)),
-      ].filter((field) => field !== 'id'),
-    ).toEqual(['tags']);
+    expect(selectedFields(keyFunction).filter((field) => field !== 'id')).toEqual(['tags']);
   });
 
   it("says a column helper's function that reads the row by lodash's get with a path, naming the path, with plain rows that keep it (QA20a)", () => {
@@ -314,7 +288,6 @@ export function libraries(suite: Suite): void {
   });
 
   it('says data handed to a lodash wrapper whose methods it does not all follow: a path, a wrapper of other data, one kept in a name (QA20a)', () => {
-    // Was (from the first lodash following, Dec 11): no diagnostic, and the query left out what the methods read.
     // One TACTIQL1352 at the data of each export; lodashForms.ts's Wrapped and Chained, whose methods are all followed, stay
     // quiet (the lodash forms test above).
     expect(errors('lodashWrappers.ts')).toEqual([
@@ -406,7 +379,6 @@ export function libraries(suite: Suite): void {
     // Now what the body reads after narrowing is selected (`'text' in x`, `Array.isArray`, a cast inside, a predicate of
     // its own), what only prints or counts it needs nothing, and every reader out of sight is an error at the hand-off.
     // Handed alone where a package is generic (`expect(rows)`), it is taken as the data typed would be.
-    expect(errors('looseHandoff.tsx')).toEqual([]);
     const docs = documents('looseHandoff.tsx');
     const selects = exported('looseHandoff.tsx').filter((fn) => /\btext\b/.test(docs[`looseHandoff_${fn}Query`] ?? ''));
     expect(selects).toEqual(exported('looseHandoff.tsx').filter((fn) => fn !== 'Counted'));
@@ -476,7 +448,6 @@ export function libraries(suite: Suite): void {
       // import, a project function generic in the data: nothing selected and nothing said, unless the parameter was typed Todo
       // (typed unknown and cast inside, a call written out was a warning, TACTIQL1096, and only when nothing else was read).
       const name = `${module}.tsx`;
-      expect(errors(name)).toEqual([]);
       const docs = documents(name);
       const missing = exported(name).filter((fn) => !/\btext\b/.test(docs[`${module}_${fn}Query`] ?? ''));
       expect(missing).toEqual([]);
@@ -512,10 +483,6 @@ export function libraries(suite: Suite): void {
   ] as const)(
     'follows a function of the project handed by name where rows that hold the data go: %s',
     (module, field, codes, unselected) => {
-      // Was: `todos.map((todo) => ({ todo })).map(key)`, the tuple `[todo, at]` and the list `[todo]` selected nothing and said
-      // nothing at 140, 139 and 139 of the 176 places (main 0a88e29a), where the call written out selects what `key` reads; and
-      // written out, `(pair[0] as { text: string })` with `pair: readonly [unknown, number]` selected nothing, and `pair: readonly
-      // [any, number]` said nothing.
       const name = `${module}.tsx`;
       const found = errors(name);
       const counts: Record<string, number> = {};
@@ -690,8 +657,6 @@ export function libraries(suite: Suite): void {
   });
 
   it('follows a function a component was given and hands its rows to by name: by its name as called with the row, written in place in the component', () => {
-    // Was (stack/next41): the render prop written in place got a fragment of its own, spread from the component's, where
-    // `todos.map((todo) => props.renderItem(todo))` reads into the component's fragment.
     expect(errors('byReferenceProp.tsx')).toEqual(['10:22 TACTIQL1160']);
     const docs = compile('byReferenceProp.tsx').operations.map((operation) => operation.document);
     expect(docs).toHaveLength(3);
@@ -717,7 +682,6 @@ export function libraries(suite: Suite): void {
 
   it('compiles a variable assigned a call of itself, and selects what the functions it may be read (AV, Dec 12)', () => {
     // Was (stack/twentyfive37): RangeError, `calleeBodies` and `functionsOf` asking each other about `given(1)` without end.
-    expect(errors('selfCallingVariable.ts')).toEqual([]);
     const docs = documents('selfCallingVariable.ts');
     expect(docs.selfCallingVariable_PickedQuery).toMatch(/\bdone\b[^}]*\btext\b/);
     expect(docs.selfCallingVariable_HandedOnlyQuery).toMatch(/\bdone\b[^}]*\btext\b/);

@@ -5,26 +5,14 @@
  * first load fails, not its feed pages, its subscription events, its `keepPrevious` data
  * or its polling. React and Preact, urql's document cache and Graphcache.
  */
-import { Window } from 'happy-dom';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { Client, cacheExchange, subscriptionExchange, type ExecutionResult } from '@urql/core';
+import { Client } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';
 import type { OperationArtifact, Pages } from '../src/index.ts';
 import { createServer, until } from './scenarios.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
-const react = await import('react');
-const reactDOM = await import('react-dom/client');
-const preact = await import('preact');
-const preactCompat = await import('preact/compat');
+import { frameworks, mount as mountView, sleep } from './framework-views.ts';
+import { subscribingClients } from './subscribing-clients.ts';
 
 const todos: OperationArtifact = {
   kind: 'query',
@@ -56,7 +44,6 @@ const tick: OperationArtifact = {
   document: 'subscription SwitchTickSubscription { tick }',
 };
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const clear: (() => void)[] = [];
 afterEach(() => {
   for (const cleanup of clear.splice(0)) cleanup();
@@ -64,38 +51,14 @@ afterEach(() => {
 
 type Row = { text: string };
 
-describe.each(['react', 'preact'] as const)('%s', (framework) => {
-  const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
-  const Suspense = framework === 'react' ? react.Suspense : preactCompat.Suspense;
+describe.each(frameworks)('%s', (framework) => {
   let id = framework === 'react' ? 2000 : 3000;
 
-  async function mount() {
-    const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root = framework === 'react' ? reactDOM.createRoot(container) : undefined;
-    const commit = (tree: any) => (root ? root.render(tree) : preact.render(tree, container));
-    clear.push(() => {
-      if (root) root.unmount();
-      else preact.render(null, container);
-      container.remove();
-    });
-    const render = (client: Client, component: any, props: Record<string, unknown> = {}) =>
-      commit(
-        jsx(
-          bindings.Provider,
-          { value: client },
-          jsx(
-            bindings.QueryBoundary,
-            {
-              pending: jsx('p', null, 'Loading'),
-              fallback: (error: Error) => jsx('p', null, `Error: ${error.message}`),
-            },
-            jsx(Suspense, { fallback: jsx('p', null, 'Loading') }, jsx(component, props)),
-          ),
-        ),
-      );
-    return { bindings, render, text: () => container.textContent };
+  function mount() {
+    const view = mountView(framework);
+    clear.push(view.unmount);
+    const render = (client: Client, component: unknown) => view.render(client, view.h(component));
+    return { ...view, render };
   }
 
   describe.each([
@@ -118,7 +81,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     ] as const)(
       "%s shows the new client's first-load failure, not the old client's data",
       async (_name, viaDefinition) => {
-        const { bindings, render, text } = await mount();
+        const { bindings, h, render, text } = mount();
         const { a, b, clientA, clientB } = servers();
         b.failIf = () => true;
         const limit = ++id;
@@ -126,7 +89,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
           const list = viaDefinition
             ? (bindings.startQuery(definition, limit) as Row[])
             : (bindings.startQuery(todos, { limit }) as { todos: Row[] }).todos;
-          return jsx('p', null, rows(list));
+          return h('p', null, rows(list));
         }
         render(clientA, List);
         await until(() => expect(text()).toBe('t1,t2,t3'));
@@ -142,7 +105,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     ] as const)(
       "%s waits for the new client's data instead of showing the old client's",
       async (_name, viaDefinition) => {
-        const { bindings, render, text } = await mount();
+        const { bindings, h, render, text } = mount();
         const { a, b, clientA, clientB } = servers();
         b.delay = () => 60;
         const limit = ++id;
@@ -152,7 +115,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
             ? (bindings.startQuery(definition, limit) as Row[])
             : (bindings.startQuery(todos, { limit }) as { todos: Row[] }).todos;
           seen.push(rows(list));
-          return jsx('p', null, rows(list));
+          return h('p', null, rows(list));
         }
         render(clientA, List);
         await until(() => expect(text()).toBe('t1,t2,t3'));
@@ -166,7 +129,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     );
 
     it('keepPrevious keeps nothing of the old client', async () => {
-      const { bindings, render, text } = await mount();
+      const { bindings, h, render, text } = mount();
       const { a, b, clientA, clientB } = servers();
       b.delay = () => 60;
       const limit = ++id;
@@ -174,7 +137,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       function List() {
         const list = bindings.startQuery(definition, limit, { keepPrevious: true }) as Row[];
         seen.push(`${rows(list)}:${bindings.isStale(list)}`);
-        return jsx('p', null, rows(list));
+        return h('p', null, rows(list));
       }
       render(clientA, List);
       await until(() => expect(text()).toBe('t1,t2,t3'));
@@ -191,7 +154,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       const limitB = ++id;
       function Other() {
         const list = bindings.startQuery(definition, limitB, { keepPrevious: true }) as Row[];
-        return jsx('p', null, rows(list));
+        return h('p', null, rows(list));
       }
       render(clientA, Other);
       await until(() => expect(text()).toBe('t1,t2,t3'));
@@ -200,12 +163,12 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     });
 
     it('polling stops on the old client and runs on the new one', async () => {
-      const { bindings, render, text } = await mount();
+      const { bindings, h, render, text } = mount();
       const { a, b, clientA, clientB } = servers();
       const limit = ++id;
       function List() {
         const list = (bindings.startQuery(todos, { limit }, { pollInterval: 25 }) as { todos: Row[] }).todos;
-        return jsx('p', null, rows(list));
+        return h('p', null, rows(list));
       }
       render(clientA, List);
       await until(() => expect(text()).toBe('t1,t2,t3'));
@@ -219,14 +182,14 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     });
 
     it('refetch of what the old client showed refreshes what the new client shows', async () => {
-      const { bindings, render, text } = await mount();
+      const { bindings, h, render, text } = mount();
       const { a, b, clientA, clientB } = servers();
       const limit = ++id;
       let shown: unknown;
       function List() {
         const list = bindings.startQuery(definition, limit) as Row[];
         shown ??= list;
-        return jsx('p', null, rows(list));
+        return h('p', null, rows(list));
       }
       render(clientA, List);
       await until(() => expect(text()).toBe('t1,t2,t3'));
@@ -246,7 +209,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     ])(
       'a feed with two pages loaded starts over on the new client (keepPrevious: %s, the new client fails: %s)',
       async (keepPrevious, fails) => {
-        const { bindings, render, text } = await mount();
+        const { bindings, h, render, text } = mount();
         const { a, b, clientA, clientB } = servers();
         b.failIf = () => fails;
         b.delay = () => 40;
@@ -260,9 +223,9 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
             (_page: unknown, offset: unknown) => ((offset as number) < 2 ? (offset as number) + 1 : null),
             { keepPrevious },
           );
-          const shown = rows((feed.pages as Row[][]).flat());
+          const shown = rows((feed!.pages as Row[][]).flat());
           seen.push(shown);
-          return jsx('p', null, shown);
+          return h('p', null, shown);
         }
         render(clientA, List);
         await until(() => expect(text()).toBe('t1'));
@@ -284,30 +247,14 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     );
 
     it("a subscription drops the old client's events and stream", async () => {
-      const { bindings, render, text } = await mount();
-      const streams = new Map<string, { next(result: ExecutionResult): void; closed: boolean }>();
-      const subscribing = (name: string) =>
-        new Client({
-          url: `http://localhost/${name}`,
-          exchanges: [
-            cache() === true ? cacheExchange : graphcache(),
-            subscriptionExchange({
-              forwardSubscription: () => ({
-                subscribe(sink) {
-                  const stream = { next: (result: ExecutionResult) => sink.next(result), closed: false };
-                  streams.set(name, stream);
-                  return { unsubscribe: () => void (stream.closed = true) };
-                },
-              }),
-            }),
-          ],
-        });
+      const { bindings, h, render, text } = mount();
+      const { streams, subscribing } = subscribingClients(cache);
       const clientA = subscribing('a');
       const clientB = subscribing('b');
       function Ticks() {
         const subscribe = bindings.startSubscription() as (...args: unknown[]) => number | undefined;
         const value = subscribe(tick, 'tick');
-        return jsx('p', null, value === undefined ? 'waiting' : String(value));
+        return h('p', null, value === undefined ? 'waiting' : String(value));
       }
       render(clientA, Ticks);
       await until(() => expect(streams.has('a')).toBe(true));

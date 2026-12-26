@@ -5,20 +5,12 @@
 // result that fetches less than the code reads is a bug. Four edits, one after the other: what
 // the component reads changes, only text it renders changes, it starts importing a helper and
 // reads through it, and the helper's body changes what it reads (the component's text stays).
-import {
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { copyExample } from './example-copy.ts';
 import {
   BuildSession,
   Compiler,
@@ -88,10 +80,7 @@ const EDITS: readonly {
 function copy() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-one-edit-')));
   projects.push(root);
-  // Not its dependencies (linked below), and not a dot directory: other tests make and remove scratch
-  // projects in the example's `.tactiql` while this one copies, and a directory gone mid-copy fails the copy.
-  cpSync(example, root, { recursive: true, filter: (path) => !/^(node_modules|\.)/.test(relative(example, path)) });
-  symlinkSync(join(example, 'node_modules'), join(root, 'node_modules'));
+  copyExample(example, root);
   writeFileSync(join(root, 'src', 'labels.ts'), HELPER);
   return { root, component: join(root, 'src', 'TodoItem.tsx') };
 }

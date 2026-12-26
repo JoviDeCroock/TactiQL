@@ -5,12 +5,12 @@
 import { getNullableType, isEnumType, isInputObjectType, isListType, isNonNullType, isScalarType, type GraphQLInputType } from 'graphql';
 import type { ArgumentSite } from './analysis-results.ts';
 import type { AmbientRead, AmbientValueRead, FieldSite, FnNode, OperationMeta, PagesMeta, Place } from './analysis-types.ts';
-import { constant, within } from './analyze-functions.ts';
+import { within } from './analyze-functions.ts';
 import type { Ast, Sync } from '../checker/backend.ts';
 import { isExternalPath } from './builtins.ts';
 import { DEFINE_QUERY, START_PAGES, START_QUERY } from '../schema/codegen.ts';
 import { codes } from '../diagnostics/diagnostics.ts';
-import { ambientBindingKey, ambientKey, mixedArgumentAdvice, type AmbientPlace, type AmbientValue, type AmbientWrite, type ArgValue, type FragmentIR, type OperationIR, type ProviderSite, type RootIR, type VariableDef } from '../ir.ts';
+import { ambientBindingKey, ambientKey, constant, mixedArgumentAdvice, type AmbientPlace, type AmbientValue, type AmbientWrite, type ArgValue, type FragmentIR, type OperationIR, type ProviderSite, type RootIR, type VariableDef } from '../ir.ts';
 import { literalToValue, placeholderFor } from '../shared/literal.ts';
 import { graphqlName } from '../project/module-names.ts';
 import { keyOf, same } from '../shared/node-keys.ts';
@@ -20,7 +20,7 @@ import { isEffectFree } from './operations/executor-calls.ts';
 import { isFunctionBoundary, literalKey, reportAt, skipOuter, textOf } from './syntax-helpers.ts';
 import { callNotHoisted, declaredAfter, firstImpureCall, importedLet, isConstName, moduleLet, queryDataIn, reassignedBinding, unknownLeaf } from './bindings/assignments.ts';
 import { ambientModuleMember, ambientOf, contextBinding, moduleBinding } from './ambient-values.ts';
-import { mayBeNullish, testedReferences } from './places/passed-arguments.ts';
+import { mayBeNullish, testedReferences, totalText } from './places/passed-arguments.ts';
 import { nestedPageAround, pageDefault } from './operations/pages-operations.ts';
 import { calleeBodies, functionOf, loopAdvice, referenceText, referencesIn, slotOf } from './fragment-arguments.ts';
 import { computedArgument, literalOf, valueArgument } from './places/defaults.ts';
@@ -38,29 +38,25 @@ import { addVariable, foreignName, thisIn } from './hoisting/page-parameters.ts'
 import { lineOf } from './resolution/lost-reads.ts';
 import { codeLine } from './places/storage.ts';
 import { guardsOnPath } from './hoisting/root-guards.ts';
-import { guardText } from './places/fragment-guards.ts';
 import { isSignalMember, signalRead } from './returns/settled-bindings.ts';
 import { isModuleLevel } from './operations/definition-operations.ts';
 import { fieldSitesIn } from './places/field-sites.ts';
 import { runsAfterRender } from './places/run-order.ts';
 import { functionFromExpression } from './spreads/actions.ts';
 
-// ---------------------------------------------------------------------------
-// Arguments
-// ---------------------------------------------------------------------------
-
 /** A value the checker knows exactly (`const PAGE = 5`) is as good as a literal. */
 export function constantValue(mod: ModuleAnalysis, expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined {
-  const { TypeFlags } = mod.host.backend.sync;
   const nullable = getNullableType(type) as GraphQLInputType;
   if (isListType(nullable) || isInputObjectType(nullable)) return undefined;
-  const known = typeAt(mod, expression);
+  return literalConstant(mod, typeAt(mod, expression), nullable);
+}
+
+function literalConstant(mod: ModuleAnalysis, known: Sync.Type, nullable: GraphQLInputType): ArgValue | undefined {
+  const { TypeFlags } = mod.host.backend.sync;
   if (known.flags & TypeFlags.NumberLiteral) return constant(String((known as Sync.NumberLiteralType).value));
-  if (known.flags & TypeFlags.StringLiteral) {
-    const value = (known as Sync.StringLiteralType).value;
-    return constant(isEnumType(nullable) ? value : JSON.stringify(value));
-  }
-  return undefined;
+  if (!(known.flags & TypeFlags.StringLiteral)) return undefined;
+  const value = (known as Sync.StringLiteralType).value;
+  return constant(isEnumType(nullable) ? value : JSON.stringify(value));
 }
 
 /**
@@ -75,13 +71,7 @@ function constantMember(mod: ModuleAnalysis, expression: Ast.Node, member: strin
   if (object.flags & TypeFlags.Union) return undefined;
   const property = mod.checker.getPropertyOfType(object, member);
   const known = property && mod.checker.getTypeOfSymbol(property);
-  if (!known) return undefined;
-  if (known.flags & TypeFlags.NumberLiteral) return constant(String((known as Sync.NumberLiteralType).value));
-  if (known.flags & TypeFlags.StringLiteral) {
-    const value = (known as Sync.StringLiteralType).value;
-    return constant(isEnumType(nullable) ? value : JSON.stringify(value));
-  }
-  return undefined;
+  return known && literalConstant(mod, known, nullable);
 }
 
 /**
@@ -224,7 +214,7 @@ export function dynamicValue(mod: ModuleAnalysis, expression: Ast.Node, type: Gr
       }
       if (ambientWritten(mod, expression, root)) return undefined;
       const name = ambientArgument(mod, root, ambient, expression, String(type), variableHint(mod, expression, path));
-      recordAmbientArgument(mod, expression, root, path, name);
+      recordArgument(mod, expression, root, path, { ambient: name });
       return { kind: 'variable', name };
     }
     const context = mod.contextReaders.get(root);
@@ -412,7 +402,7 @@ export function dynamicValue(mod: ModuleAnalysis, expression: Ast.Node, type: Gr
     }
     return undefined;
   }
-  const whole = hoistedText(mod, expression, root, true);
+  const whole = hoistedText(mod, expression, root);
   if (!whole) return undefined;
   const hoisted = member === undefined ? whole : memberText(mod, expression, root, whole, member);
   const named = member ?? variableHint(mod, expression, path);
@@ -452,7 +442,7 @@ function memberText(mod: ModuleAnalysis, expression: Ast.Node, root: OperationIR
   if (!whole.guarded) return { ...whole, text: `${object}.${member}` };
   const guards = guardsOnPath(mod, expression, root, true);
   const usable = guards && !guards.unmodeled && !guards.blocked && guards.hoisted.length &&
-    guards.hoisted.every(({ expression: guard }) => guardText(mod, guard) !== undefined);
+    guards.hoisted.every(({ expression: guard }) => totalText(mod, guard) !== undefined);
   if (!usable) return { ...whole, text: `${object}?.${member}` };
   const proven = new Set<string>();
   for (const { expression: guard, positive, nullish } of guards.hoisted) {
@@ -460,7 +450,7 @@ function memberText(mod: ModuleAnalysis, expression: Ast.Node, root: OperationIR
   }
   const condition = guards.hoisted
     .map(({ expression: guard, positive, nullish }) => {
-      const inner = guardText(mod, guard)!;
+      const inner = totalText(mod, guard)!;
       const simple = /^[\w$.?]+$/.test(inner);
       if (nullish) return `${simple ? inner : `(${inner})`} == null`;
       return positive ? (simple ? inner : `(${inner})`) : `!${simple ? inner : `(${inner})`}`;
@@ -479,26 +469,20 @@ export function variableHint(mod: ModuleAnalysis, expression: Ast.Node, path: re
   return nameOfValue(mod, expression) ?? path.join('_');
 }
 
-export function recordArgument(mod: ModuleAnalysis, expression: Ast.Node, root: RootIR, path: readonly string[], value: { literal: string } | { variable: string }): void {
+export function recordArgument(mod: ModuleAnalysis, expression: Ast.Node, root: RootIR, path: readonly string[], value: { literal: string } | { variable: string } | { ambient: string }): void {
   const node = skipOuter(mod, expression);
   const start = node.getStart(mod.sourceFile), end = node.end;
   if (mod.argumentSites.some((site) => site.start === start && site.end === end && site.root.name === root.name)) return;
   const site: ArgumentSite = { start, end, root: { kind: root.kind, name: root.name }, argument: path.join('.') };
   if ('literal' in value) site.literal = value.literal;
-  else {
+  else if ('ambient' in value) {
+    const { name, type, expr } = (root as FragmentIR).ambient!.find((each) => each.name === value.ambient)!;
+    site.ambient = { name, type, expr };
+  } else {
     const variable = (root as OperationIR).variables.find((candidate) => candidate.name === value.variable)!;
     site.variable = { name: variable.name, type: variable.type, expr: variable.expr };
   }
   mod.argumentSites.push(site);
-}
-
-/** `tactiql why` on an ambient value: the fragment's variable, and where every operation computes it. */
-function recordAmbientArgument(mod: ModuleAnalysis, expression: Ast.Node, root: FragmentIR, path: readonly string[], name: string): void {
-  const node = skipOuter(mod, expression);
-  const start = node.getStart(mod.sourceFile), end = node.end;
-  if (mod.argumentSites.some((site) => site.start === start && site.end === end && site.root.name === root.name)) return;
-  const value = root.ambient!.find((each) => each.name === name)!;
-  mod.argumentSites.push({ start, end, root: { kind: root.kind, name: root.name }, argument: path.join('.'), ambient: { name, type: value.type, expr: value.expr } });
 }
 
 /** The argument expressions within a range, innermost first. */

@@ -7,16 +7,12 @@ import { features } from '../features.ts';
 import { artifactOf } from '../index.ts';
 import type { Values } from '../written-values.ts';
 import { type Asked, originals, type Place, type View } from '../views.ts';
-import { membersIn } from '../refetch-rule.ts';
+import { at, byMember, membersIn } from '../refetch-rule.ts';
 import { unbuilt } from './warnings.ts';
 import { listsPart, writtenPart } from './mutations.ts';
 import { ALIAS, entityKey, isObject } from './entities.ts';
 import { stores, unshaped } from './operations.ts';
 import { byArguments, type DocumentNode, type Entity, type FieldNode, type Inserted, type Overlay, Ref, type Scoped, type Shapes, type Store, type ValueNode, Written, writtenAt } from './model.ts';
-
-// ---------------------------------------------------------------------------
-// Patching
-// ---------------------------------------------------------------------------
 
 export interface Merged {
   /** Per object, per field: the value of the latest overlay that writes it. */
@@ -69,12 +65,6 @@ export const entityOf = (object: Record<string, unknown>, typenames: ReadonlyMap
   return values.some((value) => value === undefined || value === null) ? undefined : entityKey(typename, values);
 };
 
-/** A query's shape of a field of an interface or union: one shape per member, by `|` and its typename. */
-export function byMember(shape: Readonly<Record<string, unknown>>): boolean {
-  const keys = Object.keys(shape);
-  return keys.length > 0 && keys.every((key) => key.startsWith('|'));
-}
-
 /** The shape of the member `typename` where `shape` is one per member; `shape` itself otherwise. */
 export function memberOf(shape: Readonly<Record<string, unknown>>, typename: string): Readonly<Record<string, unknown>> | undefined {
   if (!byMember(shape)) return shape;
@@ -110,7 +100,6 @@ export function apply(
   key?: number,
   variables?: Asked,
 ): unknown {
-  const at = (path: string, name: string) => (path ? `${path}.${name}` : name);
   // The query's document, which names it where a written value cannot show (`unshaped`).
   const document = variables?.document;
 

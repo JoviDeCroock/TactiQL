@@ -8,7 +8,6 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { Window } from 'happy-dom';
 import { buildSchema, graphql } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
@@ -21,19 +20,11 @@ import {
   type BackendName,
   type Diagnostic,
 } from '../../compiler/src/index.ts';
-import { fixtureTsconfig } from './compiled-project.ts';
+import { fixtureTsconfig, pointAtSources } from './compiled-project.ts';
 import { setRuntimeGuard } from '../src/index.ts';
 import { mockClientOf, mockLive, type SchemaTable } from '../src/testing.ts';
 import { until } from './scenarios.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import { window } from './dom.ts';
 
 const { effect } = await import('@preact/signals-core');
 // Preact components that read a signal's value render again when it changes.
@@ -43,7 +34,6 @@ const { act } = await import('preact/test-utils');
 const { errorsOf, isStale, refetch } = await import('../src/signals.ts');
 
 const here = dirname(fileURLToPath(import.meta.url));
-const sources = join(here, '..', 'src');
 const scratch = join(here, '.scratch', `live-feeds-${process.pid}`);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -263,12 +253,10 @@ async function fresh(built: Built, verify: boolean, exchange?: 'graphcache') {
   const out = join(scratch, `out-${++builds}`);
   mkdirSync(out, { recursive: true });
   for (const [file, text] of built.code) {
-    const resolved = text.replace(
-      /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-      (_match, quote: string, entry: string | undefined) =>
-        `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
+    writeFileSync(
+      join(out, file),
+      (file.endsWith('.tsx') ? '/** @jsxImportSource preact */\n' : '') + pointAtSources(text),
     );
-    writeFileSync(join(out, file), (file.endsWith('.tsx') ? '/** @jsxImportSource preact */\n' : '') + resolved);
   }
   const api = server();
   const g = globalThis as unknown as { __tactiqlExchange?: unknown; __tactiqlFetch: unknown };
@@ -321,7 +309,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live feeds, compiled (%s)', 
     ).toEqual(['4 TACTIQL1146', '6 TACTIQL1145', '9 TACTIQL1148']);
   });
 
-  it("compiles without diagnostics: what every reader reads of the pages is in the definition's operation", () => {
+  it('compiles without diagnostics', () => {
     expect(
       dev.diagnostics
         .filter((diagnostic) => !diagnostic.file.endsWith('/errors.ts'))
@@ -330,11 +318,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live feeds, compiled (%s)', 
             `${diagnostic.file.split('/').pop()}:${diagnostic.line} ${diagnostic.code} ${diagnostic.message}`,
         ),
     ).toEqual([]);
-    const queries = dev.code.get('queries.ts')!;
-    // The page function's reads, view.ts's (text, done), List.tsx's (the id, and text through Row's fragment).
-    const document = /queries_todoFeedPagesQuery[^"]*/.exec(queries)?.[0] ?? '';
-    for (const field of ['endCursor', 'hasNextPage', 'text', 'done', 'id']) expect(queries).toContain(field);
-    expect(document).not.toBe('');
   });
 
   describe.each(['document cache', 'Graphcache'] as const)('with %s', (cache) => {

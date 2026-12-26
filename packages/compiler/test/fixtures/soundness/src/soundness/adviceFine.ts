@@ -1,8 +1,8 @@
 import { startQuery, type Todo } from '../graphql';
 
-// The code the messages of the data-flow errors suggest, written as they say (AP-f 2): each
+// The code the messages of the data-flow errors suggest, written as they say: each
 // compiles and runs. (Others are next to their errors: groupingFine.ts, adhocGuardErrors.ts,
-// adhocThis.ts, pages/nullableSourceFixed.tsx, factories.ts, callbackObjects.ts.)
+// adhocThis.ts, callbackObjects.ts; in fixtures/app/src: pages/nullableSourceFixed.tsx, soundness/factories.ts.)
 
 type Paging = { limit: number };
 const make = (paging: Paging) => ({ limit: paging.limit + 1 });

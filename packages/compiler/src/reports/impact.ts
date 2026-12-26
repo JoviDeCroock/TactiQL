@@ -17,6 +17,7 @@
  */
 import {
   getNamedType,
+  getNullableType,
   isEnumType,
   isInputObjectType,
   isInterfaceType,
@@ -43,10 +44,12 @@ import {
   type GraphQLSchema,
   type GraphQLType,
   type SelectionSetNode,
+  type TypeNode,
 } from 'graphql';
 import type { Compiler } from '../compiler/compiler.ts';
 import { compareNames } from '../shared/compare-names.ts';
-import { fieldReads, allFieldReads, type FieldRead } from './reads.ts';
+import { lineColumn } from '../shared/source-text.ts';
+import { fieldReads, allFieldReads, firstSentence, type FieldRead } from './reads.ts';
 import { notKnownSites, type NotKnownSite } from './usage.ts';
 
 export type ChangeKind =
@@ -161,13 +164,12 @@ export interface ImpactDocument {
   reported?: true;
 }
 
-const typeString = (type: GraphQLType) => String(type);
-const strip = (type: GraphQLType) => (isNonNullType(type) ? type.ofType : type);
+const namedTypeOf = (type: TypeNode): string => (type.kind === Kind.NAMED_TYPE ? type.name.value : namedTypeOf(type.type));
 
 /** An output type's change, as a client reading it sees it. */
 function outputChange(before: GraphQLType, after: GraphQLType): 'same' | 'nullable' | 'non-null' | 'type' {
-  if (typeString(before) === typeString(after)) return 'same';
-  if (typeString(strip(before)) === typeString(strip(after))) return isNonNullType(before) ? 'nullable' : 'non-null';
+  if (String(before) === String(after)) return 'same';
+  if (String(getNullableType(before)) === String(getNullableType(after))) return isNonNullType(before) ? 'nullable' : 'non-null';
   return 'type';
 }
 
@@ -216,16 +218,16 @@ export function schemaChanges(current: GraphQLSchema, next: GraphQLSchema, opera
         const changed = nextFields[field.name];
         if (!changed) {
           // One field of the type gone and one added with its type: a rename, most likely (two of either: no guess).
-          const candidates = Object.values(nextFields).filter((each) => !fields[each.name] && typeString(each.type) === typeString(field.type));
-          const gone = Object.values(fields).filter((each) => !nextFields[each.name] && typeString(each.type) === typeString(field.type));
-          const rename = candidates.length === 1 && gone.length === 1 ? ` (${type.name}.${candidates[0]!.name} added, ${typeString(field.type)}: a rename?)` : '';
+          const candidates = Object.values(nextFields).filter((each) => !fields[each.name] && String(each.type) === String(field.type));
+          const gone = Object.values(fields).filter((each) => !nextFields[each.name] && String(each.type) === String(field.type));
+          const rename = candidates.length === 1 && gone.length === 1 ? ` (${type.name}.${candidates[0]!.name} added, ${String(field.type)}: a rename?)` : '';
           changes.push({ kind: 'field-removed', coordinate, type: type.name, field: field.name, description: `${coordinate} removed${rename}` });
           continue;
         }
         const output = outputChange(field.type, changed.type);
-        if (output === 'type') changes.push({ kind: 'field-type', coordinate, type: type.name, field: field.name, description: `${coordinate}: ${typeString(field.type)} → ${typeString(changed.type)}` });
-        if (output === 'nullable') changes.push({ kind: 'field-nullable', coordinate, type: type.name, field: field.name, description: `${coordinate}: ${typeString(field.type)} → ${typeString(changed.type)}, may be null` });
-        if (output === 'non-null') changes.push({ kind: 'field-non-null', coordinate, type: type.name, field: field.name, description: `${coordinate}: ${typeString(field.type)} → ${typeString(changed.type)}` });
+        if (output === 'type') changes.push({ kind: 'field-type', coordinate, type: type.name, field: field.name, description: `${coordinate}: ${String(field.type)} → ${String(changed.type)}` });
+        if (output === 'nullable') changes.push({ kind: 'field-nullable', coordinate, type: type.name, field: field.name, description: `${coordinate}: ${String(field.type)} → ${String(changed.type)}, may be null` });
+        if (output === 'non-null') changes.push({ kind: 'field-non-null', coordinate, type: type.name, field: field.name, description: `${coordinate}: ${String(field.type)} → ${String(changed.type)}` });
         if (field.deprecationReason == null && changed.deprecationReason != null) {
           changes.push({ kind: 'field-deprecated', coordinate, type: type.name, field: field.name, description: `${coordinate} deprecated: ${changed.deprecationReason}` });
         }
@@ -237,9 +239,9 @@ export function schemaChanges(current: GraphQLSchema, next: GraphQLSchema, opera
             changes.push({ ...base, kind: 'argument-removed', description: `${at} removed` });
             continue;
           }
-          if (typeString(argument.type) !== typeString(nextArgument.type)) {
+          if (String(argument.type) !== String(nextArgument.type)) {
             const loosened = accepts(nextArgument.type, argument.type);
-            changes.push({ ...base, kind: 'argument-type', description: `${at}: ${typeString(argument.type)} → ${typeString(nextArgument.type)}`, ...(loosened ? { loosened: true as const } : {}) });
+            changes.push({ ...base, kind: 'argument-type', description: `${at}: ${String(argument.type)} → ${String(nextArgument.type)}`, ...(loosened ? { loosened: true as const } : {}) });
           }
           const was = defaultOf(argument);
           const is = defaultOf(nextArgument);
@@ -251,7 +253,7 @@ export function schemaChanges(current: GraphQLSchema, next: GraphQLSchema, opera
           const required = isNonNullType(argument.type) && defaultOf(argument) === undefined;
           changes.push({
             kind: 'argument-added', coordinate: at, type: type.name, field: field.name, argument: argument.name,
-            description: `${at} added${required ? `, required (${typeString(argument.type)})` : ''}`, ...(required ? { required: true as const } : {}),
+            description: `${at} added${required ? `, required (${String(argument.type)})` : ''}`, ...(required ? { required: true as const } : {}),
           });
         }
       }
@@ -283,9 +285,9 @@ export function schemaChanges(current: GraphQLSchema, next: GraphQLSchema, opera
         const coordinate = `${type.name}.${field.name}`;
         const changed = nextFields[field.name];
         if (!changed) changes.push({ kind: 'input-field-removed', coordinate, type: type.name, field: field.name, description: `${coordinate} removed` });
-        else if (typeString(field.type) !== typeString(changed.type)) {
+        else if (String(field.type) !== String(changed.type)) {
           const loosened = accepts(changed.type, field.type);
-          changes.push({ kind: 'input-field-type', coordinate, type: type.name, field: field.name, description: `${coordinate}: ${typeString(field.type)} → ${typeString(changed.type)}`, ...(loosened ? { loosened: true as const } : {}) });
+          changes.push({ kind: 'input-field-type', coordinate, type: type.name, field: field.name, description: `${coordinate}: ${String(field.type)} → ${String(changed.type)}`, ...(loosened ? { loosened: true as const } : {}) });
         }
       }
       for (const field of Object.values(nextFields)) {
@@ -293,7 +295,7 @@ export function schemaChanges(current: GraphQLSchema, next: GraphQLSchema, opera
         const required = isNonNullType(field.type) && defaultOf(field) === undefined;
         changes.push({
           kind: 'input-field-added', coordinate: `${type.name}.${field.name}`, type: type.name, field: field.name,
-          description: `${type.name}.${field.name} added${required ? `, required (${typeString(field.type)})` : ''}`, ...(required ? { required: true as const } : {}),
+          description: `${type.name}.${field.name} added${required ? `, required (${String(field.type)})` : ''}`, ...(required ? { required: true as const } : {}),
         });
       }
     }
@@ -395,9 +397,7 @@ function mapDocument(schema: GraphQLSchema, document: DocumentNode): DocumentMap
         const type = schema.getType(name);
         if (isInputObjectType(type)) for (const field of Object.values(type.getFields())) reach(getNamedType(field.type)!.name);
       };
-      let type = variable.type;
-      while (type.kind !== Kind.NAMED_TYPE) type = type.type;
-      reach(type.name.value);
+      reach(namedTypeOf(variable.type));
       carries.set(variable.variable.name.value, found);
     }
   }
@@ -425,7 +425,7 @@ function failuresOf(schema: GraphQLSchema, request: ImpactDocument, map: Documen
     const field = node ? map.owner.get(node) : undefined;
     const argument = node ? map.argumentOf.get(node) : undefined;
     const named = node?.kind === Kind.NAMED_TYPE ? node.name.value
-      : node?.kind === Kind.VARIABLE_DEFINITION ? (() => { let type = node.type; while (type.kind !== Kind.NAMED_TYPE) type = type.type; return type.name.value; })()
+      : node?.kind === Kind.VARIABLE_DEFINITION ? namedTypeOf(node.type)
       : (node?.kind === Kind.INLINE_FRAGMENT || node?.kind === Kind.FRAGMENT_DEFINITION) ? node.typeCondition?.name.value : undefined;
     const paths = field ? map.paths.get(field) ?? [[]] : [[]];
     // graphql's suggestion names a field of the schema at hand: the same failure against the current and the next schema
@@ -455,14 +455,12 @@ function changeOf(failure: Failure, changes: readonly SchemaChange[]): SchemaCha
     const found = find(['enum-value-removed'], `${match[2]}.${match[1]}`);
     if (found) return found;
   }
-  if ((match = /^Field "(\w+)\.(\w+)" of required type "[^"]+" was not provided/.exec(message) ?? /^Expected value of type "(\w+)!?" to include required field "(\w+)"/.exec(message))) {
+  if ((match = /^Expected value of type "(\w+)!?" to include required field "(\w+)"/.exec(message))) {
     const found = find(['input-field-added'], `${match[1]}.${match[2]}`);
     if (found) return found;
   }
-  // (`Expected value of type "I" not to include unknown field "b"` in graphql 17; `Field "b" is not defined by type "I"` before.)
-  const unknown = /^Expected value of type "(\w+)!?" not to include unknown field "(\w+)"/.exec(message)?.slice(1) ?? /^Field "(\w+)" is not defined by type "(\w+)"/.exec(message)?.slice(1).reverse();
-  if (unknown) {
-    const found = find(['input-field-removed'], unknown.join('.'));
+  if ((match = /^Expected value of type "(\w+)!?" not to include unknown field "(\w+)"/.exec(message))) {
+    const found = find(['input-field-removed'], `${match[1]}.${match[2]}`);
     if (found) return found;
   }
   if ((match = /^Fragment (?:"\w+" )?cannot be spread here as objects of type "(\w+)" can never be of type "(\w+)"/.exec(message))) {
@@ -474,8 +472,7 @@ function changeOf(failure: Failure, changes: readonly SchemaChange[]): SchemaCha
     if (found) return found;
   }
   if (failure.coordinate) {
-    // (`Argument "Query.search(first:)" of type "Int!" is required` in graphql 17; `Field "search" argument "first" ...` before.)
-    const argument = failure.argument ?? /[Aa]rgument "(?:[\w.]+\()?(\w+)(?::\))?" of type "[^"]+" is required/.exec(message)?.[1];
+    const argument = failure.argument ?? /^Argument "[\w.]+\((\w+):\)" of type "[^"]+" is required/.exec(message)?.[1];
     if (argument) {
       const found = find(['argument-added', 'argument-removed', 'argument-type'], `${failure.coordinate}(${argument}:)`);
       if (found) return found;
@@ -535,7 +532,6 @@ export function requestFailures(current: GraphQLSchema, next: GraphQLSchema, req
 }
 
 const RANK: Record<Severity, number> = { breaking: 0, unknown: 1, meaning: 2, deprecated: 3, safe: 4 };
-const firstSentence = (message: string) => /^[\s\S]*?[.!?](?=\s|$)/.exec(message)?.[0] ?? message;
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 /** What the code writes into the cache: a patch, an optimistic value, an insert value. */
 const isWrite = (mention: FieldMention) => mention.kind === 'patch' || mention.kind === 'optimistic' || mention.kind === 'insert';
@@ -555,11 +551,7 @@ function classify(
   // What the requests select, by coordinate, and the abstract types they select through.
   const selected = new Map<string, string[][]>();
   for (const map of maps.values()) for (const [coordinate, args] of map.selects) (selected.get(coordinate) ?? selected.set(coordinate, []).get(coordinate)!).push(...args);
-  const fetched = (type: string, field: string) => {
-    const named = current.getType(type);
-    const related = isObjectType(named) ? named.getInterfaces().map((each) => each.name) : isInterfaceType(named) ? current.getPossibleTypes(named).map((each) => each.name) : [];
-    return [type, ...related].some((each) => selected.has(`${each}.${field}`));
-  };
+  const fetched = (type: string, field: string) => [type, ...related(type)].some((each) => selected.has(`${each}.${field}`));
   const typeFetched = (type: string) => [...selected.keys()].some((each) => each.startsWith(`${type}.`)) ||
     [...selected.keys()].some((each) => {
       const [parent, field] = each.split('.') as [string, string];
@@ -632,7 +624,6 @@ function classify(
     });
     const isFetched = field ? fetched(type, field) : type ? typeFetched(type) : false;
     let severity: Severity = 'safe';
-    let note = '';
     const evidence = [
       ...(reads.length ? [count(reads.length, 'read')] : []),
       ...(failed.length ? [count(new Set(failed.map((each) => each.operation)).size, 'request')] : []),
@@ -662,8 +653,6 @@ function classify(
         }
         break;
       case 'argument-added':
-        if (failed.length) severity = 'breaking';
-        break;
       case 'argument-removed':
         if (failed.length) severity = 'breaking';
         break;
@@ -707,7 +696,7 @@ function classify(
         if (failed.length || (sends.length && !change.loosened)) {
           severity = 'breaking';
           typescript = true;
-        } else if (sends.length) severity = 'safe';
+        }
         break;
       case 'field-deprecated':
         if (reads.length || isFetched) severity = 'deprecated';
@@ -715,15 +704,13 @@ function classify(
       case 'directive-removed':
         if (mentions.length || failed.length) severity = 'breaking';
         break;
-      default:
-        break;
     }
     // Never safe over a place the compiler cannot follow that may read the type: it may break.
     const notKnown = severity === 'safe' && ['type-removed', 'type-kind', 'field-removed', 'field-type', 'field-nullable'].includes(kind) ? unknownOf(type) : [];
     if (notKnown.length) severity = 'unknown';
     const written = notKnown.filter((site) => site.writes).length;
     const read = notKnown.length - written;
-    note = severity === 'unknown' ? `may be ${[read ? `read at ${count(read, 'place')}` : '', written ? `written at ${count(written, 'place')}` : ''].filter(Boolean).join(' and ')} the compiler cannot follow`
+    let note = severity === 'unknown' ? `may be ${[read ? `read at ${count(read, 'place')}` : '', written ? `written at ${count(written, 'place')}` : ''].filter(Boolean).join(' and ')} the compiler cannot follow`
       : severity === 'safe' ? (isFetched ? '' : kind.endsWith('-added') ? '' : 'nothing fetches it')
       : [...evidence, ...(sends.length ? [count(sends.length, 'request') + ` sending ${type}`] : [])].join(', ');
     // Without the source, what shows a change that fails no request: the requests that fetch what it changes.
@@ -743,12 +730,6 @@ function classify(
   return impacts.sort((a, b) => RANK[a.severity] - RANK[b.severity] || compareNames(a.change.coordinate, b.change.coordinate) || compareNames(a.change.kind, b.change.kind));
 }
 
-/** Line and column (1-based) of an offset in a text. */
-function lineColumn(text: string, offset: number): { line: number; column: number } {
-  const before = text.slice(0, offset);
-  return { line: before.split('\n').length, column: offset - before.lastIndexOf('\n') };
-}
-
 /**
  * What the next schema does to the project the compiler is of (see the module's comment): its requests, its reads,
  * what its code names without a request, its config's key fields and directives, and the places it cannot follow.
@@ -758,17 +739,9 @@ export function projectImpact(compiler: Compiler, next: GraphQLSchema): ImpactRe
   const checked = compiler.check();
   const index = allFieldReads(compiler);
   const notKnown = notKnownSites(compiler, checked.diagnostics, index);
-  const ir = new Map<string, NonNullable<ReturnType<Compiler['analyze']>>>();
-  const analysisOf = (file: string) => {
-    if (!ir.has(file)) {
-      const analysis = compiler.analyze(file);
-      if (analysis) ir.set(file, analysis);
-    }
-    return ir.get(file);
-  };
   const failing = new Set(checked.diagnostics.filter((diagnostic) => diagnostic.severity === 'error').map((diagnostic) => diagnostic.file));
   const requests: ImpactDocument[] = checked.operations.map((operation) => {
-    const analysis = analysisOf(operation.file);
+    const analysis = compiler.analyze(operation.file);
     const start = analysis?.operations.find((each) => each.name === operation.name)?.start;
     const reported = operation.diagnostics.some((diagnostic) => diagnostic.severity === 'error') || failing.has(operation.file) || operation.dependencies.some((file) => failing.has(file));
     return {
@@ -787,7 +760,7 @@ export function projectImpact(compiler: Compiler, next: GraphQLSchema): ImpactRe
   // that returns a scalar (it selects nothing), by type and field.
   const written: { type: string; field: string; mention: FieldMention }[] = [];
   for (const operation of checked.operations) {
-    const analysis = analysisOf(operation.file);
+    const analysis = compiler.analyze(operation.file);
     const own = analysis?.operations.find((each) => each.name === operation.name);
     if (!analysis || !own) continue;
     const call = lineColumn(analysis.sourceText, own.start);

@@ -327,7 +327,6 @@ entries render:
 
 ```tsx fragment
 // src/entry-server.tsx
-import { afterCacheExchange } from '@tactiql/runtime';
 import { Provider } from '@tactiql/runtime/preact';
 import { cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
 import { renderToStringAsync } from 'preact-render-to-string';
@@ -340,7 +339,7 @@ export async function render(cookie: string) {
   const api = connect({
     url: 'http://localhost:4000/graphql',
     fetchOptions: { headers: { cookie } },
-    exchanges: [cacheExchange, afterCacheExchange(), ssr, fetchExchange],
+    exchanges: [cacheExchange, ssr, fetchExchange],
   });
   const html = await renderToStringAsync(<Provider value={api.client}><App /></Provider>);
   const data = JSON.stringify(ssr.extractData()).replaceAll('<', '\\u003c');
@@ -348,7 +347,6 @@ export async function render(cookie: string) {
 }
 
 // src/entry-client.tsx
-import { afterCacheExchange } from '@tactiql/runtime';
 import { Provider } from '@tactiql/runtime/preact';
 import { cacheExchange, fetchExchange, ssrExchange, type SSRData } from '@urql/core';
 import { hydrate } from 'preact';
@@ -357,7 +355,7 @@ import { connect } from './graphql';
 
 const { __DATA__ } = window as unknown as { __DATA__: SSRData };
 const ssr = ssrExchange({ isClient: true, initialState: __DATA__ });
-const api = connect({ url: '/graphql', exchanges: [cacheExchange, afterCacheExchange(), ssr, fetchExchange] });
+const api = connect({ url: '/graphql', exchanges: [cacheExchange, ssr, fetchExchange] });
 
 hydrate(<Provider value={api.client}><App /></Provider>, document.getElementById('app')!);
 ```

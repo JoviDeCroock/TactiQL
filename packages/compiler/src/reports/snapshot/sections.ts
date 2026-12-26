@@ -4,8 +4,8 @@ import { Kind, type OperationDefinitionNode, parse } from 'graphql';
 import type { LinkedOperation, ModuleDependencies } from '../../compiler/compiler-types.ts';
 import type { Compiler } from '../../compiler/compiler.ts';
 import { retryLine } from '../../link/later.ts';
-import { insertReasons, patchAsks, patchReaches, removeReasons } from '../../link/list-asks.ts';
-import { feedNote, placeOfRemoved } from '../../link/refetch-rule.ts';
+import { insertReasons, patchAsks, patchReaches, removeReasons, typesText } from '../../link/list-asks.ts';
+import { feedNote, placeOfRemoved, theObject } from '../../link/refetch-rule.ts';
 import { printInline } from '../../shared/print.ts';
 import { runSteps, type Steps } from '../../shared/steps.ts';
 import { fieldModules, type FieldRow, operationFields, type ReadIndex } from '../fields.ts';
@@ -70,12 +70,16 @@ export function partOf(compiler: Compiler, operation: LinkedOperation, reads: Re
   };
 }
 
-/** The snapshot of these parts. With `sections`, a part's section is kept there, and taken from there while the part is the same (a mutation's or a subscription's never: what other queries read is in it). */
-export function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap<Part, SnapshotOperation>): Snapshot {
-  return runSteps(assembleSteps(compiler, parts, sections));
+/** The snapshot of these parts. */
+export function assemble(compiler: Compiler, parts: readonly Part[]): Snapshot {
+  return runSteps(assembleSteps(compiler, parts));
 }
 
-/** `assemble` in steps: a step makes one operation's section (or finds who asks one query again by its key). */
+/**
+ * `assemble` in steps: a step makes one operation's section (or finds who asks one query again by its key). With
+ * `sections`, a part's section is kept there, and taken from there while the part is the same (a mutation's or a
+ * subscription's never: what other queries read is in it).
+ */
 export function* assembleSteps(compiler: Compiler, parts: readonly Part[], sections?: WeakMap<Part, SnapshotOperation>): Steps<Snapshot> {
   // Where queries read each field of a type: what puts it in the result of a subscription, or of a mutation under `mutationResults: 'shared'`.
   const queryReads = new Map<string, Map<string, string>>();
@@ -196,13 +200,11 @@ export function afterMutationLines(compiler: Compiler, name: string): string[] |
 
 function afterLines(compiler: Compiler, operation: LinkedOperation, queries: readonly LinkedOperation[]): string[] {
   const refetch = operation.refetch ?? { kind: 'none' as const };
-  const typesText = (types: readonly string[]) => `[${types.map((type) => `'${type}'`).join(', ')}]`;
   const reasons = new Map<string, string[]>();
   const patched = new Set<string>();
   const add = (query: string, reason: string) => reasons.set(query, [...new Set([...(reasons.get(query) ?? []), reason])]);
   const { rows } = compiler.afterMutation(operation, queries);
   // A call's `refetch` decides in place of the cache's rule (an insert's list is asked whatever it says).
-  // An insert asks its own list (below), not what the cache's rule would: `refetch` decides those.
   const ruled = refetch.kind === 'none' || refetch.kind === 'unknown';
   const left = new Map<string, string>();
   for (const row of rows) {
@@ -222,7 +224,7 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
   if (refetch.kind === 'none') {
     // `remove`: a query that holds the removed object is asked again (the request log's `Todo removed`).
     for (const type of operation.removes ?? []) {
-      for (const query of queries) if (query.typenames.includes(type)) add(query.name, `when it holds the ${type.charAt(0).toLowerCase()}${type.slice(1)} the call removes: ${type} removed`);
+      for (const query of queries) if (query.typenames.includes(type)) add(query.name, `when it holds ${theObject(type)} the call removes: ${type} removed`);
     }
     // `remove: { from: list }`: the queries that hold that list.
     for (const target of operation.removesFromLists ?? []) {
@@ -236,7 +238,7 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
         if (!query.pagedBy || !query.typenames.includes(type)) continue;
         // A feed the compiler follows to its startPages(): that one, where it holds the object.
         if (!operation.removesFromFeeds) add(query.name, `when it is the feed the call removes from: ${type} removed`);
-        else if (operation.removesFromFeeds.includes(query.name)) add(query.name, `when it holds the ${type.charAt(0).toLowerCase()}${type.slice(1)} the call removes: ${type} removed`);
+        else if (operation.removesFromFeeds.includes(query.name)) add(query.name, `when it holds ${theObject(type)} the call removes: ${type} removed`);
       }
     }
   }

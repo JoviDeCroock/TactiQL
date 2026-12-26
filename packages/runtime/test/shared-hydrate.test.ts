@@ -197,7 +197,7 @@ describe('the HTML pass (what client components fetched, streamed in scripts)', 
       expect(openStream(shared.client)).toBe(true);
       await shared.fetch(customer, 'tok-ada');
       await shared.fetch(customer, 'tok-grace');
-      expect(streamedScript(shared.client, 'tab') ?? '').not.toContain('ada@example.invalid');
+      expect(streamedScript(shared.client, 'tab')).toBeUndefined();
     } finally {
       warn.mockRestore();
     }

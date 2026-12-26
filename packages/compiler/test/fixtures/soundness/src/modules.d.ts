@@ -1,6 +1,6 @@
 // Stubs of the packages fixtures import (Preact's hooks, under other names too), not their types. React is the real
 // @types/react: a fixture imports what it uses from 'react', and a stub's element is `React.JSX.Element`.
-// A package that exports a JSON of its own: not the global (QA13 #3).
+// A package that exports a JSON of its own: not the global.
 declare module 'json-package' {
   export const JSON: { stringify(value: unknown): string };
 }
@@ -466,7 +466,6 @@ declare module 'constrained-package' {
   export function maybeDone<T extends { done: boolean } | undefined>(rows: readonly T[]): number;
   export function textOrCall<T extends { text: string } | ((at: number) => number)>(rows: readonly T[]): number;
 }
-// A package's objects made of the rows they are given, with methods that put more in (`add`, `reset`).
 // A package's search object made of rows, whose options name fields of them: keys tied to its type parameter by a union
 // member that mentions it (fuse.js 7's shape), and plain strings in options typed by it (minisearch 7's shape).
 declare module 'keyed-search' {
@@ -519,6 +518,7 @@ declare module 'entity-adapter' {
   }
   export function createEntityAdapter<T>(): EntityAdapter<T>;
 }
+// A package's objects made of the rows they are given, with methods that put more in (`add`, `reset`).
 declare module 'box-package' {
   export interface Boxed<T> {
     add(item: T): void; reset(items: readonly T[]): void; first(): T; all(): T[]; size(): number;

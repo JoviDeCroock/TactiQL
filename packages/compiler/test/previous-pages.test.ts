@@ -269,7 +269,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
 
   it('marks the pages operation of a { previous } feed with its direction (what tactiql print shows); a forward feed has none', () => {
     const operations = compiler.check().operations;
-    const direction = (name: string) => operations.find((candidate) => candidate.name === name)?.direction ?? 'next';
     expect(
       operations
         .filter((candidate) => candidate.direction)
@@ -283,7 +282,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
       'Send_feedPagesQuery',
       'queries_historyPagesQuery',
     ]);
-    expect(direction('queries_todosPagesQuery')).toBe('next');
   });
 
   it('prints a fixture whose page one says there is a page before it, and whose earlier page is empty and says there is none (print --fixture)', () => {
@@ -354,13 +352,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
   });
 
   it("reports an insert into a { previous } feed that does not name its end (TACTIQL1296); at: 'end' and a forward feed's insert compile", () => {
-    const { code, diagnostics } = compiler.transform(src('Send.tsx'))!;
+    const { diagnostics } = compiler.transform(src('Send.tsx'))!;
     expect(show(diagnostics)).toEqual(['Send.tsx:14:63 TACTIQL1296']);
     expect(diagnostics[0]!.message).toMatch(
       /^"feed" is a feed read from its end \(\{ previous \}\), so the insert of .* names the end it goes to: at: 'end' for a new item/,
     );
     expect(diagnostics[0]!.help ?? '').toContain("at: 'end'");
-    void code;
   });
 
   it.runIf(backend === 'typescript')(

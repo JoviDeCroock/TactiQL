@@ -108,7 +108,7 @@ export abstract class LinkProblems extends AddedFields {
   protected resolve(spread: SpreadNode, stack: readonly string[], root: RootIR): FragmentIR | undefined {
     const again = stack.lastIndexOf(spread.name);
     if (again >= 0) {
-      // Spread again on the same object (`first(todo)` -> `second(todo)` -> `first(todo)`, QA12 #10): what it selects is
+      // Spread again on the same object (`first(todo)` -> `second(todo)` -> `first(todo)`): what it selects is
       // selected there already (see `sameLevelCycle`). Only a cycle through a field is a data path that recurses.
       if (!stack.slice(again + 1).includes(FIELD_STEP)) return undefined;
       this.problem(codes.fragmentCycle,

@@ -86,9 +86,8 @@ export type Format = 'incremental' | 'legacy' | 'event-stream' | 'single';
 /** A promise and what releases it. */
 export function gate<T = void>() {
   let release!: (value: T) => void;
-  let fail!: (error: unknown) => void;
-  const promise = new Promise<T>((resolve, reject) => ((release = resolve), (fail = reject)));
-  return { promise, release, fail };
+  const promise = new Promise<T>((resolve) => (release = resolve));
+  return { promise, release };
 }
 
 interface Todo {

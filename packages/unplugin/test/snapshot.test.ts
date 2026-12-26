@@ -7,22 +7,22 @@
  * operations were renamed since the committed one. The tests wait for the file by what it
  * holds, and for each write by its end (`scheduleSnapshot`'s `written`), never for a time.
  */
-import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import * as esbuild from 'esbuild';
 import { rollup, watch as rollupWatch, type Plugin as RollupPlugin } from 'rollup';
 import { afterAll, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { BuildSession } from '@tactiql/compiler';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
-import { tactiql } from '../src/index.ts';
 import tactiqlRollup from '../src/rollup.ts';
+import { edit, fixtureProject } from '../../vite-plugin/test/fixture-project.ts';
 import { rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watching.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
+import { external, typescript } from './rollup-typescript.ts';
+import { webpackModel } from './webpack-model.ts';
 
-const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-snapshot-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const SNAPSHOT = 'tactiql.operations.graphql';
@@ -30,17 +30,9 @@ const config = { schema: 'schema.graphql', snapshot: true };
 const entries = ['name', 'contact', 'card', 'settings'];
 
 function project(name: string): string {
-  const root = join(scratch, name);
-  cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+  const root = fixtureProject(join(scratch, name));
   linkRuntime(root);
   return root;
-}
-
-function edit(root: string, file: string, from: string, to: string): void {
-  const path = join(root, file);
-  const text = readFileSync(path, 'utf8');
-  expect(text).toContain(from);
-  writeFileSync(path, text.replace(from, to));
 }
 
 const snapshot = (root: string) =>
@@ -80,21 +72,6 @@ async function wrote(count: number): Promise<boolean | undefined> {
   await eventually(() => writes.length >= count);
   return writes[count - 1];
 }
-
-/** Rollup reads neither TypeScript nor imports without extensions. */
-const typescript: RollupPlugin = {
-  name: 'typescript',
-  resolveId(source, importer) {
-    if (importer && source.startsWith('.')) return join(dirname(importer), `${source}.ts`);
-    return null;
-  },
-  transform(code, id) {
-    if (!id.endsWith('.ts')) return null;
-    const result = esbuild.transformSync(code, { loader: 'ts', format: 'esm', sourcemap: true });
-    return { code: result.code, map: result.map };
-  },
-};
-const external = (id: string) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0');
 
 describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, () => {
   it("esbuild: a context's rebuilds write it when it changes, and only then", async () => {
@@ -227,41 +204,30 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
     }
   });
 
-  for (const framework of ['webpack', 'rspack'] as const) {
-    it(`${framework}: written after each emit in watch mode, never in a one-off build`, async () => {
-      for (const watchMode of [false, true]) {
-        const root = project(`${framework}-${watchMode}`);
-        const plugin = tactiql.raw({ config }, { framework }) as unknown as {
-          buildStart(this: object): Promise<void>;
-        } & Record<typeof framework, (compiler: object) => void>;
-        const taps = new Map<string, () => void>();
-        const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
-        plugin[framework]({
-          context: root,
-          watchMode,
-          options: { mode: 'development' },
-          hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') },
-        });
-        await plugin.buildStart.call({ addWatchFile() {} });
-        try {
-          taps.get('afterEmit')!();
-          expect(scheduled > 0, `watchMode: ${watchMode}`).toBe(watchMode);
-          if (!watchMode) {
-            expect(snapshot(root)).toBeUndefined();
-            continue;
-          }
-          expect(await wrote(1)).toBe(true);
-          expect(snapshot(root)).toContain('# queries_viewerQuery · query');
-          const first = written(root);
-          taps.get('afterEmit')!();
-          expect(await wrote(2)).toBe(false);
-          expect(written(root)).toBe(first);
-        } finally {
-          taps.get(watchMode ? 'watchClose' : 'done')!();
+  // The plugin treats Rspack alike (one `webpack` hook): webpack.test.ts runs both compilers.
+  it('webpack: written after each emit in watch mode, never in a one-off build', async () => {
+    for (const watchMode of [false, true]) {
+      const root = project(`webpack-${watchMode}`);
+      const { plugin, taps } = webpackModel(root, { config }, { watchMode });
+      await plugin.buildStart.call({ addWatchFile() {} });
+      try {
+        taps.get('afterEmit')!();
+        expect(scheduled > 0, `watchMode: ${watchMode}`).toBe(watchMode);
+        if (!watchMode) {
+          expect(snapshot(root)).toBeUndefined();
+          continue;
         }
+        expect(await wrote(1)).toBe(true);
+        expect(snapshot(root)).toContain('# queries_viewerQuery · query');
+        const first = written(root);
+        taps.get('afterEmit')!();
+        expect(await wrote(2)).toBe(false);
+        expect(written(root)).toBe(first);
+      } finally {
+        taps.get(watchMode ? 'watchClose' : 'done')!();
       }
-    });
-  }
+    }
+  });
 
   it('a Rollup build writes none', async () => {
     const root = project('rollup-build');

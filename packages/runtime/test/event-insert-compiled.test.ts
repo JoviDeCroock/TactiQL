@@ -5,22 +5,14 @@
  * subscription fields are async iterables the test feeds, on both bindings.
  */
 import { rmSync } from 'node:fs';
-import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SchemaModel, schemaTable } from '../../compiler/src/index.ts';
 import type { SchemaTable } from '../src/mock-client.ts';
 import { mockClientOf, requestLog } from '../src/testing.ts';
 import { until } from './scenarios.ts';
-import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
+import { build, scratch, stream, viewOf, type Framework } from './compiled-project.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const sdl = `
@@ -79,24 +71,6 @@ export function ThreadPage({ id }: { id: string }) {
   return <Replies thread={thread} />;
 }
 `;
-
-/** An async iterable the test feeds: each `push` is an event. */
-function stream<T>() {
-  const queue: T[] = [];
-  let wake: (() => void) | undefined;
-  return {
-    push(value: T) {
-      queue.push(value);
-      wake?.();
-    },
-    async *events(): AsyncGenerator<T> {
-      for (;;) {
-        while (queue.length) yield queue.shift()!;
-        await new Promise<void>((resolve) => (wake = resolve));
-      }
-    },
-  };
-}
 
 describe.each<Framework>(['react', 'preact'])(
   "a subscription's insert and remove, compiled, on the fixture client (%s)",

@@ -660,14 +660,13 @@ export function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {
  * `mockClient()` bound to the schema, for tests (it imports `@tactiql/runtime/testing`).
  */
 function codegenPlan(config: ResolvedConfig) {
-  const core = config.runtime === CORE_RUNTIME || config.runtime.startsWith(`${CORE_RUNTIME}/`);
   return {
     module: { path: config.output, options: { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, keys: config.keys, signals: config.signals, ...(Object.keys(config.operationDirectives).length ? { operationDirectives: config.operationDirectives } : {}) } },
     cache: config.graphcache
       ? { path: companionPath(config.output, 'cache'), options: { keyFields: config.keyFields, keys: config.keys, schema: config.graphcache === 'schema' } }
       : undefined,
     // A type-only import, with the extension every module resolution of TypeScript maps back (`nodenext` needs one).
-    testing: core
+    testing: coreRuntimeOf(config.runtime)
       ? { path: companionPath(config.output, 'testing'), imports: basename(config.output).replace(/\.([cm]?)tsx?$/, '.$1js'), directives: Object.keys(config.operationDirectives).length > 0 }
       : undefined,
   };
@@ -725,14 +724,14 @@ export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.f
   return changed;
 }
 
+/** What compiled development code calls the runtime's `guardSnapshot` (see `ServerGraph.snapshotEdits`). */
+export const SNAPSHOT_BINDING = '$tactiqlSnapshot';
+
 /**
  * The framework-free core of a runtime of the `@tactiql/runtime` family (`/react`,
  * `/preact`): what `connect` is imported from in compiled code. Undefined for a runtime
  * of another package, whose exports the compiler cannot vouch for.
  */
-/** What compiled development code calls the runtime's `guardSnapshot` (see `ServerGraph.snapshotEdits`). */
-export const SNAPSHOT_BINDING = '$tactiqlSnapshot';
-
 export function coreRuntimeOf(runtime: string): string | undefined {
   return runtime === CORE_RUNTIME || runtime.startsWith(`${CORE_RUNTIME}/`) ? CORE_RUNTIME : undefined;
 }

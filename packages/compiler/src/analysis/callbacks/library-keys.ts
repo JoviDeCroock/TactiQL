@@ -30,7 +30,7 @@ import { keysOfArgument, keysWalk } from './key-walk.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 import { keysTyped, mentionsTied } from './key-values.ts';
 import { childInstances, renderedMembers } from '../packages/child-elements.ts';
-import { handedObject, keyExample, misspeltNear, selectPath, unfieldedKey, unseenFields, unseenNote } from '../packages/unnamed-fields.ts';
+import { handedObject, keyExample, misspeltNear, selectPath, unfieldedKey, UNSEEN_FIELD, unseenNote } from '../packages/unnamed-fields.ts';
 import { typedParameter } from '../owners/callbacks-given.ts';
 import { sayLooseRows } from '../packages/loose-rows.ts';
 import { importedLiteral } from '../spreads/picked-values.ts';
@@ -58,7 +58,7 @@ export function libraryKeys(mod: ModuleAnalysis, input: Input, context: SinkCont
   const { declared, parameters, curried, byAlias } = keyed;
   if (!parameters.length) return unroutedHolder(mod, node, input);
   const call = isCallLike(mod, node);
-  const at = keyDeclaredAt(mod, declared, input.index, call ? input.name : input.name ?? undefined);
+  const at = keyDeclaredAt(mod, declared, input.index, input.name);
   let own = parameters.filter((parameter) => at.some((type) => typeMentions(mod, type, parameter, 0)));
   // Data in a member of an object written in the call (`get({ row: todo }, 'row.details.summary')`): the library takes the
   // object whole at its type parameter and reaches the data by the member's name, which the paths it is given start with.
@@ -148,7 +148,7 @@ export function libraryKeys(mod: ModuleAnalysis, input: Input, context: SinkCont
   if (!typenames.length) return unroutedHolder(mod, node, input);
   // Schema data the compiler cannot trace (a parameter of a function nothing gives a query's data, `helper.accessor((row) =>
   // get(row, 'author.name'))`): walked all the same, and where the call names fields of it, said where it is lost
-  // (below). Was: left to the place it is handed to, which a type parameter makes loose, so nothing was said (QA20a).
+  // (below). Left to the place it is handed to, which a type parameter makes loose, nothing would be said.
   let untracedRows = false;
   let untracedWhy: string | undefined;
   if (!targets.length) {
@@ -344,7 +344,7 @@ function keysOfCall(mod: ModuleAnalysis, c: KeyCall): void {
       !mod.facts.callSignaturesOf(type).length && !!symbol?.declarations.length &&
       symbol.declarations.every((handle) => isExternalPath(handle.path) && !isLanguageLibPath(handle.path)) && heldTypenames(mod, type).length > 0;
   };
-  // Where the walk stops following a wrapper it was on (QA20a): the wrapper, and why. A method it does not follow reads
+  // Where the walk stops following a wrapper it was on: the wrapper, and why. A method it does not follow reads
   // what it names of data no document selects for it, so the data is said below, never left out.
   let outer: Ast.Node = node;
   let stopped: { at: Ast.Node; why: string; method?: Ast.CallExpression } | undefined;
@@ -522,8 +522,7 @@ function keysOfElement(mod: ModuleAnalysis, c: KeyCall): boolean {
       }
     } else if (blocking && instances.some((instance) => !instance.parent)) {
       const keys = columns.keys.map(({ path }) => path);
-      const fields = keys.length ? [...new Set(keys.map((key) => key.split('.')[0]!))] : unseenFields();
-      const text = rowsText;
+      const fields = keys.length ? [...new Set(keys.map((key) => key.split('.')[0]!))] : [UNSEEN_FIELD];
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
       const why = blocking.opaque === 'function' ? 'is a function it calls with a row, and what that reads of it the compiler does not see'
         : blocking.opaque === 'spread' ? 'hands it props the compiler cannot read'
@@ -545,7 +544,7 @@ function keysOfElement(mod: ModuleAnalysis, c: KeyCall): boolean {
         ? typedParameter(mod, fn as Ast.ArrowFunction, untyped, typenames.join(' | ')) : undefined;
       const change = typed ? `Type it as a row, ${typed}, and what it reads is selected; or hand it` : 'Change that, or hand it';
       reportAt(mod, 'error', codes.libraryAny, input.expression,
-        `"${text}" is ${typenames.join(' | ')} data handed to "${tag}" as <${tag} ${input.name ?? 'data'}>, which with its children reads it by keys ` +
+        `"${rowsText}" is ${typenames.join(' | ')} data handed to "${tag}" as <${tag} ${input.name ?? 'data'}>, which with its children reads it by keys ` +
           `of their own, and ${blocking.text} ${why}, so the compiler cannot see every field they read.${loose} Only the fields the code names are ` +
           `fetched, and a field they read would be missing at run time. ${change} plain rows of the fields they read: ` +
           `${rowsOperand}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).${unseenNote(mod, fields.join(), 'they read')}`,
@@ -572,7 +571,7 @@ function sayListKeys(mod: ModuleAnalysis, c: KeyCall, callee: string, { name, de
           ? `If "${name}" holds a label, give it at ${rendered.map((each) => `"${each}"`).join(' or ')} instead, which ${rendered.length > 1 ? 'take' : 'takes'} what React renders and names no field. ` +
             'Otherwise hand it plain rows that name the fields: '
           : `Write ${single ? `"${name}"` : `each name in "${name}"`} as a field of ${of} (for example ${keyExample(mod, typenames)}), or hand it plain rows that name the fields: `) +
-        `${rowsOperand}.map((${item}) => ({ ${unseenFields().map((field) => `${field}: ${item}.${field}`).join(', ')} })).${unseenNote(mod, unseenFields().join())}`,
+        `${rowsOperand}.map((${item}) => ({ ${UNSEEN_FIELD}: ${item}.${UNSEEN_FIELD} })).${unseenNote(mod, UNSEEN_FIELD)}`,
       { recipe: rendered.length ? 'label-where-rendered' : 'plain-rows-that-name-the-fields' });
 }
 
@@ -611,13 +610,12 @@ function keysSaid(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean | un
     // its fix, the value written where the compiler sees it, covers them too.
     const keys = [...new Set([...unknown.filter((each) => keyOf(each.value) === keyOf(value)).map((each) => each.where.join('.') || shortText(mod, value)),
       ...listOther.filter((each) => each.single && keyOf(each.value) === keyOf(value)).map((each) => each.name)])];
-    const text = rowsText;
     const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
     reportAt(mod, 'error', codes.libraryAny, value,
-      `Cannot tell which fields "${callee}" reads on "${text}": "${shortText(mod, value)}" may hold functions it calls with the data ` +
+      `Cannot tell which fields "${callee}" reads on "${rowsText}": "${shortText(mod, value)}" may hold functions it calls with the data ` +
         `(${members.slice(0, 3).join(', ')}${members.length > 3 ? ', ...' : ''}), and the compiler cannot see the ones it holds${keys.length ? `, nor which fields the strings it holds name (${keys.slice(0, 3).join(', ')}${keys.length > 3 ? ', ...' : ''})` : ''}, ` +
         'so what they read is not fetched and would be missing at run time. Write the value in the call, or in a const of this module that nothing ' +
-        `changes, where the compiler follows each function${keys.length ? ' and sees each string' : ''}; or hand plain rows of the fields they read: ${rowsOperand}.map((${item}) => ({ ${unseenFields().map((field) => `${field}: ${item}.${field}`).join(', ')} })).${unseenNote(mod, unseenFields().join(), 'they read')}`,
+        `changes, where the compiler follows each function${keys.length ? ' and sees each string' : ''}; or hand plain rows of the fields they read: ${rowsOperand}.map((${item}) => ({ ${UNSEEN_FIELD}: ${item}.${UNSEEN_FIELD} })).${unseenNote(mod, UNSEEN_FIELD, 'they read')}`,
       { recipe: 'functions-in-sight' });
   }
   // (Not one that also holds functions: said with them above, or by `registryHandedOut`, one cause, one diagnostic.)
@@ -661,12 +659,6 @@ function keysSaid(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean | un
 function keysFinished(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean {
   const k = mod.kind;
   const { node, input, call, declared, declaration, own, curried, given, item, targets, typenames, rowsInside, rowsText, rowsOperand, holder, routed, untracedRows, untracedWhy, saidBefore, tied, names, writtenAt, certainKeys, unfielded, recordNamed, unknown, opaque, plainOther, listOther, beside } = c;
-  // An element out of sight (a package's, or one declared without a body) given the data whole, where nothing beside
-  // it names a field the compiler can see (no string naming one, no function it follows) and nothing above said so
-  // (`<Grid rows={rows} columns={[{ field: name }]} />`, a grid given rows alone, which may show every field), nor in this
-  // call (a renderer of another module, TACTIQL1055): which fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
-  // Keys a call leaves out of what it returns (lodash's `omit(todo, ['comments'])`, see `leftOutArguments`): the fields
-  // they name are not read, so neither selected nor said.
   // The paths named, as paths of the data (see `toData`): one past a holder's member, or with an index in it, read where it lands.
   if (routed || [...names.keys(), ...unfielded.keys()].some((name) => name.split('.').some(isIndex))) {
     const named = [...names];
@@ -706,6 +698,8 @@ function keysFinished(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean 
     // (An object written in the call whose data no path reaches: left to the place it is handed to, as before.)
     if (holder.length && !names.size && mod.diagnostics.length === saidBefore) return false;
   }
+  // Keys a call leaves out of what it returns (lodash's `omit(todo, ['comments'])`, see `leftOutArguments`): the fields
+  // they name are not read, so neither selected nor said.
   const leftOut = call && node.kind === k.CallExpression ? leftOutArguments(mod, node as Ast.CallExpression, declaration) : [];
   const outside = (at: Ast.Node) => !leftOut.some((argument) => argument.pos <= at.pos && at.end <= argument.end);
   // (Untraced rows: what the call names of them would not be fetched. Said where they are lost, as a read of them is; with
@@ -743,7 +737,7 @@ function keysFinished(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean 
     typenames.some((typename) => !!mod.schema.field(typename, name))) : [];
   if (c.recordAt && defaulted.length && !mod.reportedKeys.has(keyOf(c.recordAt))) {
     mod.reportedKeys.add(keyOf(c.recordAt));
-    const fields = unseenFields();
+    const fields = [UNSEEN_FIELD];
     const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
     reportAt(mod, 'error', codes.libraryAny, c.recordAt,
       `Cannot tell whether "${callee}" reads ${defaulted.map((name) => `"${name}"`).join(' and ')} on "${rowsText}": the keys written beside it ` +
@@ -752,6 +746,10 @@ function keysFinished(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean 
         `${rowsOperand}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).${unseenNote(mod, fields.join())}`,
       { recipe: 'plain-rows-for-the-library' });
   }
+  // An element out of sight (a package's, or one declared without a body) given the data whole, where nothing beside
+  // it names a field the compiler can see (no string naming one, no function it follows) and nothing above said so
+  // (`<Grid rows={rows} columns={[{ field: name }]} />`, a grid given rows alone, which may show every field), nor in this
+  // call (a renderer of another module, TACTIQL1055): which fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
   const whole = !call && !names.size && !c.followedFunction && !unknown.length && !opaque.length && mod.diagnostics.length === saidBefore &&
     (!beside.length || beside.some((each) => !each.empty));
   if (whole) {
@@ -759,17 +757,16 @@ function keysFinished(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean 
     const at = plainOther[0]?.value ?? beside.find((each) => !each.empty && !isFunctionLiteral(mod, skipOuter(mod, each.value)))?.value ?? input.expression;
     if (!mod.reportedKeys.has(keyOf(at))) {
       mod.reportedKeys.add(keyOf(at));
-      const text = rowsText;
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
       const tag = shortText(mod, (node as Ast.JsxOpeningLikeElement).tagName);
-      const fields = unseenFields();
+      const fields = [UNSEEN_FIELD];
       reportAt(mod, 'error', codes.libraryAny, at,
-        `Cannot tell which fields "${tag}" reads on "${text}": it is given ${typenames.join(' | ')} data whole, and nothing beside it names a field ` +
+        `Cannot tell which fields "${tag}" reads on "${rowsText}": it is given ${typenames.join(' | ')} data whole, and nothing beside it names a field ` +
           'where the compiler can see it (a field name written out, a function it follows), so only the fields the code names are fetched, ' +
           `and a field it shows would be missing at run time. ${c.keyPlace ? `Name the fields written out (for example ${keyExample(mod, typenames)}), or hand it` : 'Hand it'} ` +
           (mod.facts.isList(withoutNullish(mod, rowsInside ? typeAt(mod, rowsInside) : given))
             ? `plain rows of the fields it shows: ${rowsOperand}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).`
-            : `a plain object of the fields it shows: { ${fields.map((field) => `${field}: ${text}.${field}`).join(', ')} }.`) +
+            : `a plain object of the fields it shows: { ${fields.map((field) => `${field}: ${rowsText}.${field}`).join(', ')} }.`) +
           unseenNote(mod, fields.join(), 'it shows or reads'),
         { recipe: 'plain-rows-for-the-library' });
     }
@@ -787,7 +784,7 @@ function keysFinished(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean 
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
       const named = asked.flatMap((each) => each.keys).filter((key): key is string => key !== undefined)
         .map((key) => key.split('.')[0]!).filter((field) => typenames.some((typename) => !!mod.schema.field(typename, field)));
-      const fields = named.length ? [...new Set(named)] : unseenFields();
+      const fields = named.length ? [...new Set(named)] : [UNSEEN_FIELD];
       const operand = list ? item : isPlainOperand(mod, skipOuter(mod, input.expression)) ? rowsText : `(${rowsText})`;
       const object = (list ? undefined : handedObject(mod, input.expression, typenames, fields)) ?? `{ ${fields.map((field) => `${field}: ${operand}.${field}`).join(', ')} }`;
       // (The member and its arguments where what it is called on is not a name: `useFormik(...).getFieldProps('text')`.)
@@ -819,7 +816,7 @@ function keysFinished(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean 
     const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
     // (The paths the code names around the call, `fp.map('author.name')(todos)`, kept where they are: see `namedPaths`.)
     const named = namedPaths(mod, node, input.expression, typenames);
-    const fields = named.length ? named : unseenFields();
+    const fields = named.length ? named : [UNSEEN_FIELD];
     const fix = list
       ? `${rowsOperand}.map((${item}) => ({ ${plainFields(mod, typenames, item, fields).join(', ')} }))`
       : handedObject(mod, input.expression, typenames, fields) ??

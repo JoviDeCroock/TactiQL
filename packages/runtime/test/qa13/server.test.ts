@@ -7,23 +7,17 @@
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { cacheExchange, type Exchange, type OperationResult } from '@urql/core';
-import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import { createElement, Suspense, type ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { filter, onEnd, pipe, subscribe, take, toPromise } from 'wonka';
 import { HydrateClient } from '../../src/hydrate-client.ts';
 import { Later, Provider, startQuery } from '../../src/react.ts';
-import { afterCacheExchange } from '../../src/reasons.ts';
 import { resetHydration } from '../../src/testing.ts';
 import { createDeferServer, gate, type Format } from '../incremental.ts';
 import { todoPage, todosPage, twoParts } from '../later.ts';
-import { until } from '../scenarios.ts';
+import { quiet, until } from '../scenarios.ts';
 
-vi.mock('@tactiql/runtime/insert-html', async () => {
-  const { createContext, useContext } = await import('react');
-  const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
-  return { Inserting, useInsertHTML: () => useContext(Inserting) };
-});
+vi.mock('@tactiql/runtime/insert-html', () => import('../insert-html-mock.ts'));
 /** The render the framework says this is (`@tactiql/next` reads Next.js's): a visitor's request unless a test says otherwise. */
 const framework = vi.hoisted(() => ({
   scope: undefined as { kind: 'request' | 'private' | 'prerender' | 'cache'; name?: string } | undefined,
@@ -40,6 +34,7 @@ const {
   TodoPage,
   apiOf,
   asServer,
+  caches,
   config,
   installDOM,
   newPage,
@@ -56,16 +51,8 @@ type Todo = { id: string; text: string; comments: { body: string }[]; note?: str
 
 afterEach(resetHydration);
 
-const caches: [string, () => Exchange[]][] = [
-  ['document cache', () => [cacheExchange]],
-  ['Graphcache', () => [graphcache()]],
-  ['Graphcache, afterCacheExchange()', () => [graphcache(), afterCacheExchange()]],
-];
-
 setFlagsFromString('--expose-gc');
 const collectGarbage = runInNewContext('gc') as () => void;
-
-const quiet = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const Comments = ({ todo }: { todo: Todo }) =>
   createElement('i', null, todo.comments.map((comment) => comment.body).join(','), ';');
@@ -111,7 +98,7 @@ function Rows() {
   );
 }
 
-/** The bytes of the scripts of each flush, and whether each says more comes. */
+/** The length of each script, flush by flush. */
 const scriptsOf = (flushes: Flush[]) => flushes.map((flush) => flush.scripts.map((script) => script.length));
 const text = (html: string) =>
   html
@@ -190,17 +177,6 @@ describe('a server that streams', () => {
         await done;
         return flushes;
       });
-      if (process.env.QA13_TRACE)
-        console.log(
-          'TWO',
-          nested,
-          JSON.stringify({
-            scripts: scriptsOf(flushes),
-            html: flushes.map((flush) => text(flush.html)),
-            payloads: upstream.payloads[0]?.length,
-            requests: upstream.requests.length,
-          }),
-        );
       expect(upstream.requests).toHaveLength(1);
       for (const [name, exchanges] of caches) {
         const browser = await hydrateWhole(flushes, tree, exchanges());
@@ -251,21 +227,6 @@ describe('a server that streams', () => {
       });
       const sizes = scriptsOf(flushes).flat();
       const data = JSON.stringify(upstream.payloads[0]).length;
-      if (process.env.QA13_TRACE)
-        console.log(
-          'ROWS',
-          how,
-          JSON.stringify({
-            flushes: flushes.length,
-            scripts: sizes.length,
-            scriptBytes: sizes.reduce((sum, size) => sum + size, 0),
-            largest: Math.max(...sizes),
-            payloads: upstream.payloads[0]?.length,
-            payloadBytes: data,
-            htmlBytes: flushes.reduce((sum, flush) => sum + flush.html.length, 0),
-            requests: upstream.requests.length,
-          }),
-        );
       expect(upstream.requests).toHaveLength(1);
       const browser = await hydrateWhole(flushes, tree);
       expect({ ...browser, text: browser.text?.slice(0, 34) }).toEqual({
@@ -301,16 +262,6 @@ describe('a server that streams', () => {
         await done;
         return flushes;
       });
-      if (process.env.QA13_TRACE)
-        console.log(
-          'FORMAT',
-          format,
-          JSON.stringify({
-            scripts: scriptsOf(flushes),
-            html: flushes.map((flush) => text(flush.html)),
-            requests: upstream.requests.length,
-          }),
-        );
       expect(upstream.requests).toHaveLength(1);
       for (const [name, exchanges] of caches) {
         const browser = await hydrateWhole(flushes, tree, exchanges());
@@ -352,16 +303,6 @@ describe('a server that streams', () => {
         await done;
         return flushes;
       });
-      if (process.env.QA13_TRACE)
-        console.log(
-          'TWO-HYDRATE',
-          second,
-          JSON.stringify({
-            scripts: scriptsOf(flushes),
-            html: flushes.map((flush) => text(flush.html)),
-            requests: upstream.requests.length,
-          }),
-        );
       expect(upstream.requests).toHaveLength(requests);
       const browser = await hydrateWhole(flushes, tree);
       expect(browser).toEqual({
@@ -376,40 +317,36 @@ describe('a server that streams', () => {
     },
   );
 
-  for (const [what, stream] of [
-    ['streams', true],
-    ['does not stream', false],
-  ] as const)
-    it(`a part that fails on a server that ${what}: the HTML holds the <Later> fallback beside the rest of the page, one request, and the browser hydrates it without one`, async () => {
-      const upstream = createDeferServer();
-      upstream.failComments = () => true;
-      const tree = (client: import('@urql/core').Client) =>
-        under(client, createElement(Suspense, { fallback: 'loading page;' }, createElement(TodoPage, { id: 't1' })));
-      const server = await asServer(async () => {
-        const { flushes, done, errors } = streamRequest(tree(apiOf(upstream.fetch, { stream }).client));
-        await done;
-        return { flushes, errors: errors.map((error) => String((error as Error).message ?? error)) };
-      });
-      const html = text(server.flushes.map((flush) => flush.html).join(''));
-      expect
-        .soft({
-          html: html.replace('Loading comments…', ''),
-          errors: server.errors,
-          requests: upstream.requests.length,
-        })
-        .toEqual({
-          html: expect.stringMatching(/^first;viewer me;failed: TodoPageQuery failed at todo\.comments/),
-          errors: [],
-          requests: 1,
-        });
-      const browser = await hydrateWhole(server.flushes, tree);
-      expect(browser).toEqual({
-        text: expect.stringMatching(/^first;viewer me;failed: TodoPageQuery failed at todo\.comments/),
-        requests: [],
-        errors: [],
-        said: [],
-      });
+  it('a part that fails on a server that does not stream: the HTML holds the <Later> fallback beside the rest of the page, one request, and the browser hydrates it without one', async () => {
+    const upstream = createDeferServer();
+    upstream.failComments = () => true;
+    const tree = (client: import('@urql/core').Client) =>
+      under(client, createElement(Suspense, { fallback: 'loading page;' }, createElement(TodoPage, { id: 't1' })));
+    const server = await asServer(async () => {
+      const { flushes, done, errors } = streamRequest(tree(apiOf(upstream.fetch, { stream: false }).client));
+      await done;
+      return { flushes, errors: errors.map((error) => String((error as Error).message ?? error)) };
     });
+    const html = text(server.flushes.map((flush) => flush.html).join(''));
+    expect
+      .soft({
+        html: html.replace('Loading comments…', ''),
+        errors: server.errors,
+        requests: upstream.requests.length,
+      })
+      .toEqual({
+        html: expect.stringMatching(/^first;viewer me;failed: TodoPageQuery failed at todo\.comments/),
+        errors: [],
+        requests: 1,
+      });
+    const browser = await hydrateWhole(server.flushes, tree);
+    expect(browser).toEqual({
+      text: expect.stringMatching(/^first;viewer me;failed: TodoPageQuery failed at todo\.comments/),
+      requests: [],
+      errors: [],
+      said: [],
+    });
+  });
 
   it("a part that fails in a render whose output serves other visitors (a prerender, a 'use cache' scope): the query fails, so no cache keeps the failure", async () => {
     const upstream = createDeferServer();

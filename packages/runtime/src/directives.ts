@@ -33,7 +33,7 @@ export function setDirectiveValues(client: Client, values: DirectiveValues | und
 const homes = new WeakMap<Client, string>();
 
 /** The values a client was given at `connect` (`api.setDirectives()` does not change them), as `contextOf` writes them. */
-export function homeContextOf(client: Client): string {
+function homeContextOf(client: Client): string {
   return homes.get(client) ?? '';
 }
 
@@ -148,7 +148,7 @@ export function callDirectives(options: unknown): DirectiveValues | undefined {
  * `directives` option gives (`startQuery({ directives: { inContext: { country: 'US' } } })`).
  * An argument the option leaves undefined is the client's.
  */
-export function valuesFor(client: Client, override: DirectiveValues | undefined): DirectiveValues | undefined {
+function valuesFor(client: Client, override: DirectiveValues | undefined): DirectiveValues | undefined {
   const own = valuesOf.get(client);
   if (!override) return own;
   const merged: Record<string, Readonly<Record<string, unknown>> | undefined> = { ...own };

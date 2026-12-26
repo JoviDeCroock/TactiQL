@@ -1,11 +1,9 @@
 import { startQuery } from '../graphql';
 
-// The stale arguments of an earlier review that compiled on the branch it reviewed:
-// each changes a value after the query starts through a write the compiler sees now.
-// (Its callbacks a helper runs with the object were caught at the read then; now they are
-// TACTIQL1004: callbacksRunErrors.ts.) The guard of `BracketGuard` is not hoisted.
+// Each but BracketGuard changes an argument after the query starts, through a write the compiler sees: TACTIQL1004.
+// The guard of BracketGuard is not hoisted, so its write makes nothing stale.
 
-// B1: a literal bracket call of an array method with a callback, and of a method.
+// A literal bracket call of an array method with a callback, and of a method.
 export function BracketForEach(items: { n: number }[]) {
   const q = startQuery();
   items['forEach']((item) => item.n++);
@@ -26,7 +24,7 @@ export function BracketGuard() {
   return p.show ? q.todo({ id: '1' })!.text : null;
 }
 
-// B3: a write to an explicit argument after a spread one.
+// A write to an explicit argument after a spread one.
 function bumpLast(_first: { n: number }, last: { n: number }) {
   last.n++;
 }
@@ -38,7 +36,7 @@ export function SpreadThenExplicit(p: { n: number }) {
   return q.todos({ limit: p.n }).length;
 }
 
-// B5: an async function's write after its first await, started before the query.
+// An async function's write after its first await, started before the query.
 async function bumpLater(p: { n: number }) {
   await Promise.resolve();
   p.n++;
@@ -51,7 +49,7 @@ export async function UncaughtAsync(p: { n: number }) {
   return q.todos({ limit: p.n }).length;
 }
 
-// B6: a constructor.
+// A constructor.
 class Bump {
   constructor(p: { n: number }) {
     p.n++;

@@ -14,7 +14,6 @@ import { rmSync } from 'node:fs';
 import { Client, cacheExchange as documentCache, fetchExchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { buildSchema, execute, parse } from 'graphql';
-import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { afterCacheExchange } from '../src/index.ts';
@@ -22,15 +21,8 @@ import { requestLog } from '../src/testing.ts';
 import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
 import { createDeferServer, gate, sdl as deferSdl } from './incremental.ts';
 import { until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const tasks = async (count = 10) => {
@@ -156,14 +148,6 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
         graphcache: true,
         mutationResults: 'shared',
       }));
-
-    it(
-      'compiles',
-      async () => {
-        await project();
-      },
-      compileLimit(1),
-    );
 
     describe.each(['document cache', 'Graphcache'] as const)('%s', (cache) => {
       it(

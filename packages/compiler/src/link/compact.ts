@@ -35,7 +35,7 @@ export type CompactField =
  * it an artifact stays as it is: readable in compiled code, and the import and the expansion
  * cost more than they save. `TACTIQL_COMPACT_THRESHOLD` sets it (0: every field that expands back, shorter or not).
  */
-export const COMPACT_THRESHOLD = 2048;
+const COMPACT_THRESHOLD = 2048;
 
 function threshold(): number {
   const set = typeof process === 'object' ? process.env.TACTIQL_COMPACT_THRESHOLD : undefined;
@@ -279,7 +279,7 @@ export function writeArtifact(artifact: Record<string, unknown>, lists: TypeList
   const rest = compact ? Object.fromEntries(Object.entries(artifact).filter(([name]) => !Object.hasOwn(compact, name))) : artifact;
   let code = JSON.stringify(rest);
   if (routes && pages?.some((each) => each.compact)) {
-    // `routes` and a route's `pages` are written last (see `artifact` in compiler.ts): the order of keys stays.
+    // `routes` and a route's `pages` are written last (see `artifact` in linking.ts): the order of keys stays.
     const route = (each: Record<string, unknown>, index: number) => {
       const { pages: _, ...others } = each;
       return `${JSON.stringify(others).slice(0, -1)},"pages":${pages[index]!.code}}`;

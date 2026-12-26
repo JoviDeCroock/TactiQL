@@ -198,18 +198,17 @@ export function methods(suite: Suite): void {
     const messages = compile('classMemberErrors.ts').diagnostics.map(
       (d) => `${d.line}:${d.column} ${d.code} ${d.message}`,
     );
-    expect(
-      messages.filter((message) => message.includes('"GenericTable" keeps the functions its constructor is given'))
-        .length,
-    ).toBe(2);
-    expect(messages.some((message) => message.includes('renderTable(todos, columns)'))).toBe(true);
-    expect(
-      messages.some((message) =>
-        /^28:28 TACTIQL1007 .*"TodoViewModel" keeps what its constructor is given.*new TodoViewModel\(\)\.title\(todo\)/.test(
-          message,
-        ),
+    expect(messages).toEqual([
+      expect.stringMatching(/^14:50 TACTIQL1018 .*"GenericTable" keeps the functions its constructor is given/),
+      expect.stringMatching(
+        /^14:81 TACTIQL1018 .*"GenericTable" keeps the functions its constructor is given.*renderTable\(todos, columns\)/,
       ),
-    ).toBe(true);
+      expect.stringMatching(/^24:12 TACTIQL1001 /),
+      expect.stringMatching(
+        /^28:28 TACTIQL1007 .*"TodoViewModel" keeps what its constructor is given.*new TodoViewModel\(\)\.title\(todo\)/,
+      ),
+      expect.stringMatching(/^21:17 TACTIQL1007 /),
+    ]);
     expect(messages.join('\n')).not.toContain('cannot see the code of');
   });
 
@@ -237,7 +236,7 @@ export function methods(suite: Suite): void {
     for (const name of names) values[name] = (await run('prototypeWrites.ts', name)).value;
     expect(Object.values(values).every((value) => value !== undefined)).toBe(true);
     expect(values.SetPrototype).toBe(false);
-    expect(values.PrototypeObject).toBe((await run('prototypeWrites.ts', 'PrototypeObject')).value);
+    expect(values.PrototypeObject).toBe('1');
     // A prototype the compiler does not follow, a getter: TACTIQL1055 naming the statement, and the advice compiles and runs.
     expect(
       compile('prototypeWriteErrors.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`),
@@ -537,8 +536,7 @@ export function methods(suite: Suite): void {
       const document = picked[`pickedComponents_${name}Query`]!;
       expect([name, /\bdone\b/.test(document), /\btext\b/.test(document)]).toEqual([name, true, true]);
     }
-    // What lazy() makes renders the component its loader loads (was TACTIQL1055 at 14:58: see lazyParents.tsx). (A computed pattern
-    // is followed: was TACTIQL1055 at 8:58.)
+    // What lazy() makes renders the component its loader loads (see lazyParents.tsx), and a computed pattern is followed.
     expect(compile('pickedComponentErrors.tsx').diagnostics).toEqual([]);
     const lazyDone = compile('pickedComponentErrors.tsx').operations.find(
       (operation) => operation.name === 'pickedComponentErrors_FromLazyQuery',

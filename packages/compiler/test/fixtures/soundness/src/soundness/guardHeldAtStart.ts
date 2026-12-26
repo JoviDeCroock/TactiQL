@@ -1,6 +1,6 @@
 import { startQuery, type Todo } from '../graphql';
 
-// A guard that ran before the call that starts the query held when it started: no condition of the query, read once (QA13 #16).
+// A guard that ran before the call that starts the query held when it started: no condition of the query, read once.
 export function usePreviousGuard(todo: Todo, settings: { open: boolean }) {
   if (!settings.open) return null;
   return startQuery(todo).text;

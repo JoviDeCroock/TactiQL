@@ -3,8 +3,8 @@ import { createBox, type Boxed } from 'box-package';
 import { startQuery } from '../graphql';
 
 // A package's object made of rows and held in a const is filled through its methods that take what it holds: a read off
-// it selects on every query whose rows are put in, in a branch, a loop or a function that runs later too. Where it leaves
-// sight (returned, or handed to a function that puts other data in), or is given rows some other way than as what it
+// it selects on every query whose rows are put in, in a branch, a loop, a function that runs later or a helper of the module
+// too. Where it leaves sight (returned), or is given rows some other way than as what it
 // holds (a getter, a group of it, a list it gives back, a package's function), what is read off it is said. A callback
 // it calls with its rows reads them.
 

@@ -2,8 +2,7 @@
  * Linking's module-level helpers: the TACTIQL2005 recipe for each reason a site cannot have
  * keys of its own, the fields a validation error points at, flattening a selection,
  * following a fragment's arguments to their values (`follow`, `evaluate`, `substitute`), the
- * variables a document uses, and whether a write reaches a read. Moved from link.ts
- * unchanged; `Linker` (link.ts) and `OperationLink` (operation-link.ts) import them.
+ * variables a document uses, and whether a write reaches a read.
  */
 import { createHash } from 'node:crypto';
 import {
@@ -18,7 +17,9 @@ import {
   atomicText,
   computedKey,
   computedText,
+  constant,
   defaultsKey,
+  joinParts,
   passedValueKey,
   slotKey,
   walkSelectionSets,
@@ -39,6 +40,7 @@ import {
   type AmbientWrite,
 } from '../ir.ts';
 import { codes, formatRecipe, infoOf, type RecipeId } from '../diagnostics/diagnostics.ts';
+import { graphqlName } from '../project/module-names.ts';
 import { codeValue, printValue } from '../shared/print.ts';
 import type { DocumentOrigin, KeyRefusalCause } from './link.ts';
 
@@ -109,7 +111,6 @@ export type Env = ReadonlyMap<string, ArgValue | undefined>;
 /** In the stack of fragments being linked: a step into a field (see `resolve`). */
 export const FIELD_STEP = '\u0000field';
 export const TRUE: ArgValue = { kind: 'constant', text: 'true' };
-export const constant = (text: string): ArgValue => ({ kind: 'constant', text });
 export const variable = (name: string): ArgValue => ({ kind: 'variable', name });
 export const hash = (text: string): string => createHash('sha256').update(text).digest('hex');
 
@@ -128,10 +129,6 @@ const LINE_END = /(?:#[^\n\r]+)?(?:[\r\n]+|$)/g;
  */
 export const asSent = (text: string): string =>
   text.split(GRAPHQL_STRING).map((part, index) => (index % 2 === 0 ? part.replace(LINE_END, '\n') : part)).join('').trim();
-export const graphqlName = (text: string): string => {
-  const name = text.replace(/[^A-Za-z0-9_]/g, '_');
-  return /^[0-9]/.test(name) ? `_${name}` : name;
-};
 export const printed = (value: ArgValue | undefined): string => (value ? printValue(value) : '');
 /** The prop a fragment argument is passed as, for messages. */
 export const propOf = (arg: FragmentArgument): string => (arg.computed ? computedText(arg.computed) : arg.slot.path.at(-1) ?? arg.name);
@@ -161,9 +158,6 @@ export interface Flat {
   /** Every fragment spread applying to the object, with the spread of the set it came through. */
   readonly spreads: { node: SpreadNode; via: SpreadNode | undefined }[];
 }
-
-/** Everything that ends up in one response object. */
-type ResponseObject = Flat;
 
 function flatten(set: SelectionSet, fragments: ReadonlyMap<string, FragmentIR>, memo: Map<SelectionSet, Flat>): Flat {
   const known = memo.get(set);
@@ -213,9 +207,9 @@ export function visitObjects(
   groups: readonly { set: SelectionSet; via: SpreadNode | undefined }[],
   fragments: ReadonlyMap<string, FragmentIR>,
   memo: Map<SelectionSet, Flat>,
-  visit: (object: ResponseObject) => void,
+  visit: (object: Flat) => void,
 ): void {
-  const object: ResponseObject = { fields: new Map(), spreads: [] };
+  const object: Flat = { fields: new Map(), spreads: [] };
   for (const { set, via } of groups) {
     const flat = flatten(set, fragments, memo);
     for (const [key, list] of flat.fields) {
@@ -433,11 +427,7 @@ export function composed(spread: SpreadNode, arg: FragmentArgument):
     texts.push([add(passed)]);
   }
   if (!leaves.length) return undefined;
-  const template: (string | number)[] = [];
-  for (const part of computed.template.flatMap((part) => (typeof part === 'number' ? texts[part]! : [part]))) {
-    if (typeof part === 'string' && typeof template.at(-1) === 'string') template[template.length - 1] += part;
-    else template.push(part);
-  }
+  const template = joinParts(computed.template.flatMap((part) => (typeof part === 'number' ? texts[part]! : [part])));
   // `n` passed on as `size` itself: an argument like any prop passed through.
   if (template.length === 1 && template[0] === 0) return { passed: leaves[0]! };
   return { computed: { template, leaves } };
@@ -469,10 +459,14 @@ export function leafText(passed: PassedValue | undefined, leaf: ComputedArgument
 
 /**
  * The value of a computation of literals. Its text is the compiler's own: literals and
- * operators that run no code of the program (see `ComputedArgument`).
+ * operators that run no code of the program (see `ComputedArgument`). Undefined when it throws.
  */
 export function evaluate(text: string): unknown {
-  return new Function(`"use strict"; return (${text});`)() as unknown;
+  try {
+    return new Function(`"use strict"; return (${text});`)() as unknown;
+  } catch {
+    return undefined;
+  }
 }
 
 export function substitute(value: ArgValue, env: Env | undefined): ArgValue | undefined {

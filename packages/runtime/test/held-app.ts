@@ -2,27 +2,18 @@
  * A compiled todos app over graphql-js whose answers the test lets go of: every mutation waits until the test answers
  * it (`answer`), queries whose name matches `holdQueries` wait too (`answerQuery`), and subscriptions are streams the
  * test feeds (`emit`). Each request the server saw is in `requests`, with its variables in `sent`. Mounted on React or
- * Preact, with urql's document cache or `normalizedCache()`: `mount(cache, screens)`.
+ * Preact, with urql's document cache or `normalizedCache()`: `mount(framework, cache, screens)`.
  */
 import { cacheExchange as documentCache, Client, fetchExchange, subscriptionExchange } from '@urql/core';
-import { Window } from 'happy-dom';
 import { buildSchema, graphql } from 'graphql';
 import { expect } from 'vitest';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterCacheExchange } from '../src/index.ts';
 import { until } from './scenarios.ts';
 import { build, viewOf, type Framework } from './compiled-project.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
-
-export const sdl = `
+const sdl = `
 type Query {
   todos(tag: String!): [Todo!]!
   feed(tag: String!, offset: Int!, limit: Int!): [Todo!]!
@@ -47,7 +38,7 @@ type Subscription {
 const row = (marker: string, list: string) =>
   `<p>${marker}[{${list}.map((todo) => todo.text + (todo.done ? '+' : '-')).join(',')}]</p>`;
 
-export const files: Record<string, string> = {
+const files: Record<string, string> = {
   'List.tsx': `import { refetch, startMutation, startQuery, temporaryId } from './graphql';
 export const handles: Record<string, (...args: any[]) => Promise<unknown>> = {};
 export function Screen() {
@@ -132,7 +123,7 @@ export * as Cursor from './Cursor';
 };
 
 const schema = buildSchema(sdl);
-export type Mode = 'ok' | 'fail';
+type Mode = 'ok' | 'fail';
 interface Row {
   id: string;
   text: string;
@@ -147,7 +138,7 @@ interface Held {
 }
 
 /** graphql-js over todos: the rows `t1`, `t2` (tag a) and `f1`..`f5` (tag f). */
-export function server() {
+function server() {
   let todos: Row[] = [
     { id: 't1', text: 'one', done: false, tags: ['a'] },
     { id: 't2', text: 'two', done: false, tags: ['a'] },
@@ -317,11 +308,10 @@ export function server() {
     answerEmpty: (which: typeof empty) => void (empty = which),
   };
 }
-export type Server = ReturnType<typeof server>;
 
 export const CACHES = ['document cache', 'Graphcache'] as const;
-export type Cache = (typeof CACHES)[number];
-export type Screen = 'List' | 'Live' | 'Feed' | 'FeedProp' | 'Cursor';
+type Cache = (typeof CACHES)[number];
+type Screen = 'List' | 'Live' | 'Feed' | 'FeedProp' | 'Cursor';
 const MARKERS: Record<Screen, string> = { List: 'L', Live: 'E', Feed: 'F', FeedProp: 'G', Cursor: 'C' };
 
 /** The project for a framework, compiled once per test file. */

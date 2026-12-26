@@ -2,13 +2,13 @@ import dynamic from 'next/dynamic';
 import { lazy } from 'react';
 import { startQuery } from '../graphql';
 
-// QA pass 8, #1: `dynamic({ loader })`, the loader by its name.
+// `dynamic({ loader })`, the loader by its name.
 const loader = () => import('./lazyDetails');
 const Shorthand = dynamic({ loader });
 export function FromShorthand() {
   return <Shorthand todo={startQuery().todos({ limit: 1 })[0]!} />;
 }
-// #2, #14 the other way round: a spread before `default` or `loader` is replaced by it.
+// The other way round than in qa8LazyRefused.tsx: a spread before `default` or `loader` is replaced by it.
 const SpreadFirst = lazy(() => import('./qa8LazyOverride').then((m) => ({ ...m.qaOverride, default: m.QaPlain })));
 export function FromSpreadFirst() {
   return <SpreadFirst todo={startQuery().todos({ limit: 2 })[0]!} />;

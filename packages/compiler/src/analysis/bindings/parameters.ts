@@ -187,8 +187,7 @@ export function resolveParameter(mod: ModuleAnalysis, parameter: Ast.ParameterDe
     if (!sources.length && source.param && !source.members && !source.lazy && !accumulated.length) return { targets: EMPTY.targets, param: source.param };
     if (typenames.length) {
       // A pair or tuple of data and boxes of it (`[author, items]` of a `Map.groupBy`): what the boxes hold too.
-      const type = given;
-      const held = mod.facts.direct(withoutNullish(mod, type)).length ? typenames : heldTypenames(mod, type);
+      const held = mod.facts.direct(withoutNullish(mod, given)).length ? typenames : heldTypenames(mod, given);
       const targets = compatible(mod, sources, held);
         // Resolved again from inside what the callback returns: what it holds is still being found.
       if (!targets.length && accumulated.length && mod.cycles !== cycles) return CYCLE;

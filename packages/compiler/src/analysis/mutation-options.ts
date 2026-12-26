@@ -49,7 +49,7 @@ const examples = (options: readonly string[]) => listed(options.map((option) => 
 const whys = (options: readonly string[]) => listed(options.map((option) => OPTION[option as ReadOption].why), 'and');
 
 /**
- * The `optimistic`, `remove` and `insert` properties of a mutation call's options. The
+ * The `optimistic`, `remove`, `insert` and `patch` properties of a mutation call's options. The
  * options have to be an object literal the compiler reads completely, as far as those go:
  * a variable, a spread or a computed name whose type may carry one of them is reported,
  * once, naming the ones it may carry (it could hide the value, or replace the one the

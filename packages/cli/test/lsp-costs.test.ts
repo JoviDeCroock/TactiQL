@@ -7,7 +7,6 @@
  * cost changes. Equal to what a fresh compiler given the same text answers, on a copy of the todos example in a git
  * repository of its own.
  */
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,6 +24,7 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { countRequests } from '../../compiler/bench/app.ts';
 import { runJob, runQuestion } from '../src/lsp/jobs.ts';
 import type { WireLens } from '../src/lsp/wire.ts';
+import { git } from './git.ts';
 import { copyTodos, LspClient, positionAt, todos, uriOf, type Range } from './lspClient.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-costs-')));
@@ -44,32 +44,19 @@ type Lens = {
 
 /** A git repository of the copy, its snapshot committed on `main`: the base `tactiql diff` compares with. */
 function committed(root: string): string {
-  const git = (...args: string[]) => {
-    const result = spawnSync(
-      'git',
-      ['-c', 'user.name=tactiql', '-c', 'user.email=tactiql@example.invalid', '-c', 'commit.gpgsign=false', ...args],
-      { cwd: root, encoding: 'utf8' },
-    );
-    if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
-  };
-  git('init', '-q', '-b', 'main');
+  git(root, 'init', '-q', '-b', 'main');
   writeFileSync(join(root, '.gitignore'), 'node_modules\n');
-  git('add', '-A');
-  git('commit', '-q', '-m', 'base');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'base');
   return readFileSync(join(root, 'tactiql.operations.graphql'), 'utf8');
 }
 
-describe.each<BackendName>(['typescript', 'tsrs'])('edit-cost lenses in tactiql lsp on %s', (backend) => {
+describe('edit-cost lenses in tactiql lsp', () => {
   /**
-   * The backend each test runs on: one, alternating. What an edit costs is editCost's, tested on both backends with the
+   * A project on one backend, alternating. What an edit costs is editCost's, tested on both backends with the
    * compiler; here the server places it on the lenses' lines, the same whatever checker answers.
    */
-  const backendOf = { costs: 'typescript', noGit: 'tsrs', requests: 'tsrs' } as const satisfies Record<
-    string,
-    BackendName
-  >;
-  const on = (test: keyof typeof backendOf) => backendOf[test] === backend;
-  const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
+  const project = (name: string, backend: BackendName) => copyTodos(join(scratch, name), backend);
   /** What a fresh compiler given `text` for the file says each operation's cost is (`editCost`), and where its call's lens is. */
   const fresh = async (root: string, file: string, text: string, base: string, whole: boolean) => {
     const compiler = await Compiler.create(await loadConfig(root), undefined, { writes: false });
@@ -105,11 +92,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('edit-cost lenses in tactiql 
     client.request<Lens[] | null>('textDocument/codeLens', { textDocument: { uri: uriOf(file) } });
   const costsOf = (found: Lens[]) => found.filter((lens) => lens.command?.command === 'tactiql.showCost');
 
-  it.runIf(on('costs'))(
+  it(
     "shows the first stage's costs on the lenses' lines after an edit, each showing all of its lines, then the second once the whole check is made, asked again by workspace/codeLens/refresh",
     { timeout: compileLimit(20) },
     async () => {
-      const root = project('costs');
+      const root = project('costs', 'typescript');
       const list = join(root, 'src', 'TodoList.tsx');
       const base = committed(root);
       const client = new LspClient(root);
@@ -177,8 +164,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('edit-cost lenses in tactiql 
     },
   );
 
-  it.runIf(on('noGit'))('shows no costs outside a git repository', { timeout: compileLimit(10) }, async () => {
-    const root = project('no-git');
+  it('shows no costs outside a git repository', { timeout: compileLimit(10) }, async () => {
+    const root = project('no-git', 'tsrs');
     const list = join(root, 'src', 'TodoList.tsx');
     const client = new LspClient(root);
     try {
@@ -195,13 +182,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('edit-cost lenses in tactiql 
     }
   });
 
-  it.runIf(on('requests'))(
+  it(
     'takes the second stage from the whole check held, at no checker request, also the first time, and gives the first stage without it',
     { timeout: compileLimit(10) },
     async () => {
       const file = join(todos, 'src', 'TodoList.tsx');
       const base = readFileSync(join(todos, 'tactiql.operations.graphql'), 'utf8');
-      const compiler = await Compiler.create({ ...(await loadConfig(todos)), backend }, undefined, { writes: false });
+      const compiler = await Compiler.create({ ...(await loadConfig(todos)), backend: 'tsrs' }, undefined, {
+        writes: false,
+      });
       try {
         const job = (stage: 'module' | 'full') =>
           runJob(compiler, {

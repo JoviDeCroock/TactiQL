@@ -22,23 +22,14 @@
 import { cacheExchange, fetchExchange, type Client, type Exchange } from '@urql/core';
 import type { CacheExchangeOpts } from '@urql/exchange-graphcache';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { Window } from 'happy-dom';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { build, viewOf, type Framework } from './compiled-project.ts';
+import { build, type Framework } from './compiled-project.ts';
 import { CONFIG, SDL, server } from './operation-directives.ts';
+import { screen, settled } from './operation-directives-screen.ts';
 import { gate, until } from './scenarios.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 
 const FILES: Record<string, string> = {
   'writes.ts': `import { connect, defineQuery, type Api } from './graphql';
@@ -188,52 +179,6 @@ const renaming = (framework: Framework, row: Row) => (api: Api, title: string) =
   const { writes } = projects.get(framework)!;
   return row === 'graphcache config' ? writes.rename(api, 'p1', title) : writes.renameHoping(api, 'p1', title);
 };
-
-/** The components under the client's Provider, each under a boundary; every text shown while a check was polled, split at `;`. */
-async function screen(framework: Framework, client: Client) {
-  const view = await viewOf(framework, window as never);
-  const { Provider, QueryBoundary } = view.bindings;
-  const seen: string[][] = [];
-  const look = () => {
-    const parts = view.text().split(';');
-    seen.push(parts);
-    return parts;
-  };
-  return {
-    seen,
-    show: (...components: unknown[]) =>
-      view.render(
-        view.h(
-          Provider,
-          { value: client },
-          ...components.map((component, key) =>
-            view.h(
-              QueryBoundary,
-              { key, pending: 'loading;', fallback: (error: Error) => `failed: ${error.message};` },
-              view.h(component as never),
-            ),
-          ),
-        ),
-      ),
-    until: (check: (parts: string[]) => void) => until(() => check(look())),
-    /** What shows over a while, every few milliseconds: what flashes in between is seen. */
-    watch: async (ms: number) => {
-      for (const end = Date.now() + ms; Date.now() < end;) {
-        look();
-        await new Promise((settle) => setTimeout(settle, 5));
-      }
-    },
-    unmount: () => view.unmount(),
-  };
-}
-
-/** Once no request was sent for a while (the server answers at once what it does not hold). */
-async function settled(sent: readonly unknown[]): Promise<void> {
-  for (let count = -1; count !== sent.length;) {
-    count = sent.length;
-    await new Promise((settle) => setTimeout(settle, 50));
-  }
-}
 
 /** What was sent, as `productQuery` or `renameMutation US`. */
 const named = (sent: { operation: string; country: string | undefined }[]) =>

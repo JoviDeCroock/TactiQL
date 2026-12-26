@@ -1,8 +1,7 @@
 /**
  * `remove:` and `insert:`, next to `optimistic`: the types a mutation call's `remove` names
  * and the list its `insert.into` names, with the object `insert` shows checked against what
- * that list's items read. Moved from optimistic.ts unchanged; it uses optimistic.ts's
- * readers of the literal (`OptimisticHost`, `keyFieldsOf`, `listItems`, `alternatives`).
+ * that list's items read.
  */
 import {
   getNamedType,
@@ -343,7 +342,6 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
   }
 }
 
-/** The connection type a list type is the `edges` of: `{ edges: [Edge] }` whose edges have a `node`. */
 /** A connection: its `edges { node }` (the edge's typename too), or only its `nodes`; the type of the nodes. */
 function connectionOf(host: OptimisticHost, type: string): { edge: string | undefined; node: string } | undefined {
   const object = host.schema.schema.getType(type);
@@ -391,12 +389,6 @@ function feedTarget(host: ListOptionsHost, named: Ast.Node, where: string, optio
   const json = JSON.stringify;
   const verb = option === 'insert' ? 'insert into' : 'remove from';
   const code = option === 'insert' ? codes.insertTarget : codes.removeTarget;
-  if (!host.isFeed(host.typeAt(target))) {
-    host.report(code, named,
-      `"${host.text(named)}" is not what startPages() returned, so ${where} cannot ${verb} it: remove: { from: feed, value } names a feed; ` +
-        'to hide the object from every list, write remove: value.', option === 'insert' ? 'derived' : 'feed');
-    return undefined;
-  }
   const carried = host.carried(host.typeAt(target)).filter((type) => host.schema.schema.getType(type));
   const connection = carried.length === 1 ? connectionOf(host, carried[0]!) : undefined;
   const element = connection?.node ?? (carried.length === 1 ? carried[0] : abstractOf(host, carried));

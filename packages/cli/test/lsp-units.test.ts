@@ -121,15 +121,15 @@ describe('stages', () => {
   const entry = (kind: Kind, code: string) => ({ kind, code });
 
   it('replace only the kinds each stage knows', () => {
+    const code = (each: { code: string }) => each.code;
     const previous = [entry('module', 'M'), entry('file', 'F'), entry('project', 'P')];
     const next = [entry('module', 'M2'), entry('file', 'F2'), entry('project', 'P2')];
-    expect(merged(previous, next, 'module').map((each) => each.code)).toEqual(['F', 'P', 'M2']);
-    expect(merged(previous, next, 'file').map((each) => each.code)).toEqual(['P', 'M2', 'F2']);
-    expect(merged(previous, next, 'full').map((each) => each.code)).toEqual(['M2', 'F2', 'P2']);
+    expect(merged(previous, next, 'module', code).map(code)).toEqual(['F', 'P', 'M2']);
+    expect(merged(previous, next, 'file', code).map(code)).toEqual(['P', 'M2', 'F2']);
+    expect(merged(previous, next, 'full', code).map(code)).toEqual(['M2', 'F2', 'P2']);
     // A stage that found nothing clears what it knows, and only that.
-    expect(merged(previous, [], 'module').map((each) => each.code)).toEqual(['F', 'P']);
+    expect(merged(previous, [], 'module', code).map(code)).toEqual(['F', 'P']);
     // One the whole check alone found, that a file stage now finds too: once, as the file stage has it.
-    const code = (each: { code: string }) => each.code;
     expect(merged([entry('project', 'X'), entry('file', 'F')], [entry('file', 'X')], 'file', code)).toEqual([
       entry('file', 'X'),
     ]);
@@ -155,7 +155,7 @@ describe('stages', () => {
 });
 
 describe('the publisher', () => {
-  it('places a related location in the text of the document checked now: another URI of the file, of other text, moves it there, or drops it where that text differs inside it (QA19 finding 3)', () => {
+  it('places a related location in the text of the document checked now: another URI of the file, of other text, moves it there, or drops it where that text differs inside it', () => {
     const owner = '/qa/Item.tsx';
     const caller = '/qa/Caller.tsx';
     const item = '<Avatar user={todo.author} />\n';
@@ -176,12 +176,12 @@ describe('the publisher', () => {
         column: at + 1,
         message: 'A read',
         related: [{ file: caller, start, end, line: 1, column: start + 1, message: 'Caller' }],
-      } as Diagnostic,
+      },
       range: new LineIndex(item).range(at, at + 6),
       related: [{ file: caller, range: new LineIndex(text).range(start, end), message: 'Caller' }],
       edits: [],
       texts: {},
-    } as unknown as WireDiagnostic;
+    };
     const documents = new Map<string, Document>([
       [owner, { uri: pathToFileURL(owner).href, path: owner, version: 1, text: item, overlaid: false }],
       [caller, { uri: pathToFileURL(caller).href, path: caller, version: 1, text, overlaid: false }],
@@ -282,7 +282,7 @@ describe('framing', () => {
 });
 
 describe('the protocol before and around initialize', () => {
-  it('drops notifications before initialize and after shutdown (QA findings 2 and 5), refuses a second initialize (QA finding 3), and ignores $/ notifications without a log line', async () => {
+  it('drops notifications before initialize and after shutdown, refuses a second initialize, and ignores $/ notifications without a log line', async () => {
     // A project whose config names no schema on disk: were a document taken, its project would start (and fail).
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-proto-')));
     try {

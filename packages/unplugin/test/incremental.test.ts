@@ -1,33 +1,29 @@
 /**
- * Builds that reuse what they transformed before (esbuild's `rebuild()`, Rolldown's and
- * Rollup's watch mode, Rollup's `cache` option): a module whose output depends on
- * another one must be transformed again when that one changes, also when it only now
- * starts to depend on it. A definition's document holds what its readers read, a
- * component's the fragments of its children, and every compiled module the schema's facts.
+ * Builds that reuse what they transformed before (Rolldown's and Rollup's watch mode,
+ * Rollup's `cache` option): a module whose output depends on another one must be transformed
+ * again when that one changes, also when it only now starts to depend on it. A definition's
+ * document holds what its readers read, a component's the fragments of its children, and
+ * every compiled module the schema's facts.
  */
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import * as esbuild from 'esbuild';
+import { join } from 'node:path';
 import { watch as rolldownWatch } from 'rolldown';
-import { rollup, watch as rollupWatch, type Plugin as RollupPlugin, type RollupCache } from 'rollup';
+import { rollup, watch as rollupWatch, type RollupCache } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
-import tactiqlEsbuild from '../src/esbuild.ts';
 import tactiqlRolldown from '../src/rolldown.ts';
 import tactiqlRollup from '../src/rollup.ts';
+import { edit as change, fixtureProject } from '../../vite-plugin/test/fixture-project.ts';
 import { rolldownWatch as rolldownPolling, rollupWatch as rollupPolling } from '../../vite-plugin/test/watching.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
+import { external, typescript } from './rollup-typescript.ts';
 
-const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-incremental-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** The project of the Vitest test of the Vite plugin: a definition, its readers, a parent and child. */
 function project(name: string): string {
-  const root = join(scratch, name);
-  cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+  const root = fixtureProject(join(scratch, name));
   linkRuntime(root);
   return root;
 }
@@ -39,11 +35,8 @@ const config = { schema: 'schema.graphql' };
 let edited = 0;
 
 function edit(root: string, file: string, from: string, to: string): void {
-  const path = join(root, file);
-  const text = readFileSync(path, 'utf8');
-  expect(text).toContain(from);
   edited = Date.now();
-  writeFileSync(path, text.replace(from, to));
+  change(root, file, from, to);
 }
 
 /** The documents in a build's output: the definition's and the parent's. */
@@ -168,43 +161,7 @@ function builds(watcher: Watcher, output: () => string): () => Promise<string> {
   };
 }
 
-/** Rollup reads neither TypeScript nor imports without extensions. */
-const typescript: RollupPlugin = {
-  name: 'typescript',
-  resolveId(source, importer) {
-    if (importer && source.startsWith('.')) return join(dirname(importer), `${source}.ts`);
-    return null;
-  },
-  transform(code, id) {
-    if (!id.endsWith('.ts')) return null;
-    const result = esbuild.transformSync(code, { loader: 'ts', format: 'esm', sourcemap: true });
-    return { code: result.code, map: result.map };
-  },
-};
-
-const external = (id: string) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0');
-
 describe('incremental builds', { timeout: compileLimit(6) }, () => {
-  it('esbuild context().rebuild()', async () => {
-    const root = project('esbuild');
-    const context = await esbuild.context({
-      absWorkingDir: root,
-      entryPoints: entries.map((name) => `src/${name}.ts`),
-      bundle: true,
-      format: 'esm',
-      outdir: 'dist',
-      write: false,
-      packages: 'external',
-      plugins: [tactiqlEsbuild({ config })],
-      logLevel: 'silent',
-    });
-    try {
-      await follows(root, async () => (await context.rebuild()).outputFiles!.map((file) => file.text).join('\n'));
-    } finally {
-      await context.dispose();
-    }
-  });
-
   it('Rolldown watch mode', async () => {
     const root = project('rolldown');
     const output = capture();

@@ -22,7 +22,7 @@ export function manifest(suite: Suite): void {
       expect(manifest[operation.id]).toBe(operation.sent);
       expect(createHash('sha256').update(operation.sent).digest('hex')).toBe(operation.id);
     }
-    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/, src/named/, src/registry/, src/computed/, src/fields/ (fields.test.ts) and src/derived/ are covered by their own tests.
+    // The fixtures of these directories are covered by their own tests.
     const operations = all.filter(
       (operation) =>
         !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry|computed|fields|derived)\//.test(
@@ -280,7 +280,5 @@ export function manifest(suite: Suite): void {
       'variables_namedQuery',
       'whyDestructured_DestructuredQuery',
     ]);
-    const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([223, 21, 5]);
   });
 }

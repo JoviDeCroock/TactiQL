@@ -5,22 +5,14 @@
  */
 import { rmSync } from 'node:fs';
 import { cacheExchange, Client, fetchExchange } from '@urql/core';
-import { Window } from 'happy-dom';
 import { buildSchema, graphql } from 'graphql';
 import { afterAll, describe, expect, it } from 'vitest';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterCacheExchange } from '../src/index.ts';
 import { heldTimers, quiet, until } from './scenarios.ts';
 import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const sdl = `
@@ -61,10 +53,11 @@ const CACHES = {
 } as const;
 
 describe.each<Framework>(['react', 'preact'])('polling after a first load that failed (%s)', (framework) => {
-  async function mount(screen: string, cache: keyof typeof CACHES = 'document cache') {
+  /** `earlier`: a screen shown with its data before this one, on the same client. */
+  async function mount(screen: string, cache: keyof typeof CACHES = 'document cache', earlier?: string) {
     const { exports } = await build('poll-first-load', framework, sdl, files, 'index.tsx');
     const requests: string[] = [];
-    const server = { down: true, count: 0 };
+    const server = { down: !earlier, count: 0 };
     const client = new Client({
       url: 'http://localhost/graphql',
       exchanges: [...CACHES[cache](exports), afterCacheExchange(), fetchExchange],
@@ -91,13 +84,21 @@ describe.each<Framework>(['react', 'preact'])('polling after a first load that f
       return h('p', null, `failed ${error.name}`);
     };
     const Pending = () => (seen.push('pending'), h('p', null, 'pending'));
-    view.render(
-      h(
-        bindings.Provider,
-        { value: client },
-        h(bindings.QueryBoundary, { pending: h(Pending), fallback }, h(exports[screen])),
-      ),
-    );
+    const show = (name: string) =>
+      view.render(
+        h(
+          bindings.Provider,
+          { value: client },
+          h(bindings.QueryBoundary, { pending: h(Pending), fallback }, h(exports[name])),
+        ),
+      );
+    if (earlier) {
+      show(earlier);
+      await until(() => expect(view.text()).toMatch(/^shows/));
+      Object.assign(server, { down: true, count: 0 });
+      requests.length = 0;
+    }
+    show(screen);
     await until(() => expect(view.text()).toMatch(/^failed/));
     return {
       view,
@@ -117,7 +118,9 @@ describe.each<Framework>(['react', 'preact'])('polling after a first load that f
     ['Query', 'NetworkOnly', 'Feed'].map((screen) => [screen, cache] as const),
   );
   it.each(cases)('%s with %s: asks on each tick, and shows the first answer', async (screen, cache) => {
-    const { view, requests, server, seen, timers, close } = await mount(screen, cache);
+    // A client's first query may hydrate and reads the cache first whatever its policy: `network-only` comes after another.
+    const earlier = screen === 'NetworkOnly' ? 'Unpolled' : undefined;
+    const { view, requests, server, seen, timers, close } = await mount(screen, cache, earlier);
     try {
       expect(requests).toHaveLength(1);
       await until(() => expect(timers.pending()).toBe(1));

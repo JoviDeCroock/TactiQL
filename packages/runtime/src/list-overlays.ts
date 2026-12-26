@@ -33,13 +33,13 @@ function overlayLists(store: Store, artifact: OperationArtifact, request: Reques
     const read = readListOf(store, from, artifact.entities);
     for (const item of read ? asArray((remove as Record<string, unknown>).value) : []) {
       const found = keyOf(item, artifact.entities);
-      if (found) scoped.push({ seq, entity: found.key, typename: found.typename, keys: found.keys, list: read });
+      if (found) scoped.push({ entity: found.key, typename: found.typename, keys: found.keys, list: read });
     }
   } else if (isObject(from)) {
-    const shows = 'feed' in from ? feedOf(from.feed) : undefined;
+    const shows = feedOf(from.feed);
     for (const item of shows?.keys.length ? asArray((remove as Record<string, unknown>).value) : []) {
       const found = keyOf(item, artifact.entities);
-      if (found) scoped.push({ seq, entity: found.key, typename: found.typename, keys: found.keys, feed: from.feed, client: store.client, origin: originOf(shows!), pages: shows!.keys, owner: shows!.given?.owner });
+      if (found) scoped.push({ entity: found.key, typename: found.typename, keys: found.keys, feed: from.feed, client: store.client, origin: originOf(shows!), pages: shows!.keys, owner: shows!.given?.owner });
     }
   } else if (from === undefined) {
     for (const item of asArray(remove)) {
@@ -89,7 +89,6 @@ function overlayLists(store: Store, artifact: OperationArtifact, request: Reques
         at,
         // Not where a page reads what the row changes and the client cannot write (the connection's count, its cursors).
         quiet: (at === 'end' && !!shows?.appends) || (request.refetch === false && full === undefined && !artifact.counted?.insert),
-        appended: at === 'end' && !!shows?.appends,
         called: lastTag(store.client),
         ...(insert!.existing === true ? { existing: true as const } : {}),
         promised: request.refetch === false,

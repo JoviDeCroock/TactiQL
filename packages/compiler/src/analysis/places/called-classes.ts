@@ -1,11 +1,10 @@
 /**
  * The functions and classes a call may run, and a summary of what each writes (see field-writes.ts).
  */
-import type { FieldSite, FnNode } from '../analysis-types.ts';
+import type { AddFieldSite, FieldSite, FnNode } from '../analysis-types.ts';
 import { NO_ROOTS } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
-import { isExternalPath } from '../builtins.ts';
-import type { PropertyNames } from '../../checker/facts.ts';
+import { declaredInProject, isExternalPath } from '../builtins.ts';
 import { ANY_NAMES, mergeWrite, unionNames, type FieldWrite, type FieldWrites } from '../field-writes.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
@@ -87,9 +86,7 @@ export function invokedBy(mod: ModuleAnalysis, call: Ast.CallExpression | Ast.Ne
   if (call.kind !== k.CallExpression) return undefined;
   const member = calleeMember(mod, call.expression);
   if (!member || (member.name !== 'call' && member.name !== 'apply')) return undefined;
-  const target = calleeTarget(mod, call.expression);
-  const handle = target?.symbol && (target.symbol.valueDeclaration ?? target.symbol.declarations[0]);
-  if (handle && !isExternalPath(handle.path)) return undefined;
+  if (declaredInProject(calleeTarget(mod, call.expression)?.symbol)) return undefined;
   const args = call.arguments ?? [];
   if (member.receiver.kind === k.Identifier && (member.receiver as Ast.Identifier).text === 'Reflect') {
     return member.name === 'apply' && args[0] ? { fn: args[0], self: args[1], args: undefined } : undefined;
@@ -205,7 +202,7 @@ export function summaryWrites(mod: ModuleAnalysis,
   later: boolean,
   made: boolean,
   pending: Set<string>,
-  add: (names: PropertyNames, receiver: Ast.Node | undefined, at: Ast.Node, site: Ast.Node | undefined, later: boolean, extra?: Partial<FieldSite>) => void,
+  add: AddFieldSite,
   unknownArgs = false,
 ): void {
   const k = mod.kind;

@@ -207,7 +207,7 @@ function genericPlace(mod: ModuleAnalysis, node: Ast.Node, index: number, member
   if (!found) return false;
   const { call: parent, at, path } = found;
   // A library's: one written in place as its argument gets what the library is given alongside (`todos.map((t: {
-  // text: string }) => t.text)`: was nothing read), as one written untyped does (see `callbackAt`).
+  // text: string }) => t.text)`), as one written untyped does (see `callbackAt`).
   // (Only where the call is given the data, its receiver or another argument: `flags.some((e: Flag) => ...)` of plain
   // objects asks the checker nothing more.)
   if (isExternalCallLike(mod, parent)) {
@@ -401,8 +401,8 @@ function handedNames(mod: ModuleAnalysis): ReadonlyMap<string, readonly Ast.Iden
 /**
  * Whether a parameter's type is written as plain values of the schema's fields: an object type naming one of them
  * (`{ text: string }`), a type of the project (an interface, an alias, of this module or imported from it), or one made
- * of those (`Pick<Item, 'text'>`, an intersection, a union). Not a type of a library (`ChangeEvent<HTMLInputElement>`,
- * `React.MouseEvent`), nor a list or a primitive written so.
+ * of those (`Pick<Item, 'text'>`, an intersection, a union, a list). Not a type of a library
+ * (`ChangeEvent<HTMLInputElement>`, `React.MouseEvent`), nor a primitive.
  */
 function plainTypeNode(mod: ModuleAnalysis, type: Ast.TypeNode, depth: number): boolean {
   const k = mod.kind;

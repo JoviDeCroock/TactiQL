@@ -1,10 +1,8 @@
 /**
  * TACTIQL1270 (a client flagged as the visitor's, made where no visitor is known) finds the
  * flag wherever the options are written: in the call, in a constant, a spread, under
- * `satisfies` or `as const`, in a helper that returns them, in either branch of `?:`. It
- * saw only the first (QA 7b2, finding 4): the options in a constant got TACTIQL1186, whose fix
- * (cache(() => connect(options))) left the server's own token flagged per request, with
- * nothing said. A visitor read through a helper of the project (as an auth library's auth()
+ * `satisfies` or `as const`, in a helper that returns them, in either branch of `?:`. A
+ * visitor read through a helper of the project (as an auth library's auth()
  * reads the cookie) is a visitor. On a copy of the rsc fixture.
  */
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -87,7 +85,7 @@ export const api = connect(process.env.VISITOR ? { ...base, clientComponentsAsVi
 const visitor = { clientComponentsAsVisitor: true };
 export const api = connect({ url: 'http://localhost/graphql', ...visitor, clientComponentsAsVisitor: false });
 `,
-  // Options out of sight (a parameter typed by the options type): TACTIQL1186 without its fix, which would flag a module-level token per request.
+  // Options out of sight (the result of a function without a body): TACTIQL1186 without its fix, which would flag a module-level token per request.
   'unseen.ts': `import { connect } from '../../graphql';
 declare function load(): { url: string; fetchOptions?: RequestInit; clientComponentsAsVisitor?: boolean };
 export const api = connect(load());

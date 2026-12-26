@@ -24,6 +24,7 @@ import {
   type SchemaDefinition,
 } from '@tactiql/compiler';
 import { resolve } from 'node:path';
+import { positionIn } from './context.ts';
 import { UsageError } from './errors.ts';
 import type { Context } from './index.ts';
 
@@ -63,12 +64,6 @@ interface AtRead {
   fields: string[];
   schema: SchemaDefinition[];
   fieldReads: FieldRead[];
-}
-
-/** 1-based line and column of an offset in a module's text, as `why` and the diagnostics count them. */
-function positionIn(text: string, offset: number): { line: number; column: number } {
-  const before = text.slice(0, offset);
-  return { line: before.split('\n').length, column: offset - (before.lastIndexOf('\n') + 1) + 1 };
 }
 
 /** The range of a 1-based line, its line end left out. */

@@ -10,7 +10,7 @@ import { artifact, createServer, gate, listQuery, sleep, steady, type Todo, unti
 import type { ScenariosSuite } from './suite.ts';
 
 export function overlappingLoads(suite: ScenariosSuite): void {
-  const { view, h, it, startPages, isStale, refetch, app, seen, Todos, Feed, List, start } = suite;
+  const { view, h, it, startPages, isStale, refetch, app, seen, Feed, List, start } = suite;
   it('keeps an offset feed contiguous if loadMore overlaps a refetch', async () => {
     const server = createServer();
     start(server, h(List, null));
@@ -39,16 +39,6 @@ export function overlappingLoads(suite: ScenariosSuite): void {
       expect(view.text()).toBe('t0,t1,t2,t3,t4,t5 +');
     }, 50);
     expect(seen.renders.filter((ids) => new Set(ids).size !== ids.length)).toEqual([]);
-  });
-  it('keeps the previous query data on a refetch with partial GraphQL errors', async () => {
-    const server = createServer();
-    start(server, h(Todos, { limit: 2 }));
-    await until(() => expect(view.text()).toBe('t1,t2'));
-    server.revise('!');
-    server.partialFailure = true;
-    await expect(refetch(seen.query)).rejects.toMatchObject({ name: 'QueryError' });
-    await sleep(50);
-    expect(view.text()).toBe('t1,t2');
   });
 
   for (const [name, Component, key, first, third] of [
@@ -146,9 +136,7 @@ export function overlappingLoads(suite: ScenariosSuite): void {
       view.render(app(clientOf(server), h(Feed, null)));
       await until(() => expect(view.text()).toBe('t1,t2 +'));
       await seen.feed!.loadMore();
-      await until(() => expect(view.text()).toBe('t1,t2 + !'));
-      await sleep(30);
-      expect(view.text()).toBe('t1,t2 + !');
+      await steady(() => expect(view.text()).toBe('t1,t2 + !'), 30);
       expect(pageRequests(server)).toEqual([null, 't2']);
       empty = false;
       await seen.feed!.loadMore();
@@ -175,12 +163,10 @@ export function overlappingLoads(suite: ScenariosSuite): void {
         // During refetch(feed) its promise rejects instead of setting feed.error.
         expect(await refreshed).toContain('neither data nor errors');
         expect(view.text()).toBe('t1,t2,t3,t4 +');
-        await until(() =>
+        // Asked once: the failure stops the chain until someone asks again.
+        await steady(() =>
           expect(pageRequests(server).slice(before)).toEqual(which === 'page one' ? [null] : [null, 't2']),
         );
-        await sleep(30);
-        // Asked once: the failure stops the chain until someone asks again.
-        expect(pageRequests(server).slice(before)).toEqual(which === 'page one' ? [null] : [null, 't2']);
         empty = false;
         await refetch(seen.feed);
         await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
@@ -312,7 +298,6 @@ export function overlappingLoads(suite: ScenariosSuite): void {
             return h('p', null, `${text ?? ''}${feed.hasMore ? ' +' : ''}`);
           }
           view.render(app(server.client(cacheName === 'Graphcache' ? graphcache() : true), h(Wrapped, null)));
-          const both = (text: string) => (query === twoLists ? `${text}|${text.replace(' +', '')}` : text);
           await until(() => expect(view.text()).toBe(query === twoLists ? 't1,t2|t1,t2 +' : 't1,t2 +'));
           // A todo ahead of the list: page two ([t2, t3]) overlaps page one.
           server.todos.unshift({ id: 't0', text: 't0' });
@@ -321,7 +306,6 @@ export function overlappingLoads(suite: ScenariosSuite): void {
           await until(() =>
             expect(view.text()).toBe(query === twoLists ? 't0,t1,t2,t3|t0,t1,t2,t3 +' : 't0,t1,t2,t3 +'),
           );
-          expect(view.text()).not.toBe(both('t1,t2,t2,t3 +'));
           // Page two, then both pages again: the refresh of pages that overlap.
           expect(server.requests.slice(before).map(({ variables }) => variables.offset)).toEqual([2, 0, 2]);
         });

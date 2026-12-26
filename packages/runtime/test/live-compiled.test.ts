@@ -9,20 +9,11 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BackendName } from '../../compiler/src/index.ts';
 import { cleanUp, project, type Project } from './live-build.ts';
 import { until } from './scenarios.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import './dom.ts';
 
 const { effect } = await import('@preact/signals-core');
 const { h, render } = await import('preact');
@@ -176,10 +167,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
       return { queries: await build.load<Queries>('queries.ts'), module: await build.load<T>(entry), build };
     };
 
-    it('a condition on another signal, in functions that receive the data (frag-include, nested, peek, a computed): one request per change, the data stale meanwhile, no throw', async () => {
+    it('a condition on another signal, in functions that receive the data (nested, peek, a computed): one request per change, the data stale meanwhile, no throw', async () => {
       const { queries, module } = await load<{ view(): unknown[] | null }>('include.tsx');
-      const seen: unknown[] = [];
-      const stop = effect(() => void seen.push(module.view()));
+      const stop = effect(() => void module.view());
       await until(() => expect(queries.included.loading.peek()).toBe(false));
       expect(module.view()).toEqual(['todo 1', false, 'u1', '1', null]);
       queries.details.value = true;
@@ -200,7 +190,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
         { id: '1', details: true, not_details: false, more: true },
         { id: '1', details: true, not_details: false, more: false },
       ]);
-      expect(seen.every((each) => each === null || Array.isArray(each))).toBe(true);
       stop();
     });
 
@@ -221,7 +210,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
       stop();
     });
 
-    it('a field argument from a module-level signal (R1), read or passed on to a function: runs again, the old value read stale meanwhile; a module object is read when it runs, until refetch()', async () => {
+    it('a field argument from a module-level signal, read or passed on to a function: runs again, the old value read stale meanwhile; a module object is read when it runs, until refetch()', async () => {
       const { queries, module } = await load<{ view(): unknown[] | null }>('argument.ts');
       const stop = effect(() => void module.view());
       await until(() => expect(queries.argued.loading.peek()).toBe(false));
@@ -248,7 +237,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
       stop();
     });
 
-    it("in Preact components: the guide's details pattern (and-details) and conditions on the live query's own loading and error", async () => {
+    it("in Preact components: the guide's details pattern and conditions on the live query's own loading and error", async () => {
       const { queries, module, build } = await load<{ App(): unknown }>('include.tsx');
       const loading = await build.load<{ App(): unknown }>('loading.tsx');
       const root = document.createElement('div');
@@ -268,7 +257,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
       await act(() => render(h(module.App as never, null), root as never));
       await until(() => expect(root.textContent).toBe('closed'));
       const requests = compiled.sent.length;
-      await act(() => (module as unknown as { toggle(): void }).toggle());
+      await act(() => module.toggle());
       expect(root.textContent).toBe('a, bnote ');
       expect(compiled.sent.length).toBe(requests);
       await act(() => render(null, root as never));

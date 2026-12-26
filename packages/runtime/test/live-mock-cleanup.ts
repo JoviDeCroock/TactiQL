@@ -1,6 +1,6 @@
 /**
  * `mockLive()` undoes itself after the test that called it, whether the test runner's hooks
- * are globals (`globals: true`, `live-mock-cleanup-globals.test.ts`) or imported
+ * are globals (as in Jest, `live-mock-cleanup-globals.test.ts`) or imported
  * (`live-mock-cleanup.test.ts`): the next test sees what the client answers.
  */
 import { effect } from '@preact/signals-core';

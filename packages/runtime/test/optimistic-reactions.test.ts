@@ -38,7 +38,6 @@ import { rmSync } from 'node:fs';
 import { Client, cacheExchange as documentCache, fetchExchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { buildSchema, execute, parse } from 'graphql';
-import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { mutationAsks } from '../../compiler/src/index.ts';
@@ -46,15 +45,8 @@ import { afterCacheExchange } from '../src/index.ts';
 import { requestLog, type RequestEntry } from '../src/testing.ts';
 import { build, checked, scratch, viewOf, type Framework } from './compiled-project.ts';
 import { until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const sdl = /* GraphQL */ `
@@ -709,13 +701,12 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
           // The result carries reactors(first: 0), not reactors(first: $size): the written value stays there.
           await until(() => expect(view.text()).toBe('i1: THUMBS_UP=4* HEART=0 / 3;c1: THUMBS_UP=0 HEART=0 / ;'));
           // With refetch: false, neither the overlay nor the document cache's rule asks.
-          const asking = again;
-          await until(() => expect(server.waiting(), JSON.stringify(log, null, 1)).toBe(asking));
+          await until(() => expect(server.waiting(), JSON.stringify(log, null, 1)).toBe(again));
           server.hold = [];
           while (server.waiting()) server.release();
           await settled();
           await until(() =>
-            expect(view.text()).toBe(`i1: THUMBS_UP=4* HEART=0 / ${asking ? 4 : 3};c1: THUMBS_UP=0 HEART=0 / ;`),
+            expect(view.text()).toBe(`i1: THUMBS_UP=4* HEART=0 / ${again ? 4 : 3};c1: THUMBS_UP=0 HEART=0 / ;`),
           );
           // Asked once, for the read the result does not carry; the rule each cache gives comes first:
           // the document cache's for the groups without key fields, Graphcache's for the issue's comments.
@@ -723,7 +714,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
           expect(server.requests, JSON.stringify(log, null, 1)).toEqual([
             'IssuePageQuery',
             'ReactionBar_addReactionMutation',
-            ...Array<string>(asking).fill('IssuePageQuery'),
+            ...Array<string>(again).fill('IssuePageQuery'),
           ]);
           if (again)
             expect(log.at(-1), JSON.stringify(log, null, 1)).toMatchObject({
@@ -731,7 +722,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
               reason: 'mutation',
               cause: { name: 'addReaction', rule },
             });
-          expect(asked(), JSON.stringify(log, null, 1)).toEqual(Array<string>(asking).fill(rule));
+          expect(asked(), JSON.stringify(log, null, 1)).toEqual(Array<string>(again).fill(rule));
           // What `tactiql print` says of each call, against what ran.
           const print = await printDisagrees(name, files, cache, log);
           expect(print.disagreements, print.compared.join('\n')).toEqual([]);

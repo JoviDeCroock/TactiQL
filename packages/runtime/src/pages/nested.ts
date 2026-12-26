@@ -8,7 +8,7 @@ import { CombinedError, type DocumentInput, type OperationResult } from '@urql/c
 import type { OperationArtifact, QueryErrorEntry } from '../index.ts';
 import { noteOf, type RouteNote } from '../routes.ts';
 import { alwaysNew } from '../same-objects.ts';
-import { type Callbacks, type Feed, type Nested, NO_ERROR, type Page, type Pager, type Shown } from './feed.ts';
+import { type Callbacks, type Feed, type Nested, type Page, type Pager, type Shown } from './feed.ts';
 import { locateAll } from './lists.ts';
 import { chainOf, consistent, hasLaterPages, isPageOne, listOf, reconcile, repatched, sourceOf, valueOf } from './values.ts';
 import { close, givenBy, owedBy } from './requests.ts';
@@ -190,7 +190,7 @@ export const adopt = (feed: Feed, source: unknown) => {
   if (feed.strayed) {
     // The parent read its entity again: the pages its route failed to reach are asked again.
     feed.strayed = false;
-    feed.error = NO_ERROR;
+    feed.error = undefined;
     for (const later of feed.pages) {
       if (!later.failed) continue;
       later.failed = undefined;

@@ -7,8 +7,7 @@ import '../analysis/analysis-frames.ts';
 import { isWrapperOf } from '../analysis/syntax-helpers.ts';
 import { CLONE, MAX_CALLBACK_HOPS } from '../analysis/analyze-tables.ts';
 import { type FnNode, type PropertyValues } from '../analysis/analysis-types.ts';
-import { type Binders, type Member, type Passed } from '../analysis/analysis-results.ts';
-import type { ClonedProps } from '../analysis/analysis-results.ts';
+import { type Binders, type ClonedProps, type Member, type Passed } from '../analysis/analysis-results.ts';
 import { CallerIndex } from '../project/callers.ts';
 import { type Ast, type Sync } from '../checker/backend.ts';
 import type { Called, Effects } from '../analysis/generic-effects.ts';
@@ -352,8 +351,7 @@ export abstract class CallSites extends Readers {
         const [fa, fb] = [a.getSourceFile().fileName, b.getSourceFile().fileName];
         return fa < fb ? -1 : fa > fb ? 1 : a.pos - b.pos;
       });
-      const binders: Binders = { fns, overflow, unknown, untyped };
-      return binders;
+      return { fns, overflow, unknown, untyped };
     });
   }
 }

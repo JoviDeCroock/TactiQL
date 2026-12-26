@@ -241,7 +241,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions on %s', (ba
       }
       "
     `);
-    // Its readers' modules are among its fragments' modules: a change to one of them compiles it again.
     expect(
       compiler
         .check()
@@ -298,7 +297,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions on %s', (ba
         "errors.tsx:14:38 TACTIQL1095",
       ]
     `);
-    expect(diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toMatchSnapshot();
+    expect(diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toMatchInlineSnapshot(`
+      [
+        "TACTIQL1090 A definition is a module-level const: export const feed = definePages((query, after = null) => ..., next). The binding names the operation, and every reader in the project finds it by that name; one made inside a function, a component or a factory would be a new definition each time it runs. Move it to the top level of a module and pass what changes as its argument.",
+        "TACTIQL1090 definePages() takes two functions written inline: the page, (query, after = null, arg) => query.field({ ..., after }), and the parameter of the page after one, (page) => ... or null. The compiler builds the operation from the first one and computes its variables per page, so it has to see both.",
+        "TACTIQL1091 The page function of definePages() must be a plain function of at most 3 parameters, (query, after, arg): the query root, the page parameter and at most one argument, without rest parameters, async or function*. Pass several values as one object: (query, after = null, { status, first }: Filter) => ....",
+        "TACTIQL1092 "size" must be known when the definition "changing" runs, from its page parameter ("after"), its argument and module constants alone, and "size" is neither. A definition runs outside components, so state, signals and stores are not there to read: pass the value as the argument, (query, after = null, { size }) => ..., and give it where the definition is run: startPages(definition, { size }), api.pages(definition, { size }). Of calls, only the language's conversions of primitives (Number(x), text.trim()).",
+        "TACTIQL1150 "todoFeed" is a feed definition (definePages()), read page by page, and startQuery() runs a definition for one result. Read its pages: startPages(todoFeed, arg) in a component, for await (const page of api.pages(todoFeed, arg)) elsewhere, api.preload(todoFeed, arg) for its first page.",
+        "TACTIQL1150 "todo" is a definition of one result (defineQuery()), and startPages() reads a feed definition page by page. Run it with startQuery(todo, arg), or define the list with definePages((query, after = null) => query.field({ ..., after }), next).",
+        "TACTIQL1150 "todoFeed" is a feed definition (definePages()), read page by page, and api.fetch() runs a definition for one result. Read its pages: startPages(todoFeed, arg) in a component, for await (const page of api.pages(todoFeed, arg)) elsewhere, api.preload(todoFeed, arg) for its first page.",
+        "TACTIQL1150 "todo" is a definition of one result (defineQuery()), and api.pages() reads a feed definition page by page. Run it with api.fetch(todo, arg), or define the list with definePages((query, after = null) => query.field({ ..., after }), next).",
+        "TACTIQL1095 api.pages() runs a definition, and the compiler cannot tell which one "given" is, so what is read from its result would not be fetched. Pass a definition by its name, as it is declared or imported: export const feed = definePages(...), then api.pages(feed, arg).",
+      ]
+    `);
   });
 
   it("checks a value inserted into a feed of a definition against what the feed's items read", () => {

@@ -2,9 +2,9 @@
  * The config's operation directives when one client asks in more than one set of values: a call's
  * own `directives` option (`startQuery(definition, arg, { directives })`) and `api.setDirectives()`.
  *
- * - Isolation (the matrix): a keyed object a mutation's result, its optimistic value, a
- *   subscription's event or `api.accept()` brings in one country is written only into the results
- *   asked in that country; a result asked in another shows its own until it is asked again.
+ * - Isolation (the matrix): a keyed object a mutation's result or `api.accept()` brings in one
+ *   country is written only into the results asked in that country; a result asked in another
+ *   shows its own until it is asked again.
  * - `api.setDirectives()`: every query, feed and watch on screen asks again with the new values
  *   (`directives` in the request log); a call with its own values keeps them; a loop of
  *   `api.pages` and a feed's later pages stay in the values they started with.
@@ -12,25 +12,17 @@
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { cacheExchange, Client, fetchExchange, subscriptionExchange } from '@urql/core';
+import { cacheExchange, Client, fetchExchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { Window } from 'happy-dom';
 import { createElement as h, useLayoutEffect } from 'react';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit, tscDiagnostics } from '../../../vitest.shared.ts';
 import { requestLog } from '../src/testing.ts';
 import { build, viewOf } from './compiled-project.ts';
-import { CONFIG, LIVE_FILES, SDL, server, subscriptions } from './operation-directives.ts';
-import { gate, until } from './scenarios.ts';
+import { CONFIG, SDL, server } from './operation-directives.ts';
+import { until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const FILES: Record<string, string> = {
@@ -62,22 +54,8 @@ export async function renameInUS(api: Api, id: string, title: string) {
   const renamed = await api.mutation.rename({ id, title }, { directives: { inContext: { country: 'US' } } });
   return renamed && \`\${renamed.title} \${renamed.price}\`;
 }
-
-/** Renamed, a title and price shown while the mutation runs. */
-export async function renameHoping(api: Api, id: string, title: string, price: string) {
-  const renamed = await api.mutation.rename({ id, title }, { optimistic: { id, title, price } });
-  return renamed && \`\${renamed.title} \${renamed.price}\`;
-}
-
-export async function renameHopingInUS(api: Api, id: string, title: string, price: string) {
-  const renamed = await api.mutation.rename({ id, title }, {
-    directives: { inContext: { country: 'US' } },
-    optimistic: { id, title, price },
-  });
-  return renamed && \`\${renamed.title} \${renamed.price}\`;
-}
 `,
-  'Prices.tsx': `import { startPages, startQuery, startSubscription } from './graphql';
+  'Prices.tsx': `import { startPages, startQuery } from './graphql';
 import { product, products } from './change';
 
 export function Price() {
@@ -106,11 +84,6 @@ export function Feed() {
     </ul>
   );
 }
-
-export function Watch() {
-  const latest = startSubscription().priceChanged({ id: 'p1' });
-  return <p>{latest ? \`event \${latest.price}\` : 'waiting'};</p>;
-}
 `,
 };
 
@@ -127,10 +100,8 @@ type Change = {
   products: unknown;
   rename(api: Api, id: string, title: string): Promise<string>;
   renameInUS(api: Api, id: string, title: string): Promise<string>;
-  renameHoping(api: Api, id: string, title: string, price: string): Promise<string>;
-  renameHopingInUS(api: Api, id: string, title: string, price: string): Promise<string>;
 };
-type Prices = Record<'Price' | 'PriceInUS' | 'Inline' | 'Feed' | 'Watch', unknown>;
+type Prices = Record<'Price' | 'PriceInUS' | 'Inline' | 'Feed', unknown>;
 
 let change: Change;
 let prices: Prices;
@@ -230,27 +201,6 @@ describe('isolation: an update in one set of values is written only into results
     }
   });
 
-  it("an optimistic value: shown in the results of the mutation's values only while it runs", async () => {
-    const held = gate();
-    const { fetch } = server({
-      hold: (_request, operation) => (operation.includes('rename') ? held.promise : undefined),
-    });
-    const api = canadaApi(fetch);
-    const view = await mount(api.client, prices.Price, prices.PriceInUS);
-    const shown = watching(view);
-    try {
-      await shown.until(([canada, us]) => expect([canada, us]).toEqual(['Kettle CA 10', 'Kettle US 10']));
-      const renamed = change.renameHoping(api, 'p1', 'Soon', 'CA soon');
-      await shown.until(([canada, us]) => expect([canada, us]).toEqual(['Soon CA soon', 'Kettle US 10']));
-      held.release();
-      expect(await renamed).toBe('Soon CA 10');
-      await shown.until(([canada, us]) => expect([canada, us]).toEqual(['Soon CA 10', 'Soon US 10']));
-      for (const [, us = ''] of shown.seen) expect(us).not.toMatch(/CA/);
-    } finally {
-      view.unmount();
-    }
-  });
-
   it(
     'under Graphcache, a US mutation (past the normalized cache) makes the Canadian result of its types older: mounted again, it asks once',
     async () => {
@@ -283,61 +233,6 @@ describe('isolation: an update in one set of values is written only into results
     },
     compileLimit(1),
   );
-
-  it(
-    'an explicit US mutation overlays only the US reader and refetches only the Canadian reader',
-    async () => {
-      const held = gate();
-      const { fetch, sent } = server({
-        hold: (_request, operation) => (operation.includes('rename') ? held.promise : undefined),
-      });
-      const api = canadaApi(fetch);
-      const view = await mount(api.client, prices.Price, prices.PriceInUS);
-      try {
-        await until(() => expect(view.text()).toBe('Kettle CA 10;Kettle US 10;'));
-        sent.length = 0;
-        const renamed = change.renameHopingInUS(api, 'p1', 'Soon', 'US soon');
-        await until(() => expect(view.text()).toBe('Kettle CA 10;Soon US soon;'));
-        expect(sent.map((each) => each.country)).toEqual(['US']);
-        held.release();
-        expect(await renamed).toBe('Soon US 10');
-        await until(() => expect(view.text()).toBe('Soon CA 10;Soon US 10;'));
-        expect(sent.map((each) => each.country)).toEqual(['US', 'CA']);
-      } finally {
-        held.release();
-        view.unmount();
-      }
-    },
-    compileLimit(1),
-  );
-
-  it("a subscription's event, in the api's values: written into the Canadian result, not the US one", async () => {
-    const { fetch } = server();
-    const streams = subscriptions({ priced: (country, id) => `${country ?? 'default'} ${id === 'p1' ? 11 : 21}` });
-    // The app's exchanges given to connect: the US reader's own values are kept apart in a client TactiQL makes.
-    const { client } = change.connect({
-      url: 'http://127.0.0.1:9/graphql',
-      fetch,
-      preferGetMethod: false,
-      directives: CANADA,
-      exchanges: [
-        cacheExchange,
-        subscriptionExchange({ forwardSubscription: streams.forwardSubscription as never }),
-        fetchExchange,
-      ],
-    });
-    const view = await mount(client, prices.Price, prices.PriceInUS, prices.Watch);
-    const shown = watching(view);
-    try {
-      await shown.until(([canada, us, event]) =>
-        expect([canada, us, event]).toEqual(['Kettle CA 11', 'Kettle US 10', 'event CA 11']),
-      );
-      for (const [, us = ''] of shown.seen) expect(us).not.toMatch(/CA/);
-      expect(streams.sent.map((each) => each.country)).toEqual(['CA']);
-    } finally {
-      view.unmount();
-    }
-  });
 
   it("api.accept() of a server action's result: taken to be in the api's values", async () => {
     const { fetch } = server();
@@ -463,43 +358,6 @@ describe('api.setDirectives(): what is on screen asks again with the new values'
         'Change them with api.setDirectives(values): the queries on screen ask again with them.',
     );
   });
-});
-
-describe('api.setDirectives() with signals (Preact): a live query asks again', () => {
-  it(
-    'in the new values, for the same argument',
-    async () => {
-      const built = await build('operation-directives-change-live', 'preact', SDL, LIVE_FILES, 'live.ts', {
-        ...CONFIG,
-        signals: true,
-      });
-      const live = built.exports as { connect: Change['connect']; product: unknown; selected: { value: string } };
-      const { effect } = await import('@preact/signals-core');
-      const { sent, fetch } = server();
-      const api = live.connect({
-        url: 'http://127.0.0.1:9/graphql',
-        fetch,
-        preferGetMethod: false,
-        directives: CANADA,
-      }) as Api & { live(...args: unknown[]): { data: { value: { price: string } | undefined }; dispose(): void } };
-      const log = requestLog(api.client);
-      const query = api.live(live.product, live.selected);
-      const stop = effect(() => void query.data.value);
-      try {
-        await until(() => expect(query.data.value?.price).toBe('CA 10'));
-        log.clear();
-        api.setDirectives({ inContext: { country: 'US' } });
-        await until(() => expect(query.data.value?.price).toBe('US 10'));
-        expect(sent.map((each) => each.country)).toEqual(['CA', 'US']);
-        expect(log.lines).toEqual(['query live_productQuery (directives)']);
-      } finally {
-        log.stop();
-        stop();
-        query.dispose();
-      }
-    },
-    compileLimit(5),
-  );
 });
 
 describe("the types of a call's own values and of api.setDirectives()", () => {

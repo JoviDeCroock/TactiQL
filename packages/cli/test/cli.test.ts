@@ -4,19 +4,8 @@ import { registry, SchemaModel, TOPIC_NAMES } from '@tactiql/compiler';
 import { describe, expect, it } from 'vitest';
 import { askFewer, nearestName, typenamesText } from '../dist/index.js';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
-import {
-  answer,
-  fixture,
-  here,
-  inProcess,
-  runHere,
-  runProcess,
-  scratch,
-  tactiql,
-  tactiqlIn,
-  tactiqlProcess,
-} from './cli-run.ts';
+import { copyFixture, linkRuntime } from '../../compiler/test/projectRuntime.ts';
+import { answer, fixture, here, onFixture, runHere, scratch, tactiql, tactiqlIn, tactiqlProcess } from './cli-run.ts';
 
 const position = { line: expect.any(Number), column: expect.any(Number), offset: expect.any(Number) };
 
@@ -272,7 +261,7 @@ describe('tactiql CLI', () => {
   it("check warns of a read of a deprecated field, fails on it with diagnostics: 'error', and why Type.field says it first", async () => {
     // A copy of the compiler's fixture with deprecated fields, an argument and an interface's field.
     const root = join(scratch, 'deprecated');
-    cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'deprecated'), root, { recursive: true });
+    copyFixture('deprecated', root);
     const config = { schema: 'schema.graphql', snapshot: false, keys: { User: ['login'] } };
     writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify(config));
     const warned = await runHere(root, ['check']);
@@ -289,7 +278,7 @@ describe('tactiql CLI', () => {
     ]);
     // A project of its own: the CLI keeps a project's compiler, with its config, for the commands after.
     const strict = join(scratch, 'deprecated-error');
-    cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'deprecated'), strict, { recursive: true });
+    copyFixture('deprecated', strict);
     writeFileSync(
       join(strict, 'tactiql.config.json'),
       JSON.stringify({ ...config, diagnostics: { TACTIQL1372: 'error' } }),
@@ -305,7 +294,7 @@ describe('tactiql CLI', () => {
   it('usage: each field the app fetches, the unused ones, the deprecated ones, and where it cannot tell', async () => {
     const copy = (name: string) => {
       const root = join(scratch, name);
-      cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'deprecated'), root, { recursive: true });
+      copyFixture('deprecated', root);
       writeFileSync(
         join(root, 'tactiql.config.json'),
         JSON.stringify({ schema: 'schema.graphql', snapshot: false, keys: { User: ['login'] } }),
@@ -528,16 +517,7 @@ describe('tactiql CLI', () => {
   });
 
   it("print: what modules read from a live query, merged into its definition's query", async () => {
-    const live = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'live');
-    const liveConfig = join(scratch, 'tactiql.live.config.json');
-    writeFileSync(
-      liveConfig,
-      JSON.stringify({ root: live, schema: 'schema.graphql', backend: 'typescript', signals: true }),
-    );
-    const run = async (...args: string[]) => {
-      const full = [...args, '--config', liveConfig];
-      return answer(full, inProcess ? await runHere(live, full) : runProcess(live, full));
-    };
+    const run = onFixture('live', { signals: true });
     const { stdout } = await run('print', 'src/queries.ts');
     expect(stdout).toContain(
       '# merges Detail_todo from src/Detail.tsx (Detail, what it reads from todo, a live query of the definition todoQuery) into queries_todoQueryQuery\n',
@@ -570,16 +550,7 @@ describe('tactiql CLI', () => {
   });
 
   it('print --fixture: a screen whose queries run on a module-level connect(client), and how a test gives that client the fixture, as code', async () => {
-    const live = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'live');
-    const liveConfig = join(scratch, 'tactiql.live.config.json');
-    writeFileSync(
-      liveConfig,
-      JSON.stringify({ root: live, schema: 'schema.graphql', backend: 'typescript', signals: true }),
-    );
-    const run = async (...args: string[]) => {
-      const full = [...args, '--config', liveConfig];
-      return answer(full, inProcess ? await runHere(live, full) : runProcess(live, full));
-    };
+    const run = onFixture('live', { signals: true });
     // A client made once: no Provider reaches it, so it becomes a signal the test sets.
     expect((await run('print', 'src/liveErrors.tsx', '--fixture', 'Inside')).stdout).toContain(
       '// src/liveErrors.tsx runs on api = connect(client), made once, which no Provider reaches: hold the client in a signal ' +
@@ -598,7 +569,7 @@ describe('tactiql CLI', () => {
     // A signal (examples/rick-and-morty): the test sets it.
     const rick = join(here, '..', '..', '..', 'examples', 'rick-and-morty');
     const args = ['print', '--fixture', 'App'];
-    const signal = answer(args, inProcess ? await runHere(rick, args) : runProcess(rick, args)).stdout;
+    const signal = answer(args, await runHere(rick, args)).stdout;
     expect(signal).toContain(
       "// src/queries.ts runs on api = connect(client), a signal of the client: the test sets it\n// import { client } from './client';\n// client.value = mockClient(fixture);\n",
     );
@@ -611,7 +582,7 @@ describe('tactiql CLI', () => {
   it('print <mutation>: which mounted queries the document cache asks again after it, one line per query, and the same as data', async () => {
     const { stdout } = await tactiql('print', 'src/mutations.tsx');
     expect(stdout).toContain("# after addTodo, with urql's document cache (mounted queries):\n");
-    // A User is in the result only where its data has one (QA9 #10): the request log lists the query under skipped otherwise.
+    // A User is in the result only where its data has one: the request log lists the query under skipped otherwise.
     expect(stdout).toContain(
       '#   TodoListQuery: asked again: list of Todo; when the result names a User: link to User from Todo\n',
     );
@@ -635,14 +606,9 @@ describe('tactiql CLI', () => {
 
   it('print <mutation>: the fields its patch writes, and the queries that read each', async () => {
     // The optimistic values' fixtures (packages/compiler/test/fixtures/optimistic): patch beside any mutation.
-    const optimistic = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'optimistic');
-    const own = join(scratch, 'optimistic.config.json');
-    writeFileSync(
-      own,
-      JSON.stringify({ root: optimistic, schema: 'schema.graphql', backend: 'typescript', mutationResults: 'shared' }),
-    );
-    const args = ['print', 'PatchOption_updateTodoMutation2', 'PatchOption_clearCompleted', '--config', own];
-    const { stdout } = answer(args, inProcess ? await runHere(optimistic, args) : runProcess(optimistic, args));
+    const run = onFixture('optimistic', { mutationResults: 'shared' });
+    const args = ['print', 'PatchOption_updateTodoMutation2', 'PatchOption_clearCompleted'];
+    const { stdout } = await run(...args);
     expect(stdout).toContain(
       '# patch of updateTodo: shown while it runs, taken back if it fails; on success the queries that show a field it writes are asked again\n' +
         // ChoicesQuery is asked again for its list whatever the result carries: the result does not carry done for it.
@@ -655,10 +621,7 @@ describe('tactiql CLI', () => {
       '# a query not mounted when it succeeds that can hold Team or Todo or User, or reads Query.openCount asks once when it next mounts ' +
         'with a cached result from before it\n',
     );
-    const json = answer(
-      [...args, '--json'],
-      inProcess ? await runHere(optimistic, [...args, '--json']) : runProcess(optimistic, [...args, '--json']),
-    ).json;
+    const { json } = await run(...args, '--json');
     const mutation = json.operations.find(
       (operation: { name: string }) => operation.name === 'PatchOption_updateTodoMutation2',
     );
@@ -689,30 +652,19 @@ describe('tactiql CLI', () => {
   });
 
   it("print <subscription> --fields: a field the list's rows read is there for the list an insert puts each event into", async () => {
-    const optimistic = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'optimistic');
-    const own = join(scratch, 'optimistic.config.json');
-    writeFileSync(own, JSON.stringify({ root: optimistic, schema: 'schema.graphql', backend: 'typescript' }));
-    const args = ['print', 'Events_todoAddedSubscription', '--json', '--fields', '--config', own];
-    const { json } = answer(args, inProcess ? await runHere(optimistic, args) : runProcess(optimistic, args));
+    const run = onFixture('optimistic');
+    const { json } = await run('print', 'Events_todoAddedSubscription', '--json', '--fields');
     const rows = json.operations[0].fields as { path: string; because: unknown[] }[];
     expect(rows.find((row) => row.path === 'todoAdded.author.name')?.because).toEqual([
       { kind: 'optimistic', list: 'query.todos({ limit: 1361 })' },
     ]);
-    const text = answer(
-      ['print', 'Events_todoAddedSubscription', '--fields', '--config', own],
-      inProcess
-        ? await runHere(optimistic, ['print', 'Events_todoAddedSubscription', '--fields', '--config', own])
-        : runProcess(optimistic, ['print', 'Events_todoAddedSubscription', '--fields', '--config', own]),
-    ).stdout;
+    const text = (await run('print', 'Events_todoAddedSubscription', '--fields')).stdout;
     expect(text).toMatch(/\bname  # selected for query\.todos\(\{ limit: 1361 \}\)/);
   });
 
-  it("print <mutation>: a patch's nested object with key fields reaches the queries that read it (QA #18)", async () => {
-    const optimistic = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'optimistic');
-    const own = join(scratch, 'optimistic.config.json');
-    writeFileSync(own, JSON.stringify({ root: optimistic, schema: 'schema.graphql', backend: 'typescript' }));
-    const args = ['print', 'NestedPatch_updateTodoMutation', '--json', '--config', own];
-    const { json } = answer(args, inProcess ? await runHere(optimistic, args) : runProcess(optimistic, args));
+  it("print <mutation>: a patch's nested object with key fields reaches the queries that read it", async () => {
+    const run = onFixture('optimistic');
+    const { json } = await run('print', 'NestedPatch_updateTodoMutation', '--json');
     const patches = Object.fromEntries(
       json.operations.map((operation: { name: string; patch: unknown }) => [operation.name, operation.patch]),
     );
@@ -734,12 +686,10 @@ describe('tactiql CLI', () => {
     expect(Object.keys(reaches('NestedPatch_updateTodoMutation3'))).toEqual(['Todo.done', 'Todo.author', 'User.email']);
   });
 
-  it('print <mutation>: what refetch says is asked again after a patch, false, [], a type, or a variable (QA #19)', async () => {
-    const optimistic = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'optimistic');
-    const own = join(scratch, 'optimistic.config.json');
-    writeFileSync(own, JSON.stringify({ root: optimistic, schema: 'schema.graphql', backend: 'typescript' }));
-    const args = ['print', 'PatchRefetch_clearCompleted', '--config', own];
-    const { stdout } = answer(args, inProcess ? await runHere(optimistic, args) : runProcess(optimistic, args));
+  it('print <mutation>: what refetch says is asked again after a patch, false, [], a type, or a variable', async () => {
+    const run = onFixture('optimistic');
+    const args = ['print', 'PatchRefetch_clearCompleted'];
+    const { stdout } = await run(...args);
     const readers = 'PatchOptionQuery, PatchRefetchQuery, PatchSpreadQuery, PatchUndefinedQuery';
     // refetch: false: nothing, and the patch stays until a later request answers.
     expect(stdout).toContain(
@@ -759,10 +709,7 @@ describe('tactiql CLI', () => {
       `#   Query.openCount: read by ${readers} (may be asked again: refetch is \`refetch\`, decided when the call runs: ` +
         'asked unless it is false or a list of types the query cannot hold)\n',
     );
-    const json = answer(
-      [...args, '--json'],
-      inProcess ? await runHere(optimistic, [...args, '--json']) : runProcess(optimistic, [...args, '--json']),
-    ).json;
+    const { json } = await run(...args, '--json');
     const first = json.operations.find(
       (operation: { name: string }) => operation.name === 'PatchRefetch_clearCompletedMutation',
     );
@@ -771,18 +718,13 @@ describe('tactiql CLI', () => {
   });
 
   it("print <mutation>: a call with remove says the queries that hold the removed object may be asked again, in the request log's words", async () => {
-    const optimistic = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'optimistic');
-    const own = join(scratch, 'optimistic.config.json');
-    writeFileSync(own, JSON.stringify({ root: optimistic, schema: 'schema.graphql', backend: 'typescript' }));
-    const args = ['print', 'PatchOption_deleteTodoMutation', '--config', own];
-    const { stdout } = answer(args, inProcess ? await runHere(optimistic, args) : runProcess(optimistic, args));
+    const run = onFixture('optimistic');
+    const args = ['print', 'PatchOption_deleteTodoMutation'];
+    const { stdout } = await run(...args);
     expect(stdout).toContain(
       "# the call removes Todo: a query that holds the removed object is asked again (request log: 'Todo removed')\n",
     );
-    const json = answer(
-      [...args, '--json'],
-      inProcess ? await runHere(optimistic, [...args, '--json']) : runProcess(optimistic, [...args, '--json']),
-    ).json;
+    const { json } = await run(...args, '--json');
     const [operation] = json.operations;
     expect(operation.removes).toEqual(['Todo']);
     // Whether it holds the removed todo is the data's: may. A reader of the patched count: yes.
@@ -1530,13 +1472,12 @@ export function Chat({ channel }: { channel: string }) {
       );
       writeFileSync(join(dir, 'schema.graphql'), 'type Query { hello: String }\n');
       writeFileSync(join(dir, 'src', 'page.ts'), "export const content = 'static route';\n");
-      const seen: string[] = [];
       for (const selector of [[], ['src/page.ts']])
         for (const fields of [[], ['--fields']])
           for (const opportunities of [[], ['--opportunities']])
             for (const json of [[], ['--json']]) {
               const args = ['print', ...selector, ...fields, ...opportunities, ...json];
-              const run = answer(args, inProcess ? await runHere(dir, args) : runProcess(dir, args));
+              const run = answer(args, await runHere(dir, args));
               const shown = run.json
                 ? {
                     ok: run.json.ok,
@@ -1547,7 +1488,6 @@ export function Chat({ channel }: { channel: string }) {
                     ...(fields.length ? { errors: run.json.errors } : {}),
                   }
                 : { stderr: run.stderr.includes('No operations or fragments match.') };
-              seen.push(`${args.join(' ')}: ${run.status} ${JSON.stringify(shown)}`);
               expect(run.status, args.join(' ')).toBe(0);
               expect(shown, args.join(' ')).toEqual(
                 run.json
@@ -1562,7 +1502,6 @@ export function Chat({ channel }: { channel: string }) {
                   : { stderr: true },
               );
             }
-      expect(seen).toHaveLength(16);
     },
     compileLimit(6),
   );
@@ -1573,7 +1512,7 @@ describe("tactiql print: a <Later>'s retry", () => {
     "says for each part what its retry asks: the part alone by its object's key, persisted with the query, or the whole query and why",
     async () => {
       const root = join(scratch, 'later-retry');
-      cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'later'), root, { recursive: true });
+      copyFixture('later', root);
       writeFileSync(
         join(root, 'tactiql.config.json'),
         JSON.stringify({ schema: 'schema.graphql', refetch: { Todo: 'todo' } }),
@@ -1629,13 +1568,7 @@ describe('why Type.field in an app with no operations', () => {
 });
 
 describe('a guard the query cannot keep (fixtures/guards)', () => {
-  const guards = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'guards');
-  const guardsConfig = join(scratch, 'tactiql.guards.config.json');
-  writeFileSync(guardsConfig, JSON.stringify({ root: guards, schema: 'schema.graphql', backend: 'typescript' }));
-  const run = async (...args: string[]) => {
-    const full = [...args, '--config', guardsConfig];
-    return answer(full, inProcess ? await runHere(guards, full) : runProcess(guards, full));
-  };
+  const run = onFixture('guards');
 
   it('check --json: the notes, with the recipe for their cause, and exit code 0', async () => {
     const { status, json } = await run('check', '--json');

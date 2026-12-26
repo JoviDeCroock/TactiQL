@@ -11,6 +11,7 @@ import * as optimism from './views.ts';
 import type { Client, CombinedError, DocumentInput, OperationContext, OperationResult } from '@urql/core';
 import type { OperationArtifact, QueryErrorEntry } from './index.ts';
 import type { FeedError } from './errors.ts';
+import type { Fetch } from './bindings/call-sites.ts';
 import type { Feed, Pager } from './pages/feed.ts';
 import { givenPage, listKey } from './pages/nested.ts';
 import { refetchPages } from './pages/site.ts';
@@ -72,7 +73,7 @@ export interface PagesHost {
    */
   awaitResult(client: Client, query: DocumentInput, variables: Record<string, unknown>, key: number, context: Partial<OperationContext>, parts?: OperationArtifact): OperationResult;
   /** The error of a first page that failed, which goes on polling with a `pollInterval` (see bindings/polling.ts). */
-  failedLoad(request: { artifact: OperationArtifact; client: Client; query: DocumentInput; variables: Record<string, unknown>; key: number; context: Partial<OperationContext> }, error: CombinedError, interval: number | undefined, fails: (result: OperationResult) => boolean): Error;
+  failedLoad(request: Fetch, error: CombinedError, interval: number | undefined, fails: (result: OperationResult) => boolean): Error;
   /** A mounted call site received a result of the request itself: what `awaitResult` holds for it is let go. */
   release(client: Client, key: number): void;
   /**
@@ -107,8 +108,6 @@ export interface PagesView {
   readonly values: readonly unknown[] | undefined;
   /** The chain goes on: a page after the last one loaded (`hasMore`), or for a `{ previous }` feed before the first one shown (`hasPrevious`). */
   readonly hasMore: boolean;
-  /** `{ previous }`: `values` are in list order, and `hasMore` is `hasPrevious`. */
-  readonly backward: boolean;
   /** A page `loadMore()` asked for is on its way, or the first page is. */
   readonly loading: boolean;
   readonly error: FeedError | undefined;
@@ -122,8 +121,6 @@ export interface PagesView {
 
 /** A feed run outside rendering: `api.live()` of a feed definition (see `runPages`). */
 export interface PagesRun {
-  /** The key of its first page's request. */
-  readonly key: number;
   read(): PagesView;
   loadMore(): Promise<void>;
   retry(): Promise<void>;

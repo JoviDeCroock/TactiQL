@@ -5,7 +5,6 @@ declare module 'react' {
     (props: { value: T; children?: unknown }): JSX.Element;
     readonly Provider: (props: { value: T; children?: unknown }) => JSX.Element;
     readonly Consumer: (props: { children: (value: T) => unknown }) => JSX.Element;
-    displayName?: string;
   }
   export function createContext<T>(value: T): Context<T>;
   export function useContext<T>(context: Context<T>): T;
@@ -14,7 +13,6 @@ declare module 'react' {
   export function useCallback<T>(fn: T, deps: readonly unknown[]): T;
   export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
   export function useReducer<S, A>(reducer: (state: S, action: A) => S, initial: S): [S, (action: A) => void];
-  // Class components (QA of Dec 11).
   export class Component<P = {}, S = {}> {
     constructor(props: P);
     readonly props: Readonly<P>;
@@ -22,12 +20,10 @@ declare module 'react' {
     setState(state: Partial<S>): void;
     render(): unknown;
   }
-  export class PureComponent<P = {}, S = {}> extends Component<P, S> {}
   // Code splitting.
   export function lazy<P>(load: () => Promise<{ default: (props: P) => JSX.Element | null }>): (props: P) => JSX.Element | null;
 }
 declare module 'preact' {
-  export type ComponentChildren = unknown;
   export interface Context<T> {
     readonly Provider: (props: { value: T; children?: unknown }) => JSX.Element;
     readonly Consumer: (props: { children: (value: T) => unknown }) => JSX.Element;

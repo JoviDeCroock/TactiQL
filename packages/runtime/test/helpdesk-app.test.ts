@@ -10,18 +10,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
 import { buildSchema, execute, parse } from 'graphql';
-import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig, type BackendName } from '../../compiler/src/index.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const React = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { act } = await import('react');
@@ -165,7 +157,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the help desk, compiled (%s)
     expect(sent.map(lineOf)[0]).toBe('mutation setStatus (call)');
     // Asked again, by name, with the rule that asked.
     expect(Object.fromEntries(sent.slice(1).map((entry) => [entry.operation, entry.cause?.rule]))).toEqual({
-      // `tactiql print`'s words (decision F of QA9): the entry as the compiler wrote it, a link with where it is from.
+      // `tactiql print`'s words: the entry as the compiler wrote it, a link with where it is from.
       TimelineQuery: 'reads Ticket.timeline(first:)',
       BellMenuQuery: 'link to Ticket from Notification',
     });

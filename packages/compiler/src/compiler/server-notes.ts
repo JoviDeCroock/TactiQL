@@ -7,6 +7,7 @@ import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import { type LaterSite } from '../analysis/analysis-results.ts';
 import { type Ast } from '../checker/backend.ts';
 import { partKeys } from '../link/later.ts';
+import { isFunction } from '../link/orphan-names.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
 import { MIN_PREFETCHABLE_STALE } from '../project/next.ts';
 import { ServerGraph, type ServerOrigin } from '../project/server.ts';
@@ -128,11 +129,9 @@ export abstract class ServerNotes extends Linking {
       }
       return undefined;
     };
-    const isFunction = (node: Ast.Node) =>
-      node.kind === k.FunctionDeclaration || node.kind === k.FunctionExpression || node.kind === k.ArrowFunction || node.kind === k.MethodDeclaration;
     const out: Diagnostic[] = [];
     const visit = (node: Ast.Node) => {
-      if (isFunction(node) && directiveOf(node) === 'use cache: private') check(node);
+      if (isFunction(this, node) && directiveOf(node) === 'use cache: private') check(node);
       node.forEachChild(visit);
     };
     // One private cache: the definitions it runs, and the stale its cacheLife() calls give (none: the default profile).
@@ -141,7 +140,7 @@ export abstract class ServerNotes extends Linking {
       const lives: { call: Ast.CallExpression; stale: number | undefined; said: string }[] = [];
       const inside = (node: Ast.Node) => {
         // A function of its own with a cache directive is another entry.
-        if (node !== fn && isFunction(node) && directiveOf(node)) return;
+        if (node !== fn && isFunction(this, node) && directiveOf(node)) return;
         if (node.kind === k.CallExpression) {
           const call = node as Ast.CallExpression;
           const use = analysis.definitionUse(call);

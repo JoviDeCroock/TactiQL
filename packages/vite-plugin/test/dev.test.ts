@@ -4,13 +4,14 @@
  * its readers, a component on its children) must be transformed again when that one
  * changes, also when it starts depending on it.
  */
-import { cpSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer, createServerModuleRunner, type Plugin, type ViteDevServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiql from '../src/index.ts';
+import { edit, fixtureProject, guarded, second } from './fixture-project.ts';
 import { projectFiles, unwatched, viteWatch, watched } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -18,19 +19,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const scratch = join(here, '.scratch', `dev-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-function project(name: string): string {
-  const root = join(scratch, name);
-  mkdirSync(scratch, { recursive: true });
-  cpSync(join(here, 'vitest-fixture'), root, { recursive: true });
-  return root;
-}
-
-function edit(root: string, file: string, from: string, to: string): void {
-  const path = join(root, 'src', file);
-  const text = readFileSync(path, 'utf8');
-  expect(text).toContain(from);
-  writeFileSync(path, text.replace(from, to));
-}
+const project = (name: string) => fixtureProject(join(scratch, name));
 
 async function serve(root: string, warnings?: string[], plugins: Plugin[] = []): Promise<ViteDevServer> {
   const quiet = () => {};
@@ -79,18 +68,6 @@ function until(read: () => Promise<string>, includes: string): Promise<string> {
 describe('vite dev server', { timeout: compileLimit(5) }, () => {
   it('prints a note once, on the save that brings it, not again on every rebuild while it stays', async () => {
     const root = project('notes');
-    const guarded = (marker: string, extra = '') =>
-      [
-        "import type { Client } from '@urql/core';",
-        "import { badge } from './badge';",
-        "import { connect } from './graphql';",
-        `export const marker = '${marker}';`,
-        'export async function guarded(client: Client) {',
-        '  const user = await connect(client).query((query) => query.viewer);',
-        `  return user && user.handle === 'ada' ? badge(user) : '';`,
-        '}',
-        extra,
-      ].join('\n');
     writeFileSync(join(root, 'src', 'guarded.ts'), guarded('one'));
     const warnings: string[] = [];
     const server = await serve(root, warnings);
@@ -106,17 +83,7 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
       // A save that brings a second one prints that one.
       writeFileSync(
         join(root, 'src', 'guarded.ts'),
-        '// A line above moves the first note: it is not new.\n' +
-          guarded(
-            'three',
-            [
-              'export async function other(client: Client) {',
-              '  const user = await connect(client).query((query) => query.viewer);',
-              "  return user && user.handle === 'bob' ? badge(user) : '';",
-              '}',
-              '',
-            ].join('\n'),
-          ),
+        '// A line above moves the first note: it is not new.\n' + guarded('three', second),
       );
       expect(await until(code, '"three"')).toContain('"three"');
       expect(notes()).toHaveLength(2);
@@ -132,7 +99,7 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
     try {
       expect(await document(server, 'queries.ts')).not.toContain('email');
       expect(await document(server, 'card.ts')).not.toContain('email');
-      edit(root, 'contact.ts', 'return user?.name;', 'return user?.email;');
+      edit(root, 'src/contact.ts', 'return user?.name;', 'return user?.email;');
       expect(await until(() => document(server, 'queries.ts'), 'email')).toContain('email');
       // Vite reports two different saves that kept the same modification
       // time. Each save can also be reported by more than one environment.
@@ -142,7 +109,7 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
         utimesSync(path, saved, saved);
         server.watcher.emit('change', path);
       };
-      edit(root, 'badge.ts', '${user.name}', '${user.email}');
+      edit(root, 'src/badge.ts', '${user.name}', '${user.email}');
       reportBadge();
       expect(await until(() => document(server, 'card.ts'), 'email')).toContain('email');
 
@@ -150,7 +117,7 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
       expect(await document(server, 'queries.ts')).not.toContain('handle');
       edit(
         root,
-        'badge.ts',
+        'src/badge.ts',
         'export function badge',
         [
           "import type { Client } from '@urql/core';",
@@ -219,7 +186,7 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
     try {
       expect(await document(server, 'queries.ts')).toContain('name');
       expect(await load()).toBe('Ada');
-      edit(root, 'liveReader.ts', 'current.data.value?.name', 'current.data.value?.email');
+      edit(root, 'src/liveReader.ts', 'current.data.value?.name', 'current.data.value?.email');
       expect(await until(() => document(server, 'queries.ts'), 'email')).toContain('email');
       expect(await load()).toBe('ada@example.com');
     } finally {
@@ -289,7 +256,7 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
         dispose();
       };
 
-      edit(root, 'live.ts', 'export const current', '// Edited.\nexport const current');
+      edit(root, 'src/live.ts', 'export const current', '// Edited.\nexport const current');
       const replaced = await lookUntil(live, (current) => current !== old, { timeout: 30_000, every: 50 });
       expect(replaced).not.toBe(old);
       expect(disposed).toBe(1);
@@ -304,21 +271,6 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
       for (const stop of stops) stop();
     } finally {
       await runner.close();
-      await server.close();
-    }
-  });
-
-  it('transforms the modules again when the schema changes', async () => {
-    const root = project('schema');
-    const server = await serve(root);
-    const settings = async () => /settings \{[^}]*/.exec(await document(server, 'queries.ts'))![0];
-    try {
-      expect(await settings()).not.toContain(' id\\n');
-      // Nothing in the source changes; Settings gets an id, which every selection of it includes.
-      const schema = join(root, 'schema.graphql');
-      writeFileSync(schema, readFileSync(schema, 'utf8').replace('type Settings {', 'type Settings {\n  id: ID!'));
-      expect(await until(settings, ' id\\n')).toContain(' id\\n');
-    } finally {
       await server.close();
     }
   });
@@ -389,7 +341,7 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
     try {
       expect(await document(server, 'queries.ts')).not.toContain('email');
       await server.watcher.close();
-      edit(root, 'contact.ts', 'return user?.name;', 'return user?.email;');
+      edit(root, 'src/contact.ts', 'return user?.name;', 'return user?.email;');
       await server.restart();
       expect(await document(server, 'queries.ts')).toContain('email');
     } finally {

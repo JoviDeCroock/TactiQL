@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { analysisFiles } from './chain.ts';
+import { ABSTRACT, analysisFiles, MEMBER } from './chain.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '..', 'src');
@@ -26,11 +26,7 @@ const RESOLVED = /([\w$]+)\??\.resolve\(\)/g;
 const OWN_REFERENCES = /\b(?:symbolReferences|getReferencesToSymbolInFile)\(/;
 /** The declarations of a `VariableDeclarationList`: the module's own syntax, not a site. */
 const SYNTAX = /(declarationList|VariableDeclarationList\))\.declarations/g;
-/** A member of a class (`CLASS`), at the indentation of one (as `soundnessSites.test.ts` has it). */
 const CLASS = /^(?:export )?(?:abstract )?class /;
-const MEMBER = /^ {2}(?:private |protected |public |static |readonly |async |get |abstract )*([\w$]+)(?:<[^>]*>)?\(/;
-/** A member declared `abstract` in a base class: a signature with no body, so never a site. */
-const ABSTRACT = /^ {2}(?:private |protected |public )?abstract /;
 /** A function at the top of a module (`copyOf` in builtins.ts, `declarationKeys` in provenance.ts): its sites count as a member's. */
 const FUNCTION = /^(?:export )?(?:(?:async )?function\*? ?([\w$]+)(?:<[^>]*>)?\(|const ([\w$]+) = (?:async )?\()/;
 /** The files of the analysis: each that takes a `ModuleAnalysis`, and the built-ins it knows. */
@@ -120,21 +116,6 @@ describe('SOUNDNESS.md: what one module reads of other files', () => {
         expect([row.name, (row.cells[2] ?? '').length > 0]).toEqual([row.name, true]);
     }
     expect(sites()).toEqual(Object.fromEntries(table.map((row) => [row.name, Number(row.cells[0])])));
-  });
-
-  it('counts no site in an abstract declaration, which ends the member above it', () => {
-    // A base class of a chain declares what it calls further up as abstract: `calleeFunction(` there is a signature, not a site of `read`.
-    const lines = [
-      'export abstract class Section {',
-      '  protected read(node: Ast.Node) {',
-      '    return this.declarationOf(node);',
-      '  }',
-      '  protected abstract calleeFunction(node: CallLike): FnNode | undefined;',
-      '}',
-    ];
-    const out: Record<string, number> = {};
-    count('section.ts', lines, out);
-    expect(out).toEqual({ read: 1 });
   });
 
   it('has a row for each member of the host an analysis asks, saying what it records', () => {

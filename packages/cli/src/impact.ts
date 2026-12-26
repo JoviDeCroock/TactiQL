@@ -54,7 +54,6 @@ const SAFE_NAMES = 10;
 
 /** One change across the projects and manifests: its most serious severity, and each source's evidence, as lines and as JSON. */
 interface Entry {
-  key: string;
   impact: ChangeImpact;
   severity: ImpactSeverity;
   typescript: boolean;
@@ -112,7 +111,7 @@ function addSource(context: Context, entries: Map<string, Entry>, source: Source
     const key = `${change.kind}|${change.coordinate}|${change.description}`;
     let entry = entries.get(key);
     if (!entry) {
-      entry = { key, impact, severity: impact.severity, typescript: !!impact.typescript, notes: [], lines: [], json: { reads: [], requests: [], mentions: [], sends: [], notKnown: [] } };
+      entry = { impact, severity: impact.severity, typescript: !!impact.typescript, notes: [], lines: [], json: { reads: [], requests: [], mentions: [], sends: [], notKnown: [] } };
       entries.set(key, entry);
     }
     // A manifest's request the source sends too is the source's: only those it no longer sends are said, as deployed only.
@@ -177,7 +176,7 @@ export async function impactCommand(
   const against = new Set<string>();
   const projects: { config: string; schema: string[] }[] = [];
   const sdls = new Map<string, string>();
-  let entries = new Map<string, Entry>();
+  const entries = new Map<string, Entry>();
   if (!manifestOnly) {
     const configs = options.projects.length ? options.projects : [undefined];
     const several = configs.length > 1 || options.manifests.length > 0;
@@ -219,9 +218,8 @@ export async function impactCommand(
       addSource(context, entries, source, several);
     }
   }
-  entries = new Map([...entries].sort(([, a], [, b]) => RANK[a.severity] - RANK[b.severity] || compareNames(a.impact.change.coordinate, b.impact.change.coordinate)));
 
-  const all = [...entries.values()];
+  const all = [...entries.values()].sort((a, b) => RANK[a.severity] - RANK[b.severity] || compareNames(a.impact.change.coordinate, b.impact.change.coordinate));
   const counts = { breaking: 0, unknown: 0, meaning: 0, deprecated: 0, safe: 0 };
   for (const entry of all) counts[entry.severity]++;
   const failing = all.some((entry) => FAILS[level].includes(entry.severity));

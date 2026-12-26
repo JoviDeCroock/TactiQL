@@ -1,6 +1,6 @@
 import { startQuery } from '../graphql';
 
-// QA9: a call between the query start and a hoisted value that may throw (`1n / n`) has to run first, whichever function
+// A call between the query start and a hoisted value that may throw (`1n / n`) has to run first, whichever function
 // the callee is: not the one the checker names for a value.
 function qaCheck(n: bigint): void {
   if (n === 0n) throw new Error('zero input');

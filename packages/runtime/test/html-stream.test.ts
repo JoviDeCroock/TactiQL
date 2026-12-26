@@ -50,7 +50,6 @@ const SCRIPT = '<script>(globalThis[Symbol.for("tactiql.streamed")]';
 function destination() {
   let text = '';
   const decoder = new TextDecoder();
-  const listeners: Record<string, ((...args: never[]) => void)[]> = {};
   const ended = gate();
   const sink: PipeDestination & { text(): string; ended: Promise<void> } = {
     write(chunk) {
@@ -63,9 +62,7 @@ function destination() {
     end() {
       ended.release();
     },
-    on(event, listener) {
-      (listeners[event] ??= []).push(listener);
-    },
+    on() {},
     text: () => text,
     ended: ended.promise,
   };

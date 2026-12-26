@@ -11,21 +11,13 @@ import { cacheExchange, fetchExchange, subscriptionExchange, type Client } from 
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { build, scratch } from './compiled-project.ts';
 import { CONFIG, createServer, SDL, type Sent } from './later-mount.ts';
 import { until } from './scenarios.ts';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
@@ -108,9 +100,8 @@ async function fresh() {
   const bindings = await import('../src/react.ts');
   const features = await import('../src/features.ts');
   const optimistic = await import('../src/optimistic.ts');
-  const views = await import('../src/views.ts');
   const { normalizedCache } = await import('../src/graphcache.ts');
-  return { load, screen, bindings, features, optimistic, views, normalizedCache };
+  return { load, screen, bindings, features, optimistic, normalizedCache };
 }
 
 const line = (sent: Sent) =>
@@ -172,12 +163,7 @@ async function world(late: boolean, cache: 'document' | 'Graphcache' = 'document
         fetchExchange,
       ],
     }).client as Client;
-  const loaded = new Map<string, Record<string, any>>();
-  const load = async (file: string) => {
-    if (!loaded.has(file)) loaded.set(file, await runtime.load(file));
-    return loaded.get(file)!;
-  };
-  if (!late) for (const file of ['Mutator.tsx', 'Watch.tsx', 'Adder.tsx', 'Optimist.tsx']) await load(file);
+  if (!late) for (const file of ['Mutator.tsx', 'Watch.tsx', 'Adder.tsx', 'Optimist.tsx']) await runtime.load(file);
   const roots: { container: HTMLElement; root: ReturnType<typeof reactDOM.createRoot> }[] = [];
   const mount = () => {
     const container = document.createElement('div') as unknown as HTMLElement;
@@ -224,7 +210,7 @@ async function world(late: boolean, cache: 'document' | 'Graphcache' = 'document
       container.remove();
     }
   };
-  return { ...runtime, server, hold, connect, load, mount, settled, close, sent: () => server.requests.map(line) };
+  return { ...runtime, server, hold, connect, mount, settled, close, sent: () => server.requests.map(line) };
 }
 
 type World = Awaited<ReturnType<typeof world>>;

@@ -82,6 +82,11 @@ export function createServer() {
       if (index < 0) throw new Error(`nothing held for ${operation}`);
       server.held.splice(index, 1)[0]!.go();
     },
+    /** Holds nothing more, and lets go of everything held. */
+    releaseAll() {
+      server.hold = () => false;
+      for (const entry of server.held.splice(0)) entry.go();
+    },
     client(cache: boolean | Exchange = true, before?: Exchange): Client {
       const exchanges = [
         ...(cache === false ? [] : [cache === true ? cacheExchange : cache]),
@@ -303,7 +308,7 @@ export const withListQuery = query(
  * A feed whose entity has no key lookup the compiler could use (no `node(id:)`, no config, no
  * `refetchFrom`): its own pages operation is never sent (the compiler emits it without a
  * document), and each query that selects its page one carries a route to it, with a pages
- * operation that walks the same path (`derivedRoutes` in the compiler's link.ts).
+ * operation that walks the same path (`derivedRoutes` in the compiler's operation-link.ts).
  */
 export const derivedFeed = {
   kind: 'query',

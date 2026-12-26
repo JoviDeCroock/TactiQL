@@ -5,7 +5,7 @@ import { startQuery, type Todo } from '../graphql';
 declare function keep(value: unknown): void;
 
 // A const of this module holding an object the code wrote, only placed in a list and mapped: each member is what is
-// written there. Was: TACTIQL1001 at each read, and nothing selected.
+// written there.
 export function ConstObject() {
   const todos = startQuery().todos();
   const own = { todos };
@@ -43,7 +43,7 @@ export function Mixed() {
   const second = { title: 'Closed', items: closed };
   return <i>{[{ title: 'Open', items: open }, second].map(({ items }) => items.map((todo) => todo.done))}</i>;
 }
-// A package's callback given an object the code made beside it. Was: TACTIQL1001.
+// A package's callback given an object the code made beside it.
 export function RowDestructured() {
   const todos = startQuery().todos();
   return <List rowComponent={({ index, todos }) => <i>{todos[index]?.done ? 'x' : ''}</i>} rowCount={1} rowHeight={20} rowProps={{ todos }} />;

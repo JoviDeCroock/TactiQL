@@ -12,7 +12,7 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig, schemaAt, writeSchemaModule, type BackendName } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const fixture = join(here, 'fixtures', 'deprecated');
+const fixture = join(here, 'fixtures', 'app');
 const scratch = join(here, '.scratch');
 
 const BASE = `type Query {
@@ -48,8 +48,7 @@ function project(parent: string, schema: Record<string, string>): string {
   const root = realpathSync(mkdtempSync(join(parent, 'schema-at-')));
   copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
   mkdirSync(join(root, 'src'));
-  for (const name of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts', 'runtime.d.ts', 'signals.d.ts'])
-    copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
+  for (const name of ['jsx.d.ts', 'runtime.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
   writeFileSync(join(root, 'src', 'reads.tsx'), READS);
   for (const [name, text] of Object.entries(schema)) writeFileSync(join(root, name), text);
   return root;

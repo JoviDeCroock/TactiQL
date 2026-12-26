@@ -15,8 +15,8 @@ export function Imported() {
   return <DataGrid columns={importedColumns} rows={todos} />;
 }
 
-// A row handed on in another module's list: said once at the name that hands it here (was: a TACTIQL1001 placed in this module's
-// text at the position of the other module's node).
+// A row handed on in another module's list: said once,
+// at the name that hands it here.
 export function LeakyImported() {
   const todos = startQuery().todos({ limit: 3 });
   return <DataGrid columns={leakyColumns} rows={todos} />;

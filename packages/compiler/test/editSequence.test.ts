@@ -56,6 +56,7 @@ import {
 } from '../src/index.ts';
 import { closeMatrixParser, editsOf } from './editMatrix.ts';
 import { runtimeStub } from './projectRuntime.ts';
+import { generator } from './random.ts';
 
 const fixture = join(import.meta.dirname, 'fixtures', 'app');
 
@@ -85,9 +86,7 @@ function text(root: string, value: unknown): string {
   const json = JSON.stringify(
     value,
     (_key, each: unknown) => {
-      if (each instanceof Map) return [...each];
-      if (each instanceof Set) return [...each];
-      if (typeof each === 'function') return undefined;
+      if (each instanceof Map || each instanceof Set) return [...each];
       if (typeof each === 'bigint') return String(each);
       return each;
     },
@@ -457,18 +456,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('an edit sequence, on %s', (b
     compileLimit(30),
   );
 });
-
-/** A seeded generator (mulberry32): the same seed makes the same sequence. */
-function generator(seed: number) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 const seedSetting = process.env.TACTIQL_EDIT_SEED;
 

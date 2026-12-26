@@ -63,7 +63,7 @@ export function MemoAliasSerialized() {
 // Such a prop handed on to the renamed component by a component that takes it itself, spread or by name: said where
 // that component passes it. A class component handing this.props on to a renamed component, spread or by name, whose
 // prop is the schema type or one typed with some of its fields: TACTIQL1001 in the class, as for the component by its
-// own name. (Each compiled with nothing said: generator seeds 45, 112, 117, 199, 344.)
+// own name. (Generator seeds 45, 112, 117, 199, 344.)
 function RelaySpread(props: Authored) {
   return <AliasedGet {...props} />;
 }
@@ -96,8 +96,8 @@ export function MemoAliasClassRelayed() {
   return <><ClassRelayNamed todo={todo} /><ClassRelaySpread todo={todo} /></>;
 }
 
-// memo called by another name (`const compareWith = memo`): its comparator is memo's all the same (was nothing said,
-// author not selected).
+// memo called by another name (`const compareWith = memo`):
+// its comparator is memo's all the same.
 const compareWith = memo;
 const ComparedRenamed = compareWith(function ComparedRenamedRow({ todo }: Shown) {
   return <output>{todo.text}</output>;

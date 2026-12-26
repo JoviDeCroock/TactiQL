@@ -67,7 +67,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     expect(result.code).toContain('"skip":{"root":"Query","unless":[["keyed"]]}');
   });
 
-  it('a union with a member node(id:) cannot ask stays TACTIQL1348, naming that member (QA12: the union question)', () => {
+  it('a union with a member node(id:) cannot ask stays TACTIQL1348, naming that member', () => {
     const result = transform('pinned');
     expect(show(result.diagnostics)).toEqual(['TACTIQL1348 5:16']);
     expect(result.diagnostics[0]!.recipe).toBe('read-with-parent');
@@ -187,10 +187,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     });
   });
 
-  it('sends the key of the object an expression gives, the expression evaluated once; also for startPages (QA10 #5)', () => {
+  it('sends the key of the object an expression gives, the expression evaluated once; also for startPages', () => {
     const result = transform('either');
     expect(result.diagnostics).toEqual([]);
-    // An expression is evaluated once, as written (QA12 #9): its keys are read off the binding it is handed in.
+    // An expression is evaluated once, as written: its keys are read off the binding it is handed in.
     expect(result.code).toContain(
       'const more = (($tactiql_object, ...$tactiql_rest) => $tactiqlAgain(startQuery, $tactiql_either_CoalescedQuery, ' +
         '{ id: $tactiql_object.id, keyed: !$tactiqlIsTemporaryKey($tactiql_object.id) }, ["node_ddac779b"], ["id"], $tactiql_object, ...$tactiql_rest))(primary ?? secondary);',
@@ -210,7 +210,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     );
   });
 
-  it('TACTIQL1349 is on the element that renders the component, also when a hook of it calls startQuery(todo) (QA10 #4)', () => {
+  it('TACTIQL1349 is on the element that renders the component, also when a hook of it calls startQuery(todo)', () => {
     const notes = noted('hook').filter((diagnostic) => diagnostic.code === 'TACTIQL1349');
     expect(show(notes)).toEqual(['TACTIQL1349 16:36', 'TACTIQL1349 20:14']);
     expect(notes[0]!.message).toBe(
@@ -256,7 +256,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     ]);
   });
 
-  it('the snapshot counts the objects a row hands over: one twice is once, two are two (QA10 #10)', () => {
+  it('the snapshot counts the objects a row hands over: one twice is once, two are two', () => {
     expect(show(noted('mounts').filter((diagnostic) => diagnostic.code === 'TACTIQL1349'))).toEqual([
       'TACTIQL1349 11:59',
       'TACTIQL1349 11:82',
@@ -276,7 +276,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     );
   });
 
-  it('refetch(more) takes what startQuery(todo) returned; data read from it stays TACTIQL1066 (QA10 #8)', () => {
+  it('refetch(more) takes what startQuery(todo) returned; data read from it stays TACTIQL1066', () => {
     const result = transform('refresh');
     expect(show(result.diagnostics)).toEqual(['TACTIQL1066 13:41']);
     expect(result.diagnostics[0]!.message).toContain('"author" is something else');
@@ -315,7 +315,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])("startQuery(board) with the c
     );
   });
 
-  it('TACTIQL1342 says nothing for a component given only the key its type is asked by; one that reads the object too reads it from more (QA10 #9)', () => {
+  it('TACTIQL1342 says nothing for a component given only the key its type is asked by; one that reads the object too reads it from more', () => {
     const result = compiler.transform(module('boards'))!;
     const notes = [...result.diagnostics, ...compiler.notes(result.operations)].filter(
       (diagnostic) => diagnostic.code === 'TACTIQL1342',

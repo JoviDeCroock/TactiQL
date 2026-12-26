@@ -119,6 +119,12 @@ export const ARRAY_CALLBACKS = new Set([
  */
 export const isExternalPath = (path: string): boolean => path.includes('/node_modules/') || /\.d\.[cm]?ts$/.test(path) || isOwnPackagePath(path);
 
+/** Whether a callee is declared in the project's own code: not a built-in, a package's, or one nothing declares. */
+export function declaredInProject(symbol: Sync.Symbol | undefined): boolean {
+  const handle = symbol && (symbol.valueDeclaration ?? symbol.declarations[0]);
+  return !!handle && !isExternalPath(handle.path);
+}
+
 /** A package's file: under `node_modules`, or published by one of TactiQL's own packages (see `isOwnPackagePath`). */
 export const isPackagePath = (path: string): boolean => path.includes('/node_modules/') || isOwnPackagePath(path);
 

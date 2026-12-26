@@ -1,7 +1,7 @@
 import { Component, PureComponent } from 'react';
 import { startQuery, type Todo } from '../graphql';
 
-// Class components (the owner's feedback of Dec 11, #4): one diagnostic per class, naming
+// Class components: one diagnostic per class, naming
 // class components, for reads of this.props in render, in a method, destructured, and handed to a helper.
 class TodoRow extends Component<{ todo: Todo }> {
   render() {

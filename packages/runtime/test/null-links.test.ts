@@ -10,37 +10,29 @@
  * the place that shows no order, in print's words. Without `afterCacheExchange()` tactiql cannot see
  * the cache's ask and asks too, and the request log says the cache may ask it as well.
  */
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cacheExchange, Client, fetchExchange, type Exchange } from '@urql/core';
 import { cacheExchange as ownGraphcache } from '@urql/exchange-graphcache';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { buildSchema, graphql } from 'graphql';
-import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
+import { copyFixture } from '../../compiler/test/projectRuntime.ts';
+import { writeModules } from './compiled-project.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
 import { requestLog } from '../src/testing.ts';
 import { until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-// react-dom decides whether it can use the DOM when it loads, so the window comes first.
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const { Suspense, createElement: h } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { Provider } = await import('../src/react.ts');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, '../../compiler/test/fixtures/null-links');
-const sources = join(here, '..', 'src');
 const scratch = join(here, '.scratch', `null-links-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const sdl = readFileSync(join(fixture, 'schema.graphql'), 'utf8');
@@ -55,11 +47,8 @@ type Options = NonNullable<Parameters<typeof ownGraphcache>[0]>;
 async function compile(cache: Cache) {
   const root = join(scratch, cache);
   rmSync(root, { recursive: true, force: true });
-  mkdirSync(join(root, 'src'), { recursive: true });
-  const files = readdirSync(join(fixture, 'src')).filter((file) => !file.startsWith('graphql.'));
-  writeFileSync(join(root, 'schema.graphql'), sdl);
-  writeFileSync(join(root, 'tsconfig.json'), readFileSync(join(fixture, 'tsconfig.json'), 'utf8'));
-  for (const file of files) writeFileSync(join(root, 'src', file), readFileSync(join(fixture, 'src', file), 'utf8'));
+  copyFixture('null-links', root);
+  const files = readdirSync(join(fixture, 'src'));
   const config = resolveConfig({
     root,
     schema: 'schema.graphql',
@@ -73,20 +62,8 @@ async function compile(cache: Cache) {
     compiler.update({ created: [config.output] });
     const result = compiler.check();
     const out = join(root, 'out', 'src');
-    mkdirSync(out, { recursive: true });
     const generated = ['graphql.ts', ...(cache === 'Graphcache' ? ['graphql.cache.ts'] : [])];
-    for (const file of [...generated, ...files.filter((file) => file.endsWith('.tsx'))]) {
-      const path = join(root, 'src', file);
-      const code =
-        (file.startsWith('graphql.') ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
-        readFileSync(path, 'utf8');
-      const resolved = code.replace(
-        /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-        (_match, quote: string, entry: string | undefined) =>
-          `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
-      );
-      writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
-    }
+    writeModules(compiler, root, [...generated, ...files.filter((file) => file.endsWith('.tsx'))], out);
     const load = async <T>(file: string) => (await import(pathToFileURL(join(out, file)).href)) as T;
     const components = {} as Record<Reader, Component>;
     for (const name of ['Header', 'Account', 'History', 'Placed', 'Last', 'ByCode', 'Team', 'Member'] as const)

@@ -96,16 +96,21 @@ function createNestedSuite(view: View, forward: Bindings, direction: 'next' | 'p
 
   const seen: { parent?: unknown; feed?: Pages<unknown>; renders: string[][]; stale?: boolean[] } = { renders: [] };
 
-  function Comments({ issue, pages = pagesQuery }: { issue: Record<string, unknown>; pages?: OperationArtifact }) {
-    const feed = startPages(
+  /** The issue's comments as a feed whose first page came with the issue. */
+  const commentsFeed = (issue: Record<string, unknown>, pages: OperationArtifact = pagesQuery, options?: object) =>
+    startPages(
       pages,
       (after: string | null = null) => [{ after, id: issue.id }, after],
       issue,
       (source: Record<string, unknown>) => source.comments_k,
       (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
-    );
+      options,
+    ) as Pages<Connection>;
+
+  function Comments({ issue, pages }: { issue: Record<string, unknown>; pages?: OperationArtifact }) {
+    const feed = commentsFeed(issue, pages);
     seen.feed = feed;
-    const ids = (feed.pages as Connection[]).flatMap((page) => page.edges).map((edge) => edge.node.body);
+    const ids = feed.pages.flatMap((page) => page.edges).map((edge) => edge.node.body);
     seen.renders.push(ids);
     return h(
       'p',
@@ -158,7 +163,8 @@ function createNestedSuite(view: View, forward: Bindings, direction: 'next' | 'p
       expect(lists.some((list) => ids.every((id, index) => list[index] === id))).toBe(true);
     }
   };
-  const strictApp = (client: Client, child: unknown) => h(view.StrictMode, null, app(client, child));
+  const strictApp = (client: Client, child: unknown) =>
+    view.StrictMode ? h(view.StrictMode, null, app(client, child)) : app(client, child);
   return {
     view,
     bindings,
@@ -174,6 +180,7 @@ function createNestedSuite(view: View, forward: Bindings, direction: 'next' | 'p
     refetch,
     app,
     seen,
+    commentsFeed,
     Comments,
     Issue,
     ListIssue,

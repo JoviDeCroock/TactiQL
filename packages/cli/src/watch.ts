@@ -25,8 +25,6 @@ export interface WatchContext {
 }
 
 export interface WatchOptions {
-  /** Ends the watch (SIGINT by default). */
-  signal?: AbortSignal;
   /** `--poll`: no file system events; the session looks every this many ms. */
   poll?: number;
 }
@@ -102,14 +100,13 @@ export async function checkWatch(context: WatchContext, configFile: string, opti
     const changed = session.lastChanged.filter((file) => file !== session.config.output);
     if (changed.length) check(changed, session.configError);
   };
-  let stopped = options.signal?.aborted ?? false;
+  let stopped = false;
   let wake: (() => void) | undefined;
   const stop = () => {
     stopped = true;
     wake?.();
   };
-  if (options.signal) options.signal.addEventListener('abort', stop, { once: true });
-  else process.once('SIGINT', stop);
+  process.once('SIGINT', stop);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let watcher: FSWatcher | undefined;
   let watched: string | undefined;
@@ -182,7 +179,6 @@ export async function checkWatch(context: WatchContext, configFile: string, opti
     clearTimeout(timer);
     watcher?.close();
     session.close({ manifest: false });
-    options.signal?.removeEventListener('abort', stop);
     process.off('SIGINT', stop);
   }
 }

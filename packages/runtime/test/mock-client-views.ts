@@ -6,14 +6,14 @@
  * the first load's error or partial data, a held field is Suspense, page two comes from the
  * same field function, a mutation's result patches the screen.
  */
-import { stripTypeScriptTypes } from 'node:module';
 import { normalizedCache as graphcacheExchange } from '../src/graphcache.ts';
 import type { Exchange } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SchemaModel, generateGraphcacheModule, schemaTable } from '../../compiler/src/index.ts';
+import { SchemaModel, schemaTable } from '../../compiler/src/index.ts';
 import { temporaryId, type OperationArtifact, type Pages, type PreviousPages } from '../src/index.ts';
 import { connect } from '../src/client.ts';
 import { bindMockClient, lineOf, requestLog, type MockFixture, type SchemaTable } from '../src/testing.ts';
+import { graphcacheModule } from './graphcache-module.ts';
 import { type Bindings, type View, until } from './scenarios.ts';
 
 const SDL = `
@@ -32,11 +32,7 @@ const SDL = `
   type Subscription { draftChanged(id: ID!): Draft! messageAdded(channel: ID!): Message! }
 `;
 const mockClient = bindMockClient<MockFixture>(schemaTable(SchemaModel.fromSDL(SDL)) as SchemaTable);
-const graphcacheOptions = await (async () => {
-  const code = generateGraphcacheModule(SchemaModel.fromSDL(SDL), { keyFields: ['id'], schema: false });
-  return (await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`))
-    .graphcache;
-})();
+const graphcacheOptions = await graphcacheModule(SDL);
 
 const CONNECTION =
   '{ __typename edges { __typename node { __typename id reply status } } pageInfo { __typename hasNextPage endCursor } }';

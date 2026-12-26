@@ -5,11 +5,33 @@
 import type { CodeInfo } from './diagnostics.ts';
 import { onTodo, onUser, page } from './registry-setups.ts';
 
-/**
- * The registry's entries for TACTIQL1000 to TACTIQL1007, in the registry's order (6 codes): what
- * each code means and how to fix it. `entries` in diagnostics.ts joins this file with the other
- * registry-*.ts files.
- */
+// Under TACTIQL1001 and TACTIQL1007, each with its own `when`.
+const TYPE_EACH_MEMBER = {
+  id: 'type-each-member',
+  title: 'Type the prop by the schema type in each member that has it',
+  before: "function Row(props: { todo: Todo; full: true } | { todo: object; full?: false }) {\n  return <li>{props.full ? props.todo.text : 'short'}</li>;\n}",
+  after: "function Row(props: { todo: Todo; full: true } | { todo: Todo; full?: false }) {\n  return <li>{props.full ? props.todo.text : 'short'}</li>;\n}",
+  setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Row todo={todo} full />;\n}",
+  reads: ['Todo.text'],
+} as const;
+const TAKE_A_LIST = {
+  id: 'take-a-list',
+  title: 'Take a list of the schema type, and pass Object.values(...) where the function is called',
+  before: 'function texts(group: Record<string, Todo>) {\n  return Object.values(group).map((todo) => todo.text);\n}\n' +
+    "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{texts({ first: todo })}</p>;\n}",
+  after: 'function texts(group: readonly Todo[]) {\n  return group.map((todo) => todo.text);\n}\n' +
+    "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{texts(Object.values({ first: todo }))}</p>;\n}",
+  reads: ['Todo.text'],
+} as const;
+const COPY_INTO_NEW = {
+  id: 'copy-into-new',
+  title: 'Copy the data into an object made in the call',
+  before: 'const draft: Partial<User> = {};\nconst copy = Object.assign(draft, todo.author);',
+  after: 'const copy = Object.assign({}, todo.author);',
+  setup: "export function Page() {\n  const todo = startQuery().todo({ id: '1' })!;\n  {{recipe}}\n  return <p>{copy.name}</p>;\n}",
+  reads: ['User.name'],
+} as const;
+
 export const registry1000 = {
   TACTIQL1001: {
     title: 'Read cannot be traced to a query',
@@ -49,13 +71,8 @@ export const registry1000 = {
         reads: ['Todo.text', 'User.name'],
       },
       {
-        id: 'type-each-member',
+        ...TYPE_EACH_MEMBER,
         when: 'A parameter is typed by a union of objects, and a prop that is a schema type in one member is typed otherwise in another (any, object, a type of the project\'s own)',
-        title: 'Type the prop by the schema type in each member that has it',
-        before: "function Row(props: { todo: Todo; full: true } | { todo: object; full?: false }) {\n  return <li>{props.full ? props.todo.text : 'short'}</li>;\n}",
-        after: "function Row(props: { todo: Todo; full: true } | { todo: Todo; full?: false }) {\n  return <li>{props.full ? props.todo.text : 'short'}</li>;\n}",
-        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Row todo={todo} full />;\n}",
-        reads: ['Todo.text'],
       },
       {
         id: 'drop-the-annotation',
@@ -88,14 +105,8 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
-        id: 'take-a-list',
+        ...TAKE_A_LIST,
         when: 'A parameter is typed as a record whose values are schema data (Record<string, Todo>), and its values are read',
-        title: 'Take a list of the schema type, and pass Object.values(...) where the function is called',
-        before: 'function texts(group: Record<string, Todo>) {\n  return Object.values(group).map((todo) => todo.text);\n}\n' +
-          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{texts({ first: todo })}</p>;\n}",
-        after: 'function texts(group: readonly Todo[]) {\n  return group.map((todo) => todo.text);\n}\n' +
-          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{texts(Object.values({ first: todo }))}</p>;\n}",
-        reads: ['Todo.text'],
       },
       {
         id: 'pass-by-itself',
@@ -222,13 +233,8 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
-        id: 'copy-into-new',
+        ...COPY_INTO_NEW,
         when: 'Object.assign() puts data, handed whole, onto an object made before the call, and the result is read',
-        title: 'Copy the data into an object made in the call',
-        before: 'const draft: Partial<User> = {};\nconst copy = Object.assign(draft, todo.author);',
-        after: 'const copy = Object.assign({}, todo.author);',
-        setup: "export function Page() {\n  const todo = startQuery().todo({ id: '1' })!;\n  {{recipe}}\n  return <p>{copy.name}</p>;\n}",
-        reads: ['User.name'],
       },
       {
         id: 'fill-where-read',
@@ -664,23 +670,12 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
-        id: 'type-each-member',
+        ...TYPE_EACH_MEMBER,
         when: 'A component\'s props are a union of objects, and a prop that is a schema type in one member is typed otherwise in another (any, object, a type of the project\'s own), or is another schema type no GraphQL type covers with it',
-        title: 'Type the prop by the schema type in each member that has it',
-        before: "function Row(props: { todo: Todo; full: true } | { todo: object; full?: false }) {\n  return <li>{props.full ? props.todo.text : 'short'}</li>;\n}",
-        after: "function Row(props: { todo: Todo; full: true } | { todo: Todo; full?: false }) {\n  return <li>{props.full ? props.todo.text : 'short'}</li>;\n}",
-        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Row todo={todo} full />;\n}",
-        reads: ['Todo.text'],
       },
       {
-        id: 'take-a-list',
+        ...TAKE_A_LIST,
         when: 'Data goes to a function whose parameter is a record whose values are schema data (Record<string, Todo>)',
-        title: 'Take a list of the schema type, and pass Object.values(...) where the function is called',
-        before: 'function texts(group: Record<string, Todo>) {\n  return Object.values(group).map((todo) => todo.text);\n}\n' +
-          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{texts({ first: todo })}</p>;\n}",
-        after: 'function texts(group: readonly Todo[]) {\n  return group.map((todo) => todo.text);\n}\n' +
-          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{texts(Object.values({ first: todo }))}</p>;\n}",
-        reads: ['Todo.text'],
       },
       {
         id: 'pick-by-own-key',
@@ -754,7 +749,6 @@ export const registry1000 = {
           'export function Other() {\n  const [first, second] = startQuery().todos({ limit: 2 });\n  return authorName({ ...first!, author: second!.author });\n}',
         after: 'function authorName(t: Todo, author: User | null = t.author) {\n  return author?.name;\n}\n' +
           'export function Other() {\n  const [first, second] = startQuery().todos({ limit: 2 });\n  return authorName(first!, second!.author);\n}',
-        setup: '{{recipe}}',
         reads: ['User.name'],
       },
       {
@@ -845,13 +839,8 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
-        id: 'copy-into-new',
+        ...COPY_INTO_NEW,
         when: 'Object.assign() puts data, handed whole, onto an object made before the call',
-        title: 'Copy the data into an object made in the call',
-        before: 'const draft: Partial<User> = {};\nconst copy = Object.assign(draft, todo.author);',
-        after: 'const copy = Object.assign({}, todo.author);',
-        setup: "export function Page() {\n  const todo = startQuery().todo({ id: '1' })!;\n  {{recipe}}\n  return <p>{copy.name}</p>;\n}",
-        reads: ['User.name'],
       },
       {
         id: 'keep-the-id',

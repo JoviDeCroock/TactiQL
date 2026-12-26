@@ -1,7 +1,3 @@
-/**
- * A feed outside rendering (`api.live()` of a feed definition): the same chain of pages as
- * `startPages()`, read by `read()` whenever it may have changed.
- */
 import type { Client, OperationContext } from '@urql/core';
 import type { OperationArtifact } from '../index.ts';
 import type { DirectiveValues } from '../directives.ts';
@@ -73,7 +69,6 @@ export const runPages = (
     const next: PagesView = {
       values: shown && (backward ? inListOrder(shown.values) : shown.values),
       hasMore: !!shown?.hasMore,
-      backward,
       loading: shown ? !!feed.wanted || feed.pages.some((page) => !!page.more) : !first.failed,
       error: feed.error,
       errors: errors.length ? Object.freeze(errors) : NO_ERRORS,
@@ -89,7 +84,6 @@ export const runPages = (
     return (view = next);
   };
   return {
-    key: feed.pages[0]!.key,
     read,
     loadMore: run.loadMore,
     retry: run.retry,

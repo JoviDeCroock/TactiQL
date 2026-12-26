@@ -418,10 +418,10 @@ function check(result: Result, object: ResultObject, shown: Record<string, unkno
   return undefined;
 }
 
-const at = (path: string, name: string) => (path ? `${path}.${name}` : name);
+export const at = (path: string, name: string) => (path ? `${path}.${name}` : name);
 
 /** A shape by member of an interface or union (`{ '|User': { ... } }`). */
-const byMember = (shape: Readonly<Record<string, unknown>>): boolean => {
+export const byMember = (shape: Readonly<Record<string, unknown>>): boolean => {
   const keys = Object.keys(shape);
   return keys.length > 0 && keys.every((key) => key.startsWith('|'));
 };

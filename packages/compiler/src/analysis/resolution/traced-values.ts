@@ -4,7 +4,7 @@
  */
 import { getNamedType, getNullableType, isCompositeType, isListType, isNonNullType } from 'graphql';
 import { basename } from 'node:path';
-import { type ComputedMember, type FnNode, type Target, type Value } from '../analysis-types.ts';
+import { type ComputedMember, type Target, type Value } from '../analysis-types.ts';
 import { dedupeTargets, lazyValue } from '../analyze-functions.ts';
 import { CYCLE, EMPTY } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
@@ -53,7 +53,7 @@ export function namedPaths(mod: ModuleAnalysis, at: Ast.Node, input: Ast.Node, t
     }
     if (value.kind === k.ArrayLiteralExpression) {
       const steps = (value as Ast.ArrayLiteralExpression).elements.map((element) => literalKey(mod, element));
-      if (steps.length && steps.every((step) => step !== undefined)) raw.push(steps as string[]);
+      if (steps.length && steps.every((step) => step !== undefined)) raw.push(steps);
       return;
     }
     const type = withoutNullish(mod, typeAt(mod, value));
@@ -69,7 +69,7 @@ export function namedPaths(mod: ModuleAnalysis, at: Ast.Node, input: Ast.Node, t
     let callee: Ast.Node = skipOuter(mod, (at as Ast.CallExpression).expression);
     for (let depth = 0; depth < 4; depth++) {
       if (callee.kind === k.Identifier) {
-        const declaration = declarationOf(mod, callee as Ast.Identifier);
+        const declaration = declarationOf(mod, callee);
         const initializer = declaration?.kind === k.VariableDeclaration && isConstName(mod, (declaration as Ast.VariableDeclaration).name)
           ? (declaration as Ast.VariableDeclaration).initializer : undefined;
         if (!initializer) break;
@@ -133,10 +133,6 @@ export function plainFields(mod: ModuleAnalysis, typenames: readonly string[], o
   };
   return build(typenames, '', paths);
 }
-
-// ---------------------------------------------------------------------------
-// Resolution: where does the data in an expression come from?
-// ---------------------------------------------------------------------------
 
 export function resolve(mod: ModuleAnalysis, node: Ast.Node): Value {
   const key = keyOf(node);
@@ -285,7 +281,7 @@ function untracedStep(mod: ModuleAnalysis, node: Ast.Node): string {
   const parameter = record?.kind === k.Identifier ? declarationOf(mod, record) : undefined;
   if (parameter?.kind === k.Parameter && parameter.parent && isFnNode(mod, parameter.parent)) {
     const of = mod.facts.carried(typeAt(mod, inner));
-    const fn = functionName(mod, parameter.parent as FnNode);
+    const fn = functionName(mod, parameter.parent);
     if (of.length && fn) {
       return `"${textOf(mod, record!)}" is a parameter of "${fn}" typed ${mod.checker.typeToString(typeAt(mod, record!))}, and the compiler makes a fragment ` +
         `for a parameter that is a schema type or a list of one, not for the values of a record. Take a list ` +
@@ -344,8 +340,8 @@ function containerStep(mod: ModuleAnalysis, node: Ast.Node, depth = 0): string |
   if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== mod.file) return undefined;
   const { name, initializer } = declaration as Ast.VariableDeclaration;
   if (name.kind !== k.Identifier || !initializer || !isContainer(mod, initializer)) return undefined;
-  const label = (name as Ast.Identifier).text;
-  const handed = fillsOf(mod, name as Ast.Identifier, label, undefined, true);
+  const label = name.text;
+  const handed = fillsOf(mod, name, label, undefined, true);
   if (typeof handed === 'string') return handed;
   const made = skipOuter(mod, initializer);
   const callee = made.kind === k.NewExpression ? textOf(mod, skipOuter(mod, (made as Ast.NewExpression).expression)) : undefined;

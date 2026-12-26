@@ -15,30 +15,21 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Compiler, mutationAsks, patchReaches, resolveConfig, type LinkedOperation } from '../../compiler/src/index.ts';
+import { writeModules } from './compiled-project.ts';
 import { requestLog, type RequestLog } from '../src/testing.ts';
 import { helpdeskSDL, helpdeskServer } from './helpdesk.ts';
 import { gate } from './optimistic.ts';
 import { until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-// react-dom decides whether it can use the DOM when it loads, so the window comes first.
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const { Component, Suspense, createElement: h } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { Provider } = await import('../src/react.ts');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, '../../compiler/test/fixtures/patch-print');
-const sources = join(here, '..', 'src');
 const scratch = join(here, '.scratch', `patch-print-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -52,7 +43,7 @@ async function compile(graphcache: boolean) {
   mkdirSync(join(root, 'src'), { recursive: true });
   const files = readdirSync(join(fixture, 'src')).filter((file) => file.endsWith('.tsx'));
   writeFileSync(join(root, 'schema.graphql'), readFileSync(join(fixture, 'schema.graphql'), 'utf8'));
-  writeFileSync(join(root, 'tsconfig.json'), readFileSync(join(fixture, 'tsconfig.json'), 'utf8'));
+  writeFileSync(join(root, 'tsconfig.json'), readFileSync(join(fixture, '../app/tsconfig.json'), 'utf8'));
   for (const file of files) writeFileSync(join(root, 'src', file), readFileSync(join(fixture, 'src', file), 'utf8'));
   const config = resolveConfig({
     root,
@@ -65,19 +56,7 @@ async function compile(graphcache: boolean) {
   try {
     const result = compiler.check();
     const out = join(root, 'out', 'src');
-    mkdirSync(out, { recursive: true });
-    for (const file of ['graphql.ts', ...files]) {
-      const path = join(root, 'src', file);
-      const code =
-        (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
-        readFileSync(path, 'utf8');
-      const resolved = code.replace(
-        /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-        (_match, quote: string, entry: string | undefined) =>
-          `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
-      );
-      writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
-    }
+    writeModules(compiler, root, ['graphql.ts', ...files], out);
     const queries = result.operations.filter((each) => each.kind === 'query');
     /**
      * Print's verdict per query after a mutation call, as `tactiql print <mutation> --json` gives

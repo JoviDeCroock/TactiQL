@@ -1,6 +1,6 @@
 /**
- * `tactiql lsp --stdio` against what `tactiql check` says for the same texts: the cases a QA round
- * found wrong, each driven over stdio on a copy of the todos example, on the backends `backendOf` names.
+ * `tactiql lsp --stdio` against what `tactiql check` says for the same texts, each case driven
+ * over stdio on a copy of the todos example, on the backends `backendOf` names.
  */
 import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,12 +11,19 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { runner } from '../src/runner.ts';
 import {
   applyEdits,
+  CAST,
+  codes,
   copyExample,
   copyTodos,
+  ENTRY,
+  ITEM,
   LspClient,
   positionAt,
+  reader,
+  RENDERS,
+  SIZED,
   textAt,
-  todos,
+  UNCALLED,
   uriOf,
   writeProjectFile,
   type Diagnostic,
@@ -25,7 +32,6 @@ import {
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-qa-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
 /** TodoItem takes the avatar's size as a prop: its callers that do not pass it (TodoList) get TACTIQL1011. */
 const SIZE_PROP = ITEM.replace(
   'function Avatar({ user }: { user: User })',
@@ -37,21 +43,6 @@ const SIZE_PROP = ITEM.replace(
     'TodoItem({ todo, onToggle, size }: { todo: Todo; onToggle?: (todo: Todo) => void; size: number })',
   )
   .replace('<Avatar user={todo.author} />', '<Avatar user={todo.author} size={size} />');
-/** A component whose field argument is a value of its module that a query elsewhere cannot import: TACTIQL1135 where that query renders it. */
-const reader = (name: string) =>
-  `import type { User } from './graphql';\nconst size = Number('16');\nexport function ${name}({ user }: { user: User }) { return <img src={user.avatar({ size })} />; }\n`;
-const ENTRY =
-  "import { startQuery } from './graphql';\nimport { QAOne } from './QAOne';\nimport { QATwo } from './QATwo';\nexport function QAEntry() { const user = startQuery().viewer; return <p>{user.name}</p>; }\n";
-const RENDERS = ENTRY.replace('<p>{user.name}</p>', '<><QAOne user={user} /><QATwo user={user} /></>');
-/** A fragment argument TodoItem's own caller does not pass: TACTIQL1011 at the caller, related to Avatar's definition, found only linking. */
-const SIZED = ITEM.replace(
-  'function Avatar({ user }: { user: User })',
-  'function Avatar({ user, size }: { user: User; size: number })',
-).replace('user.avatar({ size: 24 })', 'user.avatar({ size })');
-/** TodoItem reading `avatar` without calling it: TACTIQL1002. */
-const UNCALLED = ITEM.replace('user.avatar({ size: 24 })', 'user.avatar');
-/** TodoItem casting the user to `any` before the call: TACTIQL1160. */
-const CAST = ITEM.replace('user.avatar({ size: 24 })', '(user as any).avatar({ size: 24 })');
 /** A client made in a module of its own, used by a server component: TACTIQL1186, whose fix edits the component too. */
 const CONNECT = "import { connect } from './graphql';\nexport const qaApi = connect({ url: 'http://127.0.0.1:9' });\n";
 const PAGE =
@@ -68,7 +59,6 @@ type Action = {
   edit?: Edit;
   command?: { title: string; command: string; arguments: unknown[] };
 };
-const codes = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => diagnostic.code);
 /** What a published diagnostic and its related locations in the same document cover of a text. */
 const covers = (text: string, diagnostic: Diagnostic, uri: string) => [
   textAt(text, diagnostic.range),
@@ -188,7 +178,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     }
 
     it.runIf(on('relatedEachEdit'))(
-      'moves its related location with each edit, not from where it was first (QA finding 15)',
+      'moves its related location with each edit, not from where it was first',
       { timeout: compileLimit(8) },
       async () => {
         const { client, item, uri, was } = await linked('related');
@@ -210,7 +200,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     );
 
     it.runIf(on('changesInOrder'))(
-      'moves it through each change of one notification, in order (QA finding 14)',
+      'moves it through each change of one notification, in order',
       { timeout: compileLimit(8) },
       async () => {
         const { client, uri, was } = await linked('changes');
@@ -262,7 +252,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
 
   describe('an open document', () => {
     it.runIf(on('diskUnderBuffer'))(
-      'is what the checker reads when its file changes on disk and the editor keeps its text (QA finding 17)',
+      'is what the checker reads when its file changes on disk and the editor keeps its text',
       { timeout: compileLimit(8) },
       async () => {
         const root = project('disk');
@@ -289,7 +279,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     );
 
     it.runIf(on('reopenedAsFile'))(
-      'opened again with the text of its file is checked as the file, not as the text it had (QA finding 4)',
+      'opened again with the text of its file is checked as the file, not as the text it had',
       { timeout: compileLimit(8) },
       async () => {
         const root = project('reopen');
@@ -312,7 +302,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     );
 
     it.runIf(on('twoUris'))(
-      'under two URIs of one file: the one opened or changed last is checked; the other has its diagnostics while its text is the same (QA finding 12)',
+      'under two URIs of one file: the one opened or changed last is checked; the other has its diagnostics while its text is the same',
       { timeout: compileLimit(8) },
       async () => {
         const root = project('aliases');
@@ -349,7 +339,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
   });
 
   it.runIf(on('closedFileFix'))(
-    'offers a fix that edits a closed file only while the file is the text the fix was made for (QA finding 7)',
+    'offers a fix that edits a closed file only while the file is the text the fix was made for',
     { timeout: compileLimit(16) },
     async () => {
       const root = copyExample('next', join(scratch, `${backend}-closed-fix`));
@@ -403,7 +393,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
   );
 
   it.runIf(on('fullStage'))(
-    'publishes in its full stage what tactiql check reports: a stale operations snapshot, with its fix, which writes it as codegen does, from the problems list too (QA finding 8)',
+    'publishes in its full stage what tactiql check reports: a stale operations snapshot, with its fix, which writes it as codegen does, from the problems list too',
     { timeout: compileLimit(16) },
     async () => {
       const root = project('snapshot');
@@ -459,7 +449,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
   );
 
   it.runIf(on('outsideTsconfig'))(
-    'starts its project again when a tsconfig it extends from outside its root changes, and asks the editor to watch that file (QA finding 10)',
+    'starts its project again when a tsconfig it extends from outside its root changes, and asks the editor to watch that file',
     { timeout: compileLimit(16) },
     async () => {
       const root = copyTodos(join(scratch, `${backend}-outside`, 'app'), backend);

@@ -28,18 +28,13 @@ const MOVED = `// a line above\r\n${LIST.replace(`{${COMMENTS}`, `{"🎉" && ${C
 
 type Hint = { position: Position; label: string; tooltip: string; paddingLeft: boolean };
 
-describe.each<BackendName>(['typescript', 'tsrs'])('inlay hints in tactiql lsp on %s', (backend) => {
+describe('inlay hints in tactiql lsp', () => {
   /**
-   * The backend each test runs on: one, alternating. What a hint says is listHintsIn's, tested on both backends with the
+   * A project on one backend, alternating. What a hint says is listHintsIn's, tested on both backends with the
    * compiler; here the server places the hints of the range asked, and decides when they are known, the same whatever
    * checker answers.
    */
-  const backendOf = { moves: 'tsrs', marks: 'typescript', requests: 'typescript' } as const satisfies Record<
-    string,
-    BackendName
-  >;
-  const on = (test: keyof typeof backendOf) => backendOf[test] === backend;
-  const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
+  const project = (name: string, backend: BackendName) => copyTodos(join(scratch, name), backend);
   /** What a fresh compiler given `text` for the file says the hints of each range (from, to) of the text are, each at its place in the text (with its mark). */
   const fresh = async (
     root: string,
@@ -76,11 +71,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('inlay hints in tactiql lsp o
     return mark;
   };
 
-  it.runIf(on('moves'))(
+  it(
     'answers listHintsIn of a fresh compiler with the same text for the range asked once the whole check is made, asking the editor to refresh then, and none for a read that waits for it',
     { timeout: compileLimit(16) },
     async () => {
-      const root = project('moves');
+      const root = project('moves', 'tsrs');
       const list = join(root, 'src', 'TodoList.tsx');
       const client = new LspClient(root);
       try {
@@ -126,11 +121,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('inlay hints in tactiql lsp o
     },
   );
 
-  it.runIf(on('marks'))(
+  it(
     'places the hints of a text that starts with a byte order mark, open as a buffer or as the file, and sends no refresh to an editor that does not take it',
     { timeout: compileLimit(12) },
     async () => {
-      const root = project('bom');
+      const root = project('bom', 'typescript');
       const list = join(root, 'src', 'TodoList.tsx');
       const marked = MARK + MOVED;
       const client = new LspClient(root);
@@ -162,12 +157,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('inlay hints in tactiql lsp o
     },
   );
 
-  it.runIf(on('requests'))(
+  it(
     'asks the checker nothing for hints, before the whole check (a read that waits for it shows none) and after it',
     { timeout: compileLimit(10) },
     async () => {
       const file = join(todos, 'src', 'TodoList.tsx');
-      const compiler = await Compiler.create({ ...(await loadConfig(todos)), backend }, undefined, { writes: false });
+      const compiler = await Compiler.create({ ...(await loadConfig(todos)), backend: 'typescript' }, undefined, {
+        writes: false,
+      });
       try {
         const job = (stage: 'module' | 'full') =>
           runJob(compiler, {

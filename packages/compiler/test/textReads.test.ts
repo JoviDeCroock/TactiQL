@@ -266,7 +266,6 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   ),
   'checker/text-reads.ts': {
     strays: 'the records',
-    traced: 'the records',
     watched: 'the API modules watched',
     entries: "a ReadingCache's own entries, with what computing each read",
     waits: 'places in the list of entries being computed (`CyclicCache`), whose values are ReadingCaches',

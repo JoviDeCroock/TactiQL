@@ -25,31 +25,28 @@ import {
   queryPlaces,
   resolveConfig,
   SchemaModel,
-  type BackendName,
   type LinkedOperation,
 } from '../src/index.ts';
+import { artifactOf } from './artifacts.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'helpdesk');
 const file = (name: string) => join(root, 'src', name);
 
-describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a mutation, on %s', (backend) => {
+// One checker: the rule reads the linked operations and the schema. The analysis under it is
+// compared on both by the feeds, again, later and own-results tests.
+describe('what is asked again after a mutation', () => {
   let compiler: Compiler;
   let operations: readonly LinkedOperation[];
   beforeAll(async () => {
     compiler = await Compiler.create(
-      resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }),
+      resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', mutationResults: 'shared' }),
     );
     operations = compiler.check().operations;
   });
   afterAll(() => compiler.close());
 
   const places = (name: string) => compactPlaces(operations.find((operation) => operation.name === name)!.places!);
-  const artifact = (module: string, name: string) => {
-    const code = compiler.transform(file(module))!.code!;
-    const line = code.split('\n')[0]!;
-    const start = line.indexOf(`const $tactiql_${name} = `) + `const $tactiql_${name} = `.length;
-    return JSON.parse(line.slice(start, line.indexOf('};', start) + 1)) as Record<string, unknown>;
-  };
+  const artifact = (module: string, name: string) => artifactOf(compiler.transform(file(module))!.code!, name);
   const after = (mutation: string) => {
     const linked = operations.find((operation) => operation.name === mutation)!;
     const queries = operations.filter((operation) => operation.kind === 'query');
@@ -157,7 +154,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
 
   it('distinguishes direct ID-only results, including lists, from nested links when predicting refetches', async () => {
     const own = await Compiler.create(
-      resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'own' }),
+      resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', mutationResults: 'own' }),
     );
     try {
       const mutations = own.transform(file('mutations.tsx'))!.operations;
@@ -1031,110 +1028,85 @@ describe('a list without keys the result carries whole', () => {
 // member's.
 describe('a null link or an empty list, with Graphcache', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'null-links');
-  const lines = async (graphcache: boolean) => {
-    const compiler = await Compiler.create(
-      resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache, mutationResults: 'shared' }),
-    );
-    try {
-      const { operations } = compiler.check();
-      const add = operations.find((operation) => operation.name === 'calls_add_addItemToOrderMutation')!;
-      const after = compiler.afterMutation(
-        add,
-        operations.filter((operation) => operation.kind === 'query'),
+  const checked: { compiler: Compiler; operations: readonly LinkedOperation[] }[] = [];
+  beforeAll(async () => {
+    // One after the other: both write the fixture's generated modules.
+    for (const graphcache of [true, false]) {
+      const compiler = await Compiler.create(
+        resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache, mutationResults: 'shared' }),
       );
-      return afterMutationLines('addItemToOrder', after.rows, 0, after.cache);
-    } finally {
-      compiler.close();
+      checked.push({ compiler, operations: compiler.check().operations });
     }
-  };
-  const open = async () => {
-    const compiler = await Compiler.create(
-      resolveConfig({
-        root,
-        schema: 'schema.graphql',
-        backend: 'typescript',
-        graphcache: true,
-        mutationResults: 'shared',
-      }),
+  }, compileLimit(5));
+  afterAll(() => checked.forEach(({ compiler }) => compiler.close()));
+  const lines = (graphcache: boolean) => {
+    const { compiler, operations } = checked[graphcache ? 0 : 1]!;
+    const add = operations.find((operation) => operation.name === 'calls_add_addItemToOrderMutation')!;
+    const after = compiler.afterMutation(
+      add,
+      operations.filter((operation) => operation.kind === 'query'),
     );
-    try {
-      return Object.fromEntries(
-        compiler
-          .check()
-          .operations.filter((operation) => operation.places)
-          .map((operation) => [operation.name, compactPlaces(operation.places!).open]),
-      );
-    } finally {
-      compiler.close();
-    }
+    return afterMutationLines('addItemToOrder', after.rows, 0, after.cache);
   };
 
-  it(
-    'writes each link of `open` by the type it is on and its response key',
-    async () => {
-      expect(await open()).toEqual({
-        AccountQuery: ['Customer from Query.activeCustomer', 'Order from Customer.activeOrder'],
-        ByCodeQuery: [
-          'Customer from Query.activeCustomer',
-          'Order from Customer.orderByCode_af175d40,Customer.orderByCode_faf217f6',
-        ],
-        HeaderQuery: ['Order from Query.activeOrder'],
-        HistoryQuery: ['Customer from Query.activeCustomer', '[Order] Customer.orders'],
-        LastQuery: ['Customer from Query.activeCustomer', 'Order from Customer.activeOrder,Customer.lastOrder'],
-        MemberQuery: ['Customer from Query.me', 'Guest from Query.me', 'Order from Customer.activeOrder'],
-        PlacedQuery: [
-          'Customer from Query.activeCustomer',
-          '[Order] Customer.orders',
-          'Order from Customer.activeOrder',
-        ],
-        TeamQuery: ['[Customer]', 'Order from Customer.activeOrder'],
-      });
-    },
-    compileLimit(5),
-  );
+  it('writes each link of `open` by the type it is on and its response key', () => {
+    const open = checked[0]!.operations
+      .filter((operation) => operation.places)
+      .map((operation) => [operation.name, compactPlaces(operation.places!).open]);
+    expect(Object.fromEntries(open)).toEqual({
+      AccountQuery: ['Customer from Query.activeCustomer', 'Order from Customer.activeOrder'],
+      ByCodeQuery: [
+        'Customer from Query.activeCustomer',
+        'Order from Customer.orderByCode_af175d40,Customer.orderByCode_faf217f6',
+      ],
+      HeaderQuery: ['Order from Query.activeOrder'],
+      HistoryQuery: ['Customer from Query.activeCustomer', '[Order] Customer.orders'],
+      LastQuery: ['Customer from Query.activeCustomer', 'Order from Customer.activeOrder,Customer.lastOrder'],
+      MemberQuery: ['Customer from Query.me', 'Guest from Query.me', 'Order from Customer.activeOrder'],
+      PlacedQuery: ['Customer from Query.activeCustomer', '[Order] Customer.orders', 'Order from Customer.activeOrder'],
+      TeamQuery: ['[Customer]', 'Order from Customer.activeOrder'],
+    });
+  });
 
-  it(
-    'asks a query that shows no order at a link to one or in a list of them, on both caches',
-    async () => {
-      expect(await lines(true)).toEqual([
-        '# after addItemToOrder, with Graphcache (mounted queries):',
-        '#   AccountQuery: asked again when it shows no Order at Customer.activeOrder: link to Order from Customer',
-        '#   ByCodeQuery: asked again when it shows no Order at Customer.orderByCode(code:): link to Order from Customer',
-        '#   HeaderQuery: asked again when it shows no Order at Query.activeOrder: link to Order from Query',
-        '#   HistoryQuery: asked again when it shows no Order in Customer.orders: list of Order',
-        '#   LastQuery: asked again when it shows no Order at Customer.activeOrder or Customer.lastOrder: link to Order from Customer',
-        '#   MemberQuery: asked again when it shows no Order at Customer.activeOrder: link to Order from Customer',
-        '#   PlacedQuery: asked again when it shows no Order in Customer.orders: list of Order; when it shows no Order at Customer.activeOrder: link to Order from Customer',
-        '#   TeamQuery: asked again when it shows no Order at Customer.activeOrder: link to Order from Customer',
-      ]);
-      expect(await lines(false)).toEqual([
-        "# after addItemToOrder, with urql's document cache (mounted queries):",
-        '#   AccountQuery: asked again when the result names an Order: link to Order from Customer',
-        '#   ByCodeQuery: asked again when the result names an Order: link to Order from Customer',
-        '#   HeaderQuery: asked again when the result names an Order: link to Order from Query',
-        '#   HistoryQuery: asked again when the result names an Order: list of Order',
-        '#   LastQuery: asked again when the result names an Order: link to Order from Customer',
-        '#   MemberQuery: asked again when the result names an Order: link to Order from Customer',
-        '#   PlacedQuery: asked again when the result names an Order: list of Order',
-        '#   TeamQuery: asked again when the result names an Order: link to Order from Customer',
-      ]);
-    },
-    compileLimit(5),
-  );
+  it('asks a query that shows no order at a link to one or in a list of them, on both caches', () => {
+    expect(lines(true)).toEqual([
+      '# after addItemToOrder, with Graphcache (mounted queries):',
+      '#   AccountQuery: asked again when it shows no Order at Customer.activeOrder: link to Order from Customer',
+      '#   ByCodeQuery: asked again when it shows no Order at Customer.orderByCode(code:): link to Order from Customer',
+      '#   HeaderQuery: asked again when it shows no Order at Query.activeOrder: link to Order from Query',
+      '#   HistoryQuery: asked again when it shows no Order in Customer.orders: list of Order',
+      '#   LastQuery: asked again when it shows no Order at Customer.activeOrder or Customer.lastOrder: link to Order from Customer',
+      '#   MemberQuery: asked again when it shows no Order at Customer.activeOrder: link to Order from Customer',
+      '#   PlacedQuery: asked again when it shows no Order in Customer.orders: list of Order; when it shows no Order at Customer.activeOrder: link to Order from Customer',
+      '#   TeamQuery: asked again when it shows no Order at Customer.activeOrder: link to Order from Customer',
+    ]);
+    expect(lines(false)).toEqual([
+      "# after addItemToOrder, with urql's document cache (mounted queries):",
+      '#   AccountQuery: asked again when the result names an Order: link to Order from Customer',
+      '#   ByCodeQuery: asked again when the result names an Order: link to Order from Customer',
+      '#   HeaderQuery: asked again when the result names an Order: link to Order from Query',
+      '#   HistoryQuery: asked again when the result names an Order: list of Order',
+      '#   LastQuery: asked again when the result names an Order: link to Order from Customer',
+      '#   MemberQuery: asked again when the result names an Order: link to Order from Customer',
+      '#   PlacedQuery: asked again when the result names an Order: list of Order',
+      '#   TeamQuery: asked again when the result names an Order: link to Order from Customer',
+    ]);
+  });
 
   it('leaves a link alone where the result carries the object it hangs from, with the link', () => {
-    const places = queryPlacesOf({
-      open: {
-        Order: {
-          list: false,
-          lists: [],
-          from: ['Customer'],
-          sites: { 'Customer.activeOrder': 'Customer.activeOrder' },
-          filtered: [],
-        },
-      },
-      links: { Customer: { activeOrder: ['Order'] } },
-    });
+    const order = {
+      list: false,
+      lists: new Set<string>(),
+      held: new Set<string>(),
+      from: new Set(['Customer']),
+      sites: new Map([['Customer.activeOrder', 'Customer.activeOrder']]),
+      filtered: new Set<string>(),
+    };
+    const places = {
+      open: new Map([['Order', order]]),
+      reads: new Map<string, Set<string>>(),
+      links: new Map([['Customer', new Map([['activeOrder', ['Order']]])]]),
+    };
     const entities = {
       Order: { keys: ['id'], fields: ['code', 'id'] },
       Customer: { keys: ['id'], fields: ['activeOrder', 'id'] },
@@ -1152,33 +1124,6 @@ describe('a null link or an empty list, with Graphcache', () => {
     ).toEqual([['AccountQuery', 'asked', ['link to Order from Customer']]]);
   });
 });
-
-/** Places as `queryPlaces` gives them, from plain lists. */
-function queryPlacesOf(lists: {
-  open: Record<
-    string,
-    { list: boolean; lists: string[]; from: string[]; sites?: Record<string, string>; filtered: string[] }
-  >;
-  links: Record<string, Record<string, string[]>>;
-}) {
-  return {
-    open: new Map(
-      Object.entries(lists.open).map(([type, place]) => [
-        type,
-        {
-          list: place.list,
-          lists: new Set(place.lists),
-          held: new Set<string>(),
-          from: new Set(place.from),
-          sites: new Map(Object.entries(place.sites ?? {})),
-          filtered: new Set(place.filtered),
-        },
-      ]),
-    ),
-    reads: new Map<string, Set<string>>(),
-    links: new Map(Object.entries(lists.links).map(([type, fields]) => [type, new Map(Object.entries(fields))])),
-  };
-}
 
 // GitHub's `addComment { subject { id } }`: `subject` is a Node, which hundreds of types can be.
 describe('the line for a query mounted later', () => {

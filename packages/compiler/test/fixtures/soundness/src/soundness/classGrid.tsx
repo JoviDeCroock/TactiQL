@@ -4,8 +4,7 @@ import { importedColumns } from './classGridColumns';
 
 // Rows handed to a grid whose component is a generic class (`class Grid<TData> extends Component<GridProps<TData>>`, as
 // AG Grid's is): what its columns name and read of a row is selected, as for a generic function component (`...Fn`).
-// Was: nothing selected and nothing said for a class; the element resolves to `Component`'s constructor, whose type
-// parameters are not the row's, and a const handed to a class's prop was taken for a list that may be written.
+// (For a class the element resolves to `Component`'s constructor, whose type parameters are not the row's.)
 export function Field() {
   const todos = startQuery().todos({ limit: 3 });
   return <Grid<Todo> rowData={[...todos]} columnDefs={[{ field: 'text' }]} />;

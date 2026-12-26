@@ -9,10 +9,12 @@ import { coerceInputLiteral, getNamedType, getNullableType, introspectionFromSch
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
 import { keyFieldsOf } from '../analysis/optimistic.ts';
 import type { SchemaModel } from './schema.ts';
+import { quote } from '../shared/literal.ts';
+import { lineColumn } from '../shared/source-text.ts';
 import { hasDefault } from './schema-defaults.ts';
 
 /** The package Graphcache comes in, and the first version with `possibleTypes`. */
-export const GRAPHCACHE_PACKAGE = '@urql/exchange-graphcache';
+const GRAPHCACHE_PACKAGE = '@urql/exchange-graphcache';
 const POSSIBLE_TYPES_SINCE = [8, 1, 0] as const;
 
 export interface GraphcacheOptions {
@@ -281,11 +283,6 @@ function holdersOf(model: SchemaModel, type: string): string {
   return shown.length > 3 ? `${shown.slice(0, 3).join(', ')} or other object that holds it` : shown.join(' or ');
 }
 
-/** A single-quoted JavaScript string of a JSON text. */
-function quote(text: string): string {
-  return `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
-}
-
 /** The nearest package.json at or above a directory. */
 function packageJsonOf(dir: string): string | undefined {
   for (let current = dir; ; current = dirname(current)) {
@@ -326,7 +323,6 @@ export function graphcacheVersionDiagnostic(root: string): Diagnostic | undefine
   const at = text.indexOf(`"${GRAPHCACHE_PACKAGE}"`);
   const file = at >= 0 && manifest ? manifest : installed.file;
   const start = at >= 0 ? at : 0;
-  const before = (at >= 0 ? text : '').slice(0, start);
   return {
     severity: 'warning',
     code: codes.graphcacheVersion,
@@ -337,8 +333,7 @@ export function graphcacheVersionDiagnostic(root: string): Diagnostic | undefine
     file,
     start,
     end: at >= 0 ? start + GRAPHCACHE_PACKAGE.length + 2 : 0,
-    line: before.split('\n').length,
-    column: start - (before.lastIndexOf('\n') + 1) + 1,
+    ...lineColumn(text, start),
   };
 }
 

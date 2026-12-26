@@ -35,7 +35,7 @@ export interface Kind {
   expect: RegExp[];
 }
 
-export const kinds: Kind[] = [
+const kinds: Kind[] = [
   {
     name: 'reads',
     a: 'todo.text',
@@ -56,7 +56,7 @@ export const kinds: Kind[] = [
 ];
 
 /** `refs`: the candidates by name (components, `componentCells`), with their type; otherwise function literals of `kind`. */
-export function containersFor(kind: Kind, refs?: { A: string; B: string; fn: string }): Container[] {
+function containersFor(kind: Kind, refs?: { A: string; B: string; fn: string }): Container[] {
   const A = refs?.A ?? `(todo: Todo) => ${kind.a}`;
   const B = refs?.B ?? `(todo: Todo) => ${kind.b}`;
   const fn = refs?.fn ?? kind.fn;
@@ -203,7 +203,7 @@ export const untypedModules: Record<string, string> = { 'untyped.d.ts': "declare
  * Forms: on purpose, an import that does not resolve, a name its module does not export, a package declared without types
  * (by name and through a namespace). Shapes: how the data goes in, and where what comes back is read.
  */
-export const through: Kind = { name: 'through', a: '', b: '', fn: '', use: (v) => v, expect: [/\btext\b/, /\bdone\b/] };
+const through: Kind = { name: 'through', a: '', b: '', fn: '', use: (v) => v, expect: [/\btext\b/, /\bdone\b/] };
 
 export function throughCells(): Cell[] {
   const forms = [
@@ -269,7 +269,7 @@ export interface Way {
   body(c: Container, use: (value: string) => string): string | undefined;
 }
 
-export const ways: Way[] = [
+const ways: Way[] = [
   { name: 'direct', body: (c, u) => `return ${u(`(${c.one})(todo)`)};` },
   { name: 'alias', body: (c, u) => `const read = ${c.one};\n  return ${u('read(todo)')};` },
   { name: 'destructure', body: (c, u) => `const { read } = { read: ${c.one} };\n  return ${u('read(todo)')};` },
@@ -346,7 +346,7 @@ export interface ThrowKind {
   code: string;
 }
 
-export const throwingKinds: ThrowKind[] = [
+const throwingKinds: ThrowKind[] = [
   { name: 'in', type: '{ n: number } | number', code: "void ('n' in (value as object));" },
   { name: 'instanceof', type: 'object', code: 'void (value instanceof Date);' },
   { name: 'template', type: '{ toString(): string }', code: 'void `${value}`;' },
@@ -361,7 +361,7 @@ export const throwingKinds: ThrowKind[] = [
   { name: 'libraryCall', type: 'string', code: 'void JSON.parse(value);' },
 ];
 
-export const quietKinds: ThrowKind[] = [
+const quietKinds: ThrowKind[] = [
   { name: 'template', type: 'string', code: 'void `${value}`;' },
   { name: 'spread', type: 'readonly number[]', code: 'void [...value];' },
   { name: 'setSpread', type: 'Set<number>', code: 'void [...value];' },
@@ -458,7 +458,7 @@ export function writeCells(): Cell[] {
  * as a member (`<holder.Read />`), through a component it is handed to. Its document (or the one `startQuery(todo)` makes)
  * must have both reads, or the compiler must refuse it.
  */
-export const renders: Kind = {
+const renders: Kind = {
   name: 'renders',
   a: 'todo.text',
   b: 'String(todo.done)',
@@ -485,7 +485,7 @@ interface Reader {
 const component = (name: string, read: string, make = (fn: string) => fn) =>
   `const ${name} = ${make(`({ todo }: { todo: Todo }) => <span>{${read}}</span>`)};`;
 
-export const readers: Reader[] = [
+const readers: Reader[] = [
   { name: 'plain', defs: `${component('A', renders.a)}\n${component('B', renders.b)}` },
   {
     name: 'memo',
@@ -528,7 +528,7 @@ export const readers: Reader[] = [
   },
 ];
 
-export const renderWays: {
+const renderWays: {
   name: string;
   defs?: (element: (tag: string) => string) => string;
   body(c: Container, element: (tag: string) => string): string | undefined;
@@ -596,7 +596,7 @@ export function componentCells(): Cell[] {
  * `.then` or `['then']`, the result's `author { name }` is selected; read off the promise itself it is undefined at run
  * time, so TACTIQL1350 refuses it. No cell may compile with neither.
  */
-export const promised: Kind = {
+const promised: Kind = {
   name: 'promise',
   a: '',
   b: '',
@@ -680,7 +680,7 @@ export function promiseCells(): (Cell & { awaited: boolean })[] {
  * prop, a member, an element, in parentheses, asserted, either side of `?:` and `??`; and a union whose members all
  * implement Node. The query it makes selects what is read of the result, or the compiler refuses.
  */
-export const asked: Kind = { name: 'again', a: '', b: '', fn: '', use: (v) => v, expect: [/\btext\b/, /\bdone\b/] };
+const asked: Kind = { name: 'again', a: '', b: '', fn: '', use: (v) => v, expect: [/\btext\b/, /\bdone\b/] };
 
 export function againCells(): Cell[] {
   const forms = [
@@ -719,19 +719,19 @@ export function againCells(): Cell[] {
 }
 
 /**
- * The data copied on its way (AP-b's silent miss: `<Show todo={{ ...todo, extra: 1 }} />` selected only `id`). How the
+ * The data copied on its way (`<Show todo={{ ...todo, extra: 1 }} />` must not select only `id`). How the
  * copy is made (`copyTransforms`: none, a spread, with a member added or written over, the rest of a destructuring, copies
  * made by `map`, after `filter`, a spread list, `Object.assign`, `structuredClone`), written inline or held in a const, ×
  * where it is handed on (`handings`: a JSX prop, of a `memo()` component too, spread props, children, a context, a call,
  * the component called, a function's return, a hook's return). What the copy is read for there (`text`, `done`) must be in
  * the document, or the compiler must refuse it.
  */
-export const copies: Kind = { name: 'copies', a: '', b: '', fn: '', use: (v) => v, expect: [/\btext\b/, /\bdone\b/] };
+const copies: Kind = { name: 'copies', a: '', b: '', fn: '', use: (v) => v, expect: [/\btext\b/, /\bdone\b/] };
 /**
- * The same cells where the copy is read for a field of an object it holds (`author?.name`), as in AP-b's probe. (`name`
+ * The same cells where the copy is read for a field of an object it holds (`author?.name`). (`name`
  * may be selected in a fragment on User; Todo has no `name` of its own.)
  */
-export const nestedCopies: Kind = { ...copies, expect: [/\btext\b/, /\bname\b/] };
+const nestedCopies: Kind = { ...copies, expect: [/\btext\b/, /\bname\b/] };
 
 export const copyTransforms: { name: string; before?: string; copy: string }[] = [
   { name: 'none', copy: 'todo' },
@@ -761,7 +761,7 @@ const readsOf = {
 };
 
 /** Where the copy goes: `defs` beside the cell, `body` given the copy's expression (and the statements that make it). */
-export const handings: {
+const handings: {
   name: string;
   defs: (shows: (read: string) => string) => string;
   body: (copy: string, before: string, shows: (read: string) => string) => string;

@@ -122,7 +122,7 @@ export function callbacks(suite: Suite): void {
     expect(errors[3]!.message).toContain('"ownColumns" is changed at extend.ts:11:1 (`ownColumns.unshift(');
   });
 
-  it('follows registry cells written as methods, picked by index, or re-mapped (was TACTIQL2001, TACTIQL1007, TACTIQL1055)', () => {
+  it('follows registry cells written as methods, picked by index, or re-mapped', () => {
     const picked = compiler.transform(file('registry/picked.tsx'))!;
     expect(picked.diagnostics).toEqual([]);
     const document = (name: string) =>
@@ -433,9 +433,8 @@ export function callbacks(suite: Suite): void {
   it('compiles a component whose callback nobody in the project passes, selecting only what it reads', () => {
     const result = compiler.transform(file('callbacks/Unbound.tsx'))!;
     expect(result.diagnostics).toEqual([]);
-    expect(compiler.analyze(file('callbacks/Unbound.tsx'))!.fragments.get('Unbound_todo')!.set.fields.has('text')).toBe(
-      true,
-    );
+    const { set } = compiler.analyze(file('callbacks/Unbound.tsx'))!.fragments.get('Unbound_todo')!;
+    expect([[...set.fields.keys()], set.inline.size, set.spreads.size]).toEqual([['text'], 0, 0]);
   });
 
   it('reports callbacks the compiler cannot connect to where they are called', () => {

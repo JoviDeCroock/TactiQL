@@ -9,14 +9,15 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isCall, type Traced } from '@tactiql/next/loader';
 import { expect } from 'vitest';
-import { lookUntil } from '../../../../vitest.shared';
 import { GENERATED } from '../generated';
+import { alive, freePort, treeOf, until } from '../helpers';
+
+export { alive, treeOf, until, untilAnswered } from '../helpers';
 
 export const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -63,10 +64,10 @@ export async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
 
 /*
  * What a run owns, and how a run puts back what an earlier one left: a run killed before its
- * `afterAll` (a sleep, a timeout, kill -9) leaves routes, edited modules, tsconfig.json entries,
- * Next.js's types of routes gone, and servers running, which made the next run fail. A run
- * starts by healing: it restores what the journal holds (the files it edited, as they were),
- * stops the servers it lists, and removes what it generates.
+ * `afterAll` (a sleep, a timeout, kill -9) leaves routes, edited modules, Next.js's types of
+ * routes gone, and servers running, which made the next run fail. A run starts by healing: it
+ * restores what the journal holds (the files it edited, as they were), stops the servers it
+ * lists, and removes what it generates.
  */
 /** The originals of the committed files a run changes, and the servers it started (gitignored, as `.next-e2e-*`). */
 export const JOURNAL = join(root, '.next-e2e-journal');
@@ -89,18 +90,6 @@ export function unjournal(file: string): void {
   unlinkSync(kept);
 }
 
-/** A process and everything it started, deepest first (Next.js's server and its workers run under `next`). */
-export function treeOf(pid: number): number[] {
-  const children = new Map<number, number[]>();
-  for (const line of execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n')) {
-    const [child, parent] = line.trim().split(/\s+/).map(Number);
-    children.set(parent!, [...(children.get(parent!) ?? []), child!]);
-  }
-  const all = [pid];
-  for (let index = 0; index < all.length; index++) all.push(...(children.get(all[index]!) ?? []));
-  return all.reverse();
-}
-
 /** The parent of a process, as `ps` says it; undefined once it ended. */
 export function parentOf(pid: number): number | undefined {
   try {
@@ -109,15 +98,6 @@ export function parentOf(pid: number): number | undefined {
     return undefined;
   }
 }
-
-export const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 function killTree(pid: number): void {
   for (const each of treeOf(pid)) {
@@ -152,10 +132,6 @@ function release(): void {
 
 function heal(): void {
   release();
-  // A run of before the journal: its entries in tsconfig.json.
-  const config = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8')) as { include: string[] };
-  const kept = config.include.filter((entry) => !entry.startsWith('.next-e2e-'));
-  if (kept.length !== config.include.length) writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ ...config, include: kept }, null, 2) + '\n');
   // Next.js's types of routes the last run generated and removed: a build type-checks them.
   for (const dir of readdirSync(root).filter((name) => name.startsWith('.next-e2e-') && name !== '.next-e2e-journal')) {
     rmSync(join(root, dir, 'types'), { recursive: true, force: true });
@@ -186,7 +162,7 @@ export const statusBefore = status();
 // as committed (TOUCHED).
 
 /** The tsconfigs next.config.ts wrote for build directories of their own; made again by the next build that needs one. */
-export function ownTsconfigs(): string[] {
+function ownTsconfigs(): string[] {
   return readdirSync(root).filter((name) => /^tsconfig\.dist-.*\.json$/.test(name));
 }
 export function removeOwnTsconfigs(): void {
@@ -218,25 +194,10 @@ export async function toggle(server: Server, id: string): Promise<void> {
 }
 
 /**
- * A port the system has free now (an ephemeral one, as \`listen(0)\` picks): not a fixed range,
- * which the e2e runs of other checkouts on the same machine use too. Taken between the check
- * and the server's start, \`serve\` starts again on another.
- */
-async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => resolve(port));
-    });
-  });
-}
-
-/** A build directory named .next-e2e-cc-* is one of Cache Components, whose routes are the `*.cc.tsx` files (`next.config.ts`). */
-/**
  * `TACTIQL_E2E`: the example's next.config.ts keeps the operations snapshot as it is (the
  * fixtures' operations must not reach it); `plain`, a server of the example as a developer runs it.
+ * A build directory named .next-e2e-cc-* is one of Cache Components, whose routes are the `*.cc.tsx`
+ * files (`next.config.ts`).
  */
 export function env(distDir: string, { plain = false, env: extra = {} }: { plain?: boolean; env?: Record<string, string> } = {}): NodeJS.ProcessEnv {
   const { NODE_ENV: _, TACTIQL_E2E: __, TACTIQL_NEXT_LOADER_TRACE: ___, ...rest } = process.env;
@@ -306,12 +267,6 @@ export async function toggleBack(server: Server, before: ServerState): Promise<v
 }
 
 /**
- * Starts `next start` or `next dev` on a free port; stops only that process. Webpack's `next
- * dev` can miss a route directory created in the first seconds after it says it is ready (404
- * until a restart, with or without tactiql; more often on a loaded machine): a test writes the
- * routes it requests first before it starts the server, and changes them after.
- */
-/**
  * A dev server's persistent cache (Turbopack's `<distDir>/dev/cache`), dropped when next.config.ts
  * or the built @tactiql/next changed since it was made, so that each test starts from what it
  * means to test. Turbopack runs cached loader tasks again with the options they were cached with
@@ -332,6 +287,12 @@ function freshCacheOf(distDir: string): void {
   writeFileSync(file, stamp);
 }
 
+/**
+ * Starts `next start` or `next dev` on a free port; stops only that process. Webpack's `next
+ * dev` can miss a route directory created in the first seconds after it says it is ready (404
+ * until a restart, with or without tactiql; more often on a loaded machine): a test writes the
+ * routes it requests first before it starts the server, and changes them after.
+ */
 export async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string, options: { plain?: boolean; keepCache?: boolean; env?: Record<string, string>; shared?: boolean } = {}, attempt = 1): Promise<Server> {
   const port = await freePort();
   const started = Date.now();
@@ -402,39 +363,6 @@ function nextSaid(output: string): string[] {
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => /Ready in|Compiled|compile:/.test(line) && /\d(\.\d+)?m?s\b/.test(line));
-}
-
-/**
- * Waits for a check of what this process holds (the page happy-dom runs here, a child's output or
- * exit, a file): `lookUntil`'s rule, a look every 100 ms, given up only after `timeout` ms and
- * `timeout / 100` looks, so a stall of this process does not use up the wait of the page's work.
- */
-export async function until(check: () => boolean, timeout: number, describe: () => string = () => ''): Promise<void> {
-  const passed = (): boolean => {
-    try {
-      return check();
-    } catch {
-      return false;
-    }
-  };
-  if (!(await lookUntil(passed, (seen) => seen, { timeout, every: 100 }))) throw new Error(`Timed out. ${describe()}`);
-}
-
-/**
- * Waits for an answer of the server, on the clock: each look is a request the server answers, which
- * can take seconds while it compiles, so a count of looks would stretch the wait as much; and the
- * work waited for is the server's, in its own process, while a look still comes after any stall of
- * this one before the wait ends.
- */
-export async function untilAnswered(check: () => Promise<boolean>, timeout: number, describe: () => string = () => ''): Promise<void> {
-  const deadline = Date.now() + timeout;
-  for (;;) {
-    try {
-      if (await check()) return;
-    } catch {}
-    if (Date.now() > deadline) throw new Error(`Timed out. ${describe()}`);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
 }
 
 /**

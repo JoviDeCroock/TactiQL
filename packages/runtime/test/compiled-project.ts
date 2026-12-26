@@ -1,6 +1,6 @@
 /**
- * A small project compiled by the tactiql compiler and imported from its output, as
- * later-compiled.test.ts does: the artifacts and `$parts` are the compiler's own.
+ * A small project compiled by the tactiql compiler and imported from its output: the
+ * artifacts and `$parts` are the compiler's own.
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -50,12 +50,64 @@ interface Compiled {
  * The compiles of this file's projects, by everything but the framework. A project compiled for React and for Preact
  * differs only in the runtime entry its modules import (`@tactiql/runtime/react` or `/preact`, codegen's `runtime`):
  * the second framework's build takes the first one's modules with that entry swapped, and asks the checker nothing.
- * `TACTIQL_TEST_COMPILE_BOTH=1` compiles both and fails where they differ otherwise.
  */
 const compiles = new Map<string, Promise<Compiled>>();
 
-const swapRuntime = (code: string, from: Framework, to: Framework) =>
+/** A module's code with the runtime's entries replaced by this package's sources. */
+export const pointAtSources = (code: string) =>
+  code.replace(
+    /(["'])@tactiql\/runtime(?:\/([\w-]+))?\1/g,
+    (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
+  );
+
+/** Writes modules of an open project into `out`, compiled and pointed at the runtime's sources, a `.tsx` as `.ts` or with the JSX pragma. */
+export function writeModules(
+  compiler: Compiler,
+  root: string,
+  files: readonly string[],
+  out: string,
+  jsxImportSource?: Framework,
+) {
+  mkdirSync(out, { recursive: true });
+  for (const file of files) {
+    const path = join(root, 'src', file);
+    const code =
+      (file.startsWith('graphql.') ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
+      readFileSync(path, 'utf8');
+    writeFileSync(
+      join(out, jsxImportSource ? file : file.replace(/\.tsx$/, '.ts')),
+      (jsxImportSource && file.endsWith('.tsx') ? `/** @jsxImportSource ${jsxImportSource} */\n` : '') +
+        pointAtSources(code),
+    );
+  }
+}
+
+export const swapRuntime = (code: string, from: Framework, to: Framework) =>
   code.replace(new RegExp(`(["'])@tactiql/runtime/${from}\\1`, 'g'), `$1@tactiql/runtime/${to}$1`);
+
+/** A compiler of `files` (under src/) against `sdl`, written into an emptied `root`. */
+function projectCompiler(
+  root: string,
+  framework: Framework,
+  sdl: string,
+  files: Record<string, string>,
+  config: Record<string, unknown>,
+) {
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(join(root, 'src'), { recursive: true });
+  writeFileSync(join(root, 'schema.graphql'), sdl);
+  writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig(framework));
+  for (const [file, source] of Object.entries(files)) writeFileSync(join(root, 'src', file), source);
+  return Compiler.create(
+    resolveConfig({
+      root,
+      schema: 'schema.graphql',
+      backend: 'typescript',
+      runtime: `@tactiql/runtime/${framework}`,
+      ...config,
+    }),
+  );
+}
 
 async function compile(
   root: string,
@@ -67,19 +119,7 @@ async function compile(
   inspect?: (compiler: Compiler, root: string) => void,
   edit?: (file: string, code: string) => string,
 ): Promise<Compiled> {
-  rmSync(root, { recursive: true, force: true });
-  mkdirSync(join(root, 'src'), { recursive: true });
-  writeFileSync(join(root, 'schema.graphql'), sdl);
-  writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig(framework));
-  for (const [file, source] of Object.entries(files)) writeFileSync(join(root, 'src', file), source);
-  const resolved = resolveConfig({
-    root,
-    schema: 'schema.graphql',
-    backend: 'typescript',
-    runtime: `@tactiql/runtime/${framework}`,
-    ...config,
-  });
-  const compiler = await Compiler.create(resolved);
+  const compiler = await projectCompiler(root, framework, sdl, files, config);
   try {
     const modules: Compiled['modules'] = [];
     const notes: string[] = [];
@@ -131,21 +171,6 @@ export async function build(
   // A build that inspects the compiler or edits its output compiles on its own.
   const key = inspect || edit ? undefined : JSON.stringify([name, sdl, files, entry, config, allowed]);
   let made = key === undefined ? undefined : compiles.get(key);
-  if (made && process.env.TACTIQL_TEST_COMPILE_BOTH) {
-    const [other, own] = [await made, await compile(root, framework, sdl, files, config, allowed, inspect, edit)];
-    const swapped = other.modules.map(([file, code, transformed]) => [
-      file,
-      swapRuntime(code, other.framework, framework),
-      transformed,
-    ]);
-    if (
-      JSON.stringify(swapped) !== JSON.stringify(own.modules) ||
-      JSON.stringify(other.notes) !== JSON.stringify(own.notes)
-    )
-      throw new Error(
-        `${name}: the ${framework} compile differs from the ${other.framework} one by more than the runtime entry`,
-      );
-  }
   if (!made) {
     made = compile(root, framework, sdl, files, config, allowed, inspect, edit);
     if (key !== undefined) compiles.set(key, made);
@@ -159,12 +184,7 @@ export async function build(
   for (const [file, written, transformed] of compiledFor.modules) {
     const code = swapRuntime(written, compiledFor.framework, framework);
     if (transformed) compiled[file] = code;
-    const pointed = code.replace(
-      /(["'])@tactiql\/runtime(?:\/([\w-]+))?\1/g,
-      (_match, quote: string, runtimeEntry: string | undefined) =>
-        `${quote}${join(sources, `${runtimeEntry ?? 'index'}.ts`)}${quote}`,
-    );
-    writeFileSync(join(out, 'src', file), pointed);
+    writeFileSync(join(out, 'src', file), pointAtSources(code));
   }
   const exports = (await import(pathToFileURL(join(out, 'src', entry)).href)) as Record<string, any>;
   // `out`: the compiled modules, for a test that imports another one than `entry`.
@@ -187,20 +207,7 @@ export async function checked(
   config: Record<string, unknown> = {},
 ) {
   const root = join(scratch, `${name}-${framework}`);
-  rmSync(root, { recursive: true, force: true });
-  mkdirSync(join(root, 'src'), { recursive: true });
-  writeFileSync(join(root, 'schema.graphql'), sdl);
-  writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig(framework));
-  for (const [file, source] of Object.entries(files)) writeFileSync(join(root, 'src', file), source);
-  const compiler = await Compiler.create(
-    resolveConfig({
-      root,
-      schema: 'schema.graphql',
-      backend: 'typescript',
-      runtime: `@tactiql/runtime/${framework}`,
-      ...config,
-    }),
-  );
+  const compiler = await projectCompiler(root, framework, sdl, files, config);
   try {
     const result = compiler.check();
     const queries = result.operations.filter((operation) => operation.kind === 'query');
@@ -272,4 +279,22 @@ export function withoutShapes(code: string): string {
     out = out.slice(0, at) + out.slice(end + 1);
   }
   return out;
+}
+
+/** An async iterable the test feeds: each `push` is an event. */
+export function stream<T>() {
+  const queue: T[] = [];
+  let wake: (() => void) | undefined;
+  return {
+    push(value: T) {
+      queue.push(value);
+      wake?.();
+    },
+    async *events(): AsyncGenerator<T> {
+      for (;;) {
+        while (queue.length) yield queue.shift()!;
+        await new Promise<void>((resolve) => (wake = resolve));
+      }
+    },
+  };
 }

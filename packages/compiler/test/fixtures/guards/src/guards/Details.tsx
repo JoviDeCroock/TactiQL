@@ -21,11 +21,6 @@ export function OwnState({ todo }: { todo: Todo }) {
   return <div>{open && <Details todo={todo} />}</div>;
 }
 
-/** A hook given the object. */
-export function useNote(todo: Todo) {
-  return todo.note({ locale: 'en' });
-}
-
 /** A function given the object. */
 export function summary(todo: Todo) {
   return `${todo.text} (${todo.tags.length})`;

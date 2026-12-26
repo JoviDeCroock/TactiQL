@@ -3,11 +3,10 @@
  */
 import { getNamedType, getNullableType, isEnumType, isInputObjectType, isListType, type GraphQLField, type GraphQLInputType } from 'graphql';
 import type { ArgumentSide } from '../analysis-types.ts';
-import { constant } from '../analyze-functions.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { DEFINE_QUERY } from '../../schema/codegen.ts';
 import { codes, type Diagnostic } from '../../diagnostics/diagnostics.ts';
-import { type Argument, type ArgValue, type OperationIR, type RootIR } from '../../ir.ts';
+import { constant, type Argument, type ArgValue, type OperationIR, type RootIR } from '../../ir.ts';
 import { same } from '../../shared/node-keys.ts';
 import { printArguments } from '../../shared/print.ts';
 import { isRequiredInput, positionType } from '../../schema/schema-defaults.ts';
@@ -187,7 +186,7 @@ function spreadsValue(mod: ModuleAnalysis, field: GraphQLField<unknown, unknown>
   for (const writer of writers) {
     if (!canHoist(mod, writer.value, root)) return dynamicValue(mod, writer.value, type, [name], root, writer.spread ? name : undefined) && undefined;
   }
-  const text = compose((node) => hoistedText(mod, node, root, true)?.text);
+  const text = compose((node) => hoistedText(mod, node, root)?.text);
   if (text === undefined) return undefined;
   const variable = addVariable(mod, root, name, String(getNullableType(type)), text, writers.at(-1)!.value);
   recordArgument(mod, writers.at(-1)!.value, root, [name], { variable });

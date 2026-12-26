@@ -76,7 +76,7 @@ export function returnsItem(mod: ModuleAnalysis, callback: Ast.Node): boolean {
   return !returned || returned.some((value) => holds(value, 0));
 }
 
-/** The expressions a function with a body returns, when every way out of it is a `return` of one. */
+/** What a function's own `return x` statements (or its expression body) give, also when other ways out give nothing; undefined for no body, an empty one or only bare returns. */
 export function returnedExpressions(mod: ModuleAnalysis, fn: FnNode | Ast.GetAccessorDeclaration | Ast.ConstructorDeclaration): Ast.Node[] | undefined {
   const k = mod.kind;
   const body = fn.body;
@@ -190,7 +190,7 @@ export function packageCode(mod: ModuleAnalysis, node: CallLike): boolean {
  */
 export function unreadArguments(mod: ModuleAnalysis, call: Ast.CallExpression): void {
   if (!packageCode(mod, call)) return;
-  for (const argument of call.arguments ?? []) {
+  for (const argument of call.arguments) {
     if (argument.kind !== mod.kind.SpreadElement) continue;
     const expression = (argument as Ast.SpreadElement).expression;
     if (spreadItems(mod, expression)) continue;
@@ -257,11 +257,10 @@ export function unreadSpreads(mod: ModuleAnalysis, call: Ast.CallExpression | As
   const fns = calleeBodies(mod, call);
   if (!fns.length) return;
   // Where the first rest parameter of every function it may run is (none: Infinity), counted without a `this: T`.
-  const rests = fns.map((fn) => {
+  const rest = Math.min(...fns.map((fn) => {
     const at = fn.parameters.findIndex((parameter) => !!parameter.dotDotDotToken);
     return at < 0 ? Infinity : at - (hasOwnThis(mod, fn) ? 1 : 0);
-  });
-  const rest = rests.length ? Math.min(...rests) : Infinity;
+  }));
   let position = 0;
   for (const [at, arg] of args.entries()) {
     if (arg.kind !== k.SpreadElement) {

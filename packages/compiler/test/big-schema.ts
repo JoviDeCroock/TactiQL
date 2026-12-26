@@ -6,18 +6,7 @@
  * `Board` without a key holds a page of the timeline, and `@defer` is declared: a feed read again
  * by its parent's path (a route) and a deferred part at the union, as `<Later>` asks for them.
  */
-
-/** mulberry32: the same seed, the same schema. */
-function random(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+import { generator } from './random.ts';
 
 const PARTS = [
   'Added',
@@ -100,12 +89,10 @@ export interface BigSchema {
   sdl: string;
   /** The first mutation field, which returns a payload with the `Node` it acted on. */
   mutation: string;
-  /** How many named types the schema has. */
-  types: number;
 }
 
-export function bigSchema(seed = 1): BigSchema {
-  const next = random(seed);
+export function bigSchema(): BigSchema {
+  const next = generator(1);
   const pick = <T>(list: readonly T[]) => list[Math.floor(next() * list.length)]!;
   const names = new Set<string>();
   const unique = (make: () => string) => {
@@ -153,10 +140,34 @@ export function bigSchema(seed = 1): BigSchema {
     'type Query {\n  node(id: ID!): Node\n  issue(number: Int!): Issue\n  board(name: String!): Board\n  viewer: User!\n}',
   );
   parts.push(`type Mutation {\n${mutations.join('\n')}\n}`);
-  const sdl = `${parts.join('\n\n')}\n`;
   return {
-    sdl,
+    sdl: `${parts.join('\n\n')}\n`,
     mutation: mutations[0]!.trim().split('(')[0]!,
-    types: (sdl.match(/^(type|interface|union|enum|input|scalar) /gm) ?? []).length,
   };
 }
+
+/** Four small operations at the schema's abstract positions, `mutation` being the schema's own. */
+export const shapes = (mutation: string) => `import { startMutation, startQuery } from './graphql';
+
+// A Node position, read by __typename.
+export function nodeTitle(id: string) {
+  const node = startQuery().node({ id });
+  return node?.__typename === 'Issue' ? node.title : node?.id;
+}
+
+// A union of 40 Node types, read by __typename.
+export function timeline(number: number) {
+  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.__typename);
+}
+
+// A mutation whose payload returns the Node it acted on.
+export function act() {
+  const mutation = startMutation();
+  return async (subjectId: string) => (await mutation.${mutation}({ input: { subjectId, body: 'b' } }))?.subject?.id;
+}
+
+// An interface below each of the union's 40 types, in a list: a shape per member of each.
+export function timelineActors(number: number) {
+  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.actor?.login);
+}
+`;

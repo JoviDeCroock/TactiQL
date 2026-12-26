@@ -22,7 +22,7 @@ export function bindingScope(compiler: Compiler, node: Ast.Node, name: string): 
   return undefined;
 }
 
-export function isFunction(compiler: Compiler, node: Ast.Node): boolean {
+export function isFunction(compiler: Pick<Compiler, 'backend'>, node: Ast.Node): boolean {
   const k = compiler.backend.ast.SyntaxKind;
   return node.kind === k.FunctionDeclaration || node.kind === k.ArrowFunction || node.kind === k.FunctionExpression || node.kind === k.MethodDeclaration;
 }
@@ -164,11 +164,10 @@ export function importedFromPackage(compiler: Compiler, sourceFile: Ast.SourceFi
 }
 
 /** The name of a member of an object literal; null when it is computed. */
-export function propertyName(compiler: Compiler, member: Ast.Node, sourceFile: Ast.SourceFile): string | null {
+export function propertyName(compiler: Compiler, member: Ast.Node): string | null {
   const k = compiler.backend.ast.SyntaxKind;
   const name = (member as Ast.PropertyAssignment).name as Ast.Node | undefined;
   if (!name) return null;
   if (name.kind === k.Identifier || name.kind === k.StringLiteral || name.kind === k.NumericLiteral) return (name as Ast.Identifier).text;
-  void sourceFile;
   return null;
 }

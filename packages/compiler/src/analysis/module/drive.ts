@@ -61,10 +61,6 @@ import { checkSerialized } from '../packages/sinks.ts';
 import { finalizeFragment } from '../places/fragment-guards.ts';
 import { checkClassMethods, groupKept, groupUntraced } from '../resolution/kept-data.ts';
 
-// ---------------------------------------------------------------------------
-// Driver
-// ---------------------------------------------------------------------------
-
 /** Turns conditions into `@include` variables once all reads of a module are known. */
 function finalize(mod: ModuleAnalysis, operation: OperationIR): void {
   const variable = (cond: Condition): string | undefined => {

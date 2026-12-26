@@ -8,18 +8,7 @@
  * matrix's are.
  */
 import { copyTransforms } from './oracleCells.ts';
-
-/** mulberry32: the same numbers for a seed on every machine. */
-export function generator(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+import { generator } from './random.ts';
 
 /** Where the data comes from: `todo` and `todos` in `Cell`, or the element `Cell` maps each todo to. */
 const sources: readonly { name: string; setup: string; wrap: (element: string, before: string) => string }[] = [

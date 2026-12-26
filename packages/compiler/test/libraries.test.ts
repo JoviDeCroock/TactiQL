@@ -39,7 +39,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
   let compiler: Compiler;
 
   beforeAll(async () => {
-    writeSchemaModule(resolveConfig({ root, schema: 'schema.graphql' }));
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
   }, compileLimit(3));
   afterAll(() => compiler.close());
@@ -77,9 +76,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
   };
 
   it("selects what a column reads of a row through the table's own types, on TanStack Table 8 and 9", () => {
-    // Was (stack/twentyeight40): a `cell` reading `info.row.original`, a header or footer reading the table's rows, a
-    // display column, a function in `meta`, a filter or sort function selected nothing and said nothing on both.
-    expect(fields('sweepV8.tsx')).toEqual({
+    const v8 = fields('sweepV8.tsx');
+    expect(v8).toEqual({
       Header: ['text'],
       Footer: ['done'],
       ValueOfKey: ['text'],
@@ -94,19 +92,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
     });
     // The value of an object column read in its cell, and rows given back as sub-rows: not followed, TACTIQL1001.
     expect(errors('sweepV8.tsx')).toEqual(['24:67 TACTIQL1001', '67:114 TACTIQL1001']);
-    expect(fields('sweepV9.tsx')).toEqual({
-      Header: ['text'],
-      Footer: ['done'],
-      ValueOfKey: ['text'],
-      ObjectValue: ['author'],
-      RowValueByString: ['done'],
-      Display: ['done'],
-      Meta: ['text'],
-      FilterFn: ['done'],
-      SortingFn: ['text'],
-      RowId: [],
-      SubRows: ['author', 'todos'],
-    });
+    expect(fields('sweepV9.tsx')).toEqual(v8);
     // Columns a helper makes at module level (`column.columns([...])`, `column.display(...)`) are followed: no code hands
     // the helper data, so it holds none (was: taken for a list that keeps data, TACTIQL1001 local-list and TACTIQL1013).
     expect(errors('sweepV9.tsx')).toEqual(['26:82 TACTIQL1001', '69:78 TACTIQL1001']);
@@ -117,19 +103,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
 
   it('selects the same for a table on either version, with the cell rendered by flexRender or <table.FlexRender>', () => {
     const v8 = fields('tableV8.tsx');
-    // Columns chosen with `?:` between two lists of the module: each followed (was: TACTIQL1352 and TACTIQL1001 local-list,
-    // whose advice, a const of this module or a list made in the function, the code already followed).
+    // Columns chosen with `?:` between two lists of the module: each followed.
     expect(v8).toEqual({
       FnColumn: ['done'],
       KeyColumn: ['text'],
       HelperKeys: ['done', 'text'],
       CellReads: ['text'],
-      Legacy: ['text'],
       HelperFn: [],
       ChosenColumns: ['done', 'text'],
     });
-    expect(errors('tableV8.tsx')).toEqual(['50:46 TACTIQL1001']);
-    expect(fields('tableV9.tsx')).toEqual({ ...v8, HelperFn: [] });
+    expect(errors('tableV8.tsx')).toEqual(['44:46 TACTIQL1001']);
+    // Its `Legacy` calls a hook version 8 has not.
+    expect(fields('tableV9.tsx')).toEqual({ ...v8, Legacy: ['text'] });
     // `<table.FlexRender cell={cell} />` renders what the table was given, whose columns are followed where it is made: no
     // diagnostic of its own (was TACTIQL1055, "may be any component").
     expect(errors('tableV9.tsx')).toEqual(['52:61 TACTIQL1001']);
@@ -261,7 +246,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
   );
 
   it('follows the data handed to a Table 8 table in each form its `TData[]` makes an app write', () => {
-    // Was: only the first table of a module's columns selected what they read (`[...todos]` here); the others nothing.
+    // Tables that share a module's columns: each selects what they read, not only the first (`[...todos]`).
     expect(fields('dataV8.tsx')).toEqual({
       Spread: ['done', 'text'],
       Cast: ['done', 'text'],
@@ -313,8 +298,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
   });
 
   it('selects the fields a react-hook-form form names by their paths, and what it gives back as it is read', () => {
-    // Was: TACTIQL1352 at the data given to useForm in each, with every field the type nests selected for defaultValues,
-    // none for values or reset, and TACTIQL1001 where getValues(name) and handleSubmit's values are read.
     expect(fields('forms.tsx')).toEqual({
       Defaults: ['author', 'name', 'text'],
       Values: ['done'],

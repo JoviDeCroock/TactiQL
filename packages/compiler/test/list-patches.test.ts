@@ -88,11 +88,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a patch that writes a list o
 
   const lines = () => diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`);
 
-  it('takes a list written from the list itself, some of its objects or all in another order', () => {
-    expect(lines().filter((line) => Number(line.split(' ')[0]) < 12)).toEqual([]);
-  });
-
   it('reports any other list of objects, with help naming references and inserts', () => {
+    // Nothing on lines 7 to 10: lists written from the list itself, some of its objects or all in another order.
     expect(lines()).toEqual(['12 TACTIQL1074', '13 TACTIQL1074', '14 TACTIQL1074']);
     const [added] = diagnostics;
     expect(added!.message).toContain('insert: { into: todo.labels, value: { id: temporaryId(), ... } }');

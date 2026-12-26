@@ -46,8 +46,7 @@ export function directCallee(mod: ModuleAnalysis, call: Ast.CallExpression | Ast
   return target;
 }
 
-/** On the second lookup, index the possible targets once. A module with
- * many queries used to resolve every call again for every function. */
+/** On the second lookup, index the possible targets once: else every function would resolve every call again. */
 function consumerCallsFor(mod: ModuleAnalysis, fn: FnNode): readonly (Ast.CallExpression | Ast.TaggedTemplateExpression)[] {
   if (mod.callsByTarget) return mod.callsByTarget.get(keyOf(fn)) ?? [];
   const calls = consumerCalls(mod);
@@ -73,7 +72,7 @@ function consumerCallsFor(mod: ModuleAnalysis, fn: FnNode): readonly (Ast.CallEx
     };
     // Include every way consumerBase can reach a function. It still
     // decides which branch names the call or whether the use is a read.
-    if (call.kind === mod.kind.CallExpression) add(definitionUse(mod, call as Ast.CallExpression)?.fn);
+    if (call.kind === mod.kind.CallExpression) add(definitionUse(mod, call)?.fn);
     add(directCallee(mod, call));
     for (const target of calledFunctions(mod, calleeOf(mod, call)) ?? []) add(target);
   }
@@ -96,7 +95,7 @@ export function callersOf(mod: ModuleAnalysis, fn: FnNode): { base: string; star
  * than once. Both modules compute the same name in any order. */
 export function consumerBase(mod: ModuleAnalysis, call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode): string | undefined {
   // A definition is run by passing it, not by calling it: named after the definition.
-  const use = isFunctionLiteral(mod, fn) && call.kind === mod.kind.CallExpression && definitionUse(mod, call as Ast.CallExpression);
+  const use = isFunctionLiteral(mod, fn) && call.kind === mod.kind.CallExpression && definitionUse(mod, call);
   if (use) return use.kind !== 'preload' && use.kind !== 'live' && same(use.fn, fn) ? consumerBases(mod).get(`${keyOf(call)}#definition`) : undefined;
   if (!callsFunction(mod, call, fn)) return undefined;
   const callee = skipOuter(mod, calleeOf(mod, call));

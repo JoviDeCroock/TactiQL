@@ -55,6 +55,27 @@ interface Message {
   error?: { code: number; message: string };
 }
 
+/** TodoItem of the todos example. */
+export const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
+/** TodoItem reading `avatar` without calling it: TACTIQL1002, found by the module's own analysis. */
+export const UNCALLED = ITEM.replace('user.avatar({ size: 24 })', 'user.avatar');
+/** TodoItem casting the user to `any` before the call: TACTIQL1160, with a fix that removes the cast. */
+export const CAST = ITEM.replace('user.avatar({ size: 24 })', '(user as any).avatar({ size: 24 })');
+/** A fragment argument TodoItem's own caller does not pass: TACTIQL1011 at the caller, related to Avatar's definition, found only linking. */
+export const SIZED = ITEM.replace(
+  'function Avatar({ user }: { user: User })',
+  'function Avatar({ user, size }: { user: User; size: number })',
+).replace('user.avatar({ size: 24 })', 'user.avatar({ size })');
+/** A component whose field argument is a value of its module that a query elsewhere cannot import: TACTIQL1135 where that query renders it. */
+export const reader = (name: string) =>
+  `import type { User } from './graphql';\nconst size = Number('16');\nexport function ${name}({ user }: { user: User }) { return <img src={user.avatar({ size })} />; }\n`;
+export const ENTRY =
+  "import { startQuery } from './graphql';\nimport { QAOne } from './QAOne';\nimport { QATwo } from './QATwo';\nexport function QAEntry() { const user = startQuery().viewer; return <p>{user.name}</p>; }\n";
+export const RENDERS = ENTRY.replace('<p>{user.name}</p>', '<><QAOne user={user} /><QATwo user={user} /></>');
+
+/** The codes of a list of diagnostics. */
+export const codes = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => diagnostic.code);
+
 /** A copy of the todos example to edit, its packages linked, with a JSON config naming the backend. */
 export function copyTodos(root: string, backend: string): string {
   copyProject(todos, root);
@@ -73,20 +94,22 @@ export function copyExample(name: string, root: string): string {
 
 export const uriOf = (path: string) => pathToFileURL(path).href;
 
-/** The text a range of a text covers, counted independently of the server: lines split at \r\n, \r or \n, UTF-16 characters. */
+/** The offset of a position in a text, counted independently of the server: lines split at \r\n, \r or \n, UTF-16 characters. */
+function offsetAt(text: string, { line, character }: Position): number {
+  let at = 0;
+  for (let index = 0; index < line; index++) {
+    const match = /\r\n|\r|\n/g;
+    match.lastIndex = at;
+    const found = match.exec(text);
+    if (!found) return text.length;
+    at = found.index + found[0].length;
+  }
+  return at + character;
+}
+
+/** The text a range of a text covers. */
 export function textAt(text: string, range: Range): string {
-  const offset = ({ line, character }: Position) => {
-    let at = 0;
-    for (let index = 0; index < line; index++) {
-      const match = /\r\n|\r|\n/g;
-      match.lastIndex = at;
-      const found = match.exec(text);
-      if (!found) return text.length;
-      at = found.index + found[0].length;
-    }
-    return at + character;
-  };
-  return text.slice(offset(range.start), offset(range.end));
+  return text.slice(offsetAt(text, range.start), offsetAt(text, range.end));
 }
 
 /** The position of an offset, counted the same way. */
@@ -97,14 +120,12 @@ export function positionAt(text: string, offset: number): Position {
 
 /** A text with LSP text edits applied (as an editor applies a workspace edit). */
 export function applyEdits(text: string, edits: readonly { range: Range; newText: string }[]): string {
-  const offset = (position: Position) => {
-    const lines = text.split(/(?<=\r\n|\r(?!\n)|\n)/);
-    let at = 0;
-    for (let index = 0; index < position.line; index++) at += lines[index]?.length ?? 0;
-    return at + position.character;
-  };
   const sorted = edits
-    .map((edit) => ({ start: offset(edit.range.start), end: offset(edit.range.end), text: edit.newText }))
+    .map((edit) => ({
+      start: offsetAt(text, edit.range.start),
+      end: offsetAt(text, edit.range.end),
+      text: edit.newText,
+    }))
     .sort((a, b) => b.start - a.start);
   return sorted.reduce((out, edit) => out.slice(0, edit.start) + edit.text + out.slice(edit.end), text);
 }
@@ -133,7 +154,7 @@ export class LspClient {
         this.received.push(message);
         // A request of the server (client/registerCapability) is answered.
         if (message.method && message.id !== undefined && message.id !== null)
-          this.send({ jsonrpc: '2.0', id: message.id, result: null });
+          this.send({ id: message.id, result: null });
       }
       for (const wake of [...this.waiting]) wake();
     });
@@ -145,14 +166,21 @@ export class LspClient {
     );
   }
 
-  private send(message: Message): void {
-    this.sendText(JSON.stringify(message));
+  /** Messages in one write: the server reads them in one chunk, handled in one turn of its event loop. */
+  private send(...messages: Omit<Message, 'jsonrpc'>[]): void {
+    this.sendText(...messages.map((message) => JSON.stringify({ jsonrpc: '2.0', ...message })));
   }
 
-  /** A framed message of any text, also one that is no message. */
-  sendText(text: string): void {
-    const body = Buffer.from(text, 'utf8');
-    this.child.stdin.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]));
+  /** Framed messages of any text, also one that is no message, in one write. */
+  sendText(...texts: string[]): void {
+    this.child.stdin.write(
+      Buffer.concat(
+        texts.flatMap((text) => {
+          const body = Buffer.from(text, 'utf8');
+          return [Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body];
+        }),
+      ),
+    );
   }
 
   /** Waits until a message from `from` on matches (the server ended: an error with what it printed). */
@@ -173,23 +201,19 @@ export class LspClient {
     }
   }
 
-  async request<T = unknown>(method: string, params: unknown): Promise<T> {
-    const id = this.nextId++;
-    const from = this.received.length;
-    this.send({ jsonrpc: '2.0', id, method, params });
-    const reply = await this.next((message) => (message.id === id && !message.method ? message : undefined), from);
-    if (reply.error) throw new Error(`${method}: ${reply.error.message}`);
-    return reply.result as T;
+  request<T = unknown>(method: string, params: unknown): Promise<T> {
+    return this.requestThen<T>(method, params, []);
   }
 
-  /** A request whose reply is given whole, an error too, with its id (for `$/cancelRequest`). */
+  /** A request whose reply is given whole, an error too, with its id (for `$/cancelRequest`); `then` is sent after it in the same write. */
   requestRaw(
     method: string,
     params: unknown,
+    then: readonly { method: string; params: unknown }[] = [],
   ): { id: number; reply: Promise<{ result?: unknown; error?: { code: number; message: string } }> } {
     const id = this.nextId++;
     const from = this.received.length;
-    this.send({ jsonrpc: '2.0', id, method, params });
+    this.send({ id, method, params }, ...then);
     return { id, reply: this.next((message) => (message.id === id && !message.method ? message : undefined), from) };
   }
 
@@ -197,43 +221,23 @@ export class LspClient {
    * A request and notifications after it in one write: the server reads them in one chunk, so it
    * handles the notifications before anything its worker answers to the request.
    */
-  requestThen<T = unknown>(
+  async requestThen<T = unknown>(
     method: string,
     params: unknown,
     then: readonly { method: string; params: unknown }[],
   ): Promise<T> {
-    const id = this.nextId++;
-    const from = this.received.length;
-    const frame = (message: Message) => {
-      const body = Buffer.from(JSON.stringify(message), 'utf8');
-      return Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]);
-    };
-    this.child.stdin.write(
-      Buffer.concat([
-        frame({ jsonrpc: '2.0', id, method, params }),
-        ...then.map((message) => frame({ jsonrpc: '2.0', ...message })),
-      ]),
-    );
-    return this.next((message) => (message.id === id && !message.method ? message : undefined), from).then((reply) => {
-      if (reply.error) throw new Error(`${method}: ${reply.error.message}`);
-      return reply.result as T;
-    });
+    const reply = await this.requestRaw(method, params, then).reply;
+    if (reply.error) throw new Error(`${method}: ${reply.error.message}`);
+    return reply.result as T;
   }
 
   notify(method: string, params: unknown): void {
-    this.send({ jsonrpc: '2.0', method, params });
+    this.send({ method, params });
   }
 
   /** Notifications in one write: the server reads them in one chunk, handled in one turn of its event loop. */
   notifyAll(messages: readonly { method: string; params: unknown }[]): void {
-    this.child.stdin.write(
-      Buffer.concat(
-        messages.map(({ method, params }) => {
-          const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', method, params }), 'utf8');
-          return Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]);
-        }),
-      ),
-    );
+    this.send(...messages);
   }
 
   /** The `textDocument/didOpen` notification of a file, to send with others (`notifyAll`). */
@@ -310,12 +314,12 @@ export class LspClient {
   }
 
   /** The next `tactiql/checked` of a stage (not dropped) from `from` on. */
-  checked(stage: Checked['stage'], from = 0, dropped = false): Promise<Checked> {
+  checked(stage: Checked['stage'], from = 0): Promise<Checked> {
     return this.next(
       (message) =>
         message.method === 'tactiql/checked' &&
         (message.params as Checked).stage === stage &&
-        (message.params as Checked).dropped === dropped
+        !(message.params as Checked).dropped
           ? (message.params as Checked)
           : undefined,
       from,

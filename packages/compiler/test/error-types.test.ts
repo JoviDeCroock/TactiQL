@@ -27,16 +27,15 @@ union Report = Settings | KeyedError
 type Mutation { stop: ScheduleOrError! }
 `;
 
-describe.each(['tsrs', 'typescript'] as const)(
-  'error types in the types a query is asked again for (%s)',
-  (backend) => {
-    it(
-      'leaves out a keyless error beside other members, and what only it holds',
-      async () => {
-        const { operations } = await checkProject(
-          SDL,
-          {
-            'App.tsx': `import { startMutation, startQuery } from './graphql';
+// On one backend: the types come from the schema and the document that is sent.
+describe('error types in the types a query is asked again for', () => {
+  it(
+    'leaves out a keyless error beside other members, and what only it holds',
+    async () => {
+      const { operations } = await checkProject(
+        SDL,
+        {
+          'App.tsx': `import { startMutation, startQuery } from './graphql';
 export function Schedule() {
   const { schedule } = startQuery();
   if (schedule.__typename === 'PythonError') return <p>{schedule.message}{schedule.causes.map((cause) => cause.text)}</p>;
@@ -61,23 +60,22 @@ export function Stop() {
   return <button onClick={async () => void (await mutation.stop()).__typename} />;
 }
 `,
-          },
-          backend,
-        );
-        const types = Object.fromEntries(operations.map((operation) => [operation.name, operation.typenames]));
-        expect(types).toMatchObject({
-          App_ScheduleQuery: ['Schedule'],
-          // The field of exactly that type is kept: the mutation may be what set it.
-          App_LastErrorQuery: ['PythonError', 'Schedule'],
-          App_FailureQuery: ['NotFoundError', 'PythonError'],
-          App_SyncQuery: ['NotFoundError', 'Sync'],
-          // An error with key fields is an object like any other.
-          App_ReportQuery: ['KeyedError', 'Settings'],
-          // What a mutation can return stays whole.
-          App_Stop_stopMutation: ['NotFoundError', 'PythonError', 'Schedule'],
-        });
-      },
-      compileLimit(3),
-    );
-  },
-);
+        },
+        'typescript',
+      );
+      const types = Object.fromEntries(operations.map((operation) => [operation.name, operation.typenames]));
+      expect(types).toMatchObject({
+        App_ScheduleQuery: ['Schedule'],
+        // The field of exactly that type is kept: the mutation may be what set it.
+        App_LastErrorQuery: ['PythonError', 'Schedule'],
+        App_FailureQuery: ['NotFoundError', 'PythonError'],
+        App_SyncQuery: ['NotFoundError', 'Sync'],
+        // An error with key fields is an object like any other.
+        App_ReportQuery: ['KeyedError', 'Settings'],
+        // What a mutation can return stays whole.
+        App_Stop_stopMutation: ['NotFoundError', 'PythonError', 'Schedule'],
+      });
+    },
+    compileLimit(3),
+  );
+});

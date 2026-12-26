@@ -115,12 +115,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('generated programs on %s', (
       } finally {
         compiler.close();
       }
-      // A report, not a check (Vitest shows no console.log of a test that passed).
+      // A report, not a check (Vitest shows no console.log of a test that passed): the grid for seeds given, or too few followed.
       const rows = [...grid]
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, { followed: f, refused: r }]) => `  ${key}: ${f} followed, ${r} refused`);
+        .map(([key, { followed: f, refused: r }]) => `  ${key}: ${f} followed, ${r} refused\n`);
       process.stdout.write(
-        `generated programs on ${backend}: ${followed} of ${programs.length} followed\n${rows.join('\n')}\n`,
+        `generated programs on ${backend}: ${followed} of ${programs.length} followed\n${setting || followed < FOLLOWED ? rows.join('') : ''}`,
       );
       expect(failures).toEqual([]);
       if (!setting) {

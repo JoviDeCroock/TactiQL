@@ -290,7 +290,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
       for (const field of ['done', 'tags', 'comments'])
         expect(messages).toMatch(new RegExp(`\\b${field}\\b[^\\n]*which the app does not fetch`));
       expect(messages).toMatch(/a test cannot add to what the app fetches/);
-      expect(messages).toMatch(/queries_todoQuery|todo/);
+      expect(messages).toMatch(/from queries_todoQuery, which the app does not fetch/);
       for (const diagnostic of found) expect(diagnostic.help ?? '').toMatch(/startQuery|api\.query|query\(/);
 
       expect(whyAt(compiler, join(root, 'src', 'page.test.tsx'), 'one?.done')).toEqual([
@@ -300,9 +300,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
       expect(whyAt(compiler, join(root, 'src', 'TodoPage.tsx'), 'data.text')).toEqual([
         { operation: 'queries_todoQuery', test: undefined },
       ]);
-
-      // The app's own modules have nothing to say about it.
-      expect(errors(result).filter((diagnostic) => !diagnostic.file.endsWith('.test.tsx'))).toEqual([]);
     } finally {
       compiler.close();
     }

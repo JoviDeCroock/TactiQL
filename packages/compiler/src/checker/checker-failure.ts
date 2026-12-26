@@ -22,14 +22,10 @@ export interface CheckerFailure {
  */
 export class CheckerEnded extends Error {
   override readonly name = 'CheckerEnded';
-  readonly ended: string;
   constructor(ended: string) {
     super(`tactiql: the TypeScript checker process ended (${ended}), so nothing more is compiled. Run the command again (restart a dev server); if it ends again at the same place, report it with this message.`);
-    this.ended = ended;
   }
 }
-
-type Transport = CheckerTransport;
 
 /** What watches each request (`Watchdog`, checker-watchdog.ts): begun before it is sent, ended after it; why it ended the checker, if it did. */
 export interface RequestWatch {
@@ -44,7 +40,7 @@ export interface RequestWatch {
  * event loop runs, which a synchronous compile does not let it do, so the channel's own errors say it first. `watch`
  * gives what watches each request, if anything does: when it ended the checker, its reason is what `CheckerEnded` says.
  */
-export function guardTransport(transport: Transport | undefined, watch?: () => RequestWatch | undefined): void {
+export function guardTransport(transport: CheckerTransport | undefined, watch?: () => RequestWatch | undefined): void {
   if (!transport) return;
   for (const name of ['requestSync', 'requestBinarySync'] as const) {
     const request = transport[name];
@@ -66,7 +62,7 @@ export function guardTransport(transport: Transport | undefined, watch?: () => R
 }
 
 /** How the checker process ended, when an error of its channel says it has (or its exit was already seen). */
-function channelEnded(error: unknown, child: Transport['child']): string | undefined {
+function channelEnded(error: unknown, child: CheckerTransport['child']): string | undefined {
   if (child?.signalCode) return `killed by signal ${child.signalCode}`;
   if (child && child.exitCode !== null && child.exitCode !== undefined) return `exited with code ${child.exitCode}`;
   const code = (error as { code?: unknown } | undefined)?.code;

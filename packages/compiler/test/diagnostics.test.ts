@@ -177,7 +177,7 @@ describe('one mistake, one diagnostic', () => {
     // A value from useState read four times, through a nested object and a callback of map().
     const diagnostics = compiler.transform(file('cascade/context.tsx'))!.diagnostics;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '15:12 TACTIQL1001',
+      '8:12 TACTIQL1001',
     ]);
     const [diagnostic] = diagnostics;
     expect(diagnostic!.message).toContain('"todo" keeps a Todo across renders (useState)');
@@ -185,11 +185,11 @@ describe('one mistake, one diagnostic', () => {
       'It is read or set in 5 other places (listed as related), which this fixes too.',
     );
     expect(diagnostic!.related!.map((related) => `${related.line}:${related.column} ${related.message}`)).toEqual([
-      '16:39 also read here, from the same data: "todo"',
-      '17:14 also read here, from the same data: "todo"',
-      '17:14 also read here, from the same data: "todo.author"',
-      '18:8 also read here, from the same data: "todo"',
-      '18:57 also read here, from the same data: "comment"',
+      '9:39 also read here, from the same data: "todo"',
+      '10:14 also read here, from the same data: "todo"',
+      '10:14 also read here, from the same data: "todo.author"',
+      '11:8 also read here, from the same data: "todo"',
+      '11:57 also read here, from the same data: "comment"',
     ]);
   });
 
@@ -253,16 +253,16 @@ describe.each(['typescript', 'tsrs'] as const)('one mistake, one diagnostic, at 
   it('names the call that lost the data, also when its result is kept in a binding first', () => {
     const [bound] = compiler.transform(file('cascade/mistakes/UnknownCallbackSource.ts'))!.diagnostics;
     expect(bound!.message).toContain('Cannot tell where "t" comes from: the code of "getRows" is out of sight');
-    expect(bound!.related![0]).toMatchObject({ line: 5, message: 'the data comes from here: "getRows()"' });
+    expect(bound!.related![0]).toMatchObject({ line: 4, message: 'the data comes from here: "getRows()"' });
     const [direct] = compiler.transform(file('cascade/mistakes/OpaqueCall.ts'))!.diagnostics;
     expect(direct!.message).toContain('the code of "load" is out of sight');
-    expect(direct!.related![0]).toMatchObject({ line: 5, message: 'the data comes from here: "load()"' });
+    expect(direct!.related![0]).toMatchObject({ line: 4, message: 'the data comes from here: "load()"' });
   });
 });
 
 /**
- * The options of a mutation call, one mistake per program (src/executors/review/, on line 13):
- * the code, and the text it is reported at. A computed name the checker types as one of
+ * The options of a mutation call, one mistake a line (src/executors/optionErrors.tsx), in the forms
+ * optimisticErrors.tsx and listErrors.tsx do not have. A computed name the checker types as one of
  * `optimistic`, `remove` or `insert` is read as that name, like any other computed name.
  */
 describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, one diagnostic, on %s', (backend) => {
@@ -271,39 +271,28 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
     compiler = await appCompiler(backend);
   });
 
-  const options: [string, string, string][] = [
-    ['01', 'TACTIQL1070', 'object }'], // optimistic in a variable
-    ['02', 'TACTIQL1070', '...object'], // a spread in the optimistic value
-    ['03', 'TACTIQL1071', '{ done: true }'], // no key fields
-    ['04', 'TACTIQL1070', 'object }'], // an object in a variable under a payload without keys
-    ['05', 'TACTIQL1072', '{ id, done: true }'], // an interface without __typename
-    ['06', 'TACTIQL1072', 'String(typename),'], // __typename typed string (a union of literals, `subject.__typename`, is taken)
-    ['07', 'TACTIQL1073', 'comments: []'], // a field with arguments that returns objects with key fields
-    ['08', 'TACTIQL1075', "bogus: 'x'"], // a field the type does not have
-    ['09', 'TACTIQL1074', '{ id, done: true }'], // a list result
-    ['10', 'TACTIQL1125', '{ id }'], // a scalar result without the type
-    ['11', 'TACTIQL1126', 'keyless'], // remove of a type without keys
-    ['13', 'TACTIQL1070', 'props.removal'], // remove in an options variable
-    ['14', 'TACTIQL1070', '...props.removal'], // remove in a spread
-    ['16', 'TACTIQL1127', 'todos.slice()'], // a list made in the code
-    ['17', 'TACTIQL1128', 'Math.random()'], // a call in the arguments of into
-    ['18', 'TACTIQL1129', 'bogus: 1'], // a nested field the type does not have
-    ['19', 'TACTIQL1070', 'props.unknown'], // options of type any
-    ['20', 'TACTIQL1129', '{ id }'], // a union item without __typename
-  ];
-
-  it.each(options)('Diagnostic%s: %s', (name, code, text) => {
-    const path = file(`executors/review/Diagnostic${name}.tsx`);
-    const diagnostics = compiler.transform(path)!.diagnostics;
-    expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual([code]);
-    const [diagnostic] = diagnostics;
-    expect(diagnostic!.line).toBe(13);
+  it('reports each mistake once, at its text, and names every option that options of type any may hide', () => {
+    const path = file('executors/optionErrors.tsx');
+    const lines = readFileSync(path, 'utf8').split('\n');
+    const { diagnostics } = compiler.transform(path)!;
     expect(
-      readFileSync(path, 'utf8')
-        .split('\n')[12]!
-        .slice(diagnostic!.column - 1),
-    ).toMatch(new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
-    expect(compiler.check([path]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual([code]);
+      diagnostics.map(({ line, column, code }) => [line, code, lines[line - 1]!.slice(column - 1).split(/[ ,)]/)[0]]),
+    ).toEqual([
+      [13, 'TACTIQL1070', '...spread'], // a spread in the optimistic value
+      [14, 'TACTIQL1070', 'object'], // an object in a variable under a payload without keys
+      [15, 'TACTIQL1072', 'String(typename'], // __typename typed string (a union of literals, `subject.__typename`, is taken)
+      [16, 'TACTIQL1126', 'keyless'], // remove of a type without keys
+      [17, 'TACTIQL1070', 'props.removal'], // remove in an options variable
+      [18, 'TACTIQL1070', '...props.removal'], // remove in a spread
+      [19, 'TACTIQL1128', 'Math.random('], // a call in the arguments of into
+      [20, 'TACTIQL1129', 'bogus:'], // a nested field the type does not have
+      [21, 'TACTIQL1070', 'props.unknown'], // options of type any
+    ]);
+    expect(compiler.check([path]).diagnostics.map(({ line, code }) => [line, code])).toEqual(
+      diagnostics.map(({ line, code }) => [line, code]),
+    );
+    for (const option of ['optimistic', 'remove', 'insert'])
+      expect(diagnostics.at(-1)!.message).toContain(`{ ${option}: `);
   });
 
   it(
@@ -334,20 +323,13 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
     compileLimit(1),
   ); // it starts a compiler of its own
 
-  it('names every option that options of type any may hide', () => {
-    const [diagnostic] = compiler.transform(file('executors/review/Diagnostic19.tsx'))!.diagnostics;
-    for (const option of ['optimistic', 'remove', 'insert']) expect(diagnostic!.message).toContain(`{ ${option}: `);
-  });
-
   it('reads a computed name typed as one option name as that option', () => {
-    const removed = compiler.check([file('executors/review/Diagnostic12.tsx')]);
-    expect(removed.diagnostics).toEqual([]);
+    const { diagnostics, operations, code } = compiler.transform(file('executors/computedOptions.tsx'))!;
+    expect(diagnostics).toEqual([]);
     expect(
-      removed.operations.find((operation) => operation.name === 'Diagnostic12_deleteTodoMutation')!.entities,
+      operations.find((operation) => operation.name === 'computedOptions_ComputedOptions_deleteTodoMutation')!.entities,
     ).toEqual({ Todo: { keys: ['id'], fields: [] } });
-    const inserted = compiler.transform(file('executors/review/Diagnostic15.tsx'))!;
-    expect(inserted.diagnostics).toEqual([]);
-    expect(inserted.code).toContain(
+    expect(code).toContain(
       `{ [props.insertName]: { into: { parent: null, key: "todos_40b2a072", type: "Todo", args: {"limit":10} }, value: { id, text: 'a', done: false, author: null, comments: [] } } }`,
     );
   });
@@ -488,11 +470,6 @@ describe('an invalid document', () => {
   });
 });
 
-/**
- * Every mutation of the fixture app, with payloads of interfaces and unions, compiles in both
- * `mutationResults` modes: an abstract payload is selected per type it can be, and a field two
- * of those types return differently (`Todo.author: User`, `Comment.author: User!`) is left out.
- */
 /** The fields each inline fragment of `field` selects, by type condition. */
 const inlineFields = (document: string, field: string) => {
   const found: Record<string, string[]> = {};
@@ -510,6 +487,11 @@ const inlineFields = (document: string, field: string) => {
   return found;
 };
 
+/**
+ * Every mutation of the fixture app, with payloads of interfaces and unions, compiles in both
+ * `mutationResults` modes: an abstract payload is selected per type it can be, and a field two
+ * of those types return differently (`Todo.author: User`, `Comment.author: User!`) is left out.
+ */
 // Which fields a payload selects is decided where operations are linked, from the schema: on one backend (the analysis
 // of the app's modules is run on both by the tests above and by compiler.test.ts).
 describe('abstract payloads', () => {

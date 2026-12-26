@@ -14,11 +14,12 @@ import { rollup } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
-import { tactiql } from '../src/index.ts';
 import tactiqlRolldown from '../src/rolldown.ts';
 import tactiqlRollup from '../src/rollup.ts';
 import { addManifestConflict } from '../../compiler/test/manifestConflict.ts';
 import { makeProject, scratch, sources, write } from '../../vite-plugin/test/served.ts';
+import { external, typescript } from './rollup-typescript.ts';
+import { webpackModel } from './webpack-model.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = join(here, '..', '..', 'cli', 'bin', 'tactiql.js');
@@ -37,7 +38,6 @@ function persisted(root: string): string {
 }
 
 const manifest = (root: string) => readFileSync(join(root, 'persisted-operations.json'), 'utf8');
-const external = (id: string) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0');
 
 describe('the persisted manifest', () => {
   for (const tool of ['Rollup', 'Rolldown'] as const) {
@@ -86,31 +86,7 @@ describe('the persisted manifest', () => {
     const bundle = await rollup({
       input: join(root, 'src', 'main.tsx'),
       external,
-      plugins: [
-        tactiqlRollup({ root }),
-        {
-          name: 'typescript',
-          async resolveId(source, importer) {
-            if (!importer || !source.startsWith('.')) return null;
-            const base = join(dirname(importer), source);
-            for (const candidate of ['.ts', '.tsx'].map((extension) => base + extension)) {
-              try {
-                readFileSync(candidate);
-                return candidate;
-              } catch {}
-            }
-            return null;
-          },
-          transform(code, id) {
-            if (!/\.tsx?$/.test(id)) return null;
-            return esbuild.transformSync(code, {
-              loader: id.endsWith('.tsx') ? 'tsx' : 'ts',
-              jsx: 'automatic',
-              format: 'esm',
-            }).code;
-          },
-        },
-      ],
+      plugins: [tactiqlRollup({ root }), typescript],
     });
     await bundle.write({ dir: join(root, 'dist'), format: 'esm' });
     await bundle.close();
@@ -133,18 +109,7 @@ describe('the persisted manifest', () => {
 
     // webpack: its loader compiles two modules, then the build emits.
     rmSync(join(root, 'persisted-operations.json'), { force: true });
-    const plugin = tactiql.raw({ root }, { framework: 'webpack' }) as unknown as {
-      buildStart(this: object): Promise<void>;
-      transform: { handler(this: object, code: string, id: string): unknown };
-      webpack(compiler: object): void;
-    };
-    const taps = new Map<string, () => void>();
-    const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
-    plugin.webpack({
-      context: root,
-      options: { mode: 'production' },
-      hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') },
-    });
+    const { plugin, taps } = webpackModel(root, { root }, { mode: 'production' });
     await plugin.buildStart.call({ addWatchFile() {} });
     const context = {
       addWatchFile() {},

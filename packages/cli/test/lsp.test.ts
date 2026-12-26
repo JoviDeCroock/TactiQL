@@ -10,12 +10,10 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,15 +21,21 @@ import { join } from 'node:path';
 import type { BackendName } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { contents } from '../../compiler/test/example-copy.ts';
 import {
   applyEdits,
   bin,
+  CAST,
+  codes,
   copyTodos,
+  ITEM,
   LspClient,
   positionAt,
   running,
+  SIZED,
   textAt,
   todos,
+  UNCALLED,
   uriOf,
   type Diagnostic,
   type Range,
@@ -40,37 +44,8 @@ import {
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
 const LIST = readFileSync(join(todos, 'src', 'TodoList.tsx'), 'utf8');
-/** A field with a required argument read without calling it: TACTIQL1002, found by the module's own analysis. */
-const UNCALLED = ITEM.replace('user.avatar({ size: 24 })', 'user.avatar');
-/** Schema data cast to any: TACTIQL1160, with a fix that removes the cast. */
-const CAST = ITEM.replace('user.avatar({ size: 24 })', '(user as any).avatar({ size: 24 })');
-/** A fragment argument nobody passes: TACTIQL1011, found only when the queries that spread it are linked. */
-const SIZED = ITEM.replace(
-  'function Avatar({ user }: { user: User })',
-  'function Avatar({ user, size }: { user: User; size: number })',
-).replace('user.avatar({ size: 24 })', 'user.avatar({ size })');
 const LIST_CAST = LIST.replace('{query.viewer.name}', '{(query.viewer as any).name}');
-
-const codes = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => diagnostic.code);
-
-/** Every file of a project but its node_modules, by a hash of its bytes and its modification time. */
-function contents(root: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  const walk = (directory: string) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = join(directory, entry.name);
-      if (entry.name === 'node_modules') continue;
-      if (entry.isDirectory()) walk(path);
-      else
-        out[path.slice(root.length)] =
-          `${createHash('sha256').update(readFileSync(path)).digest('hex')} ${statSync(path).mtimeMs}`;
-    }
-  };
-  walk(root);
-  return out;
-}
 
 describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
   const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
@@ -123,10 +98,8 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
         ]);
 
         mark = client.mark;
-        const sent = performance.now();
         client.change(item, 2, UNCALLED);
         const module = await client.checked('module', mark);
-        const latency = performance.now() - sent;
         expect(module.uris).toEqual([uri]);
         const first = client.last(uri, mark);
         expect(first.version).toBe(2);
@@ -140,9 +113,6 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
         expect(linked.uris).toEqual([uri]);
         expect(codes(client.last(uri, mark).diagnostics)).toEqual(['TACTIQL1002']);
         expect(readFileSync(item, 'utf8')).toBe(ITEM);
-        console.log(
-          `[lsp ${backend}] change to the module stage's publication: ${Math.round(latency)} ms (module job ${module.ms} ms, linked job ${linked.ms} ms)`,
-        );
 
         mark = client.mark;
         client.change(item, 3, ITEM);
@@ -789,7 +759,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
         let after = await client.request<Status>('tactiql/status', null);
         while (!after.stopped.length) after = await client.request<Status>('tactiql/status', null);
         expect(after.projects.map((each) => each.configFile)).toEqual([join(two, 'tactiql.config.json')]);
-        // Nothing kept its worker alive once it closed: no timer (QA finding 13).
+        // Nothing kept its worker alive once it closed: no timer.
         expect(after.stopped).toEqual([
           expect.objectContaining({
             configFile: join(one, 'tactiql.config.json'),

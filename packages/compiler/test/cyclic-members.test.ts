@@ -1,6 +1,6 @@
 /**
  * Members written from themselves or from one another (`window.track = window.track || f`): what one may hold is asked
- * for while it is being found. It was asked for without end, and the check failed with "Maximum call stack size exceeded".
+ * for while it is being found. Asked for again each time, it never ends: "Maximum call stack size exceeded".
  */
 import { describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';

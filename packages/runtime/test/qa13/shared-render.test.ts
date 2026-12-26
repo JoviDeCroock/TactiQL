@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetHydration } from '../../src/testing.ts';
 import { createDeferServer, gate } from '../incremental.ts';
+import { quiet } from '../scenarios.ts';
 
 const scope: { now?: { kind: 'request' | 'private' | 'prerender' | 'cache' } } = {};
 vi.mock('@tactiql/runtime/request', () => ({
@@ -14,11 +15,7 @@ vi.mock('@tactiql/runtime/request', () => ({
   rendersInStream: false,
   afterResponse: () => false,
 }));
-vi.mock('@tactiql/runtime/insert-html', async () => {
-  const { createContext, useContext } = await import('react');
-  const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
-  return { Inserting, useInsertHTML: () => useContext(Inserting) };
-});
+vi.mock('@tactiql/runtime/insert-html', () => import('../insert-html-mock.ts'));
 const { apiOf, page } = await import('./harness.ts');
 
 afterEach(() => {
@@ -26,7 +23,6 @@ afterEach(() => {
   resetHydration();
 });
 
-const quiet = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 const has = (data: unknown) =>
   'comments' in (JSON.parse(JSON.stringify(data)) as { todo: object }).todo ? 'complete' : 'first part';
 /** Calls `api.fetch` as a render of `kind` does (the scope is read when the call starts). */
@@ -75,9 +71,8 @@ describe.each(['cache', 'prerender'] as const)("one api asked by a visitor's ren
       expect({ visitor: has(first), kept, requests: upstream.requests.length }).toEqual({
         visitor: 'complete',
         kept: 'complete',
-        requests: expect.any(Number),
+        requests: 1,
       });
-      expect(upstream.requests.length).toBeLessThanOrEqual(2);
     },
   );
 
@@ -97,6 +92,6 @@ describe.each(['cache', 'prerender'] as const)("one api asked by a visitor's ren
     expect(kept).toBeUndefined();
     comments.release();
     await quiet();
-    expect({ kept, requests: upstream.requests.length }).toEqual({ kept: 'complete', requests: expect.any(Number) });
+    expect({ kept, requests: upstream.requests.length }).toEqual({ kept: 'complete', requests: 1 });
   });
 });

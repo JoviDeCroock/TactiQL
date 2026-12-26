@@ -4,7 +4,7 @@
  * question waiting of each kind and document (a newer one replaces it), and none that the editor
  * cancelled (`$/cancelRequest`) before it was asked; a check that a change makes stale stops, and the
  * change's module stage runs next. Jobs wait for `tactiql/release` (`holdJobs`), so
- * the order is what the server decides; on a copy of the todos example, on the backends `backendOf` names.
+ * the order is what the server decides; on a copy of the todos example, each test on one backend.
  */
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,43 +12,40 @@ import { join } from 'node:path';
 import type { BackendName } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { copyTodos, freshDiagnostics, LspClient, positionAt, releaseUntil, todos, uriOf } from './lspClient.ts';
+import {
+  copyTodos,
+  freshDiagnostics,
+  ITEM,
+  LspClient,
+  positionAt,
+  releaseUntil,
+  todos,
+  UNCALLED,
+  uriOf,
+} from './lspClient.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-order-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
 const LIST = readFileSync(join(todos, 'src', 'TodoList.tsx'), 'utf8');
 const REQUEST_CANCELLED = -32800;
-/** TodoItem reading `avatar` without calling it: TACTIQL1002. */
-const UNCALLED = ITEM.replace('user.avatar({ size: 24 })', 'user.avatar');
 
 type Status = { projects: { asked: number; answered: number }[] };
 
-describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiql lsp on %s', (backend) => {
-  const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
+describe('the order of jobs and questions in tactiql lsp', () => {
   /**
-   * The backend each test runs on: one, alternating. The order of jobs and questions is the server's
+   * A project on one backend, alternating. The order of jobs and questions is the server's
    * schedule, the same whatever checker answers.
    */
-  const backendOf = {
-    moduleFirst: 'tsrs',
-    staleVersion: 'typescript',
-    cancelled: 'tsrs',
-    givesWay: 'typescript',
-    savedThenTyped: 'tsrs',
-    runsToItsEnd: 'typescript',
-  } as const satisfies Record<string, BackendName>;
-  /** Whether the test runs on this backend (`backendOf`). */
-  const on = (test: keyof typeof backendOf) => backendOf[test] === backend;
+  const project = (name: string, backend: BackendName) => copyTodos(join(scratch, name), backend);
   const held = (client: LspClient, from: number) =>
     client.next(
       (message) => (message.method === 'tactiql/held' ? (message.params as { stage: string }) : undefined),
       from,
     );
   /** A server whose jobs each wait for `tactiql/release`, with TodoItem and TodoList open and checked. */
-  const started = async (name: string) => {
-    const root = project(name);
+  const started = async (name: string, backend: BackendName) => {
+    const root = project(name, backend);
     const item = join(root, 'src', 'TodoItem.tsx');
     const list = join(root, 'src', 'TodoList.tsx');
     const client = new LspClient(root);
@@ -76,11 +73,11 @@ describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiq
       position: positionAt(text, text.indexOf(at) + 2),
     });
 
-  it.runIf(on('givesWay'))(
+  it(
     "stops a whole check that a change makes stale: nothing of it is published, the change's module stage runs next, and what settles is a fresh compiler's",
     { timeout: compileLimit(12) },
     async () => {
-      const { client, item } = await started('gives-way');
+      const { client, item } = await started('gives-way', 'typescript');
       const uri = uriOf(item);
       try {
         // Saved: the file stage, then the whole check (held).
@@ -115,11 +112,11 @@ describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiq
     },
   );
 
-  it.runIf(on('savedThenTyped'))(
+  it(
     'sends what is typed after a save before the next job as the buffer, not the file the save had the checker read again',
     { timeout: compileLimit(12) },
     async () => {
-      const { client, item } = await started('saved-then-typed');
+      const { client, item } = await started('saved-then-typed', 'tsrs');
       const uri = uriOf(item);
       const SAVED = `${ITEM}\n// saved\n`;
       const change = (version: number, text: string) => ({
@@ -147,11 +144,11 @@ describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiq
     },
   );
 
-  it.runIf(on('moduleFirst'))(
+  it(
     'runs the module stage of what was typed before a question that waits, and the question after it',
     { timeout: compileLimit(12) },
     async () => {
-      const { client, item, list } = await started('module-first');
+      const { client, item, list } = await started('module-first', 'tsrs');
       try {
         // A job runs (held): TodoItem typed in, its module stage.
         let mark = client.mark;
@@ -177,11 +174,11 @@ describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiq
     },
   );
 
-  it.runIf(on('runsToItsEnd'))(
+  it(
     'lets find references the worker answers run to its end before the module stage of what is typed meanwhile in another document, then asks it once more in the new texts',
     { timeout: compileLimit(12) },
     async () => {
-      const { client, item, list } = await started('runs-to-end');
+      const { client, item, list } = await started('runs-to-end', 'typescript');
       try {
         // The whole check of these texts: find references is asked of the worker at once.
         let mark = client.mark;
@@ -227,11 +224,11 @@ describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiq
     },
   );
 
-  it.runIf(on('staleVersion'))(
+  it(
     "answers a question of a version no longer the document's with null without asking the worker, also find references",
     { timeout: compileLimit(12) },
     async () => {
-      const { client, item } = await started('stale');
+      const { client, item } = await started('stale', 'typescript');
       try {
         const mark = client.mark;
         client.change(item, 2, `${ITEM}\n// typed\n`);
@@ -254,11 +251,11 @@ describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiq
     },
   );
 
-  it.runIf(on('cancelled'))(
+  it(
     'answers a question cancelled, or replaced by a newer one of its kind and document, before the worker was asked, as cancelled, and never asks it',
     { timeout: compileLimit(12) },
     async () => {
-      const { client, item, list } = await started('cancel');
+      const { client, item, list } = await started('cancel', 'tsrs');
       try {
         let mark = client.mark;
         client.change(item, 2, `${ITEM}\n// typed\n`);
@@ -281,14 +278,13 @@ describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiq
         await client.request('tactiql/release', null);
         expect((await second.reply).error).toBeUndefined();
         // Find references waits for the whole check of the texts (asked for now), held, which runs in place of the file stage.
-        const answered = references.reply.then((reply) => reply);
         let replied = false;
-        void answered.then(() => (replied = true));
+        void references.reply.then(() => (replied = true));
         expect((await held(client, mark)).stage).toBe('full');
         expect(replied).toBe(false);
         mark = client.mark;
         await client.request('tactiql/release', null);
-        expect((await answered).error).toBeUndefined();
+        expect((await references.reply).error).toBeUndefined();
         expect(await asked(client)).toBe(before + 2);
         // The whole check covered the file stage: none waits, and the next job is the module stage of what is typed next.
         client.change(item, 3, `${ITEM}\n// typed again\n`);

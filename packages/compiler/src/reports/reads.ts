@@ -18,13 +18,15 @@ import type { ReadProvenance, StructuralSelection } from '../analysis/analysis-r
 import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import type { Compiler } from '../compiler/compiler.ts';
 import type { Diagnostic } from '../diagnostics/diagnostics.ts';
-import type { RootIR, SelectionSet } from '../ir.ts';
+import type { SelectionSet } from '../ir.ts';
 import { within } from '../checker/text-reads.ts';
 import { boundLine, type ListBound } from './list-bounds.ts';
 import { didYouMean, nearestNames, nearestTypeNames } from '../shared/nearest-names.ts';
 import { compareNames } from '../shared/compare-names.ts';
+import { lineColumn } from '../shared/source-text.ts';
 import { formatConditions } from './why-conditions.ts';
 import { plainSchemaReadAt, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
+import { rootPath } from './why-module.ts';
 
 /** A field as a read selects it: the type it is selected on, its name, the names of the arguments it is read with. */
 export interface FieldCoordinate {
@@ -292,7 +294,7 @@ function ownCoordinates(read: ReadAt): FieldCoordinate[] {
   return own.length ? own : read.coordinates;
 }
 
-const firstSentence = (message: string) => /^[\s\S]*?[.!?](?=\s|$)/.exec(message)?.[0] ?? message;
+export const firstSentence = (message: string) => /^[\s\S]*?[.!?](?=\s|$)/.exec(message)?.[0] ?? message;
 
 /** The Markdown of a hover: the field and where it lands, then a line per operation. */
 function hoverMarkdown(hover: Omit<ReadHover, 'markdown'>, why: string): string {
@@ -510,24 +512,6 @@ function spreadsAround(analysis: ModuleAnalysis, start: number, end: number): No
   return out.sort((a, b) => b.start - a.start || a.end - b.end);
 }
 
-/** Response keys from a root to a set in it; for a feed's pages operation, from the entity each route's path leads to (as why.ts has it). */
-function rootPath(root: RootIR, set: SelectionSet): string[] | undefined {
-  const within = (from: SelectionSet, depth: number): string[] | undefined => {
-    if (from === set) return [];
-    if (depth > 64) return undefined;
-    for (const [key, field] of from.fields) {
-      const rest = field.set && within(field.set, depth + 1);
-      if (rest) return [key, ...rest];
-    }
-    for (const inline of from.inline.values()) {
-      const rest = within(inline, depth + 1);
-      if (rest) return rest;
-    }
-    return undefined;
-  };
-  return within(root.set, 0) ?? (root.kind === 'operation' && root.derived ? within(root.derived.entity, 0) : undefined);
-}
-
 /** A read of a field in the project (`fieldReads`): where, the type it is read on, and the operations it is fetched in. */
 export interface FieldRead {
   file: string;
@@ -585,17 +569,6 @@ export function schemaCoordinate(compiler: Compiler, coordinate: string): { type
     throw new UnknownCoordinate(`${typeName} has no field "${fieldName}".${didYouMean(nearest)}`, nearest);
   }
   return { type: typeName, field: fieldName };
-}
-
-/** 1-based line and column (UTF-16) of an offset. */
-function lineColumn(text: string, offset: number): { line: number; column: number } {
-  let line = 1;
-  let start = 0;
-  for (let index = text.indexOf('\n'); index !== -1 && index < offset; index = text.indexOf('\n', index + 1)) {
-    line++;
-    start = index + 1;
-  }
-  return { line, column: offset - start + 1 };
 }
 
 /** Every read of the project by `Type.field`, with its operations: a whole check, once per snapshot (`Compiler.perSnapshot`). */
@@ -720,7 +693,7 @@ function generatedMemberIn(compiler: Compiler, field: string): { file: string; s
   for (let at = 0; at <= text.length;) {
     const end = text.indexOf('\n', at);
     const line = text.slice(at, end < 0 ? text.length : end);
-    if (line && !/^\s/.test(line)) inType = DECLARATION.exec(line)?.slice(1).find(Boolean) === type;
+    if (line && !/^\s/.test(line)) inType = DECLARATION.exec(line)?.[1] === type;
     else if (inType) {
       const member = MEMBER.exec(line);
       if (member?.[2] === name) {
@@ -780,11 +753,11 @@ function fieldsOfReadAt(compiler: Compiler, file: string, offset: number): Omit<
   return read && { fields: [...new Set(ownCoordinates(read).map((coordinate) => `${coordinate.type}.${coordinate.field}`))], start: read.start, end: read.end };
 }
 
-/** A member of the generated module's interface for an object type, on its first line: `  readonly title: string;`, `  todos(args?: ...)`. */
+/** A member of the generated module's type of an object type, on its first line: `  readonly title: string;`, `  todos(args?: ...)`. */
 const MEMBER = /^ {2}(readonly )?([_A-Za-z][_0-9A-Za-z]*)(?:<\$R>)?\??[(:]/;
 
-/** The line that declares an object type in the generated module: `export type Todo = {`, or `export interface Todo {` in a module generated before codegen wrote aliases. */
-const DECLARATION = /^export (?:type ([_A-Za-z][_0-9A-Za-z]*) = |interface ([_A-Za-z][_0-9A-Za-z]*) )\{$/;
+/** The line that declares an object type in the generated module: `export type Todo = {`. */
+const DECLARATION = /^export type ([_A-Za-z][_0-9A-Za-z]*) = \{$/;
 
 /** The schema field whose member the position is on, by the generated module's text (see codegen.ts). */
 function generatedFieldAt(compiler: Compiler, file: string, offset: number): Omit<ReadsAt, 'reads'> | undefined {
@@ -797,14 +770,14 @@ function generatedFieldAt(compiler: Compiler, file: string, offset: number): Omi
   const field = member[2]!;
   const start = lineStart + 2 + (member[1]?.length ?? 0);
   if (offset < start || offset > start + field.length) return undefined;
-  // The interface it is in: the nearest line at the margin above it.
+  // The type it is in: the nearest line at the margin above it.
   let at = lineStart;
   while (at > 0) {
     const previous = text.lastIndexOf('\n', at - 2) + 1;
     const line = text.slice(previous, at - 1);
     at = previous;
     if (/^\s/.test(line) || !line) continue;
-    const type = DECLARATION.exec(line)?.slice(1).find(Boolean);
+    const type = DECLARATION.exec(line)?.[1];
     const named = type === undefined ? undefined : compiler.schema.type(type);
     if (!isObjectType(named) || !(field in named.getFields())) return undefined;
     return { fields: [`${type}.${field}`], start, end: start + field.length };

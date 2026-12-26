@@ -3,8 +3,8 @@
  * BulkStatus!`) has one response key in the document linking makes, as the code reads it by one name. GraphQL
  * rejects that: a response key has one shape wherever two selections can meet, also on types no object is both of.
  * The document that is sent selects each shape under a key of its own (`status_3f1c09ab: status`), and the runtime
- * gives the fields their names back in every result (`names` of the artifact, names.ts of the runtime), so nothing
- * else of the compiler or of the runtime knows of these keys.
+ * gives the fields their names back in every result (`names` of the artifact, names.ts of the runtime). Code that
+ * reads the document as it is sent looks the keys up in `names` too.
  */
 import {
   getNamedType, isAbstractType, isCompositeType, isListType, isNonNullType, Kind, TypeInfo, visit, visitWithTypeInfo,

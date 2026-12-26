@@ -4,7 +4,7 @@
  * expanded by the runtime's getters, equals the artifact written as it is. The artifact as it is
  * is the oracle.
  */
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -12,7 +12,9 @@ import { compactArtifact as expanding } from '../../runtime/src/compact.ts';
 import { compactArtifact, TypeLists, writeArtifact } from '../src/link/compact.ts';
 import { Compiler, loadConfig, resolveConfig, type ResolvedConfig } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { bigSchema } from './big-schema.ts';
+import { artifactsIn } from './artifacts.ts';
+import { bigSchema, shapes } from './big-schema.ts';
+import { copyFixture, linkRuntime } from './projectRuntime.ts';
 
 const examples = join(import.meta.dirname, '..', '..', '..', 'examples');
 const FIELDS = ['typenames', 'reads', 'entities', 'keys', 'nullable', 'open'];
@@ -39,10 +41,9 @@ async function artifactsOf(config: ResolvedConfig): Promise<Record<string, unkno
 }
 
 /** The artifacts, every field compact that can be, expanded by the runtime: each equals its artifact. */
-function roundTrip(artifacts: readonly Record<string, unknown>[]): { compacted: number; fields: number } {
+function roundTrip(artifacts: readonly Record<string, unknown>[]): number {
   const lists = new TypeLists();
   let compacted = 0;
-  let fields = 0;
   for (const artifact of artifacts) {
     const present = FIELDS.filter((name) => artifact[name] !== undefined);
     const compact = compactArtifact(artifact, lists, 0);
@@ -69,9 +70,8 @@ function roundTrip(artifacts: readonly Record<string, unknown>[]): { compacted: 
     // A field is expanded once: the same object at every read.
     for (const name of present) expect(read[name]).toBe(read[name]);
     compacted++;
-    fields += present.length;
   }
-  return { compacted, fields };
+  return compacted;
 }
 
 /** `nullable` is read by key, never in order. */
@@ -93,8 +93,7 @@ function bigProject(sdl: string): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-compact-')));
   roots.push(root);
   mkdirSync(join(root, 'src'));
-  mkdirSync(join(root, 'node_modules', '@tactiql'), { recursive: true });
-  symlinkSync(join(import.meta.dirname, '..', '..', 'runtime'), join(root, 'node_modules', '@tactiql', 'runtime'));
+  linkRuntime(root);
   writeFileSync(join(root, 'schema.graphql'), sdl);
   writeFileSync(
     join(root, 'tsconfig.json'),
@@ -133,28 +132,9 @@ describe('compact artifacts expand to the artifacts they replace', () => {
     async () => {
       const schema = bigSchema();
       const root = bigProject(schema.sdl);
-      writeFileSync(
-        join(root, 'src', 'shapes.ts'),
-        `import { startMutation, startQuery } from './graphql';
-export function nodeTitle(id: string) {
-  const node = startQuery().node({ id });
-  return node?.__typename === 'Issue' ? node.title : node?.id;
-}
-export function timeline(number: number) {
-  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.__typename);
-}
-export function act() {
-  const mutation = startMutation();
-  return async (subjectId: string) => (await mutation.${schema.mutation}({ input: { subjectId, body: 'b' } }))?.subject?.id;
-}
-export function timelineActors(number: number) {
-  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.actor?.login);
-}
-`,
-      );
+      writeFileSync(join(root, 'src', 'shapes.ts'), shapes(schema.mutation));
       const artifacts = await artifactsOf(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
-      const { compacted } = roundTrip(artifacts);
-      expect(compacted).toBe(4);
+      expect(roundTrip(artifacts)).toBe(4);
     },
     compileLimit(8),
   );
@@ -217,7 +197,7 @@ describe('links of `open` by the response keys they are at', () => {
     async () => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-compact-')));
       roots.push(root);
-      cpSync(join(import.meta.dirname, 'fixtures', 'null-links'), root, { recursive: true });
+      copyFixture('null-links', root);
       const artifacts = await artifactsOf(
         resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true }),
       );
@@ -257,22 +237,3 @@ describe('an object of members in a nullable entry', () => {
     ).toBeUndefined();
   });
 });
-
-/** Each artifact compiled code holds, by operation name, as its JSON text. */
-function artifactsIn(code: string): [string, string][] {
-  return [...code.matchAll(/const \$tactiql_(\w+) = \{/g)].map((match) => {
-    let depth = 0;
-    let quoted = false;
-    let end = match.index + match[0].length - 1;
-    for (; end < code.length; end++) {
-      const char = code[end];
-      if (quoted) {
-        if (char === '\\') end++;
-        else if (char === '"') quoted = false;
-      } else if (char === '"') quoted = true;
-      else if (char === '{' || char === '[') depth++;
-      else if ((char === '}' || char === ']') && --depth === 0) break;
-    }
-    return [match[1]!, code.slice(match.index + match[0].length - 1, end + 1)];
-  });
-}

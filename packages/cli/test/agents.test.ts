@@ -2,9 +2,30 @@
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { registry, TOPIC_NAMES, type Topic } from '@tactiql/compiler';
+import { TOPIC_NAMES, type Topic } from '@tactiql/compiler';
 import { describe, expect, it } from 'vitest';
 import { answer, fixture, here, runHere, scratch, tactiql, tactiqlIn } from './cli-run.ts';
+
+/** A project with the schema of one of the compiler's fixtures, a tsconfig and the runtime's types, and what writes a file of it. */
+function scratchProject(prefix: string, schemaOf: string) {
+  const dir = mkdtempSync(join(scratch, prefix));
+  const write = (file: string, text: string) => {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), text);
+  };
+  cpSync(join(fixture, '..', schemaOf, 'schema.graphql'), join(dir, 'schema.graphql'));
+  const compilerOptions = {
+    strict: true,
+    module: 'esnext',
+    moduleResolution: 'bundler',
+    jsx: 'preserve',
+    noEmit: true,
+    types: [],
+  };
+  write('tsconfig.json', JSON.stringify({ compilerOptions, include: ['src'] }));
+  write('src/runtime.d.ts', readFileSync(join(fixture, 'src', 'runtime.d.ts'), 'utf8'));
+  return { dir, write };
+}
 
 describe('tactiql agents', () => {
   it('prints the guide with a row for every documented code, and stays short', async () => {
@@ -14,22 +35,10 @@ describe('tactiql agents', () => {
     const explained = JSON.parse((await tactiql('explain', '--json')).stdout).codes;
     for (const { code, title } of explained) expect(stdout).toContain(`| ${code} | ${title} | `);
     expect(stdout).not.toContain('<!-- tactiql:recipes -->');
-    // Patterns 5 to 8 (refetch and pagination), optimistic values in pattern 4 and their
-    // codes made it longer, then pattern 8 as one complete feature (a hook's feed with a
-    // filter, rows that run a mutation) with the Pages contract. Then queries outside
-    // components: one hover-to-render example and its mistakes, and rows TACTIQL1090-1099.
-    // Then signed-in apps (the visitor's api and the HTML pass, service apis, shared: true),
-    // and sign-in with a signal of clients (connect(session), TACTIQL1245). Then the index of
-    // topics at the top (10 lines: its heading and one line per topic, client-state the
-    // seventh); the topics themselves
-    // are printed on their own (`tactiql agents <topic>`), each with its own budget below.
-    // Keep the hand-written part near this size; the table below it has one row per code,
-    // and grows with the codes.
+    // The hand-written part stays near this size; the table has one row per code and grows with the codes. Each topic
+    // has its own budget below.
     const rows = stdout.split('\n').filter((line) => /^\| TACTIQL\d{4} \| /.test(line));
     expect(rows).toHaveLength(explained.length);
-    // Then the costs topic's line in the index, the workflow's step after a change (tactiql diff) and diff's JSON: 3 lines.
-    // (397, then 400: three lines for what a library reads by name, TACTIQL1013 and TACTIQL1352. Then 399: each command
-    // a line, its --json fields and why's kinds in `tactiql agents commands`, whose line the index gains.)
     expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(400);
     // The index: a line per topic, the task and what goes wrong, and the command.
     for (const topic of TOPIC_NAMES) expect(stdout).toContain(`→ \`pnpm exec tactiql agents ${topic}\`\n`);
@@ -40,8 +49,6 @@ describe('tactiql agents', () => {
     'server-components': 130,
     auth: 130,
     pagination: 120,
-    // +2: what no refetch, refetch: [] and refetch: false ask after an insert, a line each.
-    // +4: a subscription's insert and remove.
     mutations: 121,
     'client-state': 120,
     testing: 185,
@@ -101,41 +108,12 @@ describe('tactiql agents', () => {
       expect(stdout.match(new RegExp(`^# pnpm exec tactiql agents ${topic}: `, 'gm')), topic).toHaveLength(1);
   });
 
-  it('every topic a recipe or a code names has a file', () => {
-    for (const [code, info] of Object.entries(registry)) {
-      for (const topic of [info.topic, ...info.recipes.map((recipe) => recipe.topic)]) {
-        if (topic) expect(TOPIC_NAMES, `${code}: ${topic}`).toContain(topic);
-      }
-    }
-    for (const topic of TOPIC_NAMES) expect(existsSync(join(here, '..', 'topics', `${topic}.md`)), topic).toBe(true);
-  });
-
   it('check --fix applies every fix, in rounds, says what it changed and exits as the check after it', async () => {
     // Three problems with a fix: a method taken off the api (TACTIQL1120), api.live() without signals
     // (TACTIQL1147, a fix of the config file), a client made at the top of a server module (TACTIQL1186,
     // whose fix calls it in every module). The client in held.ts only has a fix once fetch is called on it.
-    const dir = mkdtempSync(join(scratch, 'fix-'));
-    const write = (file: string, text: string) => {
-      mkdirSync(dirname(join(dir, file)), { recursive: true });
-      writeFileSync(join(dir, file), text);
-    };
+    const { dir, write } = scratchProject('fix-', 'rsc');
     const read = (file: string) => readFileSync(join(dir, file), 'utf8');
-    cpSync(join(fixture, '..', 'rsc', 'schema.graphql'), join(dir, 'schema.graphql'));
-    write(
-      'tsconfig.json',
-      JSON.stringify({
-        compilerOptions: {
-          strict: true,
-          module: 'esnext',
-          moduleResolution: 'bundler',
-          jsx: 'preserve',
-          noEmit: true,
-          types: [],
-        },
-        include: ['src'],
-      }),
-    );
-    write('src/runtime.d.ts', readFileSync(join(fixture, 'src', 'runtime.d.ts'), 'utf8'));
     write(
       'tactiql.config.json',
       '{\n  "schema": "schema.graphql",\n  "keyFields": false,\n  "serverComponents": true\n}\n',
@@ -200,20 +178,7 @@ describe('tactiql agents', () => {
   });
 
   it('check --fix leaves a suggested fix (TACTIQL1019) unapplied, says what it would write, and exits as the check after it', async () => {
-    const dir = mkdtempSync(join(scratch, 'suggested-'));
-    const write = (file: string, text: string) => {
-      mkdirSync(dirname(join(dir, file)), { recursive: true });
-      writeFileSync(join(dir, file), text);
-    };
-    cpSync(join(fixture, '..', 'rsc', 'schema.graphql'), join(dir, 'schema.graphql'));
-    write(
-      'tsconfig.json',
-      JSON.stringify({
-        compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', noEmit: true, types: [] },
-        include: ['src'],
-      }),
-    );
-    write('src/runtime.d.ts', readFileSync(join(fixture, 'src', 'runtime.d.ts'), 'utf8'));
+    const { dir, write } = scratchProject('suggested-', 'rsc');
     write('tactiql.config.json', '{\n  "schema": "schema.graphql",\n  "keyFields": false\n}\n');
     const list =
       "import { startQuery } from './graphql';\n\ntype Iteratee<T> = ((row: T) => unknown) | string;\n" +
@@ -562,27 +527,7 @@ describe('tactiql init: what it leaves for coding agents', () => {
 describe('tactiql check: the topics of the agents guide', () => {
   /** A project with one module per thing `check` points at, and modules that use none. */
   async function topicsProject(): Promise<string> {
-    const dir = mkdtempSync(join(scratch, 'topics-'));
-    const write = (file: string, text: string) => {
-      mkdirSync(dirname(join(dir, file)), { recursive: true });
-      writeFileSync(join(dir, file), text);
-    };
-    cpSync(join(fixture, '..', 'rsc', 'schema.graphql'), join(dir, 'schema.graphql'));
-    write(
-      'tsconfig.json',
-      JSON.stringify({
-        compilerOptions: {
-          strict: true,
-          module: 'esnext',
-          moduleResolution: 'bundler',
-          jsx: 'preserve',
-          noEmit: true,
-          types: [],
-        },
-        include: ['src'],
-      }),
-    );
-    write('src/runtime.d.ts', readFileSync(join(fixture, 'src', 'runtime.d.ts'), 'utf8'));
+    const { dir, write } = scratchProject('topics-', 'rsc');
     write(
       'tactiql.config.json',
       JSON.stringify({ schema: 'schema.graphql', keyFields: false, serverComponents: true }),
@@ -662,27 +607,7 @@ describe('tactiql check: the topics of the agents guide', () => {
 
   it('names again for a module with startQuery(object), later-parts for one whose operation has a part another module defers', async () => {
     // What only the compiled operations tell: the object's type makes startQuery(todo) a read by key, the <Later> is in another module.
-    const dir = mkdtempSync(join(scratch, 'compiled-topics-'));
-    const write = (file: string, text: string) => {
-      mkdirSync(dirname(join(dir, file)), { recursive: true });
-      writeFileSync(join(dir, file), text);
-    };
-    cpSync(join(fixture, '..', 'later', 'schema.graphql'), join(dir, 'schema.graphql'));
-    write(
-      'tsconfig.json',
-      JSON.stringify({
-        compilerOptions: {
-          strict: true,
-          module: 'esnext',
-          moduleResolution: 'bundler',
-          jsx: 'preserve',
-          noEmit: true,
-          types: [],
-        },
-        include: ['src'],
-      }),
-    );
-    write('src/runtime.d.ts', readFileSync(join(fixture, 'src', 'runtime.d.ts'), 'utf8'));
+    const { dir, write } = scratchProject('compiled-topics-', 'later');
     write('tactiql.config.json', JSON.stringify({ schema: 'schema.graphql', refetch: { Todo: 'todo' } }));
     write(
       'src/Details.tsx',

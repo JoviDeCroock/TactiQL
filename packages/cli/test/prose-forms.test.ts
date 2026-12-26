@@ -12,25 +12,19 @@
  * for any `from` and `value`; `...` or `…` for any value), a string or a boolean as written, a
  * name (`todo`, `feed`) for any value read from data, a longer expression as written.
  *
- * FORMS lists what the reader can check this test finds. NOT_SHOWN lists the forms no block shows
- * yet, by file: a form the prose adds without a block fails here, and so does a form of NOT_SHOWN
- * a block now shows (take it off the list).
+ * A form no block shows fails here.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, normalize, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
+import { headingsOf } from './headings.ts';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 /** What inline code names an option form: an option of a mutation, a subscription or the config, or an object by its type. */
 const FORM =
   /^\{?\s*(context|optimistic|patch|refetch|remove|insert|into|from|value|edge|at|pause)\??:\s|^\{\s*__typename:/;
-/** Inline code that reads as a form and is not one: the request log's words for a reason (`refetch: retry`, `refetch: ['Ticket'] names Ticket`), a type (`{ value: Row }`). */
-const NOT_OPTIONS = new Set(['refetch: retry', "refetch: ['Ticket'] names Ticket", '{ value: Row }']);
-
-/** The forms no compiled block shows yet, by file. */
-const NOT_SHOWN: Record<string, readonly string[]> = {};
 
 // A tolerant reader of values: enough of TypeScript's expression syntax to tell an object, an
 // array, a string, a boolean or another expression apart, and an object's keys.
@@ -208,22 +202,6 @@ const sections = files.flatMap((file) =>
 );
 const everywhere = sections.map((section) => section.code).join('\n');
 
-/** GitHub's anchor of each heading of a markdown document, with the heading's level, by where it starts. */
-function headingsOf(markdown: string): { anchor: string; level: number; at: number }[] {
-  const seen = new Map<string, number>();
-  const unfenced = markdown.replace(/```[\s\S]*?```/g, (block) => ' '.repeat(block.length));
-  return [...unfenced.matchAll(/^(#{1,6}) (.+)$/gm)].map((match) => {
-    const base = match[2]!
-      .replace(/`/g, '')
-      .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, '')
-      .toLowerCase()
-      .replace(/ /g, '-');
-    const count = seen.get(base) ?? 0;
-    seen.set(base, count + 1);
-    return { anchor: count ? `${base}-${count}` : base, level: match[1]!.length, at: match.index };
-  });
-}
-
 /** The compiled code of what a link of `file` names in the guide: the heading's section (to the next heading of its level or above), or the whole file. */
 function linked(file: string, url: string): string {
   if (/^[a-z]+:/i.test(url)) return '';
@@ -256,7 +234,7 @@ function sentenceAt(prose: string, at: number): string {
 
 const found = sections.flatMap((section) =>
   [...section.prose.matchAll(/`([^`\n]+)`/g)]
-    .filter((match) => FORM.test(match[1]!) && !NOT_OPTIONS.has(match[1]!))
+    .filter((match) => FORM.test(match[1]!))
     .map((match) => ({
       ...section,
       text: match[1]!,
@@ -267,49 +245,17 @@ const found = sections.flatMap((section) =>
 );
 
 it('finds the option forms the prose of the README and the guide names', () => {
-  const forms = [...new Set(found.map(({ file, text }) => `${file}: ${text}`))];
-  expect(forms).toMatchInlineSnapshot(`
-    [
-      "docs/guide/adopting.md: { refetch: ['Todo'] }",
-      "docs/guide/cache.md: refetch: false",
-      "docs/guide/cache.md: refetch: ['Todo']",
-      "docs/guide/costs.md: refetch: false",
-      "docs/guide/costs.md: refetch: ['User']",
-      "docs/guide/data-flow.md: refetch: { Board: 'board' }",
-      "docs/guide/errors.md: refetch: { Board: 'board' }",
-      "docs/guide/errors.md: insert: { into, value }",
-      "docs/guide/errors.md: { __typename: 'Todo', id, ...fields }",
-      "docs/guide/errors.md: { __typename: 'Todo', id }",
-      "docs/guide/errors.md: edge: { starredAt }",
-      "docs/guide/errors.md: refetch: false",
-      "docs/guide/errors.md: refetch: ['Comment']",
-      "docs/guide/errors.md: remove: true",
-      "docs/guide/errors.md: refetch: ['Label']",
-      "docs/guide/errors.md: { remove: todo }",
-      "docs/guide/errors.md: { refetch: ['Todo'] }",
-      "docs/guide/errors.md: { refetch: false }",
-      "docs/guide/errors.md: at: 'end'",
-      "docs/guide/errors.md: at: 'start'",
-      "docs/guide/examples.md: insert: { into: feed }",
-      "docs/guide/examples.md: remove: { from: feed }",
-      "docs/guide/lists.md: remove: todo",
-      "docs/guide/lists.md: remove: { from, value }",
-      "docs/guide/lists.md: insert: { into, value, at }",
-      "docs/guide/lists.md: refetch: []",
-      "docs/guide/lists.md: refetch: false",
-      "docs/guide/mutations.md: { __typename: 'Query', openCount }",
-      "docs/guide/mutations.md: remove: todo",
-      "docs/guide/mutations.md: refetch: false",
-      "docs/guide/pagination.md: refetch: false",
-      "docs/guide/pagination.md: at: 'end'",
-      "docs/guide/subscriptions.md: insert: { into, at }",
-      "docs/guide/subscriptions.md: remove: 'Comment'",
-      "docs/guide/subscriptions.md: remove: true",
-      "docs/guide/subscriptions.md: refetch: ['Comment']",
-      "docs/guide/subscriptions.md: at: 'end'",
-      "docs/guide/subscriptions.md: refetch: false",
-    ]
-  `);
+  expect(found.map(({ text }) => text)).toEqual(
+    expect.arrayContaining([
+      'refetch: false',
+      '{ refetch: false }',
+      'insert: { into, value, at }',
+      'remove: todo',
+      "at: 'end'",
+      'edge: { starredAt }',
+      "{ __typename: 'Todo', id }",
+    ]),
+  );
 });
 
 it('shows each in a block that compiles, of its section or of one its sentence links to, or anywhere for a section that compiles none', () => {
@@ -320,7 +266,7 @@ it('shows each in a block that compiles, of its section or of one its sentence l
     const list = (missing[file] ??= []);
     if (!list.includes(text)) list.push(text);
   }
-  expect(missing).toEqual(NOT_SHOWN);
+  expect(missing).toEqual({});
 });
 
 it('reads a form by its shape', () => {

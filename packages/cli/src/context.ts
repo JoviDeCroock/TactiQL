@@ -36,6 +36,12 @@ interface JsonDiagnostic {
   fix: { description: string; suggested?: true; edits: { file: string; range: { start: Position; end: Position }; text: string }[] } | undefined;
 }
 
+/** 1-based line and column of an offset in a module's text, as `at`, `why` and the diagnostics count them. */
+export function positionIn(text: string, offset: number): { line: number; column: number } {
+  const before = text.slice(0, offset);
+  return { line: before.split('\n').length, column: offset - (before.lastIndexOf('\n') + 1) + 1 };
+}
+
 /**
  * Turns offsets into 1-based lines and columns, reading each file once: its text without a byte order mark, which
  * the compiler's offsets are in (see `sourceText`).
@@ -53,9 +59,7 @@ class Positions {
       }
       this.texts.set(file, text);
     }
-    const before = text.slice(0, offset);
-    const line = before.split('\n').length;
-    return { line, column: offset - (before.lastIndexOf('\n') + 1) + 1, offset };
+    return { ...positionIn(text, offset), offset };
   }
 
   range(file: string, start: number, end: number): { start: Position; end: Position } {

@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit, MEASURES } from '../../../vitest.shared.ts';
 import { countRequests } from '../bench/app.ts';
+import { ABSTRACT, MEMBER } from './chain.ts';
 import { withinMeasure } from './measures.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -17,10 +18,6 @@ const fixtures = join(here, 'fixtures');
 
 /** A line that asks the checker for a call's signature, or reads the declaration of one. */
 const SITE = /getResolvedSignature|calleeFunction\(|signature\.declaration|this\.signatureOf\(|\bsignatureOf\(mod\b/;
-/** A member of a class (`CLASS`), at the indentation of one. */
-const MEMBER = /^ {2}(?:private |protected |public |static |readonly |async |get |abstract )*([\w$]+)(?:<[^>]*>)?\(/;
-/** A member declared `abstract` in a base class: a signature with no body, so never a site. */
-const ABSTRACT = /^ {2}(?:private |protected |public )?abstract /;
 const CLASS = /^(?:export )?(?:abstract )?class /;
 /** A function at the top of a module. */
 const FUNCTION = /^(?:export )?(?:async )?function\*? ?([\w$]+)(?:<[^>]*>)?\(/;
@@ -35,14 +32,10 @@ interface Site {
 
 /** Every site of a source file, with the method (or function) it is in. */
 function sitesOf(file: string): Site[] {
-  return sitesIn(file, readFileSync(join(src, file), 'utf8'));
-}
-
-/** Every site of the text of `file`, with the method (or function) it is in. */
-function sitesIn(file: string, source: string): Site[] {
   const out: Site[] = [];
   let method = '(module)';
   let inClass = false;
+  const source = readFileSync(join(src, file), 'utf8');
   source.split('\n').forEach((text, index) => {
     if (CLASS.test(text)) inClass = true;
     else if (text.startsWith('}')) inClass = false;
@@ -95,19 +88,6 @@ describe('SOUNDNESS.md', () => {
       counted[`${site.file} ${site.method}`] = (counted[`${site.file} ${site.method}`] ?? 0) + 1;
     const listed = Object.fromEntries(table.map((row) => [`${row.file} ${row.method}`, row.sites]));
     expect(counted).toEqual(listed);
-  });
-
-  it('counts no site in an abstract declaration, which ends the member above it', () => {
-    // A base class of a chain (`OperationLink`) declares what it calls further up as abstract: `calleeFunction(` there is a signature, not a site of `read`.
-    const source = [
-      'export abstract class Section {',
-      '  protected read(call: CallLike) {',
-      '    return this.signatureOf(call);',
-      '  }',
-      '  protected abstract calleeFunction(node: CallLike): FnNode | undefined;',
-      '}',
-    ].join('\n');
-    expect(sitesIn('section.ts', source).map((site) => `${site.method}:${site.line}`)).toEqual(['read:2']);
   });
 
   it('names for each row a fixture that a test compiles', () => {

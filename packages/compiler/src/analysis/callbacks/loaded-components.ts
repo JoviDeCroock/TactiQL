@@ -42,7 +42,6 @@ function readLazyComponent(mod: ModuleAnalysis, call: Ast.CallExpression): { fn:
   // A function written in the call that loads no module (`useMemo(() => ...)`, `map((todo) => ...)`): no loader.
   if (isFunctionLiteral(mod, skipOuter(mod, first)) && !loadsModule(k, skipOuter(mod, first))) return undefined;
   const loader = constLoader(mod, first);
-  if (!loader) return undefined;
   const loaded = loadedBy(k, loader);
   // A loader handed in (a prop, a parameter) is told by its type where the error needs it: see `unreadLoader`.
   // (Options whose `loader` a spread after it may replace, `dynamic({ loader: a, ...options })`, read as none: see `loaderArgument`.)
@@ -58,7 +57,7 @@ function readLazyComponent(mod: ModuleAnalysis, call: Ast.CallExpression): { fn:
 }
 
 /** The loader a `lazy()` / `dynamic()` argument is: itself, or what the `const` it names holds (of this module or one it imports). */
-function constLoader(mod: ModuleAnalysis, node: Ast.Node): Ast.Node | undefined {
+function constLoader(mod: ModuleAnalysis, node: Ast.Node): Ast.Node {
   const k = mod.kind;
   let loader = skipOuter(mod, node);
   for (let depth = 0; depth < 8 && loader.kind === k.Identifier; depth++) {
@@ -171,11 +170,9 @@ export function unreadLoaderWhy(mod: ModuleAnalysis, call: Ast.CallExpression): 
   return `"${shortText(mod, loader)}" takes the component some other way`;
 }
 
-/** Whether a library call's argument is a loader: a function that loads a module (`import()`), or a value of a type taking nothing and returning a promise. */
+/** Whether a library call's argument, no function written there, is a loader: a value of a type taking nothing and returning a promise. */
 function isLoader(mod: ModuleAnalysis, node: Ast.Node): boolean {
-  const k = mod.kind;
   const value = skipOuter(mod, node);
-  if (isFunctionLiteral(mod, value) && loadsModule(k, value)) return true;
   return mod.facts.callSignaturesOf(withoutNullish(mod, typeAt(mod, value))).some((signature) => signature.parameters.length === 0 &&
     !!mod.facts.propertySymbol(withoutNullish(mod, mod.checker.getReturnTypeOfSignature(signature)), 'then'));
 }

@@ -1,5 +1,5 @@
 # The schema of the runtime's optimistic scenarios (packages/runtime/test/optimistic.ts):
-# print-scenarios.test.ts runs what this compiles against that server.
+# print-against-log-scenarios.test.ts runs what this compiles against that server, and holds the two schemas equal.
 type Query {
   todos(limit: Int): [Todo!]!
   todo(id: ID!): Todo

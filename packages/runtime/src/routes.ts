@@ -15,7 +15,7 @@ import { artifactOf, type FeedRoute } from './index.ts';
 export interface RouteNote {
   readonly route: FeedRoute;
   readonly variables: Readonly<Record<string, unknown>>;
-  /** The parent's operation and query key, and the response path to the entity in its data. */
+  /** The parent's operation and query key (the path to the entity in its data is `route.path`). */
   readonly parent: string;
   readonly key: number;
 }

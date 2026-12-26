@@ -4,26 +4,19 @@
  * later.md, "On the server": "a failed part shows the same fallback after it, with no request
  * until `retry`"; "Graphcache: as above".
  */
-import { cacheExchange, type Exchange } from '@urql/core';
-import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import { createElement } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { afterCacheExchange } from '../../src/reasons.ts';
 import { refetch } from '../../src/react.ts';
 import { requestLog, resetHydration } from '../../src/testing.ts';
 import { createDeferServer, gate } from '../incremental.ts';
 import { until } from '../scenarios.ts';
-import { untilSteady } from '../../../../vitest.shared.ts';
 
-vi.mock('@tactiql/runtime/insert-html', async () => {
-  const { createContext, useContext } = await import('react');
-  const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
-  return { Inserting, useInsertHTML: () => useContext(Inserting) };
-});
+vi.mock('@tactiql/runtime/insert-html', () => import('../insert-html-mock.ts'));
 const {
   TodoPage,
   apiOf,
   asServer,
+  caches,
   installDOM,
   newPage,
   tactiqlLines,
@@ -31,17 +24,13 @@ const {
   reveal,
   runScripts,
   seen,
+  steady,
   streamRequest,
   under,
 } = await import('./harness.ts');
 
 afterEach(resetHydration);
 
-const caches: [string, () => Exchange[]][] = [
-  ['document cache', () => [cacheExchange]],
-  ['Graphcache', () => [graphcache()]],
-  ['Graphcache, afterCacheExchange()', () => [graphcache(), afterCacheExchange()]],
-];
 const DID_NOT_ARRIVE = /^first;viewer me;failed: .*the part TodoPage_Comments did not arrive/;
 const ends = [
   ['the part failed', /^first;viewer me;failed: .*the comments of t1 failed/],
@@ -75,13 +64,6 @@ describe.each(caches)('a streamed page whose part did not come, hydrated on %s',
     React = await import('react');
     ReactDOM = await import('react-dom/client');
   });
-  /** Looks until `check` passes, letting React work between looks, then checks again after a quiet `ms` (untilSteady). */
-  const steady = (check: () => void, ms = 50) =>
-    untilSteady(check, {
-      timeout: 5_000,
-      turn: () => React.act(async () => void (await new Promise((resolve) => setTimeout(resolve, 2)))),
-      quiet: () => React.act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms)))),
-    });
   afterEach(async () => {
     pageState.ready = 'complete';
     await leave?.();
@@ -121,12 +103,13 @@ describe.each(caches)('a streamed page whose part did not come, hydrated on %s',
     container.innerHTML = html;
     reveal(container);
     const errors: unknown[] = [];
+    const caught: unknown[] = [];
     let root!: ReturnType<typeof ReactDOM.hydrateRoot>;
     await React.act(async () => {
       root = ReactDOM.hydrateRoot(
         container as unknown as Element,
         under(api.client, createElement(TodoPage, { id: 't1' })),
-        { onRecoverableError: (error) => errors.push(error) },
+        { onRecoverableError: (error) => errors.push(error), onCaughtError: (error) => caught.push(error) },
       );
     });
     const log = requestLog(api.client);
@@ -134,7 +117,7 @@ describe.each(caches)('a streamed page whose part did not come, hydrated on %s',
       log.stop();
       await React.act(async () => root.unmount());
     };
-    return { server, api, container, errors, log };
+    return { server, api, container, errors, caught, log };
   }
 
   it.each(ends)(
@@ -146,14 +129,16 @@ describe.each(caches)('a streamed page whose part did not come, hydrated on %s',
       for (const flush of flushes) runScripts(flush);
       const said = vi.spyOn(console, 'error').mockImplementation(() => {});
       try {
-        const { server, container, errors } = await hydrate(flushes.map((flush) => flush.html).join(''));
+        const { server, container, errors, caught } = await hydrate(flushes.map((flush) => flush.html).join(''));
         await steady(() =>
           expect({
             text: container.textContent,
             requests: server.requests.length,
             hydrationErrors: errors.length,
+            // Nothing was thrown to the <Later>: the HTML's fallback stays as it is.
+            caught,
             said: tactiqlLines(said),
-          }).toEqual({ text: expect.stringMatching(shows), requests: 0, hydrationErrors: 0, said: [] }),
+          }).toEqual({ text: expect.stringMatching(shows), requests: 0, hydrationErrors: 0, caught: [], said: [] }),
         );
       } finally {
         said.mockRestore();

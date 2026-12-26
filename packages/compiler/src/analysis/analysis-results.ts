@@ -1,6 +1,6 @@
 /**
  * What the analysis of a module hands the compiler, the linker and `tactiql why`: the result
- * types other modules read, re-exported by analyze.ts.
+ * types other modules read.
  */
 import type { Ast } from '../checker/backend.ts';
 import type { Argument, OperationIR, RootIR, SelectionSet } from '../ir.ts';

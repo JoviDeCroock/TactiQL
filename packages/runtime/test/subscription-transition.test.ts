@@ -2,19 +2,11 @@
  * A subscription event that arrives while a React transition that changes its reducer is
  * suspended: it is folded with the reducer of the render on screen. Preact has no transitions.
  */
-import { Window } from 'happy-dom';
 import { Client, subscriptionExchange, type ExecutionResult } from '@urql/core';
 import { expect, it } from 'vitest';
 import type { OperationArtifact } from '../src/index.ts';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const { Suspense, act, createElement: h, startTransition, useState } = await import('react');
 const { createRoot } = await import('react-dom/client');

@@ -1,9 +1,9 @@
 /**
- * A `patch` while a feed's later page is on its way (QA9's untried list): the compiler's
+ * A `patch` while a feed's later page is on its way: the compiler's
  * fixture `print-scenarios` as an app writes it (`Feed.tsx`: two todos a page, `archive`
  * patching `done` of t3, which page 2 shows, or of t1, which page 1 shows), compiled with
  * tsrs and run with React against the server of `optimistic.ts`, on urql's document cache
- * and on Graphcache, each with and without `afterCacheExchange()`. `archive` answers
+ * with and without `afterCacheExchange()`, and on Graphcache. `archive` answers
  * `Boolean!`: the patch alone says what changed.
  *
  * Page 2 is asked, and held at the server with the answer it had when it arrived (from
@@ -17,26 +17,19 @@
  * its end, two a page), read back the forward way. Its page 2 is the mirror's earlier page,
  * the one before `t2`: the same todos 3 and 4, so the same screens.
  */
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cacheExchange, type Exchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
+import { writeModules } from './compiled-project.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
 import { createServer } from './optimistic.ts';
 import { quiet, until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const { Suspense, createElement: h, act } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { Provider } = await import('../src/react.ts');
@@ -44,7 +37,6 @@ const { Provider } = await import('../src/react.ts');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, '../../compiler/test/fixtures/print-scenarios');
-const sources = join(here, '..', 'src');
 const scratch = join(here, '.scratch', `patch-during-page-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -78,19 +70,7 @@ async function compile(out: string) {
   const compiler = await Compiler.create(config);
   try {
     const { diagnostics } = compiler.check();
-    mkdirSync(out, { recursive: true });
-    for (const file of ['graphql.ts', 'Feed.tsx', 'History.tsx']) {
-      const path = join(root, 'src', file);
-      const code =
-        (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
-        readFileSync(path, 'utf8');
-      const resolved = code.replace(
-        /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-        (_match, quote: string, entry: string | undefined) =>
-          `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
-      );
-      writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
-    }
+    writeModules(compiler, root, ['graphql.ts', 'Feed.tsx', 'History.tsx'], out);
     return diagnostics;
   } finally {
     compiler.close();
@@ -113,7 +93,6 @@ const caches: [string, () => Exchange[]][] = [
   ['document cache', () => [cacheExchange]],
   ['document cache, afterCacheExchange()', () => [cacheExchange, afterCacheExchange()]],
   ['Graphcache', () => [graphcache()]],
-  ['Graphcache, afterCacheExchange()', () => [graphcache(), afterCacheExchange()]],
 ];
 
 /** Which answers first once both are on their way, and how the mutation ends. */

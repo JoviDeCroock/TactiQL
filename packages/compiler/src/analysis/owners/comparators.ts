@@ -131,8 +131,8 @@ export function comparatorWhy(mod: ModuleAnalysis, fn: FnNode): string | undefin
  * `const { author } = todo`), tested, or handed whole to a component or to a function of the project, and the function
  * itself is not handed to a library as a later argument (memo's comparator, which the library calls with the props).
  * Anything else (`get(todo, 'author.name')`, a table's `data: [row]`, a copy) takes the prop where the compiler does not
- * follow it: the prop gets no slots, and its whole schema object is said where the data is passed (TACTIQL1007), as
- * before such a prop had them. Only syntax: an alias of the prop (`const t = todo`) is taken out of sight too.
+ * follow it: the prop gets no slots, and its whole schema object is said where the data is passed (TACTIQL1007).
+ * Only syntax: an alias of the prop (`const t = todo`) is taken out of sight too.
  */
 export function projectionHeld(mod: ModuleAnalysis, fn: FnNode, parameter: Ast.ParameterDeclaration, member: string): boolean {
   return !projectionBlock(mod, fn, parameter, member);

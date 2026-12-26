@@ -14,10 +14,10 @@ import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import type { Compiler } from '../compiler/compiler.ts';
 import type { LinkedOperation } from '../compiler/compiler-types.ts';
 import type { Diagnostic } from '../diagnostics/diagnostics.ts';
-import type { FragmentIR, OperationIR, RootIR, SelectionSet, SpreadNode } from '../ir.ts';
+import { pathTo, walkSelectionSets, type FragmentIR, type OperationIR, type RootIR, type SelectionSet, type SpreadNode } from '../ir.ts';
 import { frameMethods } from '../checker/text-reads.ts';
 import { getNullableType, isListType } from 'graphql';
-import { innermost, pathTo, schemaFieldsOf, Why } from './why-module.ts';
+import { innermost, schemaFieldsOf, Why } from './why-module.ts';
 
 /**
  * - `read`: a read of schema data the compiler selected.
@@ -229,7 +229,7 @@ export function inclusions(
 
 /** Each place a spread comes from, as a spread of its own (the first is the spread itself): its guards are each place's. */
 const placesOf = new WeakMap<SpreadNode, readonly SpreadNode[]>();
-export function spreadPlaces(spread: SpreadNode): readonly SpreadNode[] {
+function spreadPlaces(spread: SpreadNode): readonly SpreadNode[] {
   if (!spread.sites?.length) return [spread];
   let places = placesOf.get(spread);
   if (!places) placesOf.set(spread, places = [spread, ...spread.sites.map((site) => ({ ...spread, start: site.start, end: site.end, sites: undefined }))]);
@@ -474,9 +474,9 @@ export function guardedAt(compiler: Compiler, file: string, line: number, column
 
 /** Every spread of a selection set, at any depth of its fields and inline fragments. */
 function walkSpreads(set: SelectionSet, visit: (spread: SpreadNode) => void): void {
-  for (const spread of set.spreads.values()) visit(spread);
-  for (const field of set.fields.values()) if (field.set) walkSpreads(field.set, visit);
-  for (const inline of set.inline.values()) walkSpreads(inline, visit);
+  walkSelectionSets(set, (each) => {
+    for (const spread of each.spreads.values()) visit(spread);
+  });
 }
 
 /** A call on a line that is not a read of schema data (see `ModuleAnalysis.callsIn`), at its 1-based position. */

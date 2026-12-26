@@ -1,6 +1,6 @@
 /**
- * Declarations few modules write, which stopped the compiler or broke the build: a const that names itself, an item an
- * array pattern skips, and an entry of the generated module that a module exports again. And ones whose reads were
+ * Declarations few modules write, which can stop the compiler or break the build: a const that names itself, an item an
+ * array pattern skips, and an entry of the generated module that a module exports again. And ones whose reads are easily
  * missed or asked too much: a `reduce` callback with a rest parameter, an object's function assigned again.
  */
 import { describe, expect, it } from 'vitest';
@@ -22,7 +22,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('odd declarations on %s', (ba
       const { diagnostics, operations } = await checkProject(
         SDL,
         {
-          'package.d.ts': `declare module 'shower' { export function show(value: unknown): void; export type Feed = any; }`,
+          'package.d.ts': `declare module 'shower' { export function show(value: unknown): void; }`,
           'circle.ts': `import { show } from 'shower';
 import { startMutation, startQuery } from './graphql';
 // @ts-expect-error
@@ -51,8 +51,8 @@ export function useAdd() {
         },
         backend,
       );
-      expect(operations.some((operation) => operation.document.includes('text'))).toBe(true);
-      expect(diagnostics.filter((diagnostic) => diagnostic.file.endsWith('package.d.ts'))).toEqual([]);
+      expect(operations.find((each) => each.kind === 'query')!.document).toMatch(/\btext\b/);
+      expect(diagnostics.map((each) => `${each.line} ${each.code}`)).toEqual(['22 TACTIQL1127']);
     },
     compileLimit(3),
   );

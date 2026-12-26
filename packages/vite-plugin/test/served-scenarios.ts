@@ -189,7 +189,7 @@ export const scenarios: Scenario[] = [
     steps: [
       ['TodoRow imports ./Prio, which is Prio.tsx', withPrio],
       [
-        'Prio.tsx exists; then Prio.ts appears and reads todo.due',
+        'Prio.tsx is created',
         (root) => {
           write(root, 'src/todos/Prio.tsx', PRIO);
         },
@@ -561,7 +561,7 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
-    // Only the operations snapshot shows a page the dev server never loads (see `SnapshotTracker.update`):
+    // Only the operations snapshot shows a page the dev server never loads (see `SnapshotTracker.updateSteps`):
     // its fragment's module, then a key another caller of its keyed helper takes from a fourth module.
     name: 'a page the dev server never loads: its fragment changes, then a key a fourth module declares',
     tools: ['vite'],
@@ -604,7 +604,7 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
-    // A class only test files make is no candidate for a call by type (see `ModuleAnalysis.implementationsOf`) until a
+    // A class only test files make is no candidate for a call by type (see `Compiler.implementationsByType`) until a
     // module of the app imports it: that module imports neither the view nor the class's module.
     name: 'a module of the app starts importing a test module whose class a view calls by type',
     steps: [
@@ -1065,34 +1065,6 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
-    name: 'a type alias in another module',
-    bodies: true,
-    steps: [
-      [
-        'a module reads rows through RowFields from types.ts',
-        (root) => {
-          write(
-            root,
-            'src/todos/Plain.tsx',
-            "import type { RowFields } from '../types';\nimport { startQuery } from '../graphql';\n\nfunction text(row: RowFields) {\n  return row.text;\n}\n\nexport function Plain() {\n  return <p>{startQuery().todos({ limit: 1 }).map((todo) => text(todo)).join()}</p>;\n}\n",
-          );
-          // What the dev server serves is what the entry reaches.
-          replace(
-            root,
-            'src/main.tsx',
-            "import { App } from './App';",
-            "import { App } from './App';\nimport './todos/Plain';",
-          );
-        },
-      ],
-      [
-        'RowFields picks status too',
-        (root) => replace(root, 'src/types.ts', "'id' | 'text'", "'id' | 'text' | 'status'"),
-      ],
-    ],
-  },
-  // V-3: the config.
-  {
     name: 'the config changes while it runs',
     steps: [
       [
@@ -1144,7 +1116,6 @@ export const scenarios: Scenario[] = [
       ['fixed, with keyFields back', (root) => replace(root, 'tactiql.config.ts', '  keyFields: false,,,\n', '')],
     ],
   },
-  // V-5: the tsconfig it extends.
   {
     name: 'paths in the tsconfig the project extends',
     tools: ['vite', 'esbuild', 'webpack'],
@@ -1234,7 +1205,6 @@ export const scenarios: Scenario[] = [
       ],
     ],
   },
-  // V-1: a package that appears.
   {
     name: 'a package that appears in node_modules',
     steps: [
@@ -1278,7 +1248,7 @@ export const scenarios: Scenario[] = [
       ],
     ],
   },
-  // V-4: an import in other case (on a case-insensitive volume) is TACTIQL1260 in the module
+  // An import in other case (on a case-insensitive volume) is TACTIQL1260 in the module
   // that writes it. Elsewhere a cold build names TodoRow's fragment after the spelling the
   // program met first (todorow_TodoRow_todo), so only DetailPage is compared until it is fixed.
   {
@@ -1299,8 +1269,8 @@ export const scenarios: Scenario[] = [
         (root) => replace(root, 'src/pages/DetailPage.tsx', "'../todos/todorow'", "'../todos/TodoRow'"),
       ],
     ],
-  }, // AH-3: what a session keeps across edits (what each module's queries select, for what
-  // mutation results select with \`mutationResults: 'shared'\`), and what it keys on.
+  },
+  // What a session keeps across edits, and what it keys on.
   {
     name: 'a mutation result follows what a query in another module selects',
     bodies: true,

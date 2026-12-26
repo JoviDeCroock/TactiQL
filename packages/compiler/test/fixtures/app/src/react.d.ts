@@ -6,7 +6,6 @@ interface Context<T> {
   (props: { value: T; children?: unknown }): JSX.Element;
   readonly Provider: (props: { value: T; children?: unknown }) => JSX.Element;
   readonly Consumer: (props: { children: (value: T) => unknown }) => JSX.Element;
-  displayName?: string;
 }
 declare function useContext<T>(context: Context<T>): T;
 declare function use<T>(context: Context<T>): T;

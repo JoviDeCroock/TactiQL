@@ -15,8 +15,8 @@ import { withoutNullish } from '../callbacks/expected-types.ts';
 import { writtenValue } from '../resolution/lost-reads.ts';
 import { resolve } from '../resolution/traced-values.ts';
 import { listItemTypes } from './row-types.ts';
-import { shortText } from '../provenance.ts';
-import { unseenFields, unseenNote } from './unnamed-fields.ts';
+import { shortText, stringKey } from '../provenance.ts';
+import { UNSEEN_FIELD, unseenNote } from './unnamed-fields.ts';
 
 /**
  * What a function called with schema data was made by, when it was made by a call of code out of sight (lodash/fp's
@@ -53,11 +53,7 @@ export function composedKeys(mod: ModuleAnalysis, call: Ast.CallExpression): { s
     if (step.kind !== k.CallExpression || !isExternalCall(mod, step as Ast.CallExpression)) continue;
     for (const given of (step as Ast.CallExpression).arguments) {
       const value = skipOuter(mod, given);
-      const text = (node: Ast.Node) => {
-        const literal = skipOuter(mod, node);
-        return literal.kind === k.StringLiteral || literal.kind === k.NoSubstitutionTemplateLiteral ? (literal as Ast.StringLiteral).text : undefined;
-      };
-      const texts = value.kind === k.ArrayLiteralExpression ? (value as Ast.ArrayLiteralExpression).elements.map(text) : [text(value)];
+      const texts = value.kind === k.ArrayLiteralExpression ? (value as Ast.ArrayLiteralExpression).elements.map((each) => stringKey(mod, each)) : [stringKey(mod, value)];
       for (const key of texts) if (key !== undefined) out.push({ step: step as Ast.CallExpression, key });
     }
   }
@@ -118,7 +114,7 @@ export function curriedRefused(mod: ModuleAnalysis, input: Input, node: Ast.Call
     const made = keyed || composition ? undefined : madeStep(mod, source.call);
     if (made) {
       const head = shortText(mod, source.call.expression).replace(/<[^<>]*>$/, '');
-      const fix = `${head}((item: ${typenames[0]}) => item.${unseenFields()[0]}, ${data})`;
+      const fix = `${head}((item: ${typenames[0]}) => item.${UNSEEN_FIELD}, ${data})`;
       reportAt(mod, 'error', codes.callbackUnbound, input.expression,
         `Cannot see which fields "${callee}" reads on "${data}": it calls "${shortText(mod, made)}", a function a library made from the ` +
           'arguments it was given, with the data, and what it reads is in those, which the compiler does not follow. Write the ' +

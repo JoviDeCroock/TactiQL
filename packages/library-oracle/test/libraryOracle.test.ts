@@ -32,6 +32,7 @@ import {
 import { renderer, type Rendered } from './render.mts';
 
 const root = join(import.meta.dirname, 'fixtures', 'oracle');
+const schema = join(import.meta.dirname, '..', '..', 'compiler', 'test', 'fixtures', 'soundness', 'schema.graphql');
 const probes = join(root, 'src', 'probes');
 const files = readdirSync(probes)
   .filter((name) => name.endsWith('.tsx'))
@@ -74,7 +75,7 @@ const SAID: Record<string, { said: string[]; unselected: string[]; says?: string
     unselected: [],
     says: ['Hand "produce" the data and the function in one call'],
   },
-  // A column helper's function reading the row by lodash's get with a path: said at the row (was silent, QA20a).
+  // A column helper's function reading the row by lodash's get with a path: said at the row.
   'tableGets.tsx#V8HelperGet': {
     said: ['10:54 TACTIQL1001'],
     unselected: ['todos.author'],
@@ -165,7 +166,7 @@ const scratch = mkdtempSync(join(tmpdir(), 'tactiql-library-oracle-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 function render(file: string, components: { name: string; documents: string[] }[]) {
-  const request = JSON.stringify({ file, schema: join(root, 'schema.graphql'), components });
+  const request = JSON.stringify({ file, schema, components });
   const known = renders.get(request);
   if (known) return known;
   const path = join(scratch, `${renders.size}.json`);
@@ -223,7 +224,7 @@ function saidIn(
 it(
   "type checks the probes against the packages' declarations",
   () => {
-    writeSchemaModule(resolveConfig({ root, schema: 'schema.graphql' }));
+    writeSchemaModule(resolveConfig({ root, schema }));
     const tsc = join(import.meta.dirname, '../../../node_modules/typescript/bin/tsc');
     execFileSync(process.execPath, [tsc, '-p', join(root, 'tsconfig.json')], { stdio: 'inherit' });
   },
@@ -241,8 +242,8 @@ it('pins every module compiled only', () => {
 describe.each(backends)("real libraries run on the oracle's data, compiled on %s", (backend) => {
   let compiler: Compiler;
   beforeAll(async () => {
-    writeSchemaModule(resolveConfig({ root, schema: 'schema.graphql' }));
-    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    writeSchemaModule(resolveConfig({ root, schema }));
+    compiler = await Compiler.create(resolveConfig({ root, schema, backend }));
   }, compileLimit(3));
   afterAll(() => compiler?.close());
 

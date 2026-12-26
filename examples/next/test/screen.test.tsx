@@ -27,21 +27,23 @@ function Screen() {
   );
 }
 
+const texts = ['one', 'two', 'three'];
+/** Each page from the arguments the feed sends: `after` is the cursor of the last item. */
+const todoPages = ({ first, after }: { first: number; after?: string | null }) => {
+  const start = after ? Number(after) : 0;
+  const edges = texts.slice(start, start + first).map((text, index) => ({ cursor: String(start + index + 1), node: { id: `f${start + index + 1}`, text } }));
+  return { edges, pageInfo: { hasNextPage: start + first < texts.length, endCursor: edges.at(-1)?.cursor ?? null } };
+};
+
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 5)));
 
 it('pages a feed, runs a mutation shown at once, and follows a live query, each click sending what it should', async () => {
-  const texts = ['one', 'two', 'three'];
   const status = { t1: 'OPEN' as 'OPEN' | 'DONE' };
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   const fixture = {
     query: {
-      // Each page from the arguments the feed sends: `after` is the cursor of the last item.
-      todoPages: ({ first, after }) => {
-        const start = after ? Number(after) : 0;
-        const edges = texts.slice(start, start + first).map((text, index) => ({ cursor: String(start + index + 1), node: { id: `f${start + index + 1}`, text } }));
-        return { edges, pageInfo: { hasNextPage: start + first < texts.length, endCursor: edges.at(-1)?.cursor ?? null } };
-      },
+      todoPages,
       todo: ({ id }) => ({ id, status: status.t1, text: 'Write tests', author: { avatar: 'avatar', id: 'u1', name: 'Ada' } }),
     },
     mutation: {
@@ -100,19 +102,9 @@ it('pages a feed, runs a mutation shown at once, and follows a live query, each 
 });
 
 it("logs a feed's page answered with neither data nor errors as failed, as the feed takes it", async () => {
-  const texts = ['one', 'two', 'three'];
-  const fixture = {
-    query: {
-      todoPages: ({ first, after }) => {
-        const start = after ? Number(after) : 0;
-        const edges = texts.slice(start, start + first).map((text, index) => ({ cursor: String(start + index + 1), node: { id: `f${start + index + 1}`, text } }));
-        return { edges, pageInfo: { hasNextPage: start + first < texts.length, endCursor: edges.at(-1)?.cursor ?? null } };
-      },
-    },
-  } satisfies ClientFixture;
   // A server that answers the second page with `{ "data": null }`.
   const empty = mapExchange({ onResult: (result) => (result.operation.variables?.after === '2' ? { ...result, data: null } : result) });
-  const client = mockClient(fixture, { exchanges: [cacheExchange, empty] });
+  const client = mockClient({ query: { todoPages } }, { exchanges: [cacheExchange, empty] });
   const log = requestLog(client);
   const container = document.createElement('div');
   await act(async () => createRoot(container).render(<Provider value={client}><Suspense fallback="loading feed"><Feed /></Suspense></Provider>));

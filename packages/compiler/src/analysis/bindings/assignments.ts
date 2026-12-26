@@ -21,10 +21,6 @@ import { patternSources } from '../written-places.ts';
 import { signalRead } from '../returns/settled-bindings.ts';
 import { pureCall, pureOperands, whyNotPure } from '../hoisting/pure-calls.ts';
 
-// ---------------------------------------------------------------------------
-// Writes: bindings that are assigned after their declaration
-// ---------------------------------------------------------------------------
-
 /** An assignment that leaves the value written in the target: `=`, `??=`, `||=`, `&&=`. */
 export function keepsWhatIsSet(mod: ModuleAnalysis, assignment: Ast.BinaryExpression): boolean {
   const k = mod.kind;
@@ -327,11 +323,7 @@ export function classifyWrite(mod: ModuleAnalysis, reference: Ast.Node, out: Wri
     // (`[x = fallback] = list`: the default is one value, the element another.)
     if (operator === k.EqualsToken) return destructuredWrite(mod, reference, out);
     // Arithmetic and concatenation (`+=`) cannot produce schema objects.
-    if (
-      operator === k.QuestionQuestionEqualsToken ||
-      operator === k.BarBarEqualsToken ||
-      operator === k.AmpersandAmpersandEqualsToken
-    ) {
+    if (keepsWhatIsSet(mod, parent)) {
       out.push({ kind: 'value', node: parent.right });
     } else {
       out.push({ kind: 'other', node: parent });

@@ -2,7 +2,7 @@
  * A nested feed read again by the path each parent took (no `node()`, no key lookup): its own
  * pages operation is never sent and has no document, so it is in no list of operations that
  * commands parse documents from; `check().unsent` names it with the operations that send its
- * pages. Every command runs on such an app, with Graphcache listed in package.json and
+ * pages. Every command runs on such an app, with `graphcache: true` in the config and
  * without: check, codegen --snapshot, print of a mutation with a patch, print --json, persist,
  * diff. And the command boundary: a throw in tactiql itself is said by what it was doing, as a
  * bug to report, with the stack only under TACTIQL_DEBUG=1.
@@ -11,12 +11,12 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { format } from 'node:util';
 import { Compiler, resolveConfig, type LinkedOperation } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { main, useCompilerPool } from '../dist/index.js';
-import { oneAtATime } from './in-process.ts';
+import { useCompilerPool } from '../dist/index.js';
+import { git } from './git.ts';
+import { runCli } from './in-process.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'tactiql.js');
@@ -128,16 +128,6 @@ function tactiql(cwd: string, ...args: string[]) {
   };
 }
 
-function git(cwd: string, ...args: string[]) {
-  const result = spawnSync(
-    'git',
-    ['-c', 'user.name=tactiql', '-c', 'user.email=tactiql@example.invalid', '-c', 'commit.gpgsign=false', ...args],
-    { cwd, encoding: 'utf8' },
-  );
-  if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
-  return result.stdout;
-}
-
 const PAGES = 'AccountPage_OrderHistory_feedPagesQuery';
 const STUB = 'OrderHistory_feedPagesQuery';
 
@@ -213,18 +203,10 @@ describe.each([
 });
 
 describe('a throw in tactiql itself, at the command boundary', () => {
-  /** Runs `main` here on a compiler whose linking of AccountPageQuery throws. */
-  function thrown(root: string, args: string[], env: Record<string, string> = {}) {
-    return oneAtATime(() => captured(root, args, env));
-  }
-  async function captured(root: string, args: string[], env: Record<string, string>) {
-    const out: string[] = [];
-    const err: string[] = [];
-    const saved = { log: console.log, error: console.error, exitCode: process.exitCode, env: { ...process.env } };
-    console.log = (...values: unknown[]) => void out.push(`${format(...values)}\n`);
-    console.error = (...values: unknown[]) => void err.push(`${format(...values)}\n`);
-    Object.assign(process.env, { NO_COLOR: '1', TACTIQL_DEBUG: '' }, env);
-    process.exitCode = undefined;
+  /** Runs the command here on a compiler whose linking of AccountPageQuery throws. */
+  async function thrown(root: string, args: string[], debug = '') {
+    const saved = process.env.TACTIQL_DEBUG;
+    process.env.TACTIQL_DEBUG = debug;
     const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql' }));
     const link = compiler.link.bind(compiler);
     compiler.link = (operation) => {
@@ -233,16 +215,12 @@ describe('a throw in tactiql itself, at the command boundary', () => {
     };
     useCompilerPool({ take: async () => compiler, give: () => {} });
     try {
-      await main([...args, '--cwd', root]);
-      return { status: process.exitCode, stdout: out.join(''), stderr: err.join('') };
+      return await runCli(root, args);
     } finally {
       useCompilerPool(undefined);
+      if (saved === undefined) delete process.env.TACTIQL_DEBUG;
+      else process.env.TACTIQL_DEBUG = saved;
       compiler.close();
-      console.log = saved.log;
-      console.error = saved.error;
-      process.exitCode = saved.exitCode;
-      for (const key of Object.keys(process.env)) if (!(key in saved.env)) delete process.env[key];
-      Object.assign(process.env, saved.env);
     }
   }
 
@@ -255,7 +233,7 @@ describe('a throw in tactiql itself, at the command boundary', () => {
         'This is a bug in tactiql: report it with this message and the command. TACTIQL_DEBUG=1 prints where it was thrown.\n';
       expect(await thrown(root, ['check'])).toEqual({ status: 2, stdout: '', stderr: said });
 
-      const debug = await thrown(root, ['check'], { TACTIQL_DEBUG: '1' });
+      const debug = await thrown(root, ['check'], '1');
       expect(debug.status).toBe(2);
       expect(debug.stderr.startsWith(said.trimEnd())).toBe(true);
       expect(debug.stderr).toMatch(/\n {4}at /);

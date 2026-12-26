@@ -48,8 +48,8 @@ export function PlainArrowRendered() {
   return <Grid<Todo> rowData={[...todos]} columnDefs={[{ headerName: 'Value', cellRenderer: PlainArrow }]} />;
 }
 
-// A renderer of another module, declared or in a const, and a TanStack cell of another module: TACTIQL1055 at the name.
-// Was: silent, nothing selected for what they read of a row.
+// A renderer of another module, declared or in a const, and a TanStack cell of another module:
+// TACTIQL1055 at the name.
 export function OtherRendered() {
   const todos = startQuery().todos({ limit: 3 });
   return <Grid<Todo> rowData={[...todos]} columnDefs={[{ headerName: 'Text', cellRenderer: OtherCell }]} />;
@@ -64,7 +64,7 @@ export function OtherTableCell() {
   return table.getRowModel().rows.map((row) => row.id);
 }
 
-// A renderer typed any in another module's list: TACTIQL1055 at the name that hands the list (was: silent).
+// A renderer typed any in another module's list: TACTIQL1055 at the name that hands the list.
 export function ImportedUntyped() {
   const todos = startQuery().todos({ limit: 3 });
   return <Grid<Todo> rowData={[...todos]} columnDefs={untypedColumns} />;

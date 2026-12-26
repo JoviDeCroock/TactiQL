@@ -3,17 +3,16 @@
  * one met most, and each again with the advice of its message applied as it is written. The before is reported with that
  * code and recipe (and, where the message spells the change, that text); the after has no error or warning of its own,
  * type-checks, and selects what the program reads. Both type-check as they are. The recipe test compiles each recipe's own
- * example; these are programs it does not hold: shapes of real libraries (zustand, lodash, TanStack Table, recharts, by their
- * declarations in the soundness fixtures) and messages whose advice, taken literally, did not compile, changed what the
- * program does, or was refused again.
+ * example; these are programs it does not hold: shapes of real libraries (zustand, TanStack Table, recharts, by their
+ * declarations in the soundness fixtures; lodash by its own types) and messages whose advice, taken literally, did not
+ * compile, changed what the program does, or was refused again.
  */
-import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildSchema, parse, TypeInfo, visit, visitWithTypeInfo } from 'graphql';
+import { buildSchema } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, tscDiagnostics } from '../../../vitest.shared.ts';
 import {
   Compiler,
   generatedFiles,
@@ -23,6 +22,7 @@ import {
   type Diagnostic,
 } from '../src/index.ts';
 import { linkRuntime, runtimeStub } from './projectRuntime.ts';
+import { selected } from './selected.ts';
 import { calls } from './advice/calls.ts';
 import { functions } from './advice/functions.ts';
 import { keys } from './advice/keys.ts';
@@ -107,22 +107,6 @@ afterAll(() => {
 });
 
 const schema = buildSchema(SDL);
-const selected = (documents: readonly string[]) => {
-  const found = new Set<string>();
-  for (const document of documents) {
-    const info = new TypeInfo(schema);
-    visit(
-      parse(document),
-      visitWithTypeInfo(info, {
-        Field(node) {
-          const parent = info.getParentType();
-          if (parent) found.add(`${parent.name}.${node.name.value}`);
-        },
-      }),
-    );
-  }
-  return [...found];
-};
 const shown = (diagnostics: readonly Diagnostic[]) =>
   diagnostics
     .filter((diagnostic) => diagnostic.severity !== 'note')
@@ -173,7 +157,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('advice applied as written, o
     expect(shown(after.diagnostics), after.diagnostics.map((diagnostic) => diagnostic.message).join('\n')).toEqual(
       kept ?? [],
     );
-    expect(selected(after.operations.map((operation) => operation.document))).toEqual(expect.arrayContaining(reads));
+    expect([
+      ...selected(
+        schema,
+        after.operations.map((operation) => operation.document),
+      ),
+    ]).toEqual(expect.arrayContaining(reads));
   });
 });
 
@@ -247,13 +236,7 @@ describe('the programs', () => {
   it(
     'type-check, before and after',
     () => {
-      const tsc = join(import.meta.dirname, '../../../node_modules/typescript/bin/tsc');
-      let output = '';
-      try {
-        execFileSync(process.execPath, [tsc, '-p', project()], { encoding: 'utf8' });
-      } catch (error) {
-        output = (error as { stdout: string }).stdout;
-      }
+      const output = tscDiagnostics(import.meta.dirname, ['-p', project()]);
       // (The generated module against the runtime's stub is not what is checked: the programs are.)
       const names = Object.keys(CASES).flatMap((key) =>
         [...filesOf(key, 'B'), ...filesOf(key, 'A')].map(({ name }) => `/src/${name}(`),

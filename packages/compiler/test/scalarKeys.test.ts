@@ -1,7 +1,7 @@
 /** What a development build tells the runtime's guard of custom scalars: the keys whose values are no schema data. */
 import { describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import type { BackendName, TransformOptions } from '../src/index.ts';
+import type { TransformOptions } from '../src/index.ts';
 import { checkProject } from './small-project.ts';
 
 const SDL = `
@@ -25,11 +25,12 @@ export function Events() {
 export function Plain() { return <p>{startQuery().search.info.label}</p>; }
 `;
 
-describe.each<BackendName>(['typescript', 'tsrs'])('custom scalars in a development build with %s', (backend) => {
+// On one backend: the keys come from the schema and the document that is sent.
+describe('custom scalars in a development build', () => {
   it(
     'are named by their response keys, and no build for production names them',
     async () => {
-      await checkProject(SDL, { 'App.tsx': APP }, backend, (compiler, result) => {
+      await checkProject(SDL, { 'App.tsx': APP }, 'typescript', (compiler, result) => {
         expect(result.diagnostics).toEqual([]);
         const file = compiler.sourceFiles().find((path) => path.endsWith('App.tsx'))!;
         const scalars = (options: TransformOptions) =>

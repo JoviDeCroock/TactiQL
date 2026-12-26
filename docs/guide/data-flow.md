@@ -260,16 +260,6 @@ tests.
 It also needs `NODE_ENV` other than `production` and the runtime guard on. Values are compared as
 they are sent, as JSON. A `File` or `Blob` compares by name, type, size and last change.
 
-To set it by hand in Vitest:
-
-```ts fragment
-// vitest.config.ts
-import tactiql from '@tactiql/vite-plugin';
-import { defineConfig } from 'vitest/config';
-
-export default defineConfig({ plugins: [tactiql({ verify: true })], test: { environment: 'happy-dom' } });
-```
-
 ---
 
 Next: [Persisted operations](persisted.md) · [All guides](README.md)

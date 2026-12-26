@@ -5,7 +5,7 @@
 import type { FnNode, ParamPath } from './analysis-types.ts';
 import { within } from './analyze-functions.ts';
 import type { Ast, Sync } from '../checker/backend.ts';
-import { isExternalPath } from './builtins.ts';
+import { isExternalPath, ITEM_CALLBACKS } from './builtins.ts';
 import { keyOf, same } from '../shared/node-keys.ts';
 import type { ModuleAnalysis } from './module/module-analysis.ts';
 import { calleeMember, isFnNode, isFunctionBoundary, isFunctionLiteral, isWrapper, skipOuter, textOf } from './syntax-helpers.ts';
@@ -23,13 +23,7 @@ import { classMethodCall, memberImplementations } from './callbacks/member-write
 import { paramPathOf } from './callbacks/parameter-paths.ts';
 import { returnedExpressions } from './spreads/returned-items.ts';
 import { propertyValues } from './spreads/held-values.ts';
-
-/** Methods of a list that call the function they are given once per item. */
-const LOOP_METHODS = new Set(['map', 'forEach', 'flatMap', 'filter', 'find', 'findLast', 'findIndex', 'findLastIndex', 'some', 'every']);
-
-// ---------------------------------------------------------------------------
-// Fragment arguments: parameters of a fragment function that are not schema data
-// ---------------------------------------------------------------------------
+import { inLoop } from './places/run-order.ts';
 
 /**
  * The parameter slot of `fn` an expression purely refers to: the parameter itself, a
@@ -79,11 +73,7 @@ export function assignedBefore(mod: ModuleAnalysis, declaration: Ast.VariableDec
   const { statement } = found;
   // Another assignment between the two, or a loop around `at` inside the block.
   if (nodes.some((node) => node.pos >= statement.end && node.end <= at.pos)) return undefined;
-  for (let node = at.parent; node && !same(node, statement.parent); node = node.parent) {
-    if (node.kind === k.ForStatement || node.kind === k.ForInStatement || node.kind === k.ForOfStatement || node.kind === k.WhileStatement ||
-        node.kind === k.DoStatement) return undefined;
-  }
-  return found.value;
+  return inLoop(mod, at, statement.parent) ? undefined : found.value;
 }
 
 /** The function a node is in (undefined: the module). */
@@ -532,7 +522,7 @@ function loopItemIn(mod: ModuleAnalysis, expression: Ast.Node): { item: string; 
       const callback = declaration.parent!;
       const call = callback.parent;
       const callee = call?.kind === k.CallExpression && (call as Ast.CallExpression).arguments[0] === callback ? skipOuter(mod, (call as Ast.CallExpression).expression) : undefined;
-      if (callee?.kind === k.PropertyAccessExpression && LOOP_METHODS.has((callee as Ast.PropertyAccessExpression).name.text)) list = (callee as Ast.PropertyAccessExpression).expression;
+      if (callee?.kind === k.PropertyAccessExpression && ITEM_CALLBACKS.has((callee as Ast.PropertyAccessExpression).name.text)) list = (callee as Ast.PropertyAccessExpression).expression;
     } else if (declaration?.kind === k.VariableDeclaration && declaration.parent?.parent?.kind === k.ForOfStatement) {
       list = (declaration.parent.parent as Ast.ForOfStatement).expression;
     }

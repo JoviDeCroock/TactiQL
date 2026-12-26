@@ -60,12 +60,9 @@ function warnKeyedLists(value: unknown, keyFields: readonly string[], byType: Ac
     const keys = Object.hasOwn(byType, data.__typename) ? byType[data.__typename] : keyFields;
     return !!keys?.length && keys.every((key) => data[key] !== undefined && data[key] !== null);
   };
-  const seen = new Set<unknown>();
   const visit = (data: unknown) => {
-    if (seen.has(data)) return;
     if (Array.isArray(data)) return data.forEach(visit);
     if (!isObject(data)) return;
-    seen.add(data);
     for (const [name, field] of Object.entries(data)) {
       if (keyed(data) && Array.isArray(field)) {
         // The list is the object's field: the queries that hold the object (a todo whose list is

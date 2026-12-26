@@ -2,11 +2,11 @@
  * Fields linking adds beside those the code reads: keys and typenames for the cache, optimistic values, pages.
  */
 import { getNamedType, getNullableType, isAbstractType, isCompositeType, isInterfaceType, isListType, isNonNullType, isObjectType, type GraphQLInterfaceType, type GraphQLObjectType, type GraphQLOutputType } from 'graphql';
-import { createSelectionSet, walkSelectionSets, type Argument, type FieldNode, type FragmentIR, type SelectionSet } from '../../ir.ts';
+import { createSelectionSet, dependsOnVariable, walkSelectionSets, type Argument, type FieldNode, type FragmentIR, type SelectionSet } from '../../ir.ts';
 import { printArguments } from '../../shared/print.ts';
 import { cloneSet, hash } from '../link-functions.ts';
 import type { LinkResult } from '../link.ts';
-import { carriesReads, type EventReads, eventValues, isRead, isVariable } from './event-values.ts';
+import { carriesReads, type EventReads, eventValues, isRead } from './event-values.ts';
 import { LinkState } from './link-state.ts';
 
 export abstract class AddedFields extends LinkState {
@@ -199,7 +199,7 @@ export abstract class AddedFields extends LinkState {
         const fields = type.getFields();
         const names = new Set(readsOf(set.type));
         // What queries select on an interface the object implements is selected on it too.
-        if (isObjectType(type)) for (const parent of type.getInterfaces()) for (const name of readsOf(parent.name)) names.add(name);
+        for (const parent of type.getInterfaces()) for (const name of readsOf(parent.name)) names.add(name);
         // A read with arguments (`avatar(size: 32)`), which these names leave out: no event can carry
         // it for every query, unless it selects the read itself with the same literal arguments.
         if (event) {
@@ -208,7 +208,7 @@ export abstract class AddedFields extends LinkState {
               if (!entry.includes('(')) continue;
               const field = entry.slice(0, entry.indexOf('('));
               const args = this.host.argumentsRead?.(owner, entry);
-              const printed = args && !args.some((arg) => isVariable(arg.value)) ? printArguments(args) : undefined;
+              const printed = args && !args.some(dependsOnVariable) ? printArguments(args) : undefined;
               if (printed !== undefined && [...set.fields.values()].some((node) => node.name === field && printArguments(node.args) === printed)) continue;
               this.unbrought.add(`${set.type}.${field}`);
             }
@@ -319,7 +319,7 @@ export abstract class AddedFields extends LinkState {
         if (!entry.startsWith(`${name}(`)) continue;
         const args = this.host.argumentsRead?.(owner, entry);
         if (!args) continue;
-        if (args.some((arg) => isVariable(arg.value))) varies = true;
+        if (args.some(dependsOnVariable)) varies = true;
         else if (!sets.some((each) => printArguments(each) === printArguments(args))) sets.push([...args]);
       }
       return { sets, varies };

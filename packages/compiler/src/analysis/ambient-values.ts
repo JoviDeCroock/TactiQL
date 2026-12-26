@@ -3,10 +3,9 @@
  * an import).
  */
 import type { AmbientFail, AmbientRead } from './analysis-types.ts';
-import { joinParts } from './analyze-functions.ts';
 import type { Ast } from '../checker/backend.ts';
 import { isExternalPath } from './builtins.ts';
-import { ambientBindingKey, type AmbientBinding, type AmbientLive } from '../ir.ts';
+import { ambientBindingKey, joinParts, type AmbientBinding, type AmbientLive } from '../ir.ts';
 import { keyOf, same } from '../shared/node-keys.ts';
 import type { ModuleAnalysis } from './module/module-analysis.ts';
 import { liveBehind } from './queries-as-signals.ts';
@@ -18,10 +17,6 @@ import { isConstName } from './bindings/assignments.ts';
 import { isModuleLevel } from './operations/definition-operations.ts';
 import { nameOfProperty } from './module-syntax.ts';
 import { outOfSight } from './writes/opaque-calls.ts';
-
-// ---------------------------------------------------------------------------
-// Ambient values: what every operation can compute for itself
-// ---------------------------------------------------------------------------
 
 /**
  * A value in a fragment (or a read merged into a hook's or definition's query) that

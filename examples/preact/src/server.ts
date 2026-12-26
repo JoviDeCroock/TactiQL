@@ -1,5 +1,4 @@
-// A GraphQL server that lives in the page, standing in for a real endpoint. It answers
-// requests the way a server with a persisted operation store would.
+// A GraphQL server that lives in the page, standing in for a real endpoint.
 import { buildSchema, graphql, parse, subscribe, type ExecutionResult } from 'graphql';
 import sdl from '../schema.graphql?raw';
 
@@ -89,29 +88,12 @@ const rootValue = {
   todoAdded: todoAddedEvents,
 };
 
-let persisted: Record<string, string> = {};
-
-/** Loads the manifest the compiler wrote, like a server would at startup. */
-export function setPersistedOperations(manifest: Record<string, string>): void {
-  persisted = manifest;
-}
-
 export interface Request {
   query?: string;
-  documentId?: string;
   variables?: Record<string, unknown>;
 }
 
 export const requests: Request[] = [];
-
-/** Running subscriptions, so callers can wait until one is listening. */
-export function subscriptionCount(): number {
-  return listeners.size;
-}
-
-const unknownOperation = (request: Request): ExecutionResult => ({
-  errors: [{ message: `Unknown persisted operation ${request.documentId}` }] as never,
-});
 
 let gate: Promise<void> | undefined;
 let held = 0;
@@ -134,10 +116,7 @@ export function heldResponses(): number {
 export const localFetch: typeof fetch = async (_input, init) => {
   const body: Request = JSON.parse(String(init?.body));
   requests.push(body);
-  const source = body.query ?? persisted[body.documentId!];
-  const result = source
-    ? await graphql({ schema, source, rootValue, variableValues: body.variables })
-    : unknownOperation(body);
+  const result = await graphql({ schema, source: body.query!, rootValue, variableValues: body.variables });
   if (gate) {
     held++;
     await gate;
@@ -160,9 +139,7 @@ export function localSubscription(request: Request) {
       let stream: AsyncIterator<ExecutionResult> | undefined;
       let closed = false;
       (async () => {
-        const source = request.query ?? persisted[request.documentId!];
-        if (!source) return sink.next(unknownOperation(request));
-        const result = await subscribe({ schema, document: parse(source), rootValue, variableValues: request.variables });
+        const result = await subscribe({ schema, document: parse(request.query!), rootValue, variableValues: request.variables });
         if (!(Symbol.asyncIterator in result)) return sink.next(result);
         stream = result;
         if (closed) return void stream.return?.();

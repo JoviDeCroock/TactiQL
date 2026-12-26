@@ -12,7 +12,7 @@ import { START_PAGES } from '../../schema/codegen.ts';
 import type { FeedOrigin } from '../../ir.ts';
 import { same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
-import { isCallLike, isFnNode, isFunctionLiteral, skipOuter, textOf } from '../syntax-helpers.ts';
+import { isCallLike, isFnNode, isFunctionLiteral, propertyPath, skipOuter, textOf } from '../syntax-helpers.ts';
 import { resolve } from '../resolution/traced-values.ts';
 import { declarationOf } from '../checker-access.ts';
 import { isConstName } from '../bindings/assignments.ts';
@@ -59,12 +59,7 @@ function contextPathsOf(mod: ModuleAnalysis, expression: Ast.Node, after: readon
     { declaration: Ast.VariableDeclaration; path: readonly string[] }[] | undefined {
   const k = mod.kind;
   if (depth > 8) return undefined;
-  const names: string[] = [];
-  let node = skipOuter(mod, expression);
-  while (node.kind === k.PropertyAccessExpression) {
-    names.unshift((node as Ast.PropertyAccessExpression).name.text);
-    node = skipOuter(mod, (node as Ast.PropertyAccessExpression).expression);
-  }
+  const { root: node, names } = propertyPath(mod, expression);
   const path = [...names, ...after];
   if (node.kind === k.Identifier) {
     const declaration = declarationOf(mod, node);
@@ -175,12 +170,7 @@ export function memberSlotsOf(mod: ModuleAnalysis, expression: Ast.Node): readon
 /** `feed`, `props.feed` or `{ feed }` of a function's parameter: the function, the parameter and the property path into it. */
 function parameterPathOf(mod: ModuleAnalysis, expression: Ast.Node, through: readonly Ast.Node[] = []): { fn: FnNode; index: number; path: readonly string[] } | undefined {
   const k = mod.kind;
-  const names: string[] = [];
-  let node = skipOuter(mod, expression);
-  while (node.kind === k.PropertyAccessExpression) {
-    names.unshift((node as Ast.PropertyAccessExpression).name.text);
-    node = skipOuter(mod, (node as Ast.PropertyAccessExpression).expression);
-  }
+  const { root: node, names } = propertyPath(mod, expression);
   if (node.kind !== k.Identifier) return undefined;
   let declaration: Ast.Node | undefined = declarationOf(mod, node);
   // `const feed = feed`, or two consts that name each other: no parameter.

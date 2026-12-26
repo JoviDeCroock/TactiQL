@@ -32,6 +32,16 @@ export interface Argument {
   readonly value: ArgValue;
 }
 
+export const constant = (text: string): ArgValue => ({ kind: 'constant', text });
+
+export const variableIn = (value: ArgValue): boolean =>
+  value.kind === 'variable' ||
+  (value.kind === 'list' && value.items.some(variableIn)) ||
+  (value.kind === 'object' && value.fields.some(dependsOnVariable));
+
+/** Whether an argument's value depends on a variable (a fragment argument, in a fragment). */
+export const dependsOnVariable = (argument: Argument): boolean => variableIn(argument.value);
+
 export interface SelectionSet {
   /** Name of the composite GraphQL type this set selects on. */
   type: string;
@@ -108,7 +118,7 @@ export interface SpreadNode {
   elements?: readonly number[] | undefined;
   /**
    * Spread at a JSX site inside `<Later>`: the label of the part of the response it is
-   * (`@defer(label:)`, see `LaterSite` in analyze.ts). Each such site is a spread of its own.
+   * (`@defer(label:)`, see `LaterSite` in analysis-results.ts). Each such site is a spread of its own.
    */
   defer?: string | undefined;
   /** Fragment arguments, set on linked selection sets printed with the RFC syntax. */
@@ -119,7 +129,7 @@ export interface SpreadNode {
   loads?: LoadedCode | undefined;
   /**
    * Spread where a callback is called with the data: the compiler's own bookkeeping of
-   * what the callback reads, merged into the set when it can be (see `isMerged` in operation-link.ts).
+   * what the callback reads, merged into the set when it can be (see `isMerged` in inlined-fragments.ts).
    */
   merge?: true | undefined;
   /**
@@ -136,12 +146,12 @@ export interface SpreadNode {
   /**
    * Writes to module-level values the root's function does while it renders, after its
    * query starts and before the site renders: an ambient value of the fragment that reads
-   * one was computed before it (see `checkWrites` in operation-link.ts).
+   * one was computed before it (see `checkWrites` in ambient-values.ts).
    */
   writes?: readonly AmbientWrite[] | undefined;
 }
 
-/** The hidden prop compiled code hands `<Later>`: the objects its parts arrive on (see `laterEdits` in analyze.ts). */
+/** The hidden prop compiled code hands `<Later>`: the objects its parts arrive on (see `laterEdits` in compiled-calls.ts). */
 export const LATER_PROP = '$parts';
 
 /** The name of the hidden prop a JSX site passes its own response keys in (see `KeyPlan` in link.ts). */
@@ -243,6 +253,16 @@ export interface ComputedArgument {
 
 /** JavaScript text as an operand: a name, number or string as it is, anything else in parentheses. */
 export const atomicText = (text: string): string => (/^(?:[\w$.]+|"(?:[^"\\]|\\.)*")$/.test(text) ? text : `(${text})`);
+
+/** Adjacent text parts of a template, joined. */
+export function joinParts(parts: readonly (string | number)[]): (string | number)[] {
+  const out: (string | number)[] = [];
+  for (const part of parts) {
+    if (typeof part === 'string' && typeof out.at(-1) === 'string') out[out.length - 1] += part;
+    else out.push(part);
+  }
+  return out;
+}
 
 /** Identifies a computed argument by what it computes. */
 export const computedKey = (computed: ComputedArgument): string =>
@@ -489,7 +509,7 @@ export interface OperationIR {
   optimisticWrites?: Readonly<Record<string, readonly string[]>> | undefined;
   /** An optimistic value or `patch` the compiler refused (an error says why), by its range: it may write any type's fields. */
   writesNotKnown?: { option: 'optimistic' | 'patch'; start: number; end: number }[] | undefined;
-  /** A mutation call's `refetch`, as far as the compiler can tell (see `refetchOption`), and whether it inserts into a list. */
+  /** A mutation call's `refetch`, as far as the compiler can tell (see `refetchOption`). */
   refetch?: RefetchOption | undefined;
   /**
    * A query's `stableUnder`, as its definition writes it (`startQuery({ stableUnder })`,
@@ -499,6 +519,7 @@ export interface OperationIR {
   stableUnder?: { readonly fields: readonly string[]; readonly start: number; readonly end: number } | undefined;
   /** A subscription's `refetch` (the types whose queries refetch on each event): whether its events ask a list whose count a page reads (TACTIQL1364). */
   eventRefetch?: RefetchOption | undefined;
+  /** Whether a mutation call inserts into a list. */
   insertCall?: boolean | undefined;
   /** A mutation or subscription call with `insert` or `remove`: its module installs the runtime's lists (`installLists()`). */
   changesLists?: true | undefined;
@@ -556,7 +577,7 @@ export interface OperationIR {
  * A field an optimistic value writes whole under an object with key fields (`reactionGroups`, a list
  * of a type without key fields; `reactors(first: 0)`, a field with arguments): what it writes has to
  * have every field the project's queries read there, on each type the object can be, or a query
- * cannot show it (see `Compiler.valueDiagnostics`).
+ * cannot show it (see `insertDiagnostics` in insert-plans.ts).
  */
 export interface ValueCheck {
   /** `addReaction()`, for messages. */
@@ -778,6 +799,21 @@ export function walkSelectionSets(set: SelectionSet, visit: (set: SelectionSet) 
   visit(set);
   for (const field of set.fields.values()) if (field.set) walkSelectionSets(field.set, visit);
   for (const inline of set.inline.values()) walkSelectionSets(inline, visit);
+}
+
+/** Response keys from a selection set down to a nested one; undefined when it is not inside. */
+export function pathTo(from: SelectionSet, to: SelectionSet): string[] | undefined {
+  if (from === to) return [];
+  for (const [key, field] of from.fields) {
+    if (!field.set) continue;
+    const rest = pathTo(field.set, to);
+    if (rest) return [key, ...rest];
+  }
+  for (const inline of from.inline.values()) {
+    const rest = pathTo(inline, to);
+    if (rest) return rest;
+  }
+  return undefined;
 }
 
 /**

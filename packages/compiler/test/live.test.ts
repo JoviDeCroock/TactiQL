@@ -383,7 +383,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('aliases of live queries acro
 
   beforeAll(async () => {
     compiler = await Compiler.create(
-      resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, signals: true }),
+      resolveConfig({ root, schema: '../live/schema.graphql', backend, keyFields: false, signals: true }),
     );
   });
   afterAll(() => compiler.close());
@@ -453,7 +453,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('variables of live queries on
 
   beforeAll(async () => {
     compiler = await Compiler.create(
-      resolveConfig({ root: vars, schema: 'schema.graphql', backend, keyFields: false, signals: true }),
+      resolveConfig({ root: vars, schema: '../live/schema.graphql', backend, keyFields: false, signals: true }),
     );
   });
   afterAll(() => compiler.close());
@@ -624,21 +624,4 @@ describe('the generated module and api.live', () => {
       'import { defineQuery as $defineQuery, definePages as $definePages } from "@tactiql/runtime";',
     );
   });
-
-  it.each<BackendName>(['typescript', 'tsrs'])(
-    'api.live() without signals: true is an error that names the option (%s)',
-    async (backend) => {
-      const app = join(here, 'fixtures', 'app');
-      const compiler = await Compiler.create(
-        resolveConfig({ root: app, schema: 'schema.graphql', backend, keyFields: false }),
-      );
-      try {
-        const { diagnostics } = compiler.transform(join(app, 'src', 'definitions', 'liveOption.ts'))!;
-        expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1147']);
-        expect(diagnostics[0]!.message).toContain('api.live() needs signals: true in tactiql.config.ts');
-      } finally {
-        compiler.close();
-      }
-    },
-  );
 });

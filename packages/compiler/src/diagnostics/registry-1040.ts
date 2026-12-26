@@ -4,11 +4,6 @@
 import type { CodeInfo } from './diagnostics.ts';
 import { hops, ROW, withTodo } from './registry-setups.ts';
 
-/**
- * The registry's entries for TACTIQL1040 to TACTIQL1099, in the registry's order (27 codes): what
- * each code means and how to fix it. `entries` in diagnostics.ts joins this file with the other
- * registry-*.ts files.
- */
 export const registry1040 = {
   TACTIQL1040: {
     title: 'Component passes too many props on for the query to follow',
@@ -818,7 +813,6 @@ export const registry1040 = {
         before: 'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => console.log(todo)}>Log</button>;\n}',
         after: 'function logTodo(todo: { id: string; text: string }) {\n  console.log(todo);\n}\n' +
           'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => todo && logTodo(todo)}>Log</button>;\n}',
-        setup: '{{recipe}}',
         reads: ['Todo.text'],
       },
     ],

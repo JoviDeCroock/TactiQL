@@ -42,7 +42,6 @@ export function write(hydration: Hydration, key: number, result: OperationResult
     r: previous ? previous.r! : nextResponse(hydration, key),
     n: previous ? previous.n! + 1 : 0,
     state,
-    ...(state === 'ended' ? { why: 'cut' } : {}),
   };
   fetchedResults.set(sent, result);
   hydration.fetched.set(key, sent);
@@ -137,7 +136,7 @@ export function streams(client: Client): boolean {
   return onServer() && !!hydration && (hydration.stream ?? rendersInStream) && !sharedRender(currentRender());
 }
 
-/** The results a server fetched with errors, by what is sent of them (see `asSent`). */
+/** The urql result each record was written from: for `asSent`, and for the last record of a cut stream. */
 export const fetchedResults = new WeakMap<SentResult, OperationResult>();
 
 /**

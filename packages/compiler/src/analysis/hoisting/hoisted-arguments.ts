@@ -8,7 +8,7 @@ import type { OperationIR } from '../../ir.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { writtenAfter } from '../writes/stale-writes.ts';
-import { isFunctionBoundary, isFunctionLiteral } from '../syntax-helpers.ts';
+import { isFunctionLiteral } from '../syntax-helpers.ts';
 import { signalRead } from '../returns/settled-bindings.ts';
 import { declarationOf, symbolAt } from '../checker-access.ts';
 import { isConstName, writesOf } from '../bindings/assignments.ts';
@@ -18,10 +18,8 @@ import { moduleConstMember } from '../argument-sites.ts';
 import { pureCall, pureOperands } from './pure-calls.ts';
 import { changedInCallback } from './callback-locals.ts';
 import { keyRunsGetter, pathRunsGetter } from './quiet-code.ts';
-
-// ---------------------------------------------------------------------------
-// Hoisting: expressions that become operation variables
-// ---------------------------------------------------------------------------
+import { functionOf } from '../fragment-arguments.ts';
+import { inLoop } from '../places/run-order.ts';
 
 /**
  * Whether an expression can be evaluated where the query starts: it must be free of
@@ -234,22 +232,12 @@ export function checkHoist(mod: ModuleAnalysis, node: Ast.Node, meta: OperationM
  * `let args; if (more) args = { limit: 3 }; else args = { limit: 1 }; const q = startQuery();`
  */
 function writtenBeforeStart(mod: ModuleAnalysis, name: Ast.Node, meta: OperationMeta): boolean {
-  const k = mod.kind;
   if (meta.pages || meta.executor) return false;
-  const owner = (node: Ast.Node) => {
-    let around: Ast.Node | undefined = node.parent;
-    while (around && !isFunctionBoundary(mod, around)) around = around.parent;
-    return around;
-  };
-  const fn = owner(meta.call);
-  if (!fn) return false;
-  for (let node: Ast.Node | undefined = meta.call.parent; node && !same(node, fn); node = node.parent) {
-    const kind = node.kind;
-    if (kind === k.ForStatement || kind === k.ForOfStatement || kind === k.ForInStatement || kind === k.WhileStatement || kind === k.DoStatement) return false;
-  }
+  const fn = functionOf(mod, meta.call);
+  if (!fn || inLoop(mod, meta.call, fn)) return false;
   return writesOf(mod, name).every((write) => {
     const at = 'node' in write ? write.node : 'at' in write ? write.at : write.source;
-    return at.end <= meta.callStart && same(owner(at), fn);
+    return at.end <= meta.callStart && same(functionOf(mod, at), fn);
   });
 }
 

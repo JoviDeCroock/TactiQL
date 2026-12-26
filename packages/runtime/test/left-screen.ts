@@ -16,8 +16,8 @@
  *
  * The same scenarios run in React and Preact (`react-left-screen.test.ts`,
  * `preact-left-screen.test.ts`). Preact (11) runs a removed component's layout cleanups as it
- * unmounts it and defers its passive ones until after paint, as React does: a poll that comes
- * due in between asked there too. Its mutation cases passed before the fix as well.
+ * unmounts it and defers its passive ones until after paint, as React does: a poll can come
+ * due in between there too.
  */
 import { Client, cacheExchange, fetchExchange, subscriptionExchange, type Exchange } from '@urql/core';
 import { buildSchema, execute, parse } from 'graphql';
@@ -171,6 +171,13 @@ function createServer() {
     return respond(answer);
   };
   return server;
+}
+
+/** Holds the answer of `addTodo` until the gate it returns is released. */
+function holdAdd(server: ReturnType<typeof createServer>) {
+  const answer = gate();
+  server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
+  return answer;
 }
 
 /** How many of the client's queries are open: started and not torn down yet, as the client's operations show them. */
@@ -366,8 +373,7 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
   describe('a screen that left asks nothing in the window between its commit and its passive cleanup', () => {
     it("a mutation's result: neither the list nor its Details are asked again", async () => {
       const server = createServer();
-      const answer = gate();
-      server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
+      const answer = holdAdd(server);
       let settled: Promise<unknown> | undefined;
       const order: string[] = [];
       const trace = await leave(server, h(List, null), 'one: Adatwo: Grace', () => {
@@ -381,8 +387,7 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
 
     it("a mutation's result: the list alone (a query not asked by a key) is not asked again", async () => {
       const server = createServer();
-      const answer = gate();
-      server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
+      const answer = holdAdd(server);
       await leave(server, h(List, { details: false }), 'one;two;', () => {
         void seen.mutate(addTodo, 'addTodo', { text: 'three' });
         return () => answer.release();
@@ -391,8 +396,7 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
 
     it('a query the rule asks again after a mutation (a list of Todo is open in it) is not asked', async () => {
       const server = createServer();
-      const answer = gate();
-      server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
+      const answer = holdAdd(server);
       await leave(server, h(List, { artifact: listRuled, details: false }), 'one;two;', () => {
         void seen.mutate(addTodo, 'addTodo', { text: 'three' });
         return () => answer.release();
@@ -437,8 +441,7 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
 
     it("a mutation's result while a feed shows asks its page again (what the next test counts on)", async () => {
       const server = createServer();
-      const answer = gate();
-      server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
+      const answer = holdAdd(server);
       render(server.client(), h(Writer, null), h(Feed, null));
       await until(() => expect(view.text()).toBe('one;two;'));
       await steady(() => expect(queried(server)).toEqual([FEED]));
@@ -451,8 +454,7 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
 
     it("a mutation's result: a feed's page is not asked again", async () => {
       const server = createServer();
-      const answer = gate();
-      server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
+      const answer = holdAdd(server);
       await leave(server, h(Feed, null), 'one;two;', () => {
         void seen.mutate(addTodo, 'addTodo', { text: 'three' });
         return () => answer.release();
@@ -463,8 +465,7 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
       const server = createServer();
       const client = server.client();
       const open = openQueries(client);
-      const answer = gate();
-      server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
+      const answer = holdAdd(server);
       const trace: string[] = [];
       let from = Infinity;
       // The second Details moves from t1 to t2, which the first one shows already: the move asks nothing.
@@ -497,8 +498,7 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
     it('a screen shown again under a new key in the same commit hands its query over: nothing asked between, and a mutation in that commit asks it once', async () => {
       const server = createServer();
       const client = server.client();
-      const answer = gate();
-      server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
+      const answer = holdAdd(server);
       const open = openQueries(client);
       function Screen({ onCommit }: { onCommit?: () => void }) {
         hooks.useLayoutEffect(() => onCommit?.(), []);
@@ -518,8 +518,7 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
     it('under StrictMode: one request per query, and a mutation asks each shown query once', async () => {
       const server = createServer();
       const client = server.client();
-      const answer = gate();
-      server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
+      const answer = holdAdd(server);
       view.render(
         h(
           view.StrictMode,
@@ -545,8 +544,7 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
     it('a screen a boundary hides while it suspends again keeps its data and asks what a mutation changed once it shows again', async () => {
       const server = createServer();
       const client = server.client();
-      const answer = gate();
-      server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
+      const answer = holdAdd(server);
       let suspend: Promise<void> | undefined;
       function Maybe() {
         if (suspend) throw suspend;
@@ -597,8 +595,7 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
       const server = createServer();
       const client = server.client();
       const open = openQueries(client);
-      const answer = gate();
-      server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
+      const answer = holdAdd(server);
       const shown = gate();
       let suspend: Promise<void> | undefined;
       function Maybe() {
@@ -635,8 +632,7 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
       async () => {
         const server = createServer();
         const client = server.client();
-        const answer = gate();
-        server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
+        const answer = holdAdd(server);
         // Its layout effects say when React hid it (`hidden`) and showed it again: the render that hides it commits later.
         const trace: string[] = [];
         function Shown() {

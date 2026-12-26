@@ -96,7 +96,7 @@ const QUERY_STARTS = new Set(['startQuery', 'startPages']);
 const EXTENSIONS = ['.tsx', '.ts', '.jsx', '.js', '/index.tsx', '/index.ts'];
 
 /** The topics one module uses. */
-export function topicsOf(host: TopicHost, sourceFile: Ast.SourceFile): Set<Topic> {
+function topicsOf(host: TopicHost, sourceFile: Ast.SourceFile): Set<Topic> {
   const k = host.kind;
   const found = new Set<Topic>();
   const directive = directiveOf(k, sourceFile);
@@ -150,7 +150,6 @@ export function topicsOf(host: TopicHost, sourceFile: Ast.SourceFile): Set<Topic
   const componentStarts = (tag: string): boolean => {
     let starts = starting.get(tag);
     if (starts !== undefined) return starts;
-    starting.set(tag, false);
     const local = declared.get(tag);
     const entry = imported.get(tag);
     if (local) starts = startsQuery(local);
@@ -226,7 +225,8 @@ export function topicsOf(host: TopicHost, sourceFile: Ast.SourceFile): Set<Topic
   return found;
 }
 
-function directiveOf(k: typeof Ast.SyntaxKind, sourceFile: Ast.SourceFile): string | undefined {
+/** A module's directive: a `'use client'` or `'use server'` string at the top. */
+export function directiveOf(k: typeof Ast.SyntaxKind, sourceFile: Ast.SourceFile): 'use client' | 'use server' | undefined {
   for (const statement of sourceFile.statements) {
     const expression = (statement as Ast.ExpressionStatement).expression;
     if (statement.kind !== k.ExpressionStatement || expression.kind !== k.StringLiteral) break;

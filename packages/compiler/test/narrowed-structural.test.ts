@@ -1,6 +1,6 @@
 /**
- * A member of a union, narrowed by its `__typename` and handed to a place typed by some of its fields. The fields were
- * asked for on every type the union can be, so each run in a feed brought the logs only a backfill shows.
+ * A member of a union, narrowed by its `__typename` and handed to a place typed by some of its fields. The fields are
+ * asked for on that member only: on every type the union can be, each run in a feed brings the logs only a backfill shows.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
@@ -55,9 +55,7 @@ export function All() { return <>{startQuery().feed.map((e) => <Log key={e.id} e
     }, compileLimit(6));
     /** What the operation of a screen asks on a type of the union, or undefined for nothing. */
     const on = (name: string, type: string) => {
-      const operation = result.operations.find(
-        (each) => each.name.replace(/_?Query$/, '') === `App_${name}`.replace(/_$/, ''),
-      )!;
+      const operation = result.operations.find((each) => each.name === `App_${name}Query`)!;
       return new RegExp(`\\.\\.\\. on ${type} \\{([^}]*)\\}`)
         .exec(operation.document)?.[1]!
         .trim()

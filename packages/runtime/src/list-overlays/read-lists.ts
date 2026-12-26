@@ -72,7 +72,7 @@ function argumentsKey(args: unknown, defaults: ListAt['defaults']): string {
 }
 
 const filled = (value: unknown, steps: readonly string[], fallback: unknown): unknown => {
-  if (!isObject(value) || Array.isArray(value)) return value;
+  if (!isObject(value)) return value;
   const [step, ...rest] = steps as [string, ...string[]];
   if (!rest.length) return value[step] === undefined ? { ...value, [step]: fallback } : value;
   const inner = value[step];
@@ -92,13 +92,15 @@ export function serverListOf(into: Record<string, unknown>): Pick<ListAt, 'field
   return { field: field ?? into.key, values: argumentsKey(into.args, defaults), ...(defaults ? { defaults } : {}) };
 }
 
+/** What a value has at a path into it: `undefined` where the path leaves it. */
+const valueAtPath = (value: unknown, path: readonly (string | number)[]): unknown =>
+  path.reduce<unknown>((at, step) => (isObject(at) || Array.isArray(at) ? (at as Record<string | number, unknown>)[step] : undefined), value);
+
 /** The value a field's arguments have at a path (`filter.status`), with the query's variables. */
 function argumentAt(field: FieldNode, path: string, variables: Readonly<Record<string, unknown>> | undefined): unknown {
   const [name, ...rest] = path.split('.');
   const argument = field.arguments?.find((candidate) => candidate.name.value === name);
-  let value: unknown = argument ? valueOf(argument.value, variables) : undefined;
-  for (const step of rest) value = isObject(value) || Array.isArray(value) ? (value as Record<string, unknown>)[step] : undefined;
-  return value;
+  return valueAtPath(argument && valueOf(argument.value, variables), rest);
 }
 
 /** Whether a key's data has the list an insert names. */
@@ -141,8 +143,7 @@ export function listsIn(store: Store, list: ListAt, key: number, data: unknown):
   if (name === undefined || !isObject(data)) return [];
   if (list.place) {
     if (list.place.key !== key) return [];
-    let at: unknown = data;
-    for (const step of list.place.path) at = isObject(at) || Array.isArray(at) ? (at as Record<string | number, unknown>)[step] : undefined;
+    const at = valueAtPath(data, list.place.path);
     const items = isObject(at) ? itemsOf(at[name]) : undefined;
     return items ? [items] : [];
   }
@@ -220,7 +221,7 @@ export function listPlaceOf(store: Store, list: unknown): { parent: unknown; key
         const name = path?.at(-1);
         if (!path || typeof name !== 'string') continue;
         const at = path.slice(0, -1);
-        const parent = at.reduce<unknown>((value, step) => (isObject(value) || Array.isArray(value) ? (value as Record<string, unknown>)[step] : undefined), each);
+        const parent = valueAtPath(each, at);
         const asked = store.variables.get(key);
         const names = new Set<string>();
         const collect = (node: ValueNode) => {
@@ -250,9 +251,7 @@ export function variablesOf(into: Record<string, unknown>): Record<string, strin
   if (!Array.isArray(paths) || !paths.length) return undefined;
   const out: Record<string, string> = {};
   for (let index = 0; index + 1 < paths.length; index += 2) {
-    let value: unknown = args;
-    for (const step of String(paths[index]).split('.')) value = isObject(value) || Array.isArray(value) ? (value as Record<string, unknown>)[step] : undefined;
-    out[String(paths[index + 1])] = stringifyVariables(value);
+    out[String(paths[index + 1])] = stringifyVariables(valueAtPath(args, String(paths[index]).split('.')));
   }
   return out;
 }
@@ -266,10 +265,6 @@ export function argumentValuesOf(into: Record<string, unknown>): Record<string, 
   const { args, fields } = into;
   if (!Array.isArray(fields) || !fields.length) return undefined;
   const out: Record<string, string> = {};
-  for (const path of fields) {
-    let value: unknown = args;
-    for (const step of String(path).split('.')) value = isObject(value) || Array.isArray(value) ? (value as Record<string, unknown>)[step] : undefined;
-    out[String(path)] = stringifyVariables(value);
-  }
+  for (const path of fields) out[String(path)] = stringifyVariables(valueAtPath(args, String(path).split('.')));
   return out;
 }

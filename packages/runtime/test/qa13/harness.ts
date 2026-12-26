@@ -4,23 +4,25 @@
  * ahead of each flush), then hydrated in a DOM (happy-dom) from those flushes, as
  * `later-server.test.ts` does, in one test: each test makes the server's output it hydrates.
  *
- * A test file that imports this mocks `@tactiql/runtime/insert-html` first (see `insertMock`).
+ * A test file that imports this mocks `@tactiql/runtime/insert-html` with insert-html-mock.ts.
  */
 import { PassThrough } from 'node:stream';
 import { cacheExchange, fetchExchange, type Client, type Exchange } from '@urql/core';
-import { createElement, type Context, type ReactNode } from 'react';
+import { act, createElement, type ReactNode } from 'react';
 import { renderToPipeableStream } from 'react-dom/server';
+import { untilSteady } from '../../../../vitest.shared.ts';
 import { connect, type CompiledDefinition } from '../../src/client.ts';
+import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import { HydrateClient } from '../../src/hydrate-client.ts';
 import type { BrowserClientConfig, ConnectOptions, HydrationPayload } from '../../src/hydration.ts';
 import type { OperationArtifact } from '../../src/index.ts';
 import { Later, Provider, startMutation, startQuery } from '../../src/react.ts';
+import { afterCacheExchange } from '../../src/reasons.ts';
+import { streamRequest as streamed, type Flush } from '../html-pass.ts';
 import { todoPage } from '../later.ts';
+import { quiet } from '../scenarios.ts';
 
-// @ts-expect-error: only the test file's mock has it.
-const { Inserting } = (await import('@tactiql/runtime/insert-html')) as {
-  Inserting: Context<((render: () => unknown) => void) | undefined>;
-};
+export { reveal, type Flush } from '../html-pass.ts';
 
 /** `defineQuery((query, id: string) => query.todo({ id }))` over an operation, for `api.fetch` and `api.preload`. */
 export const definitionOf = (artifact: OperationArtifact): CompiledDefinition => ({
@@ -95,6 +97,20 @@ export const config: BrowserClientConfig = {
   preferGetMethod: false,
 };
 
+export const caches: [string, () => Exchange[]][] = [
+  ['document cache', () => [cacheExchange]],
+  ['Graphcache', () => [graphcache()]],
+  ['Graphcache, afterCacheExchange()', () => [graphcache(), afterCacheExchange()]],
+];
+
+/** Looks until `check` passes, letting React work between looks, then checks again after a quiet `ms` (untilSteady). */
+export const steady = (check: () => void, ms = 50) =>
+  untilSteady(check, {
+    timeout: 5_000,
+    turn: () => act(async () => void (await quiet(2))),
+    quiet: () => act(async () => void (await quiet(ms))),
+  });
+
 /** An api of `connect(options)` over a test server's `fetch`. */
 export const apiOf = (
   fetch: typeof globalThis.fetch,
@@ -122,77 +138,10 @@ export const under = (
     createElement(HydrateClient, { config, results, sentAt: Date.now(), ...more }, children),
   );
 
-/** One flush of a streaming render: its HTML, and the scripts inserted ahead of it (as Next.js does). */
-export interface Flush {
-  html: string;
-  scripts: string[];
-}
-
-/**
- * Renders a tree as one request of a server whose renderer streams (see later-server.test.ts):
- * each flush React makes, with the scripts the inserted HTML sends ahead of it. `abort` is the
- * renderer's (the visitor left, or the server's own timeout).
- */
-export function streamRequest(tree: ReactNode): {
-  flushes: Flush[];
-  flushed: (count: number) => Promise<void>;
-  done: Promise<void>;
-  abort: (reason?: unknown) => void;
-  errors: unknown[];
-} {
-  const renders: (() => unknown)[] = [];
-  const insert = (render: () => unknown) => void renders.push(render);
-  const scripts = () =>
-    renders
-      .map((render) => render() as { props: { dangerouslySetInnerHTML: { __html: string } } } | null)
-      .filter((element) => element !== null)
-      .map((element) => element!.props.dangerouslySetInnerHTML.__html);
-  const flushes: Flush[] = [];
+/** `streamRequest` of html-pass.ts with the render's errors, which its `done` does not reject on. */
+export function streamRequest(tree: ReactNode) {
   const errors: unknown[] = [];
-  const waiting = new Set<() => void>();
-  let html = '';
-  const sink = new PassThrough();
-  sink.setEncoding('utf8');
-  sink.on('data', (text: string) => (html += text));
-  const flush = () => {
-    if (!html) return;
-    flushes.push({ html, scripts: scripts() });
-    html = '';
-    for (const check of [...waiting]) check();
-  };
-  Object.assign(sink, { flush });
-  let abort: (reason?: unknown) => void = () => {};
-  const done = new Promise<void>((resolve, reject) => {
-    sink.on('end', () => {
-      flush();
-      // Next.js asks for inserted HTML once more when the stream ends (its head insertion's `flush`): what came since the last flush.
-      const tail = scripts();
-      if (tail.length) flushes.push({ html: '', scripts: tail });
-      resolve();
-    });
-    sink.on('error', reject);
-    const stream = renderToPipeableStream(createElement(Inserting.Provider, { value: insert }, tree), {
-      onShellReady: () => void stream.pipe(sink),
-      onShellError: reject,
-      onError: (error) => void errors.push(error),
-    });
-    abort = (reason) => stream.abort(reason);
-  });
-  const flushed = (count: number) =>
-    new Promise<void>((resolve, reject) => {
-      const check = () => {
-        if (flushes.length < count) return;
-        waiting.delete(check);
-        resolve();
-      };
-      waiting.add(check);
-      check();
-      done.then(() => {
-        if (flushes.length < count)
-          reject(new Error(`the render ended after ${flushes.length} flush(es); the test waited for flush ${count}`));
-      }, reject);
-    });
-  return { flushes, flushed, done, abort, errors };
+  return { ...streamed(tree, (error) => errors.push(error)), errors };
 }
 
 const DOM_KEYS = ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const;
@@ -230,35 +179,6 @@ export async function asServer<T>(run: () => Promise<T>): Promise<T> {
     });
     for (const key of DOM_KEYS) Object.defineProperty(globalThis, key, dom[key]!);
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  }
-}
-
-/** What React's streaming runtime does once a boundary's HTML arrived (`$RC`), see later-server.test.ts. */
-export function reveal(container: Element): void {
-  for (const script of [...container.querySelectorAll('script')]) script.remove();
-  for (const segment of [...container.querySelectorAll('div[hidden][id^="S:"]')]) {
-    const boundary = container.querySelector(`template[id="B:${segment.id.slice(2)}"]`);
-    segment.remove();
-    if (!boundary) continue;
-    const start = boundary.previousSibling as Comment & { _reactRetry?: () => void };
-    const parent = boundary.parentNode!;
-    let node: ChildNode | null = boundary;
-    let depth = 0;
-    while (node) {
-      if (node.nodeType === 8) {
-        const data = (node as Comment).data;
-        if (data === '/$') {
-          if (depth === 0) break;
-          depth--;
-        } else if (data === '$' || data === '$?' || data === '$!') depth++;
-      }
-      const next: ChildNode | null = node.nextSibling;
-      parent.removeChild(node);
-      node = next;
-    }
-    while (segment.firstChild) parent.insertBefore(segment.firstChild, node);
-    start.data = '$';
-    start._reactRetry?.();
   }
 }
 

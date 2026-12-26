@@ -6,11 +6,11 @@
 import { expect } from 'vitest';
 import type { Pages } from '../../src/index.ts';
 import { requestLog } from '../../src/testing.ts';
-import { createServer, gate, listQuery, quiet, removeMutation, sleep, type Todo, until } from '../scenarios.ts';
+import { createServer, gate, listQuery, quiet, sleep, type Todo, until } from '../scenarios.ts';
 import type { ScenariosSuite } from './suite.ts';
 
 export function feedLifecycle(suite: ScenariosSuite): void {
-  const { view, h, it, startPages, startMutation, refetch, app, seen, Todos, Feed, List, start, boundary } = suite;
+  const { view, h, it, startPages, refetch, app, seen, Todos, Feed, List, Mutator, start, boundary } = suite;
   it('a failed loadMore() says so in feed.error.during, and feed.retry() asks for that page again', async () => {
     const server = createServer();
     const client = start(server, h(Feed, null));
@@ -30,25 +30,18 @@ export function feedLifecycle(suite: ScenariosSuite): void {
       log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.variables.after]),
     ).toEqual([['page', 't2']]);
     log.stop();
-    view.unmount();
   });
 
   it('a later page the cache asked again after a mutation fails: feed.error.during names why it was asked, and retry() asks it again', async () => {
     const server = createServer();
-    let remove!: (id: string) => Promise<unknown>;
-    function Remover() {
-      const mutation = startMutation();
-      remove = (id) => mutation(removeMutation, 'removeTodo', { id });
-      return null;
-    }
-    const client = start(server, [h(List, { key: 'list' }), h(Remover, { key: 'remover' })]);
+    const client = start(server, [h(List, { key: 'list' }), h(Mutator, { key: 'mutator' })]);
     await until(() => expect(view.text()).toBe('t1,t2 +'));
     await seen.feed!.loadMore();
     await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
     server.delay = (_number, variables) => (variables.offset === 0 ? 5 : 30);
     server.failIf = (variables) => variables.offset === 2;
     const log = requestLog(client);
-    await remove('t1');
+    await seen.remove!('t1');
     await until(() => expect(seen.feed!.error?.message).toContain('The server is down'));
     // The reason the failed request was asked for, as the log has it.
     const failed = log.filter((entry) => entry.outcome === 'failed');
@@ -158,15 +151,11 @@ export function feedLifecycle(suite: ScenariosSuite): void {
             const tree = app(server.client(cache), feeds);
             view.render(strict ? h(view.StrictMode, null, tree) : tree);
             await until(() => expect(view.text()).toBe('t1,t2 +'.repeat(count)));
-            await sleep(50);
-            const mounted = server.requests.length;
-            await until(() => expect(view.text()).toBe('t1,t2 +'.repeat(count)));
             await quiet();
             expect(view.text()).toBe('t1,t2 +'.repeat(count));
-            expect(server.requests).toHaveLength(mounted);
             // The request the feeds suspend on, with a cache or without: without one, page one
-            // is held as the first render received it (see `open` in pages.ts), not asked again.
-            expect(mounted).toBe(1);
+            // is held as the first render received it (see `open` in pages/requests.ts), not asked again.
+            expect(server.requests).toHaveLength(1);
           });
         }
       }
@@ -242,12 +231,11 @@ export function feedLifecycle(suite: ScenariosSuite): void {
     it('refetches a feed with the callbacks committed while a transition changing them is pending', async () => {
       const server = createServer();
       const client = server.client();
-      let release!: () => void;
-      const held = new Promise<void>((resolve) => (release = resolve));
+      const held = gate();
       let ready = false;
       let narrowRenders = 0;
       function Sibling({ narrow }: { narrow: boolean }) {
-        if (narrow && !ready) throw held;
+        if (narrow && !ready) throw held.promise;
         return null;
       }
       function Capped({ narrow }: { narrow: boolean }) {
@@ -286,7 +274,7 @@ export function feedLifecycle(suite: ScenariosSuite): void {
         expect(server.requests.map(({ variables }) => variables.offset)).toEqual([0, 2]);
       } finally {
         ready = true;
-        release();
+        held.release();
       }
       // Once the transition commits, its callback cuts the list after the first page.
       await until(() => expect(view.text()).toBe('t1!,t2!'));
@@ -299,13 +287,12 @@ export function feedLifecycle(suite: ScenariosSuite): void {
     it("a feed's partial option is the committed render's while a transition changing it is pending", async () => {
       const server = createServer();
       const client = server.client();
-      let release!: () => void;
-      const held = new Promise<void>((resolve) => (release = resolve));
+      const held = gate();
       let ready = false;
       let partialRenders = 0;
       // Its text says when the transition committed: the render with `partial: true` is on screen.
       function Sibling({ partial }: { partial: boolean }) {
-        if (partial && !ready) throw held;
+        if (partial && !ready) throw held.promise;
         return partial ? h('i', null, ' (partial)') : null;
       }
       function Partial({ partial }: { partial: boolean }) {
@@ -332,7 +319,7 @@ export function feedLifecycle(suite: ScenariosSuite): void {
       } finally {
         log.stop();
         ready = true;
-        release();
+        held.release();
       }
       // Committed, it holds: the answer's data shows with its errors.
       await until(() => expect(view.text()).toBe('t1,t2 + (partial)'));

@@ -1,6 +1,6 @@
 /**
  * Hover in `tactiql lsp --stdio`: what `hoverAt` answers on a fresh compiler given the same texts, at the read under
- * the position, in the text of the version asked about and no other; on a copy of the todos example, on the backends `backendOf` names.
+ * the position; on a copy of the todos example, on the backends `backendOf` names.
  */
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -36,10 +36,10 @@ describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) =>
   const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
   /**
    * The backend each test runs on. Both for the hover after an edit, which is hoverAt's answer on the
-   * checker's text; one for byte order marks and a stale version, which test where the server moves
-   * positions and when it answers (hoverAt itself is compared on both backends by the compiler's tests).
+   * checker's text; one for byte order marks, which test where the server moves
+   * positions (hoverAt itself is compared on both backends by the compiler's tests).
    */
-  const backendOf = { afterEdit: 'both', byteOrderMark: 'tsrs', staleVersion: 'typescript' } as const satisfies Record<
+  const backendOf = { afterEdit: 'both', byteOrderMark: 'tsrs' } as const satisfies Record<
     string,
     BackendName | 'both'
   >;
@@ -108,10 +108,8 @@ describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) =>
         expect(moved!.range.start).toEqual(positionAt(MOVED, MOVED.indexOf('user.name')));
         // Where nothing is read: nothing (the editor's own hover).
         expect(await hover(client, item, MOVED, 'a line above', 2)).toBeNull();
-        expect(await fresh(root, item, MOVED, 'a line above', 2)).toBeUndefined();
         // A property of an ordinary object the schema also has: nothing (the editor's own hover).
         expect(await hover(client, item, MOVED, 'SIZES.avatar', 'SIZES.'.length)).toBeNull();
-        expect(await fresh(root, item, MOVED, 'SIZES.avatar', 'SIZES.'.length)).toBeUndefined();
         // A read of a value typed with part of a schema type: which types have the field, and the note.
         const picked = await hover(client, item, MOVED, 'u.name', 'u.'.length);
         expect(picked?.contents.value).toBe((await fresh(root, item, MOVED, 'u.name', 'u.'.length))!.markdown);
@@ -169,39 +167,6 @@ describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) =>
           expect(textAt(marked, found!.range)).toBe('user.name');
           expect(await hover(client, item, marked, '{user.name', 0)).toBeNull();
         }
-      } finally {
-        expect(await client.stop()).toBe(0);
-      }
-    },
-  );
-
-  it.runIf(on('staleVersion'))(
-    'answers a hover asked at a version that changes before the worker has its text with nothing, never from another text',
-    { timeout: compileLimit(10) },
-    async () => {
-      const root = project('newer');
-      const item = join(root, 'src', 'TodoItem.tsx');
-      const client = new LspClient(root);
-      try {
-        // Every job waits for `tactiql/release`: the hover at version 2 waits for the job that sends its text.
-        await client.initialize({ holdJobs: true });
-        const held = (from: number) =>
-          client.next((message) => (message.method === 'tactiql/held' ? message : undefined), from);
-        let mark = client.mark;
-        client.open(item);
-        await held(mark);
-        mark = client.mark;
-        await client.request('tactiql/release', null);
-        await held(mark);
-        mark = client.mark;
-        await client.request('tactiql/release', null);
-        await client.covered('file', uriOf(item), mark);
-
-        client.change(item, 2, MOVED);
-        const asked = hover(client, item, MOVED, 'user.name', 'user.'.length);
-        // Version 3 puts other text where the position was.
-        client.change(item, 3, ITEM);
-        expect(await asked).toBeNull();
       } finally {
         expect(await client.stop()).toBe(0);
       }

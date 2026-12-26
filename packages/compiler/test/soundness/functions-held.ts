@@ -1,15 +1,11 @@
 /** Functions kept in values (a const Map, a prototype, a default, a factory): the call runs each one it may be. Run by `soundness.test.ts`. */
 import { basename } from 'node:path';
-import { beforeAll, expect, it } from 'vitest';
-import { screenFixtureOf, why, whyFile, type Compiler } from '../../src/index.ts';
+import { expect, it } from 'vitest';
+import { screenFixtureOf, why, whyFile } from '../../src/index.ts';
 import { file } from './projects.ts';
 import type { Suite } from './suite.ts';
 
 export function functionsHeld(suite: Suite): void {
-  let ownCompiler: Compiler;
-  beforeAll(() => {
-    ownCompiler = suite.ownCompiler;
-  });
   const { compile, compilerOf, documents, errors, exported, failures, flat, reportedDocuments, run, runProgram } =
     suite;
 
@@ -43,11 +39,7 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it('selects what a component or function reads of a copy of schema data on the data copied, wherever the copy is made', () => {
-    // Was: a copy handed to a component (in place, in a const, from a helper, as children or a render prop's value)
-    // selected nothing and said nothing; one handed to a function did so unless written in place; a list of copies
-    // selected every field one level deep, with TACTIQL1016 for each field that takes arguments, and not what the rows'
-    // components read further down; copies handed to a package's grid did not select its columns' fields. A copy's type
-    // is now the data's (`TypeFacts.copyOf`), so every rule that follows the data follows the copy.
+    // A copy's type is the data's (`TypeFacts.copyOf`), so every rule that follows the data follows the copy.
     const documents = reportedDocuments('copyProps.tsx');
     const of = (name: string) => flat(documents[`copyProps_${name}Query`]!);
     const fields = (name: string) =>
@@ -149,8 +141,6 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it('follows a tag named where it is used that starts its own query as a call by name: what is read of it is added to that query', async () => {
-    // Was: TACTIQL1001 on each, '"firstTodo" may run "firstTodo" (or any function of its type)': a tag got no consumer
-    // fragment, though its function is named, as `firstTodo(strings)`'s is.
     expect(errors('taggedByName.ts')).toEqual([]);
     for (const [name, value] of [
       ['ByName', 'todo 1'],
@@ -180,7 +170,6 @@ export function functionsHeld(suite: Suite): void {
     expect((await run('chosenFunctionAdvised.ts', 'Both', false)).value).toBe(false);
     // Through an action of another module: one error, in the module with the code to change, and none where the action is.
     expect(errors('chosenAction.ts')).toEqual(['11:50 TACTIQL1001']);
-    // (Was the fallback, "Receive the data as a parameter": the advice is to call each function by its name.)
     expect(
       [...failures(compile('chosenFunction.ts').diagnostics), ...failures(compile('chosenAction.ts').diagnostics)].map(
         (diagnostic) => diagnostic.recipe,
@@ -199,8 +188,6 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it('follows a prototype another module sets on a value, or a method it writes there, as a bundle runs it', async () => {
-    // Was (main at e329c37): SetProto, ReflectProto, Dunder, Reexported, Namespaced and Unimported compiled with no
-    // diagnostic and a query without done; each threw at the read of done (silent at build time).
     expect(compile('xprotoReaders.ts').diagnostics).toEqual([]);
     const done = {
       SetProto: false,
@@ -234,7 +221,7 @@ export function functionsHeld(suite: Suite): void {
       ),
     ).toEqual([
       '6:10 TACTIQL1055[declare-method-in-class] Cannot see which functions "xUnknown.render" may be: it is called with schema data, and what those ' +
-        'functions read has to be added to the query, but "Object.setPrototypeOf(xUnknown, loadPrototype())" (xprotoUnknown.ts:7:3) sets the prototype ' +
+        'functions read has to be added to the query, but "Object.setPrototypeOf(xUnknown, loadPrototype())" (xprotoUnknown.ts:13:3) sets the prototype ' +
         'of a value it may be called on to one the compiler does not follow. Declare the method in a class and make an instance of it ' +
         '(`class Done extends Base { override render(todo: Todo) { ... } }`, `new Done().render(todo)`), or call the function by its name (`renderDone(todo)`).',
     ]);
@@ -242,8 +229,6 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it('follows a const Map another module exports and nothing changes, as a bundle runs it, and names the module that changes one', async () => {
-    // Was (main at e329c37): Imported, Namespaced and Reexported TACTIQL1007, Literal TACTIQL1055 (a function a call returns).
-    // (Getter, Picked, FixedBox and AssignedBox were followed on main: what another module exports holds there.)
     expect(compile('xmapReaders.ts').diagnostics).toEqual([]);
     const expected: Record<string, [unknown[], unknown]> = {
       Imported: [['done'], 'false'],
@@ -273,10 +258,8 @@ export function functionsHeld(suite: Suite): void {
     ]);
   });
 
-  // QA pass 8 (FINDINGS-qa8-compiler.md): each program as the finding writes it, and its neighbours, run as a bundle runs them.
+  // Each reader below runs as a bundle runs it.
   it('follows a method another module replaces through a value that is no class name: a loop, forEach, for…in, a helper (QA8 #3, #12)', async () => {
-    // Was (main at 0207e71): every reader compiled with no diagnostic and a query of text only; each threw at the read of done.
-    // (Unrelated, #13: TACTIQL1055 on main, see the next test. Own and OwnSet, #25: fetched done too.)
     expect(compile('qa8ProtoReaders.ts').diagnostics).toEqual([]);
     const expected = {
       Loop: 'false',
@@ -305,7 +288,6 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it('keeps a method that Object.assign of a const of other members leaves alone, and one an instance field shadows (QA8 #13, #25)', () => {
-    // Was (main at 0207e71): Unrelated TACTIQL1055 ("writes \"a member\""); Own and OwnSet selected done, which nothing reads.
     const docs = documents('qa8ProtoReaders.ts');
     expect(docs.qa8ProtoReaders_UnrelatedQuery).toMatch(/\btext\b/);
     expect(docs.qa8ProtoReaders_UnrelatedQuery).not.toMatch(/\bdone\b/);
@@ -315,9 +297,7 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it('follows every function a const Map or list holds through iterating it, and names an iterable it cannot see into (QA8 #5, #6)', async () => {
-    // Was (main at 0207e71): ValuesFrom, SpreadMap, FromMap, SpreadValues and SpreadEntries compiled with no diagnostic and a query of
-    // neither field; ForOf, ForOfValues, ForOfEntries, ListValues and ListEntries selected text only (the first function, as the
-    // checker types the value). Each threw at a read.
+    // The checker types what iterating a Map or list gives as the first function.
     expect(compile('qa8MapReaders.ts').diagnostics).toEqual([]);
     for (const fn of exported('qa8MapReaders.ts')) {
       expect([fn, (await runProgram('qa8MapReaders.ts', 'qa8MapReaders.ts', fn)).value]).toEqual([
@@ -325,7 +305,6 @@ export function functionsHeld(suite: Suite): void {
         ['todo 1', 'false'],
       ]);
     }
-    // Was: ValuesNext and MappedFrom selected text only; SetOf text only. Now: TACTIQL1055 naming the value.
     expect(compile('qa8MapRefused.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
       '6:10 TACTIQL1055[call-function-list]',
       '9:10 TACTIQL1055[call-function-list]',
@@ -337,7 +316,6 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it('follows a call of what any of several factories returns (QA8 #7)', async () => {
-    // Was (main at 0207e71): each selected what the first factory's function reads only; the others threw at their read.
     expect(compile('qa8Factories.ts').diagnostics).toEqual([]);
     expect((await run('qa8Factories.ts', 'Picked', false)).value).toBe('false');
     expect((await run('qa8Factories.ts', 'PickedOfThree', 2)).value).toBe('user 1');
@@ -346,12 +324,10 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it('reads `dynamic({ loader })`, and refuses a loader or `default` a later spread may replace (QA8 #1, #2, #14)', async () => {
-    // Was (main at 0207e71): FromShorthand TACTIQL1055 (a library wrapper); FromSpreadFirst and FromOptionsFirst followed.
     expect(compile('qa8Lazy.tsx').diagnostics).toEqual([]);
     expect((await runProgram('qa8Lazy.tsx', 'qa8Lazy.tsx', 'FromShorthand')).value).toBe('todo 1');
     expect((await runProgram('qa8Lazy.tsx', 'qa8Lazy.tsx', 'FromSpreadFirst')).value).toBe('todo 1');
     expect((await runProgram('qa8Lazy.tsx', 'qa8Lazy.tsx', 'FromOptionsFirst')).value).toBe('false');
-    // Was: both followed the first `default` / `loader` with no diagnostic (the program may render the other).
     const refused = compile('qa8LazyRefused.tsx').diagnostics;
     expect(refused.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
       '8:11 TACTIQL1055[write-loader-in-place]',
@@ -362,8 +338,6 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it('follows a function written in an entry of a const Map, of this module or another (QA8 #21)', async () => {
-    // Was (main at 0207e71): Get, GetDone and Local TACTIQL1001 at the read in the function and TACTIQL1007 at the call (only named
-    // functions get a fragment); Iterated selected text only.
     expect(compile('qa8MapInlineReaders.ts').diagnostics).toEqual([]);
     const expected = { Get: 'todo 1', GetDone: 'false', Iterated: ['todo 1', 'false'], Local: 'user 1' };
     for (const [fn, value] of Object.entries(expected)) {
@@ -375,7 +349,6 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it("follows a function a parameter's default gives, called where nothing is passed for it (QA8 #4)", async () => {
-    // Was (main at 0207e71): TACTIQL1001 at each default's read ("Cannot tell where \"todo\" comes from"); Given compiled.
     expect(compile('qa8Defaults.ts').diagnostics).toEqual([]);
     const expected = { Default: 'todo 1', Given: 'false', NamedDefault: 'user 1', Applied: 'false' };
     for (const [fn, value] of Object.entries(expected))
@@ -384,8 +357,6 @@ export function functionsHeld(suite: Suite): void {
 
   // QA9: the checker's declaration taken for the function a value-callee runs, place by place (see oracleMatrix.test.ts).
   it("runs a parameter's default where the argument passed may be undefined, as well as what is passed (QA9)", async () => {
-    // Was (merge/an-8 at 113e9e0): done only, silently (the default has a fragment since QA8 #4, and only the argument was
-    // followed); main at 65e8e9c7: TACTIQL1001 at each default's read.
     expect(compile('qa9Defaults.ts').diagnostics).toEqual([]);
     for (const fn of ['MaybeGiven', 'MaybeAliased', 'MaybeApplied']) {
       expect([
@@ -397,16 +368,13 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it('follows every function of a const Map through map.forEach (QA9)', async () => {
-    // Was (main at 65e8e9c7): TACTIQL1055 at the call in the callback.
     expect(compile('qa9MapForEach.ts').diagnostics).toEqual([]);
     expect((await run('qa9MapForEach.ts', 'EachValue')).value).toEqual(['todo 1', 'false']);
     expect((await run('qa9MapForEach.ts', 'EachKeyed')).value).toEqual(['text:2:todo 1', 'done:2:false']);
   });
 
   it('reads what each function a value-callee may be returns, not what the first one does (QA9)', async () => {
-    // Was (main at 65e8e9c7): Aliased, Keyed, EitherObject, FromMap TACTIQL1001 (the candidates are typed through an alias, so
-    // the checker names no function); typed by inference instead, the second's result fetched only `author { __typename }`.
-    // MethodAlias (a method a prototype write replaces, read into a const) selected the comment's author without its name.
+    // MethodAlias: a method a prototype write replaces, read into a const.
     expect(compile('qa9Returned.ts').diagnostics).toEqual([]);
     for (const fn of ['Aliased', 'Keyed', 'EitherObject']) {
       expect([
@@ -424,8 +392,6 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it('runs every function a pattern binding or a helper writing into a const may hold (QA9)', async () => {
-    // Was (main at 65e8e9c7): the first function only, silently: Destructured selected text (qaMakeText, which the checker
-    // names), WrittenByHelper text (qaSetHeldDone's write into the object through its parameter unseen).
     expect(compile('qa9Callees.ts').diagnostics).toEqual([]);
     for (const fn of ['Destructured', 'WrittenByHelper']) {
       expect([fn, (await run('qa9Callees.ts', fn, true)).value, (await run('qa9Callees.ts', fn, false)).value]).toEqual(
@@ -435,7 +401,6 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it('reads what the action of each hook a value may be returns (QA9)', async () => {
-    // Was (main at 65e8e9c7): useQaAddDone's mutation selected nothing, silently: the run was useQaAdd's only.
     expect(compile('qa9Actions.ts').diagnostics).toEqual([]);
     expect([
       (await run('qa9Actions.ts', 'EitherHook', true)).value,
@@ -444,8 +409,6 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it('follows each function a value callee may be where a list is filled and where a parameter is typed any', () => {
-    // Was (a2eb08a1): FillEither selected no text on the viewer's todos (what addSecond puts in the list was not followed,
-    // only addFirst, the function the checker names), and AnyEither compiled without TACTIQL1160, fetching no done: both silent.
     const result = compile('valueCalleeSites.tsx');
     expect(
       failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`),
@@ -473,8 +436,7 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it('keeps a hoisted value that can throw behind a call of a value that may be a function that throws (QA9)', () => {
-    // Was (main at 65e8e9c7): Reassigned and Passed hoisted `1n / n` to the query start, silently: the checker names qaQuiet
-    // for the `let`, a function type for the parameter, neither of which throws; Passed(0n) threw a RangeError, not 'zero input'.
+    // Passed(0n) must throw 'zero input', not the RangeError of `1n / n`.
     expect(errors('qa9Throwing.ts')).toEqual(['23:27 TACTIQL1015', '30:27 TACTIQL1015']);
     // Either of two functions that cannot throw: the value is a variable of the query, as before.
     const either = compile('qa9Throwing.ts').operations.find(
@@ -484,9 +446,6 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it('keeps a hoisted value that can throw behind a library call, a function declared without code, a getter or a read of what `!` asserts (QA10)', () => {
-    // Was (main at 114d2fa0): each of these but AssertBefore hoisted `1n / n` to the query start, silently: a library call
-    // was taken not to throw, and a function or getter declared without code too. JsonBefore compiled to
-    // `startQuery(..., { limit: 1n / n > 0n ? 1 : 2 })` before `JSON.parse(raw)`: JsonBefore('not json', 0n) threw a RangeError, not a SyntaxError.
     expect(errors('qa10Library.ts')).toEqual([
       '16:27 TACTIQL1015',
       '21:34 TACTIQL1015',
@@ -505,8 +464,7 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
-    // Was (main at e329c37): Call12, Call30 TACTIQL1055 at the call and TACTIQL1001 at the function made (named only 8 factories up);
-    // Hops12 TACTIQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).
+    // A factory calling itself stops at 8 (returnedFnErrors.ts).
     expect(compile('deepFactories.ts').diagnostics).toEqual([]);
     for (const fn of ['Call3', 'Call8', 'Call9', 'Call12', 'Call30'])
       expect([fn, (await run('deepFactories.ts', fn)).value]).toEqual([fn, 'false0']);
@@ -515,7 +473,6 @@ export function functionsHeld(suite: Suite): void {
   });
 
   it('renders a component lazy() or dynamic() loads as one imported: its reads in the query, run with the chunk loaded later', async () => {
-    // Was (main at e329c37): each TACTIQL1055 at the tag ("Import the component and render it by its name").
     expect(compile('lazyParents.tsx').diagnostics).toEqual([]);
     const expected: Record<string, [unknown[], unknown]> = {
       FromDefault: [[], 'todo 1'],
@@ -543,7 +500,7 @@ export function functionsHeld(suite: Suite): void {
       expect([fn, ran.value, ran.sent.length]).toEqual([fn, value, 2]);
     }
     // What it reads counts as a static import's does: `tactiql why` names the hop, the insert check (TACTIQL1129), the screen's fixture.
-    const read = why(ownCompiler, file('lazyDetails.tsx'), 5, 18)!.operations.find(
+    const read = why(suite.ownCompiler, file('lazyDetails.tsx'), 5, 18)!.operations.find(
       (inclusion) => inclusion.operation.name === 'lazyParents_FromDefaultQuery',
     )!;
     expect(read.through).toEqual([
@@ -554,7 +511,7 @@ export function functionsHeld(suite: Suite): void {
         /^9:108 TACTIQL1129 The value addTodo\(\) inserts into query\.todos\(\{ limit: 30 \}\) has no "text", which lazyDetails_LazyDetails_todo \(lazyDetails\.tsx:5\) reads/,
       ),
     ]);
-    expect(screenFixtureOf(ownCompiler, 'FromLazyOfMemo', { files: [file('lazyParents.tsx')] })!.code).toBe(
+    expect(screenFixtureOf(suite.ownCompiler, 'FromLazyOfMemo', { files: [file('lazyParents.tsx')] })!.code).toBe(
       "mockClient({ query: { todos: [{ author: { name: 'name' } }] } })",
     );
   });

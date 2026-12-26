@@ -9,16 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import {
-  Compiler,
-  fieldModules,
-  guardedFields,
-  operationFields,
-  readIndex,
-  resolveConfig,
-  why,
-  type FieldRow,
-} from '../src/index.ts';
+import { Compiler, fieldModules, guardedFields, operationFields, readIndex, resolveConfig, why } from '../src/index.ts';
 import type { BackendName } from '../src/checker/backend.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'guards');
@@ -41,7 +32,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a dropped guard, on %s', (ba
   const ignored = (name: string) => {
     const result = fields(name);
     const out: Record<string, string> = {};
-    for (const row of result.rows as FieldRow[]) {
+    for (const row of result.rows) {
       for (const entry of row.because) {
         if (!('ignoredGuard' in entry) || !entry.ignoredGuard) continue;
         const guard = entry.ignoredGuard;

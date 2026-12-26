@@ -80,7 +80,6 @@ function sayLetOut(mod: ModuleAnalysis, { out, handed }: Widened, id: number, ta
   const found = out.get(id) ?? [];
   if (!found.length) return;
   const typenames = [...new Set(targets.map((target) => target.set.type))];
-  const typeText = mod.checker.typeToString(type);
   // The data itself is a read of its own (`f(query.todo)`): what is read of it is noted where it is handed on.
   const holder = skipOuterUp(mod, site.parent);
   const read = [mod.kind.CallExpression, mod.kind.NewExpression, mod.kind.VariableDeclaration, mod.kind.ReturnStatement, mod.kind.PropertyAssignment].includes(holder.kind) ? holder : undefined;
@@ -91,7 +90,7 @@ function sayLetOut(mod: ModuleAnalysis, { out, handed }: Widened, id: number, ta
     const name = functionName(mod, fn);
     const call = !handed.has(keyOf(fn)) && runs.some((run) => same(run, fn)) ? called : undefined;
     sayLoose(mod, effects, { expression: site, typenames, targets, name: name ? `"${name}"` : 'a function',
-      lead: `"${shortText(mod, site)}" ${list ? 'holds' : 'is'} ${typenames.join(' | ')} data handed on typed ${typeText}`, typeText, list: false, fn, read, ...(call ? { call } : {}) });
+      lead: `"${shortText(mod, site)}" ${list ? 'holds' : 'is'} ${typenames.join(' | ')} data handed on typed ${mod.checker.typeToString(type)}`, list: false, fn, read, ...(call ? { call } : {}) });
   }
 }
 

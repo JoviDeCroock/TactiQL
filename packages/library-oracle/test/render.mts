@@ -44,7 +44,6 @@ export interface Row {
   differs: string[];
   /** What a run threw or logged (React's and the libraries' messages about their own use left out). */
   errors: string[];
-  empty: boolean;
 }
 
 export interface Rendered {
@@ -177,13 +176,7 @@ async function main(path: string) {
   // The generated module, as the recording API of the current run.
   const out = mkdtempSync(join(tmpdir(), 'tactiql-library-oracle-'));
   const shim = join(out, 'graphql.mjs');
-  const api = '(globalThis.__oracleApi)';
-  const shimText = [
-    `export const startQuery = (...args) => ${api}.startQuery(...args);`,
-    `export const startMutation = (...args) => ${api}.startMutation(...args);`,
-    'export const Later = ({ children }) => children;',
-    'export const QueryBoundary = ({ children }) => children;',
-  ].join('\n');
+  const shimText = 'export const startQuery = (...args) => globalThis.__oracleApi.startQuery(...args);';
   const bundle = join(out, 'probe.mjs');
   await build({
     entryPoints: [request.file],
@@ -278,7 +271,6 @@ async function main(path: string) {
       unselected: [...unselected].sort(),
       differs,
       errors: [...new Set(errors)],
-      empty: !html.get('0 false'),
     });
   }
   rmSync(out, { recursive: true, force: true });

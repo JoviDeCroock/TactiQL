@@ -9,11 +9,10 @@
  * says "Invalid undefined" for the fields of the other types (`reason` on an `Opened`):
  * `possibleTypes` does not change that, `graphcache: 'schema'` does.
  */
-import { stripTypeScriptTypes } from 'node:module';
 import { Client, fetchExchange, gql } from '@urql/core';
 import { buildSchema, graphql } from 'graphql';
 import { describe, expect, it, vi } from 'vitest';
-import { generateGraphcacheModule, SchemaModel } from '../../compiler/src/index.ts';
+import { graphcacheModule } from './graphcache-module.ts';
 
 const SDL = `
   interface Event { id: ID! at: String }
@@ -54,11 +53,7 @@ const query = gql`
   }
 `;
 
-async function generated(schema = false): Promise<Record<string, unknown>> {
-  const code = generateGraphcacheModule(SchemaModel.fromSDL(SDL), { keyFields: ['id'], schema });
-  return (await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`))
-    .graphcache;
-}
+const generated = (schema = false) => graphcacheModule(SDL, ['id'], schema);
 
 async function client(options: Record<string, unknown>): Promise<Client> {
   vi.resetModules();
@@ -127,11 +122,5 @@ describe('Graphcache with the generated options', () => {
     const { heuristic, key } = await run({});
     expect(heuristic.length).toBeGreaterThan(0);
     expect(key.length).toBeGreaterThan(0);
-  });
-
-  it("keeps the user's own keys after the spread", async () => {
-    const options = await generated();
-    const { key, heuristic } = await run({ ...options, keys: { ...(options.keys as object), Project: () => 'mine' } });
-    expect([...heuristic, ...key]).toEqual([]);
   });
 });

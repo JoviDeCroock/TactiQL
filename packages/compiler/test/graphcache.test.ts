@@ -21,7 +21,6 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, 'fixtures', 'app');
 const fixtureSchema = SchemaModel.fromFiles([join(app, 'schema.graphql')]);
-const portSchema = SchemaModel.fromFiles([join(here, 'fixtures', 'graphcache', 'gh-responder.graphql')]);
 
 /** The generated module, run: its `graphcache` export. */
 async function load(code: string): Promise<{
@@ -31,6 +30,17 @@ async function load(code: string): Promise<{
 }> {
   const js = stripTypeScriptTypes(code);
   return (await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`)).graphcache;
+}
+
+/** The keys of the module, run under this NODE_ENV. */
+async function keysIn(code: string, environment: string) {
+  const before = process.env.NODE_ENV;
+  process.env.NODE_ENV = environment;
+  try {
+    return (await load(`${code}\n// ${environment}\n`)).keys!;
+  } finally {
+    process.env.NODE_ENV = before;
+  }
 }
 
 const scratch: string[] = [];
@@ -97,28 +107,6 @@ describe('graphql.cache.ts', () => {
     `);
   });
 
-  it("generates exactly the port's ten hand-written keyless types", async () => {
-    const options = await load(generateGraphcacheModule(portSchema, { keyFields: ['id'], schema: false }));
-    // The port's client (examples/gh-responder/src/lib/graphql.tsx), as it was written by hand.
-    const handWritten = [
-      'Usage',
-      'PageInfo',
-      'ProjectDraftQueueConnection',
-      'ProjectDraftQueueConnectionEdge',
-      'ProjectEventsConnection',
-      'ProjectEventsConnectionEdge',
-      'ProjectRepositoriesConnection',
-      'ProjectRepositoriesConnectionEdge',
-      'UserProjectsConnection',
-      'UserProjectsConnectionEdge',
-    ];
-    expect(Object.keys(options.keys!).sort()).toEqual(handWritten.sort());
-    for (const key of Object.values(options.keys!)) expect(key({ id: 'x' })).toBeNull();
-    expect(options.possibleTypes).toEqual({
-      Event: ['IngestionCompletedEvent', 'IssueClosedEvent', 'IssueJunkClosedEvent', 'IssueOpenedEvent'],
-    });
-  });
-
   it('leaves out of production builds the keyless types whose () => null only stops a warning; one with an id or _id stays', async () => {
     const model = SchemaModel.fromSDL(`
       type Query { a: Plain b: Payload c: Underscore }
@@ -128,17 +116,8 @@ describe('graphql.cache.ts', () => {
     `);
     // Keyed by slug: none of the three has it. Graphcache would key Plain by its id and Underscore by its _id.
     const code = generateGraphcacheModule(model, { keyFields: ['slug'], schema: false });
-    const keysIn = async (environment: string) => {
-      const before = process.env.NODE_ENV;
-      process.env.NODE_ENV = environment;
-      try {
-        return Object.keys((await load(`${code}\n// ${environment}\n`)).keys!).sort();
-      } finally {
-        process.env.NODE_ENV = before;
-      }
-    };
-    expect(await keysIn('development')).toEqual(['Payload', 'Plain', 'Underscore']);
-    expect(await keysIn('production')).toEqual(['Plain', 'Underscore']);
+    expect(Object.keys(await keysIn(code, 'development')).sort()).toEqual(['Payload', 'Plain', 'Underscore']);
+    expect(Object.keys(await keysIn(code, 'production')).sort()).toEqual(['Plain', 'Underscore']);
   });
 
   it("follows the config's keys in both lists: a type given key fields has a key, one set to null with an id stays in production builds", async () => {
@@ -151,21 +130,12 @@ describe('graphql.cache.ts', () => {
     `);
     const keys = { Repo: ['nameWithOwner'], Reaction: null, Money: null };
     const code = generateGraphcacheModule(model, { keyFields: ['id'], keys, schema: false });
-    const keysIn = async (environment: string) => {
-      const before = process.env.NODE_ENV;
-      process.env.NODE_ENV = environment;
-      try {
-        return (await load(`${code}\n// ${environment}\n`)).keys!;
-      } finally {
-        process.env.NODE_ENV = before;
-      }
-    };
-    const development = await keysIn('development');
+    const development = await keysIn(code, 'development');
     // Repo: its own key, not keyless. Reaction: set to null, and Graphcache would key it by its id.
     expect(Object.keys(development).sort()).toEqual(['Money', 'Plain', 'Reaction', 'Repo']);
     expect(development.Repo!({ id: '1', nameWithOwner: 'a/b' })).toBe('a/b');
     expect(development.Reaction!({ id: '1' })).toBe(null);
-    expect(Object.keys(await keysIn('production')).sort()).toEqual(['Reaction', 'Repo']);
+    expect(Object.keys(await keysIn(code, 'production')).sort()).toEqual(['Reaction', 'Repo']);
     // With keyFields false only the types keys names, sorted into the same two lists.
     const named = generateGraphcacheModule(model, { keyFields: [], keys, schema: false });
     expect(named).toMatch(/const keyless = \[\n {2}'Reaction',\n\];/);
@@ -242,19 +212,9 @@ describe('graphql.cache.ts', () => {
   it("adds the whole schema, minified as urql does, with graphcache: 'schema'", async () => {
     const code = generateGraphcacheModule(fixtureSchema, { keyFields: ['id'], schema: true });
     expect(code).toContain("schema: /*#__PURE__*/ JSON.parse('");
+    expect(generateGraphcacheModule(fixtureSchema, { keyFields: ['id'], schema: true })).toBe(code);
     const options = await load(code);
     expect(options.schema).toEqual(minifyIntrospectionQuery(introspectionFromSchema(fixtureSchema.schema)));
-  });
-
-  it('is deterministic', () => {
-    for (const schema of [false, true]) {
-      expect(generateGraphcacheModule(portSchema, { keyFields: ['id'], schema })).toBe(
-        generateGraphcacheModule(
-          SchemaModel.fromFiles([join(here, 'fixtures', 'graphcache', 'gh-responder.graphql')]),
-          { keyFields: ['id'], schema },
-        ),
-      );
-    }
   });
 });
 

@@ -11,14 +11,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildSchema, graphql } from 'graphql';
 import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
-import { fixtureTsconfig } from './compiled-project.ts';
+import { fixtureTsconfig, pointAtSources } from './compiled-project.ts';
 import { setRuntimeGuard } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const sources = join(here, '..', 'src');
 const scratch = join(here, '.scratch', `live-${process.pid}`);
 
-export const SDL = `
+const SDL = `
 type Query {
   todo(id: ID!): Todo
   todos(limit: Int): [Todo!]!
@@ -45,7 +44,7 @@ type Comment {
 const schema = buildSchema(SDL);
 
 /** What the server knows: todo `n` has text `todo n`, an author `user n`, `first` comments, a note in the locale asked. */
-export function rootValue() {
+function rootValue() {
   const user = (n: string) => ({
     id: `u${n}`,
     name: `user ${n}`,
@@ -85,7 +84,6 @@ export interface Sent {
 
 export interface Project {
   root: string;
-  backend: BackendName;
   compiler: Compiler;
   /** Every diagnostic of the project. */
   diagnostics: Diagnostic[];
@@ -123,7 +121,6 @@ export async function project(name: string, backend: BackendName, files: Record<
   const value = rootValue();
   return {
     root,
-    backend,
     compiler,
     diagnostics: compiler.check().diagnostics,
     sent,
@@ -146,15 +143,9 @@ export async function project(name: string, backend: BackendName, files: Record<
               .join('\n'),
           );
         const code = result?.code ?? readFileSync(path, 'utf8');
-        // The runtime as this package's sources: the same modules this test imports.
-        const resolved = code.replace(
-          /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-          (_match, quote: string, entry: string | undefined) =>
-            `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
-        );
         writeFileSync(
           join(out, 'src', file),
-          (file.endsWith('.tsx') ? '/** @jsxImportSource preact */\n' : '') + resolved,
+          (file.endsWith('.tsx') ? '/** @jsxImportSource preact */\n' : '') + pointAtSources(code),
         );
       }
       const g = globalThis as unknown as { __tactiqlExchange?: unknown; __tactiqlFetch: typeof fetch };

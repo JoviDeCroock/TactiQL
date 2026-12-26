@@ -2,15 +2,5 @@ packages:
   - packages/*
   - examples/*
   - docs
-minimumReleaseAgeExclude:
-  - '@tsrs/darwin-arm64@7.1.0-rc.1'
-  - '@tsrs/darwin-x64@7.1.0-rc.1'
-  - '@tsrs/linux-arm64-gnu@7.1.0-rc.1'
-  - '@tsrs/linux-arm64-musl@7.1.0-rc.1'
-  - '@tsrs/linux-x64-gnu@7.1.0-rc.1'
-  - '@tsrs/linux-x64-musl@7.1.0-rc.1'
-  - '@tsrs/win32-arm64@7.1.0-rc.1'
-  - '@tsrs/win32-x64@7.1.0-rc.1'
-  - tsrs@7.1.0-rc.1
 allowBuilds:
   esbuild: true

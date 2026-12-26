@@ -38,12 +38,6 @@ export function Filtered() {
   return <ul>{todos.filter((item) => item.done).map((item) => <Details key={item.id} todo={item} />)}</ul>;
 }
 
-const details = (todo: Todo) => todo.text;
-export function OptionalCall() {
-  const todo = startQuery().todo;
-  return (todo.done ? details : undefined)?.(todo);
-}
-
 export function OptionalMember() {
   const todo = startQuery().todo;
   return (todo.done ? todo : undefined)?.summary;

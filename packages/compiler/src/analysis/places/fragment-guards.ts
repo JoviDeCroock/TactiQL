@@ -3,9 +3,9 @@
  * and which cannot, with the reason.
  */
 import type { FnNode, Guard } from '../analysis-types.ts';
-import { constant, joinParts, within } from '../analyze-functions.ts';
+import { within } from '../analyze-functions.ts';
 import type { Ast } from '../../checker/backend.ts';
-import { ambientKey, defaultsKey, slotKey, walkSelectionSets, type ArgSlot, type ArgUse, type Condition, type FragmentIR, type OperationIR, type PassedFix, type PassedValue, type RootIR, type SlotDefaults } from '../../ir.ts';
+import { ambientKey, constant, defaultsKey, joinParts, slotKey, walkSelectionSets, type ArgSlot, type ArgUse, type Condition, type FragmentIR, type OperationIR, type PassedFix, type PassedValue, type RootIR, type SlotDefaults } from '../../ir.ts';
 import { truthy } from '../../shared/literal.ts';
 import { same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
@@ -340,17 +340,6 @@ export function hoistContext(mod: ModuleAnalysis, site: Ast.Node, operation: Ope
     if (positive && !nullish) for (const ref of testedReferences(mod, guarded)) known.add(ref);
   }
   return { when: parts.length ? parts.join(' && ') : undefined, unsure, unmodeled, before };
-}
-
-/**
- * Source text of a guard evaluated where the query starts, made unable to throw:
- * there it runs before the narrowing the source relies on (an early exit, a `switch`,
- * a type guard), so `p.on` becomes `p?.on`. Wherever the source evaluates the guard
- * without throwing both agree; where the source would not get that far, the read it
- * guards does not happen either. Undefined when it can throw some other way.
- */
-export function guardText(mod: ModuleAnalysis, expression: Ast.Node): string | undefined {
-  return totalText(mod, expression);
 }
 
 /** Whether every name a guard reads holds schema data, which no hoisted value reads. */

@@ -13,7 +13,7 @@
  *   settles, with the server's key or taken back. Then it renders again; the parent renders the
  *   object with the server's key, or the row is gone and the component with it.
  *
- * The wait is a read-only subscription to the overlays (`watch` in optimistic.ts: its view's
+ * The wait is a read-only subscription to the overlays (`watch` in views.ts: its view's
  * `changed()` runs whenever they change), opened when the component first waits and closed when
  * they change: no timer, and nothing left once the mutation settled.
  */
@@ -74,23 +74,12 @@ export interface AgainHooks {
 
 const isKeeping = (options: unknown): boolean => typeof options === 'object' && options !== null && !!(options as { keepPrevious?: unknown }).keepPrevious;
 
-/** The compiled form of `startQuery(object, options?)`, with this view library's client. */
-export type Again = <T>(
-  start: (artifact: unknown, variables: unknown, options?: unknown) => unknown,
-  artifact: { readonly name: string },
-  variables: unknown,
-  path: readonly string[],
-  keys: readonly string[],
-  source: Readonly<Record<string, unknown>>,
-  options?: unknown,
-) => T;
-
 /**
  * `again(startQuery, artifact, variables, path, keys, source, options?)`: runs the component's own query
  * (`start`, the bindings' `startQuery`, always: it is a hook, as is reading the client) and returns the
  * object at `path` in what it returns; `keys` are the source's key fields by name.
  */
-export function createAgain(useClient: (entry: string) => Client, hooks: AgainHooks): Again {
+export function createAgain(useClient: (entry: string) => Client, hooks: AgainHooks) {
   return <T>(
     start: (artifact: unknown, variables: unknown, options?: unknown) => unknown,
     artifact: { readonly name: string },

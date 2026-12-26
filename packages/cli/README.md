@@ -1,6 +1,6 @@
 # @tactiql/cli
 
-The `tactiql` command: `init` (sets TactiQL up, in an existing urql app too), `codegen`, `check`, `print`, `why`, `persist`, `transform`, `explain`, `agents`. `tactiql <command> --help` says what each does.
+The `tactiql` command. `tactiql --help` lists its commands and `tactiql <command> --help` says what each does.
 
 In a React and Vite app with `schema.graphql` next to its `package.json`, and Node.js 22.18 or later:
 

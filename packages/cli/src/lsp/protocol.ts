@@ -119,7 +119,7 @@ export interface CodeActionParams {
   context: { diagnostics?: LspDiagnostic[]; only?: string[] };
 }
 
-export interface HoverParams {
+export interface TextDocumentPositionParams {
   textDocument: { uri: string };
   position: Position;
 }
@@ -129,15 +129,8 @@ export interface Hover {
   range: Range;
 }
 
-export interface ReferenceParams {
-  textDocument: { uri: string };
-  position: Position;
+export interface ReferenceParams extends TextDocumentPositionParams {
   context: { includeDeclaration: boolean };
-}
-
-export interface DefinitionParams {
-  textDocument: { uri: string };
-  position: Position;
 }
 
 export interface CodeLensParams {

@@ -3,20 +3,12 @@
  */
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { Window } from 'happy-dom';
 import { expect, it } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';
 import { connect } from '../src/signals.ts';
 import { until } from './scenarios.ts';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const { h, render } = await import('preact');
 const { Suspense } = await import('preact/compat');
 const { act } = await import('preact/test-utils');

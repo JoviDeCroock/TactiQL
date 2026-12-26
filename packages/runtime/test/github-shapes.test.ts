@@ -10,37 +10,26 @@
  * older than the mutation, and its query is asked once for it; with `refetch: false` it is not
  * asked, and shows what it showed.
  */
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { cacheExchange, Client, fetchExchange, type Exchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { buildSchema, graphql } from 'graphql';
-import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
+import type { Diagnostic } from '../../compiler/src/index.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
 import { requestLog } from '../src/testing.ts';
+import { build, scratch } from './compiled-project.ts';
 import { until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-// react-dom decides whether it can use the DOM when it loads, so the window comes first.
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const { Suspense, createElement: h } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { Provider } = await import('../src/react.ts');
 
-const here = dirname(fileURLToPath(import.meta.url));
-const fixture = join(here, '../../compiler/test/fixtures/gh-shapes');
-const sources = join(here, '..', 'src');
-const scratch = join(here, '.scratch', `github-shapes-${process.pid}`);
+const fixture = join(dirname(fileURLToPath(import.meta.url)), '../../compiler/test/fixtures/gh-shapes');
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const sdl = readFileSync(join(fixture, 'schema.graphql'), 'utf8');
 
@@ -62,54 +51,45 @@ const listed = (code: string) =>
       ),
   );
 
-/** The fixture compiled as a project on the cache is, its modules written as an app's build would. */
+const files = Object.fromEntries(
+  ['IssuePage.tsx', 'ReactionBar.tsx', 'calls.tsx'].map((file) => [
+    file,
+    readFileSync(join(fixture, 'src', file), 'utf8'),
+  ]),
+);
+const index = `export { IssuePage } from './IssuePage';
+export { ReactionBar } from './ReactionBar';
+export { Calls } from './calls';
+`;
+
+/** The fixture compiled as a project on the cache, its modules written as an app's build would. */
 async function compile(cache: Cache, carried = false) {
-  const root = join(scratch, `${cache}${carried ? '-carried' : ''}`);
-  rmSync(root, { recursive: true, force: true });
-  mkdirSync(join(root, 'src'), { recursive: true });
-  const files = readdirSync(join(fixture, 'src'));
-  writeFileSync(join(root, 'schema.graphql'), sdl);
-  writeFileSync(join(root, 'tsconfig.json'), readFileSync(join(fixture, 'tsconfig.json'), 'utf8'));
-  for (const file of files) writeFileSync(join(root, 'src', file), readFileSync(join(fixture, 'src', file), 'utf8'));
-  // Said either way: the copy is under a package that depends on Graphcache, which the compiler would take as the app's.
-  const config = resolveConfig({
-    root,
-    schema: 'schema.graphql',
-    backend: 'typescript',
-    graphcache: cache === 'Graphcache',
-  });
-  const compiler = await Compiler.create(config);
-  try {
-    compiler.writeSchemaModule();
-    compiler.update({ created: [config.output] });
-    const result = compiler.check();
-    const out = join(root, 'out', 'src');
-    mkdirSync(out, { recursive: true });
-    for (const file of ['graphql.ts', ...files.filter((file) => file.endsWith('.tsx'))]) {
-      const path = join(root, 'src', file);
-      const compiled =
-        (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
-        readFileSync(path, 'utf8');
-      const code = carried && file === 'calls.tsx' ? listed(compiled) : compiled;
-      if (carried && file === 'calls.tsx' && code === compiled)
-        throw new Error("the reacting call's entities are not where the test looks for them");
-      const resolved = code.replace(
-        /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-        (_match, quote: string, entry: string | undefined) =>
-          `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
-      );
-      writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
-    }
-    const load = async <T>(file: string) => (await import(pathToFileURL(join(out, file)).href)) as T;
-    const { IssuePage } = await load<{ IssuePage: (props: { id: string }) => string }>('IssuePage.ts');
-    const { Calls } = await load<{ Calls: (props: { id: string }) => Record<string, () => Promise<unknown>> }>(
-      'calls.ts',
-    );
-    const { ReactionBar } = await load<{ ReactionBar: (props: { id: string }) => string }>('ReactionBar.ts');
-    return { diagnostics: result.diagnostics, IssuePage, Calls, ReactionBar };
-  } finally {
-    compiler.close();
-  }
+  let diagnostics: Diagnostic[] = [];
+  const onGraphcache = cache === 'Graphcache';
+  const { exports } = await build(
+    `github-shapes-${cache}${carried ? '-carried' : ''}`,
+    'react',
+    sdl,
+    { ...files, 'index.ts': index + (onGraphcache ? "export { graphcache } from './graphql.cache';\n" : '') },
+    'index.ts',
+    // Said either way: the copy is under a package that depends on Graphcache, which the compiler would take as the app's.
+    { graphcache: onGraphcache },
+    [],
+    (compiler) => (diagnostics = compiler.check().diagnostics),
+    (file, code) => {
+      if (!carried || file !== 'calls.tsx') return code;
+      const edited = listed(code);
+      if (edited === code) throw new Error("the reacting call's entities are not where the test looks for them");
+      return edited;
+    },
+  );
+  return {
+    diagnostics,
+    IssuePage: exports.IssuePage as (props: { id: string }) => string,
+    ReactionBar: exports.ReactionBar as (props: { id: string }) => string,
+    Calls: exports.Calls as (props: { id: string }) => Record<string, () => Promise<unknown>>,
+    options: exports.graphcache as Parameters<typeof graphcache>[0],
+  };
 }
 
 /** The issue I1 on a server of the fixture's schema; `requests` names each operation it answered. */
@@ -184,28 +164,6 @@ function server() {
   };
   return { fetch, requests };
 }
-
-/** Graphcache as the generated options give it: abstract types by the schema, the keyless types said. */
-const keyless = () => null;
-const withGraphcache = () =>
-  graphcache({
-    possibleTypes: {
-      Node: ['IssueComment', 'Issue', 'Label', 'LabeledEvent', 'Reaction'],
-      Reactable: ['Issue', 'IssueComment'],
-      Labelable: ['Issue'],
-      IssueTimelineItem: ['IssueComment', 'LabeledEvent'],
-    },
-    keys: {
-      ReactionGroup: keyless,
-      ReactorConnection: keyless,
-      LabelConnection: keyless,
-      IssueTimelineConnection: keyless,
-      IssueCommentEdge: keyless,
-      AddReactionPayload: keyless,
-      AddLabelsToLabelablePayload: keyless,
-      AddCommentPayload: keyless,
-    },
-  });
 
 const BEFORE = 'Crash on start | THUMBS_UP:1:-,HEART:2:- | triage | comment first';
 const scenarios: { call: string; shows: string; asked: number }[] = [
@@ -293,7 +251,7 @@ async function run(
 ) {
   const { fetch, requests } = server();
   const exchanges: Exchange[] = [
-    cache === 'Graphcache' ? withGraphcache() : cacheExchange,
+    cache === 'Graphcache' ? graphcache(apps.Graphcache.options) : cacheExchange,
     afterCacheExchange(),
     fetchExchange,
   ];

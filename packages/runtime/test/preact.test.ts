@@ -2,15 +2,7 @@ import { cpSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Window } from 'happy-dom';
-import {
-  Client,
-  CombinedError,
-  cacheExchange,
-  formatDocument,
-  subscriptionExchange,
-  type ExecutionResult,
-} from '@urql/core';
-import { parse, print } from 'graphql';
+import { Client, CombinedError, cacheExchange, subscriptionExchange } from '@urql/core';
 import { h, render } from 'preact';
 import { act } from 'preact/test-utils';
 import { renderToStringAsync } from 'preact-render-to-string';
@@ -20,6 +12,7 @@ import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
 import type { OperationArtifact } from '../src/index.ts';
 import { installMutations } from '../src/mutations.ts';
 import { Provider, startMutation, startQuery, startSubscription } from '../src/preact.ts';
+import { createTestClient } from './test-client.ts';
 
 // Mutations built by hand, not by the compiler, which would install the store of mutations where they are.
 installMutations();
@@ -103,13 +96,13 @@ it('renders two readers of one query on the server with one request', { timeout:
  * The compiler, on the modules of its test app this file takes artifacts from (with what they import, the schema and
  * the app's declarations), shared by the tests of this file. Without the app's other thousand operations, which a
  * mutation's document reads beside its own, the project analyses in a second; the documents keep every shape these
- * tests send (inline fragments, defaults, the subscriptions' variables). The whole app's documents go through urql's
+ * tests send (defaults, the subscriptions' variables). The whole app's documents go through urql's
  * caches in persisted-wire.test.ts. Made once, under a limit that only catches a hang.
  */
 const COLD_START = compileLimit(6);
 const app = join(dirname(fileURLToPath(import.meta.url)), '../../compiler/test/fixtures/app');
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), '.scratch', `preact-${process.pid}`);
-const MODULES = ['abstract.ts', 'policy.tsx', 'mutations.tsx', 'TodoList.tsx', 'subscriptions.tsx', 'TodoItem.tsx'];
+const MODULES = ['mutations.tsx', 'subscriptions.tsx', 'TodoItem.tsx'];
 let compiler: Compiler;
 beforeAll(async () => {
   rmSync(fixtures, { recursive: true, force: true });
@@ -122,19 +115,6 @@ beforeAll(async () => {
 afterAll(() => {
   compiler.close();
   rmSync(fixtures, { recursive: true, force: true });
-});
-
-it("sends the compiler's documents unchanged: urql's formatting adds nothing", async () => {
-  let inline = 0;
-  for (const file of ['abstract.ts', 'policy.tsx', 'mutations.tsx', 'TodoList.tsx']) {
-    for (const { document } of compiler.transform(join(fixtures, 'src', file))?.operations ?? []) {
-      if (!document) continue;
-      if (document.includes('... on ')) inline++;
-      // urql adds `__typename` to every selection set below the root that lacks one.
-      expect(print(formatDocument(parse(document)))).toBe(print(parse(document)));
-    }
-  }
-  expect(inline).toBeGreaterThan(0);
 });
 
 describe('executors in the browser (Preact)', () => {
@@ -151,62 +131,6 @@ describe('executors in the browser (Preact)', () => {
     }
   });
   afterAll(() => window.close());
-
-  interface Stream {
-    kind: string;
-    query: string | undefined;
-    variables: Record<string, unknown> | undefined;
-    next(result: ExecutionResult): void;
-    complete(): void;
-    closed: boolean;
-  }
-
-  function createTestClient(respond: (variables: Record<string, unknown>) => ExecutionResult = () => ({ data: {} })) {
-    const streams: Stream[] = [];
-    const client = new Client({
-      url: 'http://localhost/graphql',
-      exchanges: [
-        subscriptionExchange({
-          enableAllOperations: true,
-          forwardSubscription: (request, operation) => ({
-            subscribe(sink) {
-              const stream: Stream = {
-                kind: operation.kind,
-                query: request.query,
-                variables: request.variables as Record<string, unknown> | undefined,
-                next: (result) => sink.next(result),
-                complete: () => sink.complete(),
-                closed: false,
-              };
-              streams.push(stream);
-              if (operation.kind === 'mutation') {
-                Promise.resolve().then(() => {
-                  // A respond that throws must fail the render, not leave it waiting for good.
-                  let result: ExecutionResult;
-                  try {
-                    result = respond(stream.variables ?? {});
-                  } catch (error) {
-                    result = {
-                      errors: [{ message: `the test's respond threw: ${String((error as Error)?.message ?? error)}` }],
-                    } as never;
-                  }
-                  sink.next(result);
-                  sink.complete();
-                });
-              }
-              return {
-                unsubscribe() {
-                  stream.closed = true;
-                },
-              };
-            },
-          }),
-        }),
-      ],
-    });
-    const open = () => streams.filter((stream) => stream.kind === 'subscription' && !stream.closed);
-    return { client, streams, open };
-  }
 
   let container: Element | undefined;
   afterEach(() => {

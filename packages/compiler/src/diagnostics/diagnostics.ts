@@ -2,7 +2,8 @@
  * Diagnostics: their codes, what one holds, how it is written out, and the registry of codes with
  * their recipes.
  */
-import { readSourceText, sourceText } from '../shared/source-text.ts';
+import { plainText } from '../shared/files-on-disk.ts';
+import { sourceText } from '../shared/source-text.ts';
 import type { Topic } from './topics.ts';
 import { registry1000 } from './registry-1000.ts';
 import { registry1008 } from './registry-1008.ts';
@@ -375,14 +376,6 @@ function codeFrame(source: string, start: number, end: number, color: boolean): 
   ].join('\n');
 }
 
-function readSource(file: string): string | undefined {
-  try {
-    return readSourceText(file);
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * `file:line:col - error CODE: message`, then a code frame, related locations and the
  * help. A string second argument is the `cwd`, as before.
@@ -395,7 +388,7 @@ export function formatDiagnostic(diagnostic: Diagnostic, options: string | Forma
     `${paint(color, '36', `${file}:${diagnostic.line}:${diagnostic.column}`)} - ${severity} ${paint(color, '2', diagnostic.code)}: ${diagnostic.message}`,
   ];
   // A module's text as a bundler gives it may start with a byte order mark: offsets are in the text without it.
-  const text = source !== undefined ? sourceText(source) : readSource(diagnostic.file);
+  const text = source !== undefined ? sourceText(source) : plainText(diagnostic.file);
   if (text !== undefined && diagnostic.start <= text.length) lines.push(codeFrame(text, diagnostic.start, diagnostic.end, color));
   for (const related of diagnostic.related ?? []) {
     lines.push(`  ${paint(color, '36', `${relativeTo(related.file, cwd)}:${related.line}:${related.column}`)}: ${related.message}`);

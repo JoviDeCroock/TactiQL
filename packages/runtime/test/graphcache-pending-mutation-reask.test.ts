@@ -11,14 +11,12 @@
  * the mutation's result is that object, Graphcache takes it for a create all the same: a rename
  * asks every query of the type again.
  *
- * The first two tests hold README's "Graphcache (9.0.3) asks one kind of query itself all the
- * same" and the empty-updater advice under "The same object again, by its key". The last pins
- * the hole: when it fails, upstream changed it (then A7 in again-compiled.test.ts turns green on
- * Graphcache: flip its `it.fails`).
+ * The first two tests hold the last paragraph of "What Graphcache asks again" in
+ * docs/guide/cache.md, with its `updates` function. The last pins the hole: when it fails, upstream
+ * changed it (then A7 in again-compiled.test.ts turns green on Graphcache: flip its `it.fails`).
  */
 import { Client, fetchExchange, gql, type OperationResult } from '@urql/core';
-import type { CacheExchangeOpts } from '@urql/exchange-graphcache';
-import { normalizedCache as cacheExchange } from '../src/graphcache.ts';
+import { cacheExchange, type CacheExchangeOpts } from '@urql/exchange-graphcache';
 import { pipe, subscribe } from 'wonka';
 import { expect, it } from 'vitest';
 

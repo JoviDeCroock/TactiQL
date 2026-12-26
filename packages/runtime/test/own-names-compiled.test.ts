@@ -5,23 +5,15 @@
  * cache and Graphcache, against graphql-js.
  */
 import { cacheExchange as documentCache, Client, fetchExchange } from '@urql/core';
-import { Window } from 'happy-dom';
 import { rmSync } from 'node:fs';
 import { buildSchema, graphql, parse, validate } from 'graphql';
 import { afterAll, describe, expect, it } from 'vitest';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterCacheExchange } from '../src/index.ts';
 import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
+import { window } from './dom.ts';
 import { quiet, until } from './scenarios.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const sdl = `
@@ -66,9 +58,11 @@ export function Screen() {
   return <p>L[{feed.pages.flat().map((entry) => entry.__typename === 'Run' ? entry.status : entry.__typename === 'Backfill' ? entry.status : '').join(',')}]</p>;
 }
 `,
-  'Risky.tsx': `import { errorsOf, startQuery } from './graphql';
+  'Risky.tsx': `import { errorsOf, refetch, startQuery } from './graphql';
+export const handles: Record<string, () => Promise<unknown>> = {};
 export function Screen() {
   const query = startQuery({ partial: true });
+  handles.refetch = async () => refetch(query);
   return <p>R[{query.risky.map((entry) => entry.__typename === 'Run' ? entry.note ?? 'none' : entry.__typename === 'Backfill' ? entry.note?.text ?? 'none' : '').join(',')}
     {errorsOf(query).map((error) => error.path?.join('.')).join(' ')}]</p>;
 }
@@ -213,9 +207,13 @@ describe.each<[Framework, Cache]>([
 
   // (Graphcache without a schema hands out no data for a first answer whose field failed.)
   it.runIf(cache === 'document cache')('names the field of an error as the code reads it', async () => {
-    const { view } = await mount(framework, cache, 'Risky');
+    const { module, view, state } = await mount(framework, cache, 'Risky');
     try {
       await until(() => expect(view.text()).toBe('R[none,slowrisky.0.note]'));
+      // Also in the GraphQL error itself, which the server sent with the key of its own.
+      expect(state.documents[0]).toMatch(/on Run \{[^}]*\bnote_\w+: note\b/);
+      const failed = await module.handles.refetch().catch((error: unknown) => error);
+      expect(failed.graphQLErrors[0].path).toEqual(['risky', 0, 'note']);
     } finally {
       view.unmount();
     }

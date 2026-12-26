@@ -1,19 +1,19 @@
 import { Hydrate } from '@tactiql/runtime/react';
-import { getApi, type Country } from '../api';
-import { QueryBoundary } from '../graphql';
+import { getApi } from '../api';
+import { QueryBoundary, type CountryCode } from '../graphql';
 import { product } from '../queries';
 import { Prices } from './Prices';
 
 export const dynamic = 'force-dynamic';
 
-const COUNTRIES: readonly Country[] = ['CA', 'US', 'MX'];
+const COUNTRIES: readonly CountryCode[] = ['CA', 'US', 'MX'];
 
 /**
  * The visitor's country (`?country=US`, Canada otherwise): the server component's request and
  * the browser's client both send it. The US price is a call with its own values.
  */
 export default async function Home({ searchParams }: { searchParams: Promise<{ country?: string }> }) {
-  const asked = (await searchParams).country as Country | undefined;
+  const asked = (await searchParams).country as CountryCode | undefined;
   const country = asked && COUNTRIES.includes(asked) ? asked : 'CA';
   const api = getApi(country);
   void api.preload(product, 'p1');

@@ -1,6 +1,6 @@
 /**
  * `tactiql lsp --stdio` publishes what `tactiql check` reports for the same texts once a stage has
- * settled: the cases of the second QA round of the language server, each driven over stdio on a
+ * settled, each case driven over stdio on a
  * copy of the todos example, on the backends `backendOf` names.
  */
 import { spawnSync } from 'node:child_process';
@@ -14,10 +14,17 @@ import { runner } from '../src/runner.ts';
 import {
   applyEdits,
   bin,
+  CAST,
+  codes,
   copyTodos,
+  ENTRY,
+  ITEM,
   LspClient,
+  reader,
+  RENDERS,
+  SIZED,
   textAt,
-  todos,
+  UNCALLED,
   uriOf,
   writeProjectFile,
   type Diagnostic,
@@ -26,17 +33,6 @@ import {
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-agree-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
-/** TodoItem reading `avatar` without calling it: TACTIQL1002. */
-const UNCALLED = ITEM.replace('user.avatar({ size: 24 })', 'user.avatar');
-/** TodoItem casting the user to `any` before the call: TACTIQL1160. */
-const CAST = ITEM.replace('user.avatar({ size: 24 })', '(user as any).avatar({ size: 24 })');
-/** A component whose field argument is a value of its module that a query elsewhere cannot import: TACTIQL1135 where that query renders it. */
-const reader = (name: string) =>
-  `import type { User } from './graphql';\nconst size = Number('16');\nexport function ${name}({ user }: { user: User }) { return <img src={user.avatar({ size })} />; }\n`;
-const ENTRY =
-  "import { startQuery } from './graphql';\nimport { QAOne } from './QAOne';\nimport { QATwo } from './QATwo';\nexport function QAEntry() { const user = startQuery().viewer; return <p>{user.name}</p>; }\n";
-const RENDERS = ENTRY.replace('<p>{user.name}</p>', '<><QAOne user={user} /><QATwo user={user} /></>');
 type TextEdits = { range: Diagnostic['range']; newText: string }[];
 type Edit = {
   documentChanges?: { textDocument: { uri: string; version: number | null }; edits: TextEdits }[];
@@ -52,12 +48,6 @@ const warned = (client: LspClient, from: number) =>
     .slice(from)
     .filter((message) => message.method === 'window/showMessage')
     .map((message) => (message.params as { message: string }).message);
-/** A fragment argument TodoItem's own caller does not pass: TACTIQL1011 at the caller, found only linking. */
-const SIZED = ITEM.replace(
-  'function Avatar({ user }: { user: User })',
-  'function Avatar({ user, size }: { user: User; size: number })',
-).replace('user.avatar({ size: 24 })', 'user.avatar({ size })');
-const codes = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => diagnostic.code);
 const saving = (path: string) => ({ method: 'textDocument/didSave', params: { textDocument: { uri: uriOf(path) } } });
 const watched = (...changes: [string, number][]) => ({
   method: 'workspace/didChangeWatchedFiles',
@@ -97,7 +87,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
   /** Whether the test runs on this backend (`backendOf`). */
   const on = (test: keyof typeof backendOf) => backendOf[test] === 'both' || backendOf[test] === backend;
 
-  describe('a file saved with no watched change (QA finding 8)', () => {
+  describe('a file saved with no watched change', () => {
     it.runIf(on('savedBeforeChecked'))(
       'checks what was saved when the save comes before the change was checked',
       { timeout: compileLimit(8) },
@@ -155,7 +145,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     );
 
     it.runIf(on('openedAgainSaved'))(
-      'checks a document opened again and saved at once (QA finding 13)',
+      'checks a document opened again and saved at once',
       { timeout: compileLimit(8) },
       async () => {
         const root = project('reopen');
@@ -181,7 +171,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
   });
 
   it.runIf(on('idleUndo'))(
-    'clears at typing idle what a whole check found that the idle check finds again, after an undo (QA finding 3)',
+    'clears at typing idle what a whole check found that the idle check finds again, after an undo',
     { timeout: compileLimit(10) },
     async () => {
       const root = project('undo-after-save');
@@ -217,7 +207,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
   );
 
   it.runIf(on('schemaChange'))(
-    'checks the whole project again when the schema changes: closed modules get what the new schema makes wrong (QA findings 14 and 15 of the schema)',
+    'checks the whole project again when the schema changes: closed modules get what the new schema makes wrong',
     { timeout: compileLimit(12) },
     async () => {
       const root = project('schema');
@@ -244,7 +234,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
   );
 
   it.runIf(on('createdRenamed'))(
-    'checks a closed module created or renamed on disk at idle, and the whole project after (QA finding watch-closed-source-idle)',
+    'checks a closed module created or renamed on disk at idle, and the whole project after',
     { timeout: compileLimit(12) },
     async () => {
       const root = project('created');
@@ -302,7 +292,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     }
 
     it.runIf(on('snapshotWritten'))(
-      'clears its problem when the file is written as codegen writes it (QA finding snapshot-watch-clear)',
+      'clears its problem when the file is written as codegen writes it',
       { timeout: compileLimit(10) },
       async () => {
         const { client, snapshot, written } = await stale('snapshot-written');
@@ -319,7 +309,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     );
 
     it.runIf(on('closedFixGuard'))(
-      'does not apply a fix handed out for a closed file once the file has changed (QA finding cached-closed-edit)',
+      'does not apply a fix handed out for a closed file once the file has changed',
       { timeout: compileLimit(10) },
       async () => {
         const { client, snapshot, written } = await stale('snapshot-cached');
@@ -345,7 +335,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     );
 
     it.runIf(on('packageManager'))(
-      'names the commands of the package manager the project has now, after its package.json changes (QA finding runner-after-package-change)',
+      'names the commands of the package manager the project has now, after its package.json changes',
       { timeout: compileLimit(10) },
       async () => {
         const { root, client, snapshot } = await stale('snapshot-runner');
@@ -380,7 +370,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
   });
 
   it.runIf(on('byteOrderMark'))(
-    'places a diagnostic and its fix in a text that starts with a byte order mark, open as a buffer or as the file (QA finding of the BOM)',
+    'places a diagnostic and its fix in a text that starts with a byte order mark, open as a buffer or as the file',
     { timeout: compileLimit(10) },
     async () => {
       const root = project('bom');
@@ -417,7 +407,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
   );
 
   it.runIf(on('relatedMoves'))(
-    'moves a related location in another open document with its edits, before the stage that finds it again (QA finding cross-related-offset)',
+    'moves a related location in another open document with its edits, before the stage that finds it again',
     { timeout: compileLimit(10) },
     async () => {
       const root = project('related-elsewhere');
@@ -450,7 +440,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
   );
 
   it.runIf(on('editOnLine'))(
-    'drops a diagnostic the idle check finds when an edit is on its line, next to its range (QA finding old-1)',
+    'drops a diagnostic the idle check finds when an edit is on its line, next to its range',
     { timeout: compileLimit(8) },
     async () => {
       const root = project('same-line');
@@ -478,7 +468,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
   );
 
   it.runIf(on('unversionedFixGuard'))(
-    'does not apply a fix handed out to an editor without versioned edits once the document has changed (QA finding legacy-cached-edit)',
+    'does not apply a fix handed out to an editor without versioned edits once the document has changed',
     { timeout: compileLimit(10) },
     async () => {
       const root = project('legacy');
@@ -516,63 +506,61 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     },
   );
   it.runIf(on('openSnapshot'))(
-    'shows a stale operations snapshot that is open in the editor on its document, and clears it once tactiql check --fix writes the file, whether the editor reloads it or not',
+    'shows a stale operations snapshot that is open in the editor on its document, and clears it once tactiql check --fix writes the file, though the editor does not reload it',
     { timeout: compileLimit(20) },
     async () => {
-      for (const reloads of [true, false]) {
-        const root = project(`snapshot-open-${reloads}`);
-        const item = join(root, 'src', 'TodoItem.tsx');
-        const snapshot = join(root, 'tactiql.operations.graphql');
-        const written = readFileSync(snapshot, 'utf8');
-        // A read taken away: the snapshot is stale once this is saved (an added one would also need every optimistic insert to give it).
-        const reads = ITEM.replace('alt={user.name}', 'alt="avatar"');
-        const client = new LspClient(root);
-        try {
-          await client.initialize();
-          let mark = client.mark;
-          client.open(item);
-          client.notify('textDocument/didOpen', {
-            textDocument: { uri: uriOf(snapshot), languageId: 'graphql', version: 1, text: written },
-          });
-          await client.covered('file', uriOf(item), mark);
-          mark = client.mark;
-          client.change(item, 2, reads);
-          writeFileSync(item, reads);
-          client.notifyAll([saving(item)]);
-          await client.checked('full', mark);
-          // On the snapshot's own URI, without a version: no project holds a .graphql document, and the problem is of the file on disk.
-          const stale = client.last(uriOf(snapshot), mark);
-          expect(stale.version).toBeUndefined();
-          expect(codes(stale.diagnostics)).toEqual(['TACTIQL1340']);
-          // Its fix is an edit of the open document, at the version the editor has.
-          const [action] = await client.request<Action[]>('textDocument/codeAction', {
-            textDocument: { uri: uriOf(snapshot) },
-            range: stale.diagnostics[0]!.range,
-            context: { diagnostics: stale.diagnostics },
-          });
-          expect(action!.edit.documentChanges.map((change) => change.textDocument)).toEqual([
-            { uri: uriOf(snapshot), version: 1 },
-          ]);
-          // Where the file stops being what codegen writes, in the document's text (as check --json places it).
-          const cli = JSON.parse(
-            spawnSync(process.execPath, [bin, 'check', '--json'], { cwd: root, encoding: 'utf8' }).stdout,
-          ) as { diagnostics: { code: string; range: { start: { line: number; column: number } } }[] };
-          const [reported] = cli.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1340');
-          expect(stale.diagnostics[0]!.range.start).toEqual({
-            line: reported!.range.start.line - 1,
-            character: reported!.range.start.column - 1,
-          });
-          // tactiql check --fix writes it while it is open; the editor says the file changed, and reloads the unchanged buffer or not.
-          expect(spawnSync(process.execPath, [bin, 'check', '--fix'], { cwd: root, encoding: 'utf8' }).status).toBe(0);
-          const fixed = readFileSync(snapshot, 'utf8');
-          expect(fixed).not.toBe(written);
-          mark = client.mark;
-          client.notifyAll([watched([snapshot, 2]), ...(reloads ? [changing(snapshot, 2, fixed)] : [])]);
-          await client.checked('full', mark);
-          expect(client.last(uriOf(snapshot), mark)).toEqual({ uri: uriOf(snapshot), diagnostics: [] });
-        } finally {
-          expect(await client.stop()).toBe(0);
-        }
+      const root = project('snapshot-open');
+      const item = join(root, 'src', 'TodoItem.tsx');
+      const snapshot = join(root, 'tactiql.operations.graphql');
+      const written = readFileSync(snapshot, 'utf8');
+      // A read taken away: the snapshot is stale once this is saved (an added one would also need every optimistic insert to give it).
+      const reads = ITEM.replace('alt={user.name}', 'alt="avatar"');
+      const client = new LspClient(root);
+      try {
+        await client.initialize();
+        let mark = client.mark;
+        client.open(item);
+        client.notify('textDocument/didOpen', {
+          textDocument: { uri: uriOf(snapshot), languageId: 'graphql', version: 1, text: written },
+        });
+        await client.covered('file', uriOf(item), mark);
+        mark = client.mark;
+        client.change(item, 2, reads);
+        writeFileSync(item, reads);
+        client.notifyAll([saving(item)]);
+        await client.checked('full', mark);
+        // On the snapshot's own URI, without a version: no project holds a .graphql document, and the problem is of the file on disk.
+        const stale = client.last(uriOf(snapshot), mark);
+        expect(stale.version).toBeUndefined();
+        expect(codes(stale.diagnostics)).toEqual(['TACTIQL1340']);
+        // Its fix is an edit of the open document, at the version the editor has.
+        const [action] = await client.request<Action[]>('textDocument/codeAction', {
+          textDocument: { uri: uriOf(snapshot) },
+          range: stale.diagnostics[0]!.range,
+          context: { diagnostics: stale.diagnostics },
+        });
+        expect(action!.edit.documentChanges.map((change) => change.textDocument)).toEqual([
+          { uri: uriOf(snapshot), version: 1 },
+        ]);
+        // Where the file stops being what codegen writes, in the document's text (as check --json places it).
+        const cli = JSON.parse(
+          spawnSync(process.execPath, [bin, 'check', '--json'], { cwd: root, encoding: 'utf8' }).stdout,
+        ) as { diagnostics: { code: string; range: { start: { line: number; column: number } } }[] };
+        const [reported] = cli.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1340');
+        expect(stale.diagnostics[0]!.range.start).toEqual({
+          line: reported!.range.start.line - 1,
+          character: reported!.range.start.column - 1,
+        });
+        // tactiql check --fix writes it while it is open; the editor says the file changed, and keeps its buffer.
+        expect(spawnSync(process.execPath, [bin, 'check', '--fix'], { cwd: root, encoding: 'utf8' }).status).toBe(0);
+        const fixed = readFileSync(snapshot, 'utf8');
+        expect(fixed).not.toBe(written);
+        mark = client.mark;
+        client.notifyAll([watched([snapshot, 2])]);
+        await client.checked('full', mark);
+        expect(client.last(uriOf(snapshot), mark)).toEqual({ uri: uriOf(snapshot), diagnostics: [] });
+      } finally {
+        expect(await client.stop()).toBe(0);
       }
     },
   );

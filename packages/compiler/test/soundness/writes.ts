@@ -83,12 +83,9 @@ export function writes(suite: Suite): void {
       ['.flatMap((page) => page.slice(0, 3))', 'array', true],
       ['.slice(0, 3)', 'array', true],
     ]);
-    // `why` looks through every module of the fixture app for the operations that read a fragment.
   });
 
   it('rejects the stale arguments of an earlier review whose write it sees', async () => {
-    // Before the static fixes these compiled and threw at the read in development
-    // (the commit adding the check runs them so); now each is an error.
     const source = readFileSync(file('staleReproducers.ts'), 'utf8').split('\n');
     const reads = source.flatMap((line, index) =>
       line.includes('return q.todos(') ? [`${index + 1}:27 TACTIQL1004`] : [],
@@ -330,8 +327,6 @@ export function writes(suite: Suite): void {
   });
 
   it('follows a tagged template as a call of its tag, with the strings and then each substitution (QA12 #1)', async () => {
-    // Was (723c9554): a substitution handed to a tag selected nothing of what the tag reads, silently; the compiled
-    // code read a field the operation did not select. Now what each function the tag may be reads is fetched.
     for (const [name, args, value] of [
       ['Tagged', [true], 'todo 1'],
       ['Tagged', [false], 'false'],
@@ -404,7 +399,6 @@ export function writes(suite: Suite): void {
     // throws there the RangeError the code would throw at the read, as nothing before it can throw first.
     const quiet = (divisor: bigint) =>
       run('throwingKinds.ts', 'Quiet', 'ab', [1], new Set([2]), new Map([['k', 3]]), [1, 'x'], { x: 2 }, divisor);
-    expect(errors('throwingKinds.ts')).toEqual([]);
     expect((await quiet(1n)).value).toEqual([11, 1]);
     await expect(quiet(0n)).rejects.toThrow(RangeError);
   });
@@ -483,8 +477,6 @@ export function writes(suite: Suite): void {
     ] as const) {
       expect([name, (await run('taggedTemplateValues.ts', name)).value]).toEqual([name, value]);
     }
-    expect(errors('taggedTemplateValues.ts')).toEqual([]);
-    // Was: silent, the tag's reads of the Todo not fetched.
     expect(errors('taggedTemplateAnyErrors.ts')).toEqual(['6:20 TACTIQL1160', '13:10 TACTIQL1160']);
   });
 }

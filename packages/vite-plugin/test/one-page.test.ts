@@ -9,16 +9,18 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BuildSession, type BackendName } from '@tactiql/compiler';
 import { createServer, type EnvironmentModuleNode, type HotUpdateOptions, type Plugin } from 'vite';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import { EDITS, generate } from '../../compiler/bench/app.ts';
 import tactiql from '../src/index.ts';
+import { startedSessions } from './started-sessions.ts';
 import { projectFiles, unwatched, viteWatch, watched } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Inside the package, so the project resolves the runtime.
 const scratch = join(here, '.scratch', `one-page-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+afterEach(() => vi.restoreAllMocks());
 
 /** The documents a module's output embeds. */
 const documents = (code: string): string =>
@@ -31,18 +33,13 @@ const documents = (code: string): string =>
  * modules a change changes (`configureVitest`, after the server's set up as Vitest does).
  */
 async function serve(root: string, backend: BackendName, pages: readonly string[], vitest?: (file: string) => void) {
-  let session: BuildSession | undefined;
-  const start = BuildSession.prototype.start;
-  BuildSession.prototype.start = function (this: BuildSession, ...args: Parameters<BuildSession['start']>) {
-    session = this;
-    return start.apply(this, args);
-  };
+  const sessions = startedSessions();
   const plugin = tactiql({ config: { schema: 'schema.graphql', backend } }) as Plugin;
   /** The modules analysed since the last update (an analysis is made on demand, and runs when it is asked something). */
   const analysed = () =>
     [
       ...(
-        session!.compiler as unknown as { analyses: Map<string, { ran?: boolean; file: string } | null> }
+        sessions[0]!.compiler as unknown as { analyses: Map<string, { ran?: boolean; file: string } | null> }
       ).analyses.values(),
     ]
       .filter((analysis) => analysis?.ran)
@@ -71,7 +68,6 @@ async function serve(root: string, backend: BackendName, pages: readonly string[
     server: { middlewareMode: true, ws: false, watch: viteWatch },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
-  BuildSession.prototype.start = start;
   if (vitest) {
     (plugin as unknown as { configureVitest(context: unknown): void }).configureVitest({
       vitest: { watcher: { onFileChange: vitest } },
@@ -101,7 +97,7 @@ async function serve(root: string, backend: BackendName, pages: readonly string[
     server,
     client,
     served,
-    session: () => session!,
+    session: () => sessions[0]!,
     elsewhere,
     label,
     /** Saves Label with `text` and waits for its hot update: the modules outside f0 and Label its answer analysed. */

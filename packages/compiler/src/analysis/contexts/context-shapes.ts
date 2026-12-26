@@ -30,10 +30,6 @@ import { contextFactoryWhy } from '../resolution/untraced-reasons.ts';
 import { mergeLost } from '../resolution/traced-values.ts';
 import { contextFragment } from './context-readers.ts';
 
-// ---------------------------------------------------------------------------
-// Schema data through context
-// ---------------------------------------------------------------------------
-
 /** The context an expression names, when it carries schema data (see `dataContextOf`). */
 export function dataContext(mod: ModuleAnalysis, node: Ast.Node): DataContext | undefined {
   const name = skipOuter(mod, node);

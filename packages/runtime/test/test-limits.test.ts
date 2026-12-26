@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -63,12 +63,7 @@ function testFolders(): string[] {
     for (const name of readdirSync(join(root, group))) {
       for (const folder of ['test', 'e2e']) {
         const path = join(root, group, name, folder);
-        try {
-          readdirSync(path);
-          folders.push(path);
-        } catch {
-          // No such folder.
-        }
+        if (existsSync(path)) folders.push(path);
       }
     }
   }

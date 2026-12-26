@@ -280,24 +280,19 @@ export function print(context: Context, compiler: Compiler, args: readonly strin
   const fieldsOf = (operation: LinkedOperation) => operationFields(compiler, operation, reads!);
   // After a mutation: what each query of the project that can hold its types does (see refetch-rule.ts).
   let queries: readonly LinkedOperation[] | undefined;
+  const queriesOf = () => (queries ??= compiler.check().operations.filter((each) => each.kind === 'query'));
   const afterOf = (operation: LinkedOperation) => {
     if (operation.kind !== 'mutation') return undefined;
-    queries ??= compiler.check().operations.filter((each) => each.kind === 'query');
-    const { cache, rows } = compiler.afterMutation(operation, queries);
-    return rows.length ? { cache, rows, others: queries.length - rows.length } : undefined;
+    const { cache, rows } = compiler.afterMutation(operation, queriesOf());
+    return rows.length ? { cache, rows, others: queriesOf().length - rows.length } : undefined;
   };
   // The types a query of the project can hold, by its name: what `refetch: ['Type']` asks.
-  const typenamesOf = (name: string) => {
-    queries ??= compiler.check().operations.filter((each) => each.kind === 'query');
-    return queries.find((query) => query.name === name)?.typenames ?? [];
-  };
+  const typenamesOf = (name: string) => queriesOf().find((query) => query.name === name)?.typenames ?? [];
   // A mutation call's `patch`: each field it writes, and the queries of the project that read it.
   const patchOf = (operation: LinkedOperation) => {
     if (!operation.patch) return undefined;
-    queries ??= compiler.check().operations.filter((each) => each.kind === 'query');
-    return patchReaches(compiler.schema, operation.patch, operation.entities, queries);
+    return patchReaches(compiler.schema, operation.patch, operation.entities, queriesOf());
   };
-  const queriesOf = () => (queries ??= compiler.check().operations.filter((each) => each.kind === 'query'));
   const asksOf = (operation: LinkedOperation) => mutationAsks(operation, queriesOf(), patchOf(operation) ?? [], compiler.afterMutation(operation, queriesOf()));
   // A call with its own `refetch`: what queries it leaves alone show that its result does not have.
   const keptOf = (operation: LinkedOperation) => (operation.kind === 'mutation' && operation.refetch ? compiler.keptAfter(operation, queriesOf(), asksOf(operation)) : []);
@@ -406,7 +401,7 @@ export function print(context: Context, compiler: Compiler, args: readonly strin
     const patched = patchOf(operation);
     // A call that gives `refetch` says what is asked again, in place of the cache's rule.
     const refetched = operation.kind === 'mutation' && operation.refetch
-      ? refetchLines(mutationField, operation, (queries ??= compiler.check().operations.filter((each) => each.kind === 'query')), after?.rows ?? [])
+      ? refetchLines(mutationField, operation, queriesOf(), after?.rows ?? [])
       : undefined;
     // A call that gives `remove` without `refetch`: the queries that hold a removed object are asked again too.
     const removed = operation.kind === 'mutation' && operation.removes?.length && !operation.refetch

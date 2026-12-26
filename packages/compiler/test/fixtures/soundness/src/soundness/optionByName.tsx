@@ -2,7 +2,7 @@ import { type OptionProps, Select } from 'option-select';
 import { startQuery, type Todo } from '../graphql';
 
 // A function of the module given by name to a package's element (react-select's `getOptionLabel`, an `Option`
-// component): the package calls it with the rows given beside it, and what it reads is selected on them. Was: silent.
+// component): the package calls it with the rows given beside it, and what it reads is selected on them.
 function labelOf(todo: Todo) {
   return todo.author?.name ?? "";
 }

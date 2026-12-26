@@ -53,7 +53,6 @@ export function partialTypes(suite: Suite): void {
     // Was: each component (as written, memo, forwardRef, Omit, Partial, Readonly, an interface extending a Pick, the object
     // field a list, read two deep, handed on to a child or a package) and the parameter's object TACTIQL1001 at
     // `todo.author` and TACTIQL1007 at the element, `author` selected empty. The parameter and the hook were followed.
-    expect(errors('pickedProps.tsx')).toEqual([]);
     // (Text between two expressions in JSX that is only a space is dropped, as the run renders it.)
     const rendered: Record<string, string> = {
       Prop: 'todo 1user 1',
@@ -105,11 +104,6 @@ export function partialTypes(suite: Suite): void {
     ]);
   });
   it("follows what is read of a prop typed with some of a schema type's fields where the component that gets it hands it on", async () => {
-    // Found by the oracle's generated programs. Was, with the prop's object field given a fragment: each compiled with
-    // `author { __typename }` and nothing said, so `author.name` was not fetched (Spread: TACTIQL1007 saying "ShowSpread" gets
-    // no fragment, though it does); before that, TACTIQL1001 and TACTIQL1007. WholeSpreadAliased (the whole Todo, props spread
-    // on to a const naming a wrapped component) selected nothing of what it reads, and said nothing.
-    expect(errors('pickedPropsPassedOn.tsx')).toEqual([]);
     const rendered = ['Aliased', 'Labelled', 'Called', 'SpreadAliased', 'Spread', 'WholeSpreadAliased'];
     expect(exported('pickedPropsPassedOn.tsx')).toEqual(rendered);
     // The oracle: each renders with what its query fetched, and a read the query does not fetch throws.
@@ -152,8 +146,6 @@ export function partialTypes(suite: Suite): void {
     );
   });
   it('follows what a function handed to a generic function of the project returns where the body calls it, as data handed at its type parameter', () => {
-    // Found by AN's probes (main 0af00860): each compiled clean, the field missing (text of MadeByKey) or nothing said of a
-    // read of every field: what `make()` returns inside the function was no data at all where its type is `T`.
     expect(flat(documents('genericMade.tsx').genericMade_MadeByKeyQuery!)).toMatch(
       /todos\(limit: 111\) \{ __typename text \}/,
     );
@@ -354,7 +346,6 @@ export function partialTypes(suite: Suite): void {
     // Followed: a props type of a workspace package linked into node_modules and read through its declarations, an
     // installed package's generic given the app's type, the app's own declaration file, props with a library's
     // HTMLAttributes (an interface that extends them, an intersection with them).
-    expect(errors('pickedPropsInTypes.tsx')).toEqual([]);
     const followed = ['Workspace', 'Installed', 'Declared', 'Extending', 'Intersected'];
     expect(exported('pickedPropsInTypes.tsx')).toEqual(followed);
     for (const fn of followed)

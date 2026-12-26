@@ -27,7 +27,7 @@ import { builtinCalled, reportUnboundKey, sink, untracedProjection } from './sin
 import { usesOf } from '../argument-sites.ts';
 import { isConstName } from '../bindings/assignments.ts';
 import { namesItsFunction } from './keyed-callbacks.ts';
-import { lineOf, returnsOf } from '../resolution/lost-reads.ts';
+import { lineIn, returnsOf } from '../resolution/lost-reads.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
 import { resolve } from '../resolution/traced-values.ts';
 import { keptHolderOf } from '../resolution/kept-data.ts';
@@ -623,7 +623,7 @@ export function followGeneric(mod: ModuleAnalysis, input: Input, call: CallLike,
     const first = members.length ? reachesMembers(mod, walked, members, call, fn) : undefined;
     if (first) {
       reportMemberHandedOut(mod, input.expression, members, `"${genericCalleeName(mod, call)}" ("${shortText(mod, first)}", ` +
-        `${first.getSourceFile().fileName === mod.file ? `line ${lineOf(mod, first)}` : mod.host.position(first)})`);
+        `${lineIn(mod, first)})`);
       return true;
     }
   }
@@ -699,9 +699,8 @@ export function followGeneric(mod: ModuleAnalysis, input: Input, call: CallLike,
   for (const escape of escapes) reportEscape(mod, escape, input, call, fn);
   const key = effects.unresolved.find((each) => each.kind === 'key');
   if (key) {
-    const where = key.at.getSourceFile().fileName === mod.file ? `line ${lineOf(mod, key.at)}` : mod.host.position(key.at);
     reportAt(mod, 'error', codes.computedKey, input.expression,
-      `Cannot tell which field "${callee}" reads on "${textOf(mod, input.expression)}": ${key.why} ("${shortText(mod, key.at)}", ${where}). ` +
+      `Cannot tell which field "${callee}" reads on "${textOf(mod, input.expression)}": ${key.why} ("${shortText(mod, key.at)}", ${lineIn(mod, key.at)}). ` +
       'Read each item with the key parameter itself, or with a literal field name.',
       { recipe: 'index-with-parameter' });
   }
@@ -709,9 +708,8 @@ export function followGeneric(mod: ModuleAnalysis, input: Input, call: CallLike,
   // walk cannot follow and the rest of the analysis does not see either (a function that calls this one back).
   const whole = effects.unresolved.find((each) => each.kind === 'whole');
   if (whole) {
-    const where = whole.at.getSourceFile().fileName === mod.file ? `line ${lineOf(mod, whole.at)}` : mod.host.position(whole.at);
     reportAt(mod, 'error', codes.wholeRead, input.expression,
-      `"${textOf(mod, input.expression)}" is ${typenames.join(' | ')} data that "${callee}" hands whole to ${whole.reader} ("${shortText(mod, whole.at)}", ${where}), ` +
+      `"${textOf(mod, input.expression)}" is ${typenames.join(' | ')} data that "${callee}" hands whole to ${whole.reader} ("${shortText(mod, whole.at)}", ${lineIn(mod, whole.at)}), ` +
         `which ${whole.lists ? 'lists' : 'reads'} every field the object has. The query selects the fields code reads by name, and "every field" is no ` +
         `selection, so it would get only what other code happens to read. Name the fields in "${callee}", or pass it an object of the fields it needs.`,
       { recipe: whole.lists ? 'read-fields-by-name' : 'name-the-fields' });
@@ -739,9 +737,8 @@ export function followGeneric(mod: ModuleAnalysis, input: Input, call: CallLike,
   else if (made && constraint) unfollowed ??= shape;
   if (unfollowed && constraint && !(made && flow.items)) leave = true;
   else if (unfollowed) {
-    const where = unfollowed.at.getSourceFile().fileName === mod.file ? `line ${lineOf(mod, unfollowed.at)}` : mod.host.position(unfollowed.at);
     reportAt(mod, 'error', codes.slotNotTraceable, input.expression,
-      `"${callee}" ${unfollowed.why.replace(/^it /, '')} ("${shortText(mod, unfollowed.at)}", ${where}), and the compiler does not follow the data there, so what is read of ` +
+      `"${callee}" ${unfollowed.why.replace(/^it /, '')} ("${shortText(mod, unfollowed.at)}", ${lineIn(mod, unfollowed.at)}), and the compiler does not follow the data there, so what is read of ` +
         `"${textOf(mod, input.expression)}" there is not fetched. Read the fields before the call, or have one function read them.`,
       { recipe: 'type-with-fields' });
   }
@@ -767,7 +764,6 @@ function unfollowedByType(mod: ModuleAnalysis, effects: Effects, input: Input, c
   if (!shapes.length) return { effects, said: false };
   const callee = genericCalleeName(mod, call);
   const data = textOf(mod, input.expression);
-  const where = (at: Ast.Node) => at.getSourceFile().fileName === mod.file ? `line ${lineOf(mod, at)}` : mod.host.position(at);
   const decided = new Set<Unresolved>();
   let said = false;
   const handed = looseRelations(mod, 0).handed;
@@ -805,7 +801,7 @@ function unfollowedByType(mod: ModuleAnalysis, effects: Effects, input: Input, c
     }
     const reader = how ?? `"${shortText(mod, (inner as Ast.CallExpression).expression)}"`;
     reportAt(mod, 'error', codes.libraryAny, input.expression,
-      `"${data}" is ${typenames.join(' | ')} data that "${callee}" hands to ${reader} ("${shortText(mod, shape.at)}", ${where(shape.at)}), code out of ` +
+      `"${data}" is ${typenames.join(' | ')} data that "${callee}" hands to ${reader} ("${shortText(mod, shape.at)}", ${lineIn(mod, shape.at)}), code out of ` +
         'sight that may read any field of it, and the compiler cannot see which: only the fields the code names are fetched, so a field it reads ' +
         `would be missing at run time. Hand "${callee}" the fields it needs as a plain object, or read them before the call.`,
       { recipe: 'hand-the-fields' });
