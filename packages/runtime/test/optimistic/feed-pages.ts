@@ -2,47 +2,38 @@
  * A feed keeping its pages on screen (`keepPrevious`, a refresh): what it shows is the server's pages
  * with the overlays pending now, and one taken back leaves them too. Run by `suite.ts`.
  */
-import { Client, cacheExchange } from '@urql/core';
+import { Client } from '@urql/core';
 import { describe, expect, it } from 'vitest';
-import { normalizedCache as graphcache } from '../../src/graphcache.ts';
-import { temporaryId, type OperationArtifact, type Pages } from '../../src/index.ts';
+import { temporaryId, type Pages } from '../../src/index.ts';
 import { overlayCount } from '../../src/optimistic.ts';
-import { type Connection, createServer, feedQuery, gate, mutation, setDoneMutation, show } from '../optimistic.ts';
+import { type Connection, createServer, feedQuery, gate, show } from '../optimistic.ts';
 import { until } from '../scenarios.ts';
 import type { OptimisticSuite } from './suite.ts';
 
 export function feedPages(suite: OptimisticSuite): void {
-  const { view, bindings, h, startPages, startPagesWith, app, seen, Mutator, text } = suite;
+  const {
+    view,
+    bindings,
+    h,
+    startPages,
+    connectionFeed,
+    app,
+    seen,
+    Mutator,
+    text,
+    caches,
+    strict,
+    addTodo,
+    deleteTodo,
+    setDone,
+  } = suite;
   describe('a feed keeping its pages on screen', () => {
-    const caches = [
-      ['document cache', () => cacheExchange],
-      ['Graphcache', () => graphcache()],
-    ] as const;
-    const strict = (tree: unknown) => (view.StrictMode ? h(view.StrictMode, null, tree) : tree);
-    const addTodo: OperationArtifact = {
-      ...mutation(
-        'AddTodoMutation',
-        'mutation AddTodoMutation($text: String!) { addTodo(text: $text) { __typename id done } }',
-      ),
-      entities: { Todo: { keys: ['id'], fields: ['done'] } },
-    };
-    const deleteTodo: OperationArtifact = {
-      ...mutation('DeleteTodoMutation', 'mutation DeleteTodoMutation($id: ID!) { deleteTodo(id: $id) }'),
-      typenames: [],
-      entities: { Todo: { keys: ['id'], fields: [] } },
-    };
     const ids = (feed: Pages<Connection>) => feed.pages.flatMap((page) => page.edges.map((edge) => edge.node.id));
     const isStale = bindings.isStale as (target: unknown) => boolean;
 
     let kept: Pages<Connection> | undefined;
     function Kept({ first }: { first: number }) {
-      const feed = startPagesWith<Connection>(
-        feedQuery,
-        (after = null) => [{ first, after }, after],
-        (data) => (data as { todoPages: Connection }).todoPages,
-        (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : null),
-        { keepPrevious: true },
-      );
+      const feed = connectionFeed(first, { keepPrevious: true });
       kept = feed;
       return h('p', null, `${ids(feed).join(',')}${isStale(feed) ? ' (stale)' : ''}`);
     }
@@ -71,10 +62,6 @@ export function feedPages(suite: OptimisticSuite): void {
         const answers = gate();
         server.hold = ({ operation }) => (operation.endsWith('Mutation') ? answers.promise : undefined);
         const client = server.client(exchange());
-        const setDone: OperationArtifact = {
-          ...setDoneMutation,
-          entities: { Todo: { keys: ['id'], fields: ['done'] } },
-        };
         const id = temporaryId();
         const calls: Promise<unknown>[] = [];
         try {
@@ -209,14 +196,4 @@ export function feedPages(suite: OptimisticSuite): void {
       });
     }
   });
-
-  // Graphcache (9.0.3) answers a query whose request went out while a mutation returning
-  // an object ran, and came back after it, with null data when it had the same field with
-  // other arguments: such an answer is asked again once no mutation runs, and shows meanwhile
-  // as loading, not as a failure. `refetch: false`: only that request brings the data.
-  // docs/guide/mutations.md: a nested object written where a query has `null` shows there when it
-  // has every field that query selects on it. Here the null is below an interface or union, where
-  // the query's shapes go on by member: an item of a list of a union (a feed of mixed items,
-  // `mentions|Team.lead`) and a link to a union (`todo.related|Team.lead`). The artifacts carry
-  // what the compiler writes for these documents (`open`, `reads`, `nullable`).
 }

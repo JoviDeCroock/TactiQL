@@ -2,22 +2,34 @@
  * Inserts and removes: into pages that overlap, into the list a mutation was called for, into a list
  * whose items may be null, and rows with a field of a union. Run by `suite.ts`.
  */
-import { Client, cacheExchange, fetchExchange } from '@urql/core';
+import { Client, fetchExchange } from '@urql/core';
 import { describe, expect, it, vi } from 'vitest';
-import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import { temporaryId, type OperationArtifact, type Pages } from '../../src/index.ts';
-import { type Connection, createServer, feedQuery, gate, mutation, query, sleep, type Todo } from '../optimistic.ts';
+import { type Connection, createServer, gate, mutation, query, sleep, type Todo } from '../optimistic.ts';
 import { until } from '../scenarios.ts';
 import type { OptimisticSuite } from './suite.ts';
 
 export function inserts(suite: OptimisticSuite): void {
-  const { view, h, startQuery, startPages, app, seen, Mutator, start, text } = suite;
+  const {
+    view,
+    h,
+    startQuery,
+    startPages,
+    connectionFeed,
+    app,
+    seen,
+    Mutator,
+    start,
+    text,
+    caches,
+    strict,
+    addTodo,
+    deleteTodo,
+  } = suite;
+  // Pages that overlap (the list moved between their requests) show each object once,
+  // judged on the server's pages: an insert does not make the overlap look like a page
+  // asked for with one more item than it shows.
   describe('an insert into pages that overlap', () => {
-    const caches = [
-      ['document cache', () => cacheExchange],
-      ['Graphcache', () => graphcache()],
-    ] as const;
-    const strict = (tree: unknown) => (view.StrictMode ? h(view.StrictMode, null, tree) : tree);
     const listQuery: OperationArtifact = {
       ...query(
         'OverlapListQuery',
@@ -115,31 +127,9 @@ export function inserts(suite: OptimisticSuite): void {
   // The list an insert or a remove goes to is the one picked when the mutation is called:
   // the caller's feed changing its arguments meanwhile leaves it in the other readers of that list.
   describe('the list a mutation was called for', () => {
-    const caches = [
-      ['document cache', () => cacheExchange],
-      ['Graphcache', () => graphcache()],
-    ] as const;
-    const strict = (tree: unknown) => (view.StrictMode ? h(view.StrictMode, null, tree) : tree);
-    const addTodo: OperationArtifact = {
-      ...mutation(
-        'AddTodoMutation',
-        'mutation AddTodoMutation($text: String!) { addTodo(text: $text) { __typename id done } }',
-      ),
-      entities: { Todo: { keys: ['id'], fields: ['done'] } },
-    };
-    const deleteTodo: OperationArtifact = {
-      ...mutation('DeleteTodoMutation', 'mutation DeleteTodoMutation($id: ID!) { deleteTodo(id: $id) }'),
-      typenames: [],
-      entities: { Todo: { keys: ['id'], fields: [] } },
-    };
     const feeds: Record<string, Pages<Connection>> = {};
     function Reader({ name, first }: { name: string; first: number }) {
-      const feed = startPages<Connection>(
-        feedQuery,
-        (after = null) => [{ first, after }, after],
-        (data) => (data as { todoPages: Connection }).todoPages,
-        (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : null),
-      );
+      const feed = connectionFeed(first);
       feeds[name] = feed;
       return h(
         'p',

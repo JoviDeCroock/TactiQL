@@ -23,7 +23,10 @@ import { until } from '../scenarios.ts';
 import type { OptimisticSuite } from './suite.ts';
 
 export function askedAgain(suite: OptimisticSuite): void {
-  const { view, h, startQuery, startPages, app, seen, Mutator, start, text } = suite;
+  const { view, h, startQuery, startPages, connectionFeed, app, seen, Mutator, start, text, caches, strict, addTodo } =
+    suite;
+  // A reply names its author by key (`author { id }`); a feed shows the authors of its items.
+  // Where the feed holds that user already, no link of it moved: its pages are not asked.
   describe('a result that names by key an object a feed shows', () => {
     const authoredPages: OperationArtifact = {
       ...query(
@@ -114,29 +117,16 @@ export function askedAgain(suite: OptimisticSuite): void {
     });
   });
 
+  // Graphcache (9.0.3) answers a query whose request went out while a mutation returning
+  // an object ran, and came back after it, with null data when it had the same field with
+  // other arguments: such an answer is asked again once no mutation runs, and shows meanwhile
+  // as loading, not as a failure. `refetch: false`: only that request brings the data.
   describe('a query sent while a mutation runs', () => {
-    const caches = [
-      ['document cache', () => cacheExchange],
-      ['Graphcache', () => graphcache()],
-    ] as const;
-    const strict = (tree: unknown) => (view.StrictMode ? h(view.StrictMode, null, tree) : tree);
-    const addTodo: OperationArtifact = {
-      ...mutation(
-        'AddTodoMutation',
-        'mutation AddTodoMutation($text: String!) { addTodo(text: $text) { __typename id done } }',
-      ),
-      entities: { Todo: { keys: ['id'], fields: ['done'] } },
-    };
     function Limited({ limit }: { limit: number }) {
       return h('p', null, show(startQuery(todosQuery, { limit }).todos));
     }
     function Paged({ first }: { first: number }) {
-      const feed = startPages<Connection>(
-        feedQuery,
-        (after = null) => [{ first, after }, after],
-        (data) => (data as { todoPages: Connection }).todoPages,
-        (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : null),
-      );
+      const feed = connectionFeed(first);
       return h('p', null, show(feed.pages.flatMap((page) => page.edges.map((edge) => edge.node))));
     }
     const shapes = [
@@ -261,12 +251,7 @@ export function askedAgain(suite: OptimisticSuite): void {
         const client = server.client(exchange());
         let feed: Pages<Connection> | undefined;
         function Listed() {
-          feed = startPages<Connection>(
-            feedQuery,
-            (after = null) => [{ first: 1, after }, after],
-            (data) => (data as { todoPages: Connection }).todoPages,
-            (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : null),
-          );
+          feed = connectionFeed(1);
           return h(
             'p',
             null,
@@ -329,15 +314,8 @@ export function askedAgain(suite: OptimisticSuite): void {
               : again.promise
             : undefined;
       const client = server.client(graphcache());
-      const render = (count: number, readers = 1) =>
-        view.render(
-          strict(
-            app(client, [
-              ...Array.from({ length: readers }, (_, index) => h(Paged, { key: `view${index}`, first: count })),
-              h(Mutator, { key: 'mutator' }),
-            ]),
-          ),
-        );
+      const render = (first: number) =>
+        view.render(strict(app(client, [h(Paged, { key: 'view', first }), h(Mutator, { key: 'mutator' })])));
       const log = requestLog(client);
       let added: Promise<unknown> | undefined;
       try {
@@ -383,8 +361,4 @@ export function askedAgain(suite: OptimisticSuite): void {
       }
     });
   });
-
-  // Pages that overlap (the list moved between their requests) show each object once,
-  // judged on the server's pages: an insert does not make the overlap look like a page
-  // asked for with one more item than it shows.
 }

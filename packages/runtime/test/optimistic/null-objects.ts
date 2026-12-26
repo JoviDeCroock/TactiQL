@@ -2,21 +2,20 @@
  * Results with null where the query has an object: a link set over null below an interface or a union,
  * and an insert whose result has null in place of the object. Run by `suite.ts`.
  */
-import { cacheExchange } from '@urql/core';
 import { describe, expect, it } from 'vitest';
-import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import { temporaryId, type OperationArtifact } from '../../src/index.ts';
 import { createServer, gate, mutation, query, sleep } from '../optimistic.ts';
 import { until } from '../scenarios.ts';
 import type { OptimisticSuite } from './suite.ts';
 
 export function nullObjects(suite: OptimisticSuite): void {
-  const { h, startQuery, seen, Todos, Mutator, start, text } = suite;
+  const { h, startQuery, seen, Todos, Mutator, start, text, caches } = suite;
+  // docs/guide/mutations.md: a nested object written where a query has `null` shows there when it
+  // has every field that query selects on it. Here the null is below an interface or union, where
+  // the query's shapes go on by member: an item of a list of a union (a feed of mixed items,
+  // `mentions|Team.lead`) and a link to a union (`todo.related|Team.lead`). The artifacts carry
+  // what the compiler writes for these documents (`open`, `reads`, `nullable`).
   describe('a link set where the query has null, below an interface or union', () => {
-    const caches = [
-      ['document cache', () => cacheExchange],
-      ['Graphcache', () => graphcache()],
-    ] as const;
     const mentionLeads: OperationArtifact = {
       ...query(
         'LeadsQuery',
@@ -168,10 +167,6 @@ export function nullObjects(suite: OptimisticSuite): void {
   // inserted: the value leaves the list and the list is not asked (the compiler names where the
   // result has the object, `inserted`).
   describe('an insert whose result has null in place of the object', () => {
-    const caches = [
-      ['document cache', () => cacheExchange],
-      ['Graphcache', () => graphcache()],
-    ] as const;
     const create: OperationArtifact = {
       ...mutation(
         'CreateMutation',
@@ -250,7 +245,4 @@ export function nullObjects(suite: OptimisticSuite): void {
       }
     }
   });
-
-  // A reply names its author by key (`author { id }`); a feed shows the authors of its items.
-  // Where the feed holds that user already, no link of it moved: its pages are not asked.
 }

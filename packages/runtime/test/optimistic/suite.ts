@@ -15,7 +15,9 @@ import {
   feedQuery,
   guardEventLoop,
   type Mutate,
+  mutation,
   query,
+  setDoneMutation,
   show,
   type Todo,
   todoQuery,
@@ -60,13 +62,7 @@ function createOptimisticSuite(view: Omit<View, 'reset'>, bindings: Bindings) {
     variables: PageVariables,
     page: PageCallback,
     next: NextCallback,
-  ) => Pages<T>;
-  const startPagesWith = bindings.startPages as <T>(
-    artifact: OperationArtifact,
-    variables: PageVariables,
-    page: PageCallback,
-    next: NextCallback,
-    options: object,
+    options?: object,
   ) => Pages<T>;
   const startMutation = bindings.startMutation as () => Mutate;
   const { refetch } = bindings;
@@ -141,7 +137,6 @@ function createOptimisticSuite(view: Omit<View, 'reset'>, bindings: Bindings) {
   const text = () => view.text();
   const toggle = (id: string, done: boolean) =>
     seen.mutate(toggleMutation, 'toggleTodo', { id }, { optimistic: { id, done } });
-  const doneOf = (id: string) => (seen.query as { todos: Todo[] }).todos.find((todo) => todo.id === id)!.done;
   /** Whether no overlay is left: every query hands out urql's own data again. */
   const plain = (client: Client) => overlayCount(client) === 0;
   const todosAfter = (server: ReturnType<typeof createServer>, answered: number) =>
@@ -163,6 +158,29 @@ function createOptimisticSuite(view: Omit<View, 'reset'>, bindings: Bindings) {
     ['document cache', () => cacheExchange],
     ['Graphcache', () => graphcache()],
   ] as const;
+  /** The connection of todos, `first` a page. */
+  const connectionFeed = (first: number, options?: object) =>
+    startPages<Connection>(
+      feedQuery,
+      (after = null) => [{ first, after }, after],
+      (data) => (data as { todoPages: Connection }).todoPages,
+      (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : null),
+      options,
+    );
+  const strict = (tree: unknown) => (view.StrictMode ? h(view.StrictMode, null, tree) : tree);
+  const addTodo: OperationArtifact = {
+    ...mutation(
+      'AddTodoMutation',
+      'mutation AddTodoMutation($text: String!) { addTodo(text: $text) { __typename id done } }',
+    ),
+    entities: { Todo: { keys: ['id'], fields: ['done'] } },
+  };
+  const deleteTodo: OperationArtifact = {
+    ...mutation('DeleteTodoMutation', 'mutation DeleteTodoMutation($id: ID!) { deleteTodo(id: $id) }'),
+    typenames: [],
+    entities: { Todo: { keys: ['id'], fields: [] } },
+  };
+  const setDone: OperationArtifact = { ...setDoneMutation, entities: { Todo: { keys: ['id'], fields: ['done'] } } };
   return {
     view,
     bindings,
@@ -170,7 +188,7 @@ function createOptimisticSuite(view: Omit<View, 'reset'>, bindings: Bindings) {
     Suspense,
     startQuery,
     startPages,
-    startPagesWith,
+    connectionFeed,
     startMutation,
     refetch,
     app,
@@ -183,11 +201,14 @@ function createOptimisticSuite(view: Omit<View, 'reset'>, bindings: Bindings) {
     start,
     text,
     toggle,
-    doneOf,
     plain,
     todosAfter,
     Kept,
     caches,
+    strict,
+    addTodo,
+    deleteTodo,
+    setDone,
     get run() {
       return run;
     },

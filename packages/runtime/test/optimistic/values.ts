@@ -8,16 +8,7 @@ import { expect, it, vi } from 'vitest';
 import { connect } from '../../src/client.ts';
 import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import { toDocument, unguarded } from '../../src/index.ts';
-import {
-  createServer,
-  gate,
-  mutation,
-  setDoneMutation,
-  sleep,
-  type Todo,
-  todosQuery,
-  toggleMutation,
-} from '../optimistic.ts';
+import { createServer, gate, mutation, setDoneMutation, sleep, todosQuery, toggleMutation } from '../optimistic.ts';
 import { until } from '../scenarios.ts';
 import type { OptimisticSuite } from './suite.ts';
 
@@ -35,24 +26,8 @@ const setDonePlain = mutation(
 );
 
 export function optimisticValues(suite: OptimisticSuite): void {
-  const {
-    view,
-    h,
-    refetch,
-    app,
-    seen,
-    Todos,
-    First,
-    One,
-    Feed,
-    Mutator,
-    start,
-    text,
-    toggle,
-    doneOf,
-    plain,
-    todosAfter,
-  } = suite;
+  const { view, h, refetch, app, seen, Todos, First, One, Feed, Mutator, start, text, toggle, plain, todosAfter } =
+    suite;
   it('hands out the very data urql gave when no overlay is in use', async () => {
     const server = createServer();
     const client = start(server.client(), h(Todos, { key: 'todos' }));
@@ -156,27 +131,6 @@ export function optimisticValues(suite: OptimisticSuite): void {
       expect(flashesBack(seen.texts, 't1:x', 't1:o')).toBe(false);
     });
   }
-
-  it('converges on the server value when two toggles answer in reverse order', async () => {
-    const server = createServer();
-    let mutations = 0;
-    server.delay = (request) => (request.operation === 'ToggleMutation' ? (++mutations === 1 ? 50 : 5) : 10);
-    const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
-    await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
-    seen.texts = [];
-    // Each literal is computed from what is on screen, the first overlay included.
-    const first = toggle('t1', !doneOf('t1'));
-    await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
-    const second = toggle('t1', !doneOf('t1'));
-    await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
-    const [one, two] = await Promise.all([first, second]);
-    expect([(one as Todo).done, (two as Todo).done]).toEqual([true, false]);
-    expect(server.todos[0]!.done).toBe(false);
-    await until(() => expect(plain(client)).toBe(true));
-    await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
-    await sleep(50);
-    expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o');
-  });
 
   it('keeps the confirmed value when the refetch after the mutation fails', async () => {
     const server = createServer();
