@@ -12,6 +12,7 @@ import type { Edit } from '../analysis-results.ts';
 import type { ModuleAnalysis } from './module-analysis.ts';
 import { namesBound } from './compiled-imports.ts';
 import { isFunctionBoundary, isWrapper, literalKey, skipOuter, textOf } from '../syntax-helpers.ts';
+import { readsUndeclared } from '../hoisting/callback-locals.ts';
 import { classifyWrite, isAssignment, isConstName, writesOf } from '../bindings/assignments.ts';
 import { usesOf } from '../argument-sites.ts';
 import { bindingOf } from './compiled-calls.ts';
@@ -377,7 +378,7 @@ export function readsLiveCapture(mod: ModuleAnalysis, guard: Ast.Node, callback:
       let holder = declaration;
       while (holder?.kind === k.BindingElement) holder = holder.parent.parent;
       const value = holder?.kind === k.VariableDeclaration && within(holder, callback) ? (holder as Ast.VariableDeclaration).initializer : undefined;
-      if (value && isConstName(mod, (holder as Ast.VariableDeclaration).name) && reads(value, true)) return true;
+      if (value && isConstName(mod, (holder as Ast.VariableDeclaration).name) && !readsUndeclared(mod, holder as Ast.VariableDeclaration) && reads(value, true)) return true;
     }
     let found = false;
     node.forEachChild((child) => { found ||= reads(child, inside); });

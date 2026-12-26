@@ -44,12 +44,13 @@ export function scopeNode(mod: ModuleAnalysis, declaration: Ast.Node): Ast.Node 
 
 /** Whether a node is in a loop inside `boundary`, so that it may run again after what follows it. */
 export function inLoop(mod: ModuleAnalysis, node: Ast.Node, boundary: Ast.Node): boolean {
-  const k = mod.kind;
-  for (let parent = node.parent; parent && !same(parent, boundary); parent = parent.parent) {
-    if (parent.kind === k.ForStatement || parent.kind === k.ForInStatement || parent.kind === k.ForOfStatement ||
-        parent.kind === k.WhileStatement || parent.kind === k.DoStatement) return true;
-  }
+  for (let parent = node.parent; parent && !same(parent, boundary); parent = parent.parent) if (isLoop(mod, parent)) return true;
   return false;
+}
+
+export function isLoop(mod: ModuleAnalysis, node: Ast.Node): boolean {
+  const k = mod.kind;
+  return node.kind === k.ForStatement || node.kind === k.ForInStatement || node.kind === k.ForOfStatement || node.kind === k.WhileStatement || node.kind === k.DoStatement;
 }
 
 /**

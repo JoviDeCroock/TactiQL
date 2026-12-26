@@ -28,6 +28,7 @@ import { functionName, nameOfProperty } from './module-syntax.ts';
 import { foreignDataIn } from './resolution/pages-data.ts';
 import { resolve } from './resolution/traced-values.ts';
 import { hoistedText, pureCall } from './hoisting/pure-calls.ts';
+import { changedInCallback } from './hoisting/callback-locals.ts';
 import { canHoist } from './hoisting/hoisted-arguments.ts';
 import { readPlace, writtenAfter } from './writes/stale-writes.ts';
 import { describeStale, sitePlace } from './writes/write-window.ts';
@@ -355,6 +356,12 @@ export function dynamicValue(mod: ModuleAnalysis, expression: Ast.Node, type: Gr
         `api.query() also uses whole ("${textOf(mod, use).split('\n')[0]}"), so the properties it reads are not copied when the call is made: ` +
         `the read would see "${label}" as it is when the response is in. Read the value into a const before api.query() ` +
         `(const ${hint} = ${textOf(mod, expression)};) and pass that.`, { recipe: 'read-into-const' });
+    } else if (pages?.kind === 'adhoc' && changedInCallback(mod, expression, pages.page)) {
+      const { text } = changedInCallback(mod, expression, pages.page)!;
+      reportAt(mod, 'error', codes.notHoistable, expression,
+        `"${textOf(mod, expression)}" must be known when api.query() is called, and the function given to api.query() changes "${text}" before ` +
+        `it reads it, so the request would have the value of before the change. Compute the final value before api.query() ` +
+        `(const ${hint} = ...;) and pass that.`, { recipe: 'read-into-const' });
     } else if (pages?.kind === 'adhoc' && thisIn(mod, expression)) {
       const member = skipOuter(mod, expression);
       const name = member.kind === mod.kind.PropertyAccessExpression ? (member as Ast.PropertyAccessExpression).name.text : hint;

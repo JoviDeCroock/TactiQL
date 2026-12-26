@@ -1311,6 +1311,8 @@ analysis.
 | `capturedKey` | 1 | nodes | the kind of a captured name's declaration |
 | `wholeCaptureRead` | 1 | identity |  |
 | `readsLiveCapture` | 1 | own | the const of the callback a guard names, for the value it is made of |
+| `changedInCallback` | 1 | own | the declaration around an `api.query()` call that a name in its callback refers to |
+| `readsUndeclared` | 1 | own | whether a name in a const's value is declared at or after that const |
 | `variableOrigin` | 1 | path |  |
 | `methodFix` | 2 | nodes | the statement declaring an imported API object (a fix only) |
 | `isTakenMethod` | 1 | identity |  |

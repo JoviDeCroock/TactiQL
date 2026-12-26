@@ -14,6 +14,7 @@ import { contextBinding, contextHook } from '../ambient-values.ts';
 import { pureCall, pureOperands } from './pure-calls.ts';
 import { signalRead } from '../returns/settled-bindings.ts';
 import { declarationOf, rootOf, typeAt } from '../checker-access.ts';
+import { readsUndeclared } from './callback-locals.ts';
 import { checkHoist, isInPlace } from './hoisted-arguments.ts';
 import { isConstName } from '../bindings/assignments.ts';
 import { calleeMember, isFunctionBoundary, isFunctionLiteral, isWrapper, textOf } from '../syntax-helpers.ts';
@@ -94,7 +95,7 @@ export function argumentLocal(mod: ModuleAnalysis, declaration: Ast.Node): Ast.E
   for (let node: Ast.Node | undefined = variable.parent; node; node = node.parent) {
     if (!isFunctionLiteral(mod, node)) continue;
     if (!isDefinitionCallback(mod, node as FnNode)) continue;
-    return variable.initializer;
+    return readsUndeclared(mod, variable) ? undefined : variable.initializer;
   }
   return undefined;
 }
@@ -125,7 +126,7 @@ export function adhocLocal(mod: ModuleAnalysis, declaration: Ast.Node, callback:
   // Declared in the callback itself, not in a function inside it, which may run at any time.
   let owner: Ast.Node | undefined = variable.parent;
   while (owner && !isFunctionBoundary(mod, owner)) owner = owner.parent;
-  if (!owner || !same(owner, callback)) return undefined;
+  if (!owner || !same(owner, callback) || readsUndeclared(mod, variable)) return undefined;
   const initializer = variable.initializer;
   const inner = hoistText(mod, initializer);
   const base = /^[\w$.]+$/.test(inner) ? inner : `(${inner})`;

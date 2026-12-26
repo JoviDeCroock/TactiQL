@@ -16,6 +16,7 @@ import { adhocLocal, argumentLocal, hasDefaults, isModuleContextRead, readsArgum
 import { copiedThis, readsLiveCapture, readsWholeCapture, thisOwner } from '../module/captures.ts';
 import { moduleConstMember } from '../argument-sites.ts';
 import { pureCall, pureOperands } from './pure-calls.ts';
+import { changedInCallback } from './callback-locals.ts';
 import { keyRunsGetter, pathRunsGetter } from './quiet-code.ts';
 
 // ---------------------------------------------------------------------------
@@ -120,7 +121,8 @@ export function checkHoist(mod: ModuleAnalysis, node: Ast.Node, meta: OperationM
       // follows the rules below: `page.pageInfo.hasNextPage ? ... : ...` on its own result
       // is not known when the call runs.
       if (inAdhocCallback(mod, node, meta)) {
-        if (!within(declaration, meta.pages!.page)) return true;
+        // (But not what the callback changes first: the call would send what it was.)
+        if (!within(declaration, meta.pages!.page)) return !changedInCallback(mod, node, meta.pages!.page);
         // A const local destructured or read from a value around the call (`const { page: { limit } } = settings`):
         // evaluated in its place where the call is made (see `pageParamEdits`), as its copy is.
         const local = adhocLocal(mod, declaration, meta.pages!.page);
