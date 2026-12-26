@@ -474,7 +474,7 @@ export class BuildSession {
     this.taken.clear();
     this.behindRun = undefined;
     this.watchingSharedReads = false;
-    this.files.clearStamps();
+    this.files.clear();
     // Another config is a new snapshot (key fields, mutation results).
     this.keptSnapshot.clear();
     this.newNotes.clear();

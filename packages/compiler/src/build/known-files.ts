@@ -21,11 +21,6 @@ export class KnownFiles {
     this.accounted.clear();
   }
 
-  /** Forgets the stamps: another compiler reads its files again. */
-  clearStamps(): void {
-    this.seen.clear();
-  }
-
   remember(file: string): void {
     const stamp = fileStamp(file);
     if (stamp !== undefined) this.seen.set(file, stamp);
