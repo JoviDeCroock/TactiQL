@@ -195,7 +195,7 @@ function record(index: ReadIndex, operation: string, at: readonly string[], beca
 }
 
 /** The offset of a 1-based line and column. */
-function positionOf(text: string, line: number, column: number): number {
+export function positionOf(text: string, line: number, column: number): number {
   let start = 0;
   for (let current = 1; current < line; current++) start = text.indexOf('\n', start) + 1;
   return start + column - 1;

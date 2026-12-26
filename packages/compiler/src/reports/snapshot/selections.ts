@@ -1,5 +1,5 @@
 /** The field lines of an operation's section in the snapshot: its document with the fragments flattened, and the notes of each field. */
-import { type DocumentNode, type FragmentDefinitionNode, getNullableType, isListType, Kind, type OperationDefinitionNode, parse, type SelectionSetNode } from 'graphql';
+import { type DocumentNode, type FragmentDefinitionNode, getNamedType, getNullableType, isListType, Kind, type OperationDefinitionNode, parse, type SelectionSetNode } from 'graphql';
 import type { LinkedOperation } from '../../compiler/compiler-types.ts';
 import type { Compiler } from '../../compiler/compiler.ts';
 import { printInline } from '../../shared/print.ts';
@@ -97,7 +97,7 @@ export function fieldsOf(
         into.push(node);
       }
       node.directives.add((selection.directives ?? []).map(printInline).join(' '));
-      if (selection.selectionSet) merge(node.children, selection.selectionSet, namedType(type) ?? on, at, spreads);
+      if (selection.selectionSet) merge(node.children, selection.selectionSet, getNamedType(type)?.name ?? on, at, spreads);
     }
   };
   const inlineOf = (into: Node[], type: string, on: string, path: string): Node => {
@@ -204,10 +204,4 @@ export function fieldsOf(
   };
   emit(top, 1, []);
   return out;
-}
-
-function namedType(type: unknown): string | undefined {
-  let current = type as { ofType?: unknown; name?: string } | undefined;
-  while (current && current.ofType) current = current.ofType as typeof current;
-  return current?.name;
 }
