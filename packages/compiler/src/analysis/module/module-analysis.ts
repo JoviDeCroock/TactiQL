@@ -256,9 +256,6 @@ export class ModuleAnalysis {
   contextReaderPaths = new Map<FragmentIR, string>();
   /** Functions of this module with no fragments of their own that are the child of `<Ctx.Consumer>` elements, by key. */
   consumerFunctions: Map<string, Ast.Node[]> | undefined;
-  /** `heldTypenames` by type id: lists and collections of the same types recur in a module. */
-  held = new Map<number, readonly string[]>();
-  withUnknown = new Set<number>();
   /** The reasons `heldLoosely` gave, each with the container it names: a read of a field through any type says them (see `resolveMember`). */
   looseWhys = new Map<string, string>();
   /** TACTIQL1001 diagnostics by the origin of the data they lost (see `groupUntraced`). */

@@ -384,17 +384,13 @@ export function boxedTargets(mod: ModuleAnalysis, value: Value, depth: number): 
  * (`Partial<Record<K, Todo[]>>`, what `Object.groupBy` returns).
  */
 export function heldTypenames(mod: ModuleAnalysis, type: Sync.Type): readonly string[] {
-  const known = mod.held.get(type.id);
-  if (known) return known;
-  const held = heldTypenamesUncached(mod, type);
-  mod.held.set(type.id, held);
-  return held;
+  return mod.facts.held.get(type.id, () => heldTypenamesUncached(mod, type));
 }
 
 /** Reuse the walk for schema names to notice a member typed unknown. */
 export function holdsUnknown(mod: ModuleAnalysis, type: Sync.Type): boolean {
   heldTypenames(mod, type);
-  return mod.withUnknown.has(type.id);
+  return mod.facts.withUnknown.has(type.id);
 }
 
 function heldTypenamesUncached(mod: ModuleAnalysis, type: Sync.Type): readonly string[] {
@@ -405,7 +401,7 @@ function heldTypenamesUncached(mod: ModuleAnalysis, type: Sync.Type): readonly s
   // Beside the schema types it names, a type may hold boxes of others (`Map<User, { todo: Todo }[]>`).
   const names = new Set<string>(carried);
   mod.facts.prefetchContainers(type, 4);
-  if (collectHeld(mod, type, names, 0, new Set())) mod.withUnknown.add(type.id);
+  if (collectHeld(mod, type, names, 0, new Set())) mod.facts.withUnknown.add(type.id);
   return names.size > carried.length ? [...names].sort() : carried;
 }
 

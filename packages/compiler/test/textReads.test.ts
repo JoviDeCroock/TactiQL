@@ -139,7 +139,10 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
       'dataReaches',
       'hiddenInMembers',
       'dataless',
-      'held',
+      'heldIn',
+      'typesElsewhere',
+      'signaturesElsewhere',
+      'symbolsElsewhere',
       'executorKinds',
       'arrays',
       'symbolTypes',
@@ -156,6 +159,10 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
         'types, symbols and names of the checker: no node (a declaration is a handle, recorded where it resolves)',
       ])
       .concat([
+        [
+          'withUnknown',
+          'type ids: `holdsUnknown` takes the entry of `held` first, which replays what working it out read',
+        ],
         [
           'referencesByFile',
           'handles: `referencesInFile` records the file for every frame that asks, the first and each later one',

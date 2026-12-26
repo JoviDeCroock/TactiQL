@@ -7,7 +7,7 @@ import { isExternalPath } from '../analysis/builtins.ts';
 import { API, MUTATION_EXECUTOR, PAGES_DEFINITION, PREVIOUS_PAGES_DEFINITION, SESSION_API, QUERY_DEFINITION, SUBSCRIPTION_EXECUTOR, SUBSCRIPTION_STREAM } from '../schema/codegen.ts';
 import type { SchemaModel } from '../schema/schema.ts';
 import { tactiqlPackageOf } from '../shared/own-packages.ts';
-import { readText } from './text-reads.ts';
+import { ReadingCache, readText } from './text-reads.ts';
 
 export type ExecutorKind = 'mutation' | 'subscription';
 
@@ -66,9 +66,23 @@ export class TypeFacts {
   readonly dataReaches = new Map<number, 'nothing' | 'unknown' | 'data'>();
   /** Whether all a type hides it hides in members of names of their own (see `hidesInMembers`), by type. */
   readonly hiddenInMembers = new Map<number, boolean>();
+  /**
+   * Answers of the analysis about a type alone, kept here for every module that asks, each of which owes the files read for
+   * them: `heldTypenames`, whether one of the members it looked at is typed unknown, and `typeHolds`.
+   */
+  readonly held = new ReadingCache<number, readonly string[]>();
+  readonly withUnknown = new Set<number>();
+  readonly holding = new ReadingCache<number, boolean>();
+  /**
+   * The answers about nodes of a file other than the one asking (`typeAt`, `signatureOf`, `symbolAt`), by node: the
+   * parameters of a component are asked about by every module that renders it.
+   */
+  readonly typesElsewhere = new Map<string, Sync.Type>();
+  readonly signaturesElsewhere = new Map<string, Sync.Signature>();
+  readonly symbolsElsewhere = new Map<string, Sync.Symbol | null>();
   /** Types no data can be found below, which may still say nothing of what they hold. */
   readonly dataless = new Set<number>();
-  private held = new Map<number, readonly Sync.Type[]>();
+  private heldIn = new Map<number, readonly Sync.Type[]>();
   private executorKinds = new Map<number, ExecutorKind | null>();
   private arrays = new Map<number, boolean>();
   private symbolTypes = new WeakMap<Sync.Symbol, Sync.Type>();
@@ -822,7 +836,7 @@ export class TypeFacts {
    * `consumedWhole`).
    */
   heldTypes(type: Sync.Type): readonly Sync.Type[] {
-    const known = this.held.get(type.id);
+    const known = this.heldIn.get(type.id);
     if (known) return known;
     const out: Sync.Type[] = [];
     const [properties, indexes] = this.recordMembers(type);
@@ -846,7 +860,7 @@ export class TypeFacts {
         else out.push(member);
       });
     }
-    this.held.set(type.id, out);
+    this.heldIn.set(type.id, out);
     return out;
   }
 

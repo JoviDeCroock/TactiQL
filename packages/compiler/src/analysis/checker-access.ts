@@ -13,12 +13,20 @@ import { isWrapper, literalKey, skipOuter } from './syntax-helpers.ts';
 // Checker access
 // ---------------------------------------------------------------------------
 
+/** An answer about a node: of another file's, the one kept for every module that asks (see `TypeFacts.typesElsewhere`). */
+function shared<V extends object | null>(mod: ModuleAnalysis, known: Map<string, V>, node: Ast.Node, key: string, ask: () => V): V {
+  if (node.getSourceFile() === mod.sourceFile) return ask();
+  let answer = known.get(key);
+  if (answer === undefined) known.set(key, (answer = ask()));
+  return answer;
+}
+
 export function typeAt(mod: ModuleAnalysis, node: Ast.Node): Sync.Type {
   mod.lastAsked = node;
   const key = keyOf(node);
   let type = mod.types.get(key);
   if (!type) {
-    type = mod.checker.getTypeAtLocation(node);
+    type = shared(mod, mod.facts.typesElsewhere, node, key, () => mod.checker.getTypeAtLocation(node));
     mod.types.set(key, type);
   }
   return type;
@@ -37,7 +45,7 @@ export function signatureOf(mod: ModuleAnalysis, node: CallLike): Sync.Signature
   const key = keyOf(node);
   let signature = mod.signatures.get(key);
   if (!signature) {
-    signature = mod.checker.getResolvedSignature(node);
+    signature = shared(mod, mod.facts.signaturesElsewhere, node, key, () => mod.checker.getResolvedSignature(node));
     mod.signatures.set(key, signature);
   }
   return signature;
@@ -408,10 +416,10 @@ export function symbolAt(mod: ModuleAnalysis, node: Ast.Node): Sync.Symbol | und
   const key = keyOf(node);
   let symbol = mod.symbols.get(key);
   if (symbol === undefined) {
-    symbol =
+    symbol = shared(mod, mod.facts.symbolsElsewhere, node, key, () =>
       (node.parent && node.parent.kind === mod.kind.ShorthandPropertyAssignment
         ? mod.checker.getShorthandAssignmentValueSymbol(node.parent)
-        : mod.checker.getSymbolAtLocation(node)) ?? null;
+        : mod.checker.getSymbolAtLocation(node)) ?? null);
     mod.symbols.set(key, symbol);
   }
   return symbol ?? undefined;

@@ -67,11 +67,11 @@ export function typeHolds(mod: ModuleAnalysis, type: Sync.Type): boolean {
   if (!(type.flags & (TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection))) return false;
   let holds = mod.holding.get(type.id);
   if (holds === undefined) {
-    holds = type.flags & TypeFlags.Union
+    // (A member typed with some of a schema type's fields that holds a whole schema object, `todo: Pick<Todo, 'author'>`:
+    // see `projectedSlots`.)
+    holds = mod.facts.holding.get(type.id, () => type.flags & TypeFlags.Union
       ? (type as Sync.UnionOrIntersectionType).getTypes().some((member) => typeHolds(mod, member))
-      // (A member typed with some of a schema type's fields that holds a whole schema object, `todo: Pick<Todo, 'author'>`:
-      // see `projectedSlots`.)
-      : recordSlots(mod, type, true).length > 0 || indexHolds(mod, type) || projectedSlots(mod, type).length > 0;
+      : recordSlots(mod, type, true).length > 0 || indexHolds(mod, type) || projectedSlots(mod, type).length > 0);
     mod.holding.set(type.id, holds);
   }
   return holds;

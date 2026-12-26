@@ -202,6 +202,26 @@ export function page(consumer: Function) {
   );
 
   it(
+    'asks what a function of another file takes once for all the modules that call it',
+    async () => {
+      const page = (at: number) => `import { startQuery } from './graphql';
+import { show } from './show';
+export function page${at}() {
+  return show(startQuery().todo({ id: '${at}' })!);
+}`;
+      const pages = Object.fromEntries(Array.from({ length: 12 }, (_, at) => [`Page${at}.ts`, page(at)]));
+      const { result, requests } = await check('export {};', 'Empty.ts', {
+        ...pages,
+        'show.ts': 'export function show(todo: { text: string }) {\n  return todo.text;\n}',
+      });
+      expect(result.diagnostics).toEqual([]);
+      expect(result.operations).toHaveLength(12);
+      expect(requests('getTypeAtLocation', 'getSymbolAtLocation')).toBeLessThan(24);
+    },
+    compileLimit(1),
+  );
+
+  it(
     'checks wrapped list elements together and diagnoses the data in the last one',
     async () => {
       const items = Array.from({ length: 48 }, () => '(n!)');
@@ -606,7 +626,7 @@ describe('type arguments', () => {
 // costs every app. Held within 5% either way of what is recorded here (MEASURES holds the soundness project to 1.5
 // times, which let a rise of a fifth through); a change that moves a count further records the new numbers here and
 // says why in its commit message. Both checkers, since the requests follow their answers; today they make the same.
-const TODOS_CHECK = { roundTrips: 4356, requests: 7503 };
+const TODOS_CHECK = { roundTrips: 4244, requests: 7391 };
 
 describe.each<BackendName>(['typescript', 'tsrs'])('a whole check of the todos example on %s', (backend) => {
   it(
