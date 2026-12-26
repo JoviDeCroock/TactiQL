@@ -35,22 +35,10 @@ describe('tactiql agents', () => {
     const explained = JSON.parse((await tactiql('explain', '--json')).stdout).codes;
     for (const { code, title } of explained) expect(stdout).toContain(`| ${code} | ${title} | `);
     expect(stdout).not.toContain('<!-- tactiql:recipes -->');
-    // Patterns 5 to 8 (refetch and pagination), optimistic values in pattern 4 and their
-    // codes made it longer, then pattern 8 as one complete feature (a hook's feed with a
-    // filter, rows that run a mutation) with the Pages contract. Then queries outside
-    // components: one hover-to-render example and its mistakes, and rows TACTIQL1090-1099.
-    // Then signed-in apps (the visitor's api and the HTML pass, service apis, shared: true),
-    // and sign-in with a signal of clients (connect(session), TACTIQL1245). Then the index of
-    // topics at the top (10 lines: its heading and one line per topic, client-state the
-    // seventh); the topics themselves
-    // are printed on their own (`tactiql agents <topic>`), each with its own budget below.
-    // Keep the hand-written part near this size; the table below it has one row per code,
-    // and grows with the codes.
+    // The hand-written part stays near this size; the table has one row per code and grows with the codes. Each topic
+    // has its own budget below.
     const rows = stdout.split('\n').filter((line) => /^\| TACTIQL\d{4} \| /.test(line));
     expect(rows).toHaveLength(explained.length);
-    // Then the costs topic's line in the index, the workflow's step after a change (tactiql diff) and diff's JSON: 3 lines.
-    // (397, then 400: three lines for what a library reads by name, TACTIQL1013 and TACTIQL1352. Then 399: each command
-    // a line, its --json fields and why's kinds in `tactiql agents commands`, whose line the index gains.)
     expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(400);
     // The index: a line per topic, the task and what goes wrong, and the command.
     for (const topic of TOPIC_NAMES) expect(stdout).toContain(`→ \`pnpm exec tactiql agents ${topic}\`\n`);
@@ -61,8 +49,6 @@ describe('tactiql agents', () => {
     'server-components': 130,
     auth: 130,
     pagination: 120,
-    // +2: what no refetch, refetch: [] and refetch: false ask after an insert, a line each.
-    // +4: a subscription's insert and remove.
     mutations: 121,
     'client-state': 120,
     testing: 185,
