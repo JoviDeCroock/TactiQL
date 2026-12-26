@@ -253,10 +253,10 @@ describe.each(['typescript', 'tsrs'] as const)('one mistake, one diagnostic, at 
   it('names the call that lost the data, also when its result is kept in a binding first', () => {
     const [bound] = compiler.transform(file('cascade/mistakes/UnknownCallbackSource.ts'))!.diagnostics;
     expect(bound!.message).toContain('Cannot tell where "t" comes from: the code of "getRows" is out of sight');
-    expect(bound!.related![0]).toMatchObject({ line: 5, message: 'the data comes from here: "getRows()"' });
+    expect(bound!.related![0]).toMatchObject({ line: 4, message: 'the data comes from here: "getRows()"' });
     const [direct] = compiler.transform(file('cascade/mistakes/OpaqueCall.ts'))!.diagnostics;
     expect(direct!.message).toContain('the code of "load" is out of sight');
-    expect(direct!.related![0]).toMatchObject({ line: 5, message: 'the data comes from here: "load()"' });
+    expect(direct!.related![0]).toMatchObject({ line: 4, message: 'the data comes from here: "load()"' });
   });
 });
 
