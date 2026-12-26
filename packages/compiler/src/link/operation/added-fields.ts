@@ -1,7 +1,7 @@
 /**
  * Fields linking adds beside those the code reads: keys and typenames for the cache, optimistic values, pages.
  */
-import { getNamedType, getNullableType, isAbstractType, isCompositeType, isInterfaceType, isListType, isNonNullType, isObjectType, type GraphQLOutputType } from 'graphql';
+import { getNamedType, getNullableType, isAbstractType, isCompositeType, isInterfaceType, isListType, isNonNullType, isObjectType, type GraphQLInterfaceType, type GraphQLObjectType, type GraphQLOutputType } from 'graphql';
 import { createSelectionSet, walkSelectionSets, type Argument, type ArgValue, type FieldNode, type FragmentIR, type SelectionSet } from '../../ir.ts';
 import { printArguments } from '../../shared/print.ts';
 import { cloneSet, hash } from '../link-functions.ts';
@@ -12,7 +12,8 @@ export abstract class AddedFields extends LinkState {
   /**
    * What a mutation result or subscription event selects for the cache, whatever its
    * caller reads: a payload's objects with key fields (`IssuePayload { issue { id } }`),
-   * so a caller that reads only `userErrors` still updates the issue on screen; and, for a
+   * so a caller that reads only `userErrors` still updates the issue on screen (of a union of payloads,
+   * those of each member, also one the code does not read); and, for a
    * subscription's event or with `mutationResults: 'shared'`, on every object with key fields,
    * the fields without arguments that other queries of the project select on its type (an object field with
    * its key fields only). Fields added are noted for `tactiql print`. Returns whether any was.
@@ -44,10 +45,6 @@ export abstract class AddedFields extends LinkState {
       return types.filter((each) => keysOf(each).length > 0);
     };
     const keyed = (type: string) => !!schema.getType(type) && keysOf(type).length > 0;
-    const objectType = (name: string) => {
-      const type = schema.getType(name);
-      return isObjectType(type) ? type : undefined;
-    };
     // The types the code narrowed to at an interface or union: what it wrote `... on Todo` for.
     // Only those carry what other queries read (see below); the rest get their keys.
     const narrowed = new Set<SelectionSet>();
@@ -68,15 +65,83 @@ export abstract class AddedFields extends LinkState {
       }
     };
 
-    // The payload: the root field's object, when it has no key fields itself.
+    // Each response key, in the set fields merge into (with its inline fragments and the
+    // fragments spread there), by the shape of its response as GraphQL compares them: the
+    // field, its lists and non-nulls, and which scalar or enum it ends in (`author: {}`
+    // and `author: {}!` cannot merge).
+    type Shapes = Map<SelectionSet, Map<string, Set<string>>>;
+    const shapeOf = (owner: string, name: string) => {
+      const type = schema.getType(owner);
+      const definition = isObjectType(type) || isInterfaceType(type) ? type.getFields()[name] : undefined;
+      if (!definition) return `${name}: ?`;
+      const print = (of: GraphQLOutputType): string =>
+        isNonNullType(of) ? `${print(of.ofType)}!` : isListType(of) ? `[${print(of.ofType)}]` : isCompositeType(of) ? '{}' : of.name;
+      return `${name}: ${print(definition.type)}`;
+    };
+    /** The type as the schema writes it: two objects of one shape can still have key fields of other types below. */
+    const typeOf = (owner: string, name: string) => {
+      const type = schema.getType(owner);
+      return isObjectType(type) || isInterfaceType(type) ? String(type.getFields()[name]?.type) : '?';
+    };
+    const keysIn = (group: SelectionSet, shapes: Shapes, print = shapeOf) => {
+      let known = shapes.get(group);
+      if (known) return known;
+      known = new Map();
+      const seen = new Set<string>();
+      const collect = (set: SelectionSet) => {
+        for (const field of set.fields.values()) {
+          if (field.name.startsWith('__')) continue;
+          let at = known!.get(field.key);
+          if (!at) known!.set(field.key, (at = new Set()));
+          at.add(print(set.type, field.name));
+        }
+        for (const inline of set.inline.values()) collect(inline);
+        for (const spread of set.spreads.values()) {
+          const fragment = fragments.get(spread.name);
+          if (fragment && !seen.has(spread.name)) {
+            seen.add(spread.name);
+            collect(fragment.set);
+          }
+        }
+      };
+      collect(group);
+      shapes.set(group, known);
+      return known;
+    };
+
+    // The payload: the root field's object, when it has no key fields itself. A union or interface of payloads
+    // (`stop: StopResult!`, `StopPayload | NotFound`): each member that has none, whichever of them the code reads.
     for (const field of root.fields.values()) {
       if (this.operation.operation !== 'mutation' || !field.set) continue;
-      const payload = objectType(field.set.type);
-      if (!payload || keysOf(payload.name).length) continue;
-      for (const definition of Object.values(payload.getFields())) {
-        if (definition.args.length) continue;
-        const named = getNamedType(definition.type);
-        if (isCompositeType(named) && keyedTypes(named.name).length) add(field.set, definition.name, named.name, 'selected for the cache');
+      const link = (set: SelectionSet, type: GraphQLObjectType | GraphQLInterfaceType, group?: Map<string, Set<string>>) => {
+        for (const definition of Object.values(type.getFields())) {
+          const { name } = definition;
+          if (definition.args.length || set.fields.has(name) || field.set!.fields.has(name)) continue;
+          const named = getNamedType(definition.type);
+          if (!isCompositeType(named) || !keyedTypes(named.name).length) continue;
+          // Two members that return a field of one name as different types (`state: State!`, `state: State`): GraphQL
+          // may take them under different response keys only.
+          const shape = typeOf(type.name, name);
+          const at = group?.get(name);
+          const key = at && !(at.size === 1 && at.has(shape)) ? `${name}_${hash(shape).slice(0, 8)}` : name;
+          if (group && !at) group.set(name, new Set([shape]));
+          if (set.fields.has(key)) continue;
+          set.fields.set(key, { key, name, args: [], set: createSelectionSet(named.name), cond: null, note: 'selected for the cache' });
+          noted = true;
+        }
+      };
+      const payload = schema.getType(field.set.type);
+      if (isObjectType(payload)) {
+        if (!keysOf(payload.name).length) link(field.set, payload);
+      } else if (payload && isAbstractType(payload)) {
+        const group = keysIn(field.set, new Map(), typeOf);
+        if (isInterfaceType(payload) && !keysOf(payload.name).length) link(field.set, payload, group);
+        for (const member of schema.getPossibleTypes(payload)) {
+          if (keysOf(member.name).length) continue;
+          const inline = field.set.inline.get(member.name) ?? createSelectionSet(member.name);
+          link(inline, member, group);
+          if (inline.fields.size) field.set.inline.set(member.name, inline);
+        }
       }
     }
     for (const field of root.fields.values()) if (field.set) walkSelectionSets(field.set, concrete);
@@ -163,46 +228,9 @@ export abstract class AddedFields extends LinkState {
         }
       }
 
-      // Each response key, in the set fields merge into (with its inline fragments and the
-      // fragments spread there), by the shape of its response as GraphQL compares them: the
-      // field, its lists and non-nulls, and which scalar or enum it ends in (`author: {}`
-      // and `author: {}!` cannot merge).
-      const shapes = new Map<SelectionSet, Map<string, Set<string>>>();
-      const shapeOf = (owner: string, name: string) => {
-        const type = schema.getType(owner);
-        const definition = isObjectType(type) || isInterfaceType(type) ? type.getFields()[name] : undefined;
-        if (!definition) return `${name}: ?`;
-        const print = (of: GraphQLOutputType): string =>
-          isNonNullType(of) ? `${print(of.ofType)}!` : isListType(of) ? `[${print(of.ofType)}]` : isCompositeType(of) ? '{}' : of.name;
-        return `${name}: ${print(definition.type)}`;
-      };
-      const keysIn = (group: SelectionSet) => {
-        let known = shapes.get(group);
-        if (known) return known;
-        known = new Map();
-        const seen = new Set<string>();
-        const collect = (set: SelectionSet) => {
-          for (const field of set.fields.values()) {
-            if (field.name.startsWith('__')) continue;
-            let at = known!.get(field.key);
-            if (!at) known!.set(field.key, (at = new Set()));
-            at.add(shapeOf(set.type, field.name));
-          }
-          for (const inline of set.inline.values()) collect(inline);
-          for (const spread of set.spreads.values()) {
-            const fragment = fragments.get(spread.name);
-            if (fragment && !seen.has(spread.name)) {
-              seen.add(spread.name);
-              collect(fragment.set);
-            }
-          }
-        };
-        collect(group);
-        shapes.set(group, known);
-        return known;
-      };
+      const shapes: Shapes = new Map();
       for (const { set, name } of candidates) {
-        const known = keysIn(parents.get(set) ?? set);
+        const known = keysIn(parents.get(set) ?? set, shapes);
         let at = known.get(name);
         if (!at) known.set(name, (at = new Set()));
         at.add(shapeOf(set.type, name));
