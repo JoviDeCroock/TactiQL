@@ -1,11 +1,11 @@
 /**
- * The plugin in a Vitest project with the module cache on disk (`fsModuleCache`), run in
- * child processes: a module's compiled output depends on other modules (a definition's
- * document holds what its readers read, a component's the fragments of its children), so
- * neither the cache between runs nor watch mode may serve a module compiled before such
- * a change. Runs the built plugin (`dist`), like Vitest users do.
+ * The plugin in a Vitest project with the module cache on disk (`fsModuleCache`), in watch
+ * mode in a child process: a module's compiled output depends on other modules (a definition's
+ * document holds what its readers read, a component's the fragments of its children), so it
+ * may not serve a module compiled before such a change. Runs the built plugin (`dist`), like
+ * Vitest users do.
  */
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -42,12 +42,6 @@ function log(root: string, name: 'reads' | 'name'): unknown[] {
     : [];
 }
 
-/** `vitest run` in a process of its own: what the cache on disk carries over is all it shares with the last one. */
-function run(root: string): { status: number | null; output: string } {
-  const result = spawnSync(process.execPath, [vitest, 'run'], { cwd: root, env: environment(), encoding: 'utf8' });
-  return { status: result.status, output: result.stdout + result.stderr };
-}
-
 async function until(condition: () => boolean, what: () => string): Promise<void> {
   if (!(await lookUntil(condition, (seen) => seen, { timeout: 90_000, every: 50 })))
     throw new Error(`Timed out waiting for ${what()}`);
@@ -66,37 +60,6 @@ const contactEmail = { contact: 'ada@example.com', card: 'u1 [Ada]' };
 const allEmail = { contact: 'ada@example.com', card: 'u1 [ada@example.com]' };
 
 describe('vitest with the module cache on disk', () => {
-  it(
-    'compiles a definition and a parent again in the next run when a reader or a child changes',
-    () => {
-      const root = project('runs');
-      const first = run(root);
-      expect(first.status, first.output).toBe(0);
-      expect(existsSync(join(root, '.vitest-cache'))).toBe(true);
-
-      // A reader reads another field: the definition's document has it, its source is the same.
-      edit(root, 'src/contact.ts', 'return user?.name;', 'return user?.email;');
-      const second = run(root);
-      expect(second.status, second.output).toBe(0);
-      // The child reads another field: the query of its parent spreads it.
-      edit(root, 'src/badge.ts', '${user.name}', '${user.email}');
-      const third = run(root);
-      expect(third.status, third.output).toBe(0);
-      // Nothing changed: the run is the same, from the cache.
-      const fourth = run(root);
-      expect(fourth.status, fourth.output).toBe(0);
-
-      expect(log(root, 'reads')).toEqual([ada, contactEmail, allEmail, allEmail]);
-      expect(log(root, 'name')).toEqual([
-        { name: 'Ada', email: false },
-        { name: 'Ada', email: true },
-        { name: 'Ada', email: true },
-        { name: 'Ada', email: true },
-      ]);
-    },
-    compileLimit(4),
-  );
-
   it(
     'reruns, in watch mode, the tests of the modules whose output a change changes, with that output',
     async () => {

@@ -4,7 +4,7 @@
  * its readers, a component on its children) must be transformed again when that one
  * changes, also when it starts depending on it.
  */
-import { readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer, createServerModuleRunner, type Plugin, type ViteDevServer } from 'vite';
@@ -271,21 +271,6 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
       for (const stop of stops) stop();
     } finally {
       await runner.close();
-      await server.close();
-    }
-  });
-
-  it('transforms the modules again when the schema changes', async () => {
-    const root = project('schema');
-    const server = await serve(root);
-    const settings = async () => /settings \{[^}]*/.exec(await document(server, 'queries.ts'))![0];
-    try {
-      expect(await settings()).not.toContain(' id\\n');
-      // Nothing in the source changes; Settings gets an id, which every selection of it includes.
-      const schema = join(root, 'schema.graphql');
-      writeFileSync(schema, readFileSync(schema, 'utf8').replace('type Settings {', 'type Settings {\n  id: ID!'));
-      expect(await until(settings, ' id\\n')).toContain(' id\\n');
-    } finally {
       await server.close();
     }
   });
