@@ -30,7 +30,7 @@ export const describeTicket = (ticket: Shown | null | undefined) => {
   return parts.join(' ');
 };
 
-/** `run`: the first test's; @urql/preact keeps suspended queries by request key across clients, so every test has its own. */
+/** `run`: where the tests' runs count from; @urql/preact keeps suspended queries by request key across clients, so every test has its own. */
 export function helpdeskStage(view: Omit<View, 'reset'>, bindings: Bindings, run: number) {
   const { h, Suspense, Boundary } = view;
   const startMutation = bindings.startMutation as () => Mutate;

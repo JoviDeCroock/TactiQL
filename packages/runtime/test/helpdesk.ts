@@ -296,7 +296,6 @@ export const noteQuery = query(
   'query NoteQuery($id: ID!, $run: Int) { ticket(id: $id, run: $run) { __typename id status internalNote } }',
   { typenames: ['Ticket'], reads: { Ticket: ['internalNote', 'status'] } },
 );
-/** The ticket's timeline: a field with arguments. */
 /** `defineQuery((query, id: string) => query.ticket({ id }))`, over one of the help desk's ticket queries. */
 export const byId = (artifact: OperationArtifact): CompiledDefinition => ({
   artifact,
@@ -305,6 +304,7 @@ export const byId = (artifact: OperationArtifact): CompiledDefinition => ({
   read: (data) => (data as { ticket: unknown }).ticket,
 });
 
+/** The ticket's timeline: a field with arguments. */
 export const timelineQuery = query(
   'TimelineQuery',
   'query TimelineQuery($id: ID!, $run: Int) { ticket(id: $id, run: $run) { __typename id timeline_1a2b3c4d: timeline(first: 100) { __typename id text } } }',
