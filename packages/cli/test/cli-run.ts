@@ -1,6 +1,6 @@
 /** How the CLI's tests run it: on the compiler fixture's app with a compiler kept between commands, or on a project of their own. */
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,11 +23,8 @@ writeFileSync(config, JSON.stringify({ root: fixture, schema: 'schema.graphql', 
  * these tests run. A test that writes files runs each command on a copy with a compiler of its
  * own, closed after it, as a process of its own would (`tactiqlIn`). The tests of what crosses
  * the process boundary run the CLI in a process of its own (`tactiqlProcess`: the exit code,
- * stdout as one JSON document, stderr). TACTIQL_CLI_TEST_PROCESS=1 runs every command in a
- * process of its own, as before; TACTIQL_CLI_TEST_LOG=<file> appends what each printed there,
- * to compare the two.
+ * stdout as one JSON document, stderr).
  */
-export const inProcess = process.env.TACTIQL_CLI_TEST_PROCESS !== '1';
 const compilers = new Map<string, Compiler>();
 /** Whether the command running has a compiler of its own (`tactiqlIn`). */
 let ownCompiler = false;
@@ -84,22 +81,13 @@ export function runProcess(cwd: string, args: string[]): Run {
 
 /** With --json, stdout must be exactly one JSON document. */
 export function answer(args: string[], result: Run) {
-  if (process.env.TACTIQL_CLI_TEST_LOG) {
-    // Durations differ from run to run.
-    const steady = (text: string) =>
-      text.replace(/"durationMs": \d+/g, '"durationMs": 0').replace(/ in \d+ms/g, ' in 0ms');
-    appendFileSync(
-      process.env.TACTIQL_CLI_TEST_LOG,
-      `${JSON.stringify({ args, status: result.status, stdout: steady(result.stdout), stderr: steady(result.stderr) })}\n`,
-    );
-  }
   return { ...result, json: args.includes('--json') ? JSON.parse(result.stdout) : undefined };
 }
 
 /** Runs the CLI in the fixture, with its config. */
 export async function tactiql(...args: string[]) {
   const full = [...args, '--config', config];
-  return answer(full, inProcess ? await runHere(fixture, full) : runProcess(fixture, full));
+  return answer(full, await runHere(fixture, full));
 }
 
 /** Runs the built CLI in the fixture, with its config, in a process of its own: for what crosses the process boundary. */
@@ -110,7 +98,7 @@ export function tactiqlProcess(...args: string[]) {
 
 /** Runs the CLI in a directory, without the fixture's config, on a compiler of its own: the test may change the project between commands. */
 export async function tactiqlIn(cwd: string, ...args: string[]) {
-  return answer(args, inProcess ? await runHere(cwd, args, true) : runProcess(cwd, args));
+  return answer(args, await runHere(cwd, args, true));
 }
 
 /** A copy of the project the bundler plugins are tested with, with a config; without its module with an error unless asked. */
