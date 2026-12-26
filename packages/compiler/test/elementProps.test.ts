@@ -83,6 +83,28 @@ const REPORTED: Record<string, readonly [source: string, said: RegExp]> = {
     `function line(parts: TemplateStringsArray, ...values: Todo[]) { return values.map((value, i) => parts[i] + value.text).join(''); }\n${page('', 'line`- ${first}`')}`,
     /"values" is a rest parameter/,
   ],
+  ...Object.fromEntries(
+    Object.entries({
+      'a parameter taken apart': '{tabs.map(({ props }) => props.todo.author.name)}',
+      'a parameter taken apart, with another member': '{tabs.map(({ key, props }) => key + props.todo.author.name)}',
+      'a parameter taken apart twice': '{tabs.map(({ props: { todo } }) => todo.author.name)}',
+      'a parameter taken apart under another name': '{tabs.map(({ props: own }) => own.todo.author.name)}',
+      'a list in a pattern': '{(([{ props }]: ReactElement<any>[]) => props.todo.author.name)(tabs)}',
+      'a function of its own':
+        '{(function ({ props }: ReactElement<any>) { return props.todo.author.name; })(tabs[0]!)}',
+      'a key in brackets': "{tabs[0]!['props'].todo.author.name}",
+      'a key in brackets, optional': "{tabs[0]?.['props']?.todo.author.name}",
+      'a loop':
+        '{(() => { const out: string[] = []; for (const { props } of tabs) out.push(props.todo.author.name); return out; })()}',
+      'an assignment': '{(() => { let props: any; ({ props } = tabs[0]!); return props.todo.author.name; })()}',
+    }).map(([name, shown]): [string, readonly [string, RegExp]] => [
+      `an element's props by ${name}`,
+      [
+        TAB + page('const tabs: ReactElement<any>[] = todos.map((todo) => <Tab todo={todo} />);', shown.slice(1, -1)),
+        /props of a JSX element/,
+      ],
+    ]),
+  ),
 };
 /** Right code: nothing is said, and `text` is selected. */
 const CLEAN: Record<string, string> = {
@@ -90,6 +112,11 @@ const CLEAN: Record<string, string> = {
     LABEL + page('const tabs = todos.map((todo) => <Tab label={todo.text} />);', 'tabs.map((tab) => tab.props.label)'),
   'an element given data, of which a plain prop is read': `function Tab({ todo, on }: { todo: Todo; on?: boolean }) { return <b>{todo.text}{on}</b>; }\n${page('const tabs = todos.map((todo) => <Tab todo={todo} on />);', 'tabs.filter((tab) => tab.props.on)')}`,
   'an element given data, whose props are tested and asked for a plain one': `function Tab({ todo, on }: { todo: Todo; on?: boolean }) { return <b>{todo.text}{on}</b>; }\n${page('const tab: ReactElement<any> = <Tab todo={first} on />;', "tab.props && typeof tab.props === 'object' && tab.props !== null && !!tab.props && 'on' in tab.props && String((tab.props as any).on)")}`,
+  'an object with props of its own': `${TAB}${page('const { props } = { props: { wide: true } };', '[props.wide, <Tab todo={first} />]')}`,
+  'elements taken apart for their key': `${TAB}${page('const tabs = todos.map((todo) => <Tab key={todo.id} todo={todo} />);', 'tabs.map(({ key }) => key)')}`,
+  'elements taken apart for a plain prop':
+    LABEL +
+    page('const tabs = todos.map((todo) => <Tab label={todo.text} />);', 'tabs.map(({ props: { label } }) => label)'),
   'children given plain values': `${LABEL}function Bar({ children }: { children: ReactElement<any>[] }) { return <b>{children.map((each) => each.props.label)}</b>; }\n${page('', '<Bar>{todos.map((todo) => <Tab label={todo.text} />)}</Bar>')}`,
   'children of a component of another module, given plain values':
     LABEL + page('', '<Labels>{todos.map((todo) => <Tab label={todo.text} />)}</Labels>'),

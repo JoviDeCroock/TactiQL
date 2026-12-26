@@ -13,8 +13,8 @@ export interface ElementPropRead {
   readonly name: string | undefined;
 }
 
-/** Whether a module's text may read an element's props at all. */
-const READS_PROPS = /\.\s*props\b|\{[^}]*\bprops\b[^}]*\}\s*=/;
+/** Whether a module's text may read an element's props at all: by a dot, a key in brackets, or a name in a pattern. */
+const READS_PROPS = /\.\s*props\b|\[\s*['"`]props['"`]\s*\]|[{,]\s*['"]?props['"]?\s*[,:=}]/;
 
 const EQUALITY = ['EqualsEqualsToken', 'EqualsEqualsEqualsToken', 'ExclamationEqualsToken', 'ExclamationEqualsEqualsToken'] as const;
 
@@ -44,9 +44,17 @@ export function elementPropReads(sourceFile: Ast.SourceFile, k: Kinds, isElement
       out.push({ node: element, name: !element.dotDotDotToken && key && (key.kind === k.Identifier || key.kind === k.StringLiteral) ? (key as Ast.Identifier).text : undefined });
     }
   };
+  const named = (key: Ast.Node | undefined): boolean =>
+    !!key && (key.kind === k.Identifier || key.kind === k.StringLiteral || key.kind === k.NoSubstitutionTemplateLiteral) && (key as Ast.Identifier).text === 'props';
+  /** The element `props` is read off (`tab.props`, `tab['props']`). */
+  const readOff = (node: Ast.Node): Ast.Node | undefined => {
+    const of = node.kind === k.PropertyAccessExpression && named((node as Ast.PropertyAccessExpression).name) ? (node as Ast.PropertyAccessExpression).expression
+      : node.kind === k.ElementAccessExpression && (node as Ast.ElementAccessExpression).argumentExpression.kind !== k.Identifier &&
+        named((node as Ast.ElementAccessExpression).argumentExpression) ? (node as Ast.ElementAccessExpression).expression : undefined;
+    return of && of.kind !== k.ThisKeyword && isElement(of) ? of : undefined;
+  };
   const visit = (node: Ast.Node): void => {
-    if (node.kind === k.PropertyAccessExpression && (node as Ast.PropertyAccessExpression).name.text === 'props' &&
-        (node as Ast.PropertyAccessExpression).expression.kind !== k.ThisKeyword && isElement((node as Ast.PropertyAccessExpression).expression)) {
+    if (readOff(node)) {
       const at = outer(node);
       const up = at.parent;
       const name = asked(at, up);
@@ -58,11 +66,17 @@ export function elementPropReads(sourceFile: Ast.SourceFile, k: Kinds, isElement
         out.push({ node: up, name: key?.kind === k.StringLiteral ? (key as Ast.StringLiteral).text : undefined });
       } else if (up?.kind === k.VariableDeclaration && (up as Ast.VariableDeclaration).initializer === at) taken((up as Ast.VariableDeclaration).name, node);
       else out.push({ node, name: undefined });
-    } else if (node.kind === k.VariableDeclaration && (node as Ast.VariableDeclaration).name.kind === k.ObjectBindingPattern && (node as Ast.VariableDeclaration).initializer) {
-      // `const { props } = tab`, `const { props: { todo } } = tab`
-      for (const element of ((node as Ast.VariableDeclaration).name as Ast.ObjectBindingPattern).elements) {
-        const key = element.propertyName ?? element.name;
-        if (key?.kind === k.Identifier && (key as Ast.Identifier).text === 'props' && isElement((node as Ast.VariableDeclaration).initializer!)) taken(element.name!, element);
+    } else if (node.kind === k.ObjectBindingPattern) {
+      // `const { props } = tab`, `const { props: { todo } } = tab`, `tabs.map(({ props }) => ...)`, `for (const { props } of tabs)`,
+      // `const [{ props }] = tabs`: the type of what the pattern takes apart.
+      for (const element of (node as Ast.ObjectBindingPattern).elements) {
+        if (!element.dotDotDotToken && named(element.propertyName ?? element.name) && isElement(node)) taken(element.name!, element);
+      }
+    } else if (node.kind === k.BinaryExpression && (node as Ast.BinaryExpression).operatorToken.kind === k.EqualsToken &&
+      (node as Ast.BinaryExpression).left.kind === k.ObjectLiteralExpression) {
+      // `({ props } = tab)`
+      for (const property of ((node as Ast.BinaryExpression).left as Ast.ObjectLiteralExpression).properties) {
+        if (named((property as Ast.PropertyAssignment).name) && isElement((node as Ast.BinaryExpression).right)) out.push({ node: property, name: undefined });
       }
     }
     node.forEachChild(visit);
