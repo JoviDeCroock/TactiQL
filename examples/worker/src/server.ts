@@ -49,19 +49,12 @@ const rootValue = {
   todoAdded,
 };
 
-/** Requests the server answered, by operation name. */
-export const requests: string[] = [];
-
-/** Subscriptions running now. */
-export const listening = () => listeners.size;
-
 export function createClient(): Client {
   return new Client({
     url: 'http://localhost/graphql',
     preferGetMethod: false,
     fetch: async (_input, init) => {
-      const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
-      requests.push(body.operationName);
+      const body = JSON.parse(String(init?.body)) as { query: string; variables?: Record<string, unknown> };
       const result = await graphql({ schema, source: body.query, rootValue, variableValues: body.variables });
       return Response.json(result);
     },
