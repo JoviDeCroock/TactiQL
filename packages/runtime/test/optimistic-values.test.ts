@@ -49,7 +49,9 @@ type Ticket {
   watchers: [Member!]!
   followers: [Member]!
   steps: [Step!]!
+  desk: Desk!
 }
+type Desk { lead: Member deputy: Member }
 type Step { text: String! }
 type ActivityConnection { edges: [ActivityEdge!]! nodes: [TimelineItem!]! }
 type ActivityEdge { cursor: String! node: TimelineItem! }
@@ -91,6 +93,7 @@ function serverState() {
       watchers: [members[0], members[1]] as { id: string; name: string }[],
       followers: [members[0], null, members[1]] as ({ id: string; name: string } | null)[],
       steps: [{ text: 'unplug' }, { text: 'spray' }],
+      desk: { lead: members[1], deputy: members[0] },
       timeline: [
         {
           __typename: 'CustomerMessage',
@@ -455,6 +458,47 @@ export function Handoff({ id }: { id: string }) {
 }
 `;
 
+// Values written as conditions between objects with other fields, and a patch of two tickets: this screen reads the ids of
+// the watchers, the other one their names, which only the other one's own items have.
+FILES['Arms.tsx'] = `import { startMutation, startQuery } from './graphql';
+
+function Names({ id }: { id: string }) {
+  const ticket = startQuery().ticket({ id });
+  return <p id="names">{ticket?.watchers.map((member) => member.name).join(' ')}</p>;
+}
+
+export function Arms({ id }: { id: string }) {
+  const query = startQuery();
+  const mutation = startMutation();
+  const ticket = query.ticket({ id });
+  if (!ticket) return null;
+  const change = (first: boolean) =>
+    mutation.rearrangeFollowers({ ticketId: id }, {
+      optimistic: first ? { id, watchers: ticket.watchers.filter((member) => member.id !== 'm2') } : { id, followers: ticket.followers.toReversed() },
+    }).catch(() => undefined);
+  const patch = () =>
+    mutation.markNotificationsRead({
+      patch: [{ __typename: 'Ticket', id, watchers: ticket.watchers.filter((member) => member.id !== 'm2') }, { __typename: 'Ticket', id: 'other', subject: 'x' }],
+    }).catch(() => undefined);
+  const rename = (first: boolean) =>
+    mutation.rearrangeFollowers({ ticketId: id }, {
+      optimistic: { id, desk: first ? { lead: { id: 'm2', name: 'Maxine' } } : { deputy: { id: 'm1', name: 'Miriam' } } },
+    }).catch(() => undefined);
+  return (
+    <section>
+      <p id="ids">{ticket.watchers.map((member) => member.id).join(' ')}</p>
+      <p id="followers">{ticket.followers.map((member) => member?.id ?? '-').join(' ')}</p>
+      <Names id={id} />
+      <button id="watchers" onClick={() => change(true)}>watchers</button>
+      <button id="reverse" onClick={() => change(false)}>followers</button>
+      <button id="patch" onClick={patch}>patch</button>
+      <button id="lead" onClick={() => rename(true)}>lead</button>
+      <button id="deputy" onClick={() => rename(false)}>deputy</button>
+    </section>
+  );
+}
+`;
+
 /** Calls the compiler reports, beside the help desk: a mutation's options where its arguments go, a list it cannot see the items of. */
 const BROKEN: Record<string, string> = {
   'Wrong.tsx': `import { startMutation, startQuery } from './graphql';
@@ -687,6 +731,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled 
     await view.api.answer();
     await until(() => expect(view.state.notifications.every((notification) => notification.read)).toBe(true));
     await until(() => expect(view.text('unread')).toBe('0 unread'));
+    await view.unmount();
+  });
+
+  it("shows what each arm of a value writes, and each object of a patch, on another screen from that screen's own objects", async () => {
+    const view = await mount('Arms.js', 'Arms', { id: 't1' });
+    const names = 'Mia Max';
+    await until(() => expect(view.text('names')).toBe(names));
+    for (const [button, shown, followers] of [
+      ['watchers', 'Mia', 'm1 - m2'],
+      ['reverse', names, 'm2 - m1'],
+      ['patch', 'Mia', 'm1 - m2'],
+      ['lead', 'Mia Maxine', 'm1 - m2'],
+      ['deputy', 'Miriam Max', 'm1 - m2'],
+    ] as const) {
+      await view.click(button);
+      await until(() =>
+        expect([button, view.text('names'), view.text('followers')]).toEqual([button, shown, followers]),
+      );
+      await view.api.answer(true);
+      await until(() => expect([button, view.text('names')]).toEqual([button, names]));
+    }
     await view.unmount();
   });
 

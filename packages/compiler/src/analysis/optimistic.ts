@@ -36,6 +36,7 @@ import {
 import type { SchemaModel } from '../schema/schema.ts';
 import type { Lazy } from '../checker/text-reads.ts';
 import { members } from './mutation-options.ts';
+import { type Clash, mergeShapes } from './optimistic-shapes.ts';
 import { valueField } from './optimistic-values.ts';
 
 /** What the analysis of a module lends the optimistic literal's analysis. */
@@ -252,9 +253,9 @@ function typedPatch(
       continue;
     }
     if (writes) writtenFields(host, literal as Ast.ObjectLiteralExpression, type.name, shape, writes);
+    // The same type twice (or an object named twice): one shape with what each of them writes.
     const before = typed[type.name];
-    // The same type twice (or an object named twice): one shape with the nested objects of both.
-    typed[type.name] = before?.fields || shape.fields ? { ...shape, fields: { ...before?.fields, ...shape.fields } } : shape;
+    typed[type.name] = before ? mergeShapes([before, shape], clashAt(host, item, where)) : shape;
   }
   return ok ? { keys: {}, typed } : undefined;
 }
@@ -357,7 +358,7 @@ export function objectShape(host: OptimisticHost, value: Ast.Node, type: string,
       if (shape) shapes.push(shape);
       else ok = false;
     }
-    return ok ? mergeShapes(shapes) : undefined;
+    return ok ? mergeShapes(shapes, clashAt(host, value, where)) : undefined;
   }
   const node = host.skipOuter(value);
   if (node.kind !== k.ObjectLiteralExpression) {
@@ -635,6 +636,13 @@ function pathShape(
   return ok ? shape : undefined;
 }
 
+/** Reports a field that the arms of `value`, objects of two types, hold as different things: one shape cannot say both. */
+export function clashAt(host: OptimisticHost, value: Ast.Node, where: string): Clash {
+  return (field) => host.report(codes.optimisticList, value,
+    `"${field}" in ${where} is an object with key fields on one of the types written here and a value of its object on another, ` +
+    `so nothing tells which of them to look for on screen. Leave "${field}" out of one of them: it shows the new value when the mutation returns.`, 'field');
+}
+
 /** The host of an optimistic value on a mutation's result, which may write values (not a `patch`). */
 function valuesHost(host: OptimisticHost, where: string): ListOptionsHost | undefined {
   return !inPatch(where) && 'valueCheck' in host ? (host as ListOptionsHost) : undefined;
@@ -843,27 +851,6 @@ export function alternatives(host: OptimisticHost, value: Ast.Node): { nodes: As
     return { nodes: [], empty: true };
   }
   return { nodes: [value], empty: false };
-}
-
-/** One shape for the arms of a conditional value: the key fields and the nested objects of each. */
-function mergeShapes(shapes: readonly OptimisticShape[]): OptimisticShape {
-  const [first, ...rest] = shapes;
-  if (!first) return { keys: {} };
-  let out = first;
-  for (const shape of rest) {
-    const fields: Record<string, OptimisticShape> = { ...out.fields };
-    for (const [name, nested] of Object.entries(shape.fields ?? {})) fields[name] = fields[name] ? mergeShapes([fields[name]!, nested]) : nested;
-    const typed: Record<string, OptimisticShape> = { ...out.typed };
-    for (const [name, nested] of Object.entries(shape.typed ?? {})) typed[name] = typed[name] ? mergeShapes([typed[name]!, nested]) : nested;
-    out = {
-      ...out,
-      ...shape,
-      keys: { ...out.keys, ...shape.keys },
-      ...(Object.keys(fields).length ? { fields } : {}),
-      ...(out.typed || shape.typed ? { typed } : {}),
-    };
-  }
-  return out;
 }
 
 /** What a function literal returns: its expression body, or each `return` of its own body (none without a value). */
