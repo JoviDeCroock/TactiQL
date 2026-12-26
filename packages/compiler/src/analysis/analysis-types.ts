@@ -323,6 +323,7 @@ export interface FieldSite {
   /** Assumed of a recursive call, not seen (see `fieldWrites`): no reason to reject an argument. */
   readonly assumed?: true;
 }
+export type AddFieldSite = (names: PropertyNames, receiver: Ast.Node | undefined, at: Ast.Node, site: Ast.Node | undefined, later: boolean, extra?: Partial<FieldSite>) => void;
 
 /**
  * Where a value is, as far as the compiler can tell with certainty: a declaration (a
