@@ -55,9 +55,7 @@ export function All() { return <>{startQuery().feed.map((e) => <Log key={e.id} e
     }, compileLimit(6));
     /** What the operation of a screen asks on a type of the union, or undefined for nothing. */
     const on = (name: string, type: string) => {
-      const operation = result.operations.find(
-        (each) => each.name.replace(/_?Query$/, '') === `App_${name}`.replace(/_$/, ''),
-      )!;
+      const operation = result.operations.find((each) => each.name === `App_${name}Query`)!;
       return new RegExp(`\\.\\.\\. on ${type} \\{([^}]*)\\}`)
         .exec(operation.document)?.[1]!
         .trim()
