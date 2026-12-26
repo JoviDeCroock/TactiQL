@@ -10,7 +10,7 @@ import { codes, type Diagnostic } from '../../diagnostics/diagnostics.ts';
 import { type Argument, type ArgValue, type OperationIR, type RootIR } from '../../ir.ts';
 import { same } from '../../shared/node-keys.ts';
 import { printArguments } from '../../shared/print.ts';
-import { isRequiredInput } from '../../schema/schema-defaults.ts';
+import { isRequiredInput, positionType } from '../../schema/schema-defaults.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { isConstName, pagesAround, queryDataIn, startName } from '../bindings/assignments.ts';
 import { isFunctionBoundary, isWrapper, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
@@ -88,7 +88,7 @@ function argumentValue(mod: ModuleAnalysis, expression: Ast.Node, type: GraphQLI
           literal = false;
           break;
         }
-        const printed = argumentValue(mod, value, field.type, [...path, field.name], root);
+        const printed = argumentValue(mod, value, positionType(field), [...path, field.name], root);
         if (printed !== undefined) pairs.push({ name: field.name, value: printed });
       }
       if (literal) return { kind: 'object', fields: pairs };
@@ -139,8 +139,8 @@ export function fieldArguments(mod: ModuleAnalysis, field: GraphQLField<unknown,
     if (!definition) continue; // the type checker reports unknown arguments
     const [{ value, spread }] = writers as [Writer];
     const printed = writers.length > 1
-      ? spreadsValue(mod, field, call, name, writers, definition.type, root)
-      : spread ? dynamicValue(mod, value, definition.type, [name], root, name) : argumentValue(mod, value, definition.type, [name], root);
+      ? spreadsValue(mod, field, call, name, writers, positionType(definition), root)
+      : spread ? dynamicValue(mod, value, positionType(definition), [name], root, name) : argumentValue(mod, value, positionType(definition), [name], root);
     if ((spread || writers.length > 1) && printed === undefined) return undefined;
     if (printed !== undefined) pairs.push({ name, value: printed });
   }
@@ -219,7 +219,7 @@ function argumentsOfObject(mod: ModuleAnalysis, field: GraphQLField<unknown, unk
   const pairs: Argument[] = [];
   for (const name of held.keys()) {
     const definition = field.args.find((arg) => arg.name === name)!;
-    const printed = dynamicValue(mod, value, definition.type, [name], root, name);
+    const printed = dynamicValue(mod, value, positionType(definition), [name], root, name);
     if (printed === undefined) return undefined;
     pairs.push({ name, value: printed });
   }

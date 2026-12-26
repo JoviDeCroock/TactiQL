@@ -17,6 +17,14 @@ export const hasDefault = (input: Defaulted): boolean => input.default !== undef
 /** Whether a value must be given: non-null, without a default. */
 export const isRequiredInput = (input: Defaulted & { readonly type: GraphQLInputType }): boolean => isNonNullType(input.type) && !hasDefault(input);
 
+/**
+ * The type a value written for an argument or input field is checked against: nullable where the schema has a default,
+ * since a value that turns out `undefined` leaves the argument out and the server fills in the default. GraphQL takes a
+ * nullable variable there (`on: Boolean! = true` with `$on: Boolean`), and a variable that is not sent is that default.
+ */
+export const positionType = (input: Defaulted & { readonly type: GraphQLInputType }): GraphQLInputType =>
+  isNonNullType(input.type) && hasDefault(input) ? input.type.ofType : input.type;
+
 /** A default's value as JSON would carry it, or undefined where there is none. */
 export function defaultOf(input: Defaulted): unknown {
   const given = input.default as { readonly literal?: ConstValueNode; readonly value?: unknown } | undefined;
