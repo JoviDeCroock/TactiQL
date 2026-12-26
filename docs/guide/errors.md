@@ -83,7 +83,7 @@ Jump to [following data](#following-data),
 | TACTIQL1056 | A callback returns data that it didn't get as a parameter | Return data from the parameters, or read the fields in the callback |
 | TACTIQL1085 | A field is read on data that can't have it | Check `__typename` first, or read the field where the schema has it |
 | TACTIQL1096 | Schema data is serialized without its fields (warning) | Send the fields you mean: `todos.map((t) => ({ text: t.text }))` |
-| TACTIQL1160 | Schema data is typed `any`, so its reads are not fetched | Remove the annotation or cast, or use the generated type. Give a parameter or prop the type of what it gets |
+| TACTIQL1160 | Schema data is typed `any`, so its reads are not fetched. Data that is thrown is too, in the `catch` | Remove the annotation or cast, or use the generated type. Give a parameter or prop the type of what it gets. Throw the fields: `throw new Error(problem.message)` |
 | TACTIQL1215 | Schema data typed `unknown` is cast back, as in `todo as Todo` | Type the parameter with the generated type, or with the fields it reads: `Pick<Todo, 'text'>` |
 | TACTIQL1343 | A key can name many fields, or a whole object or list, and each is fetched (warning) | Type the key as the fields it reads: `'text' \| 'done'` |
 | TACTIQL1351 | Data is handed whole to something that reads every field, such as `JSON.stringify(todo)` or `Object.keys(todo)` | Name the fields: `JSON.stringify({ id: todo.id, text: todo.text })` |

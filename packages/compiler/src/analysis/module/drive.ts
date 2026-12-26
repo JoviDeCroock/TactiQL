@@ -16,6 +16,7 @@ import type { ModuleAnalysis } from './module-analysis.ts';
 import { addVariable } from '../hoisting/page-parameters.ts';
 import { noteGuardVariable } from '../hoisting/root-guards.ts';
 import { checkAnyTyped, checkWholeReadersHanded, isFlowPosition, sinkFlows } from '../positions/flow-positions.ts';
+import { checkThrown } from '../positions/thrown-data.ts';
 import { declarationOf, nameNodeOf, prefetchReceivers, prefetchSignatures, prefetchSymbols, primitiveOnly, rootOf, typeAt } from '../checker-access.ts';
 import { callOf, diagnosticAt, isCallLike, isFunctionLiteral, literalKey, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { isAssignment } from '../bindings/assignments.ts';
@@ -123,6 +124,7 @@ export function prepare(mod: ModuleAnalysis): NonNullable<ModuleAnalysis['collec
   const tests: Ast.Node[] = [];
   const typed: Ast.Node[] = [];
   const names: Ast.Node[] = [];
+  const thrown: Ast.Node[] = [];
   const visit = (node: Ast.Node) => {
     if (isFlowPosition(mod, node)) flows.push(node);
     switch (node.kind) {
@@ -137,6 +139,9 @@ export function prepare(mod: ModuleAnalysis): NonNullable<ModuleAnalysis['collec
       }
       case k.VariableDeclaration:
         names.push((node as Ast.VariableDeclaration).name);
+        break;
+      case k.ThrowStatement:
+        thrown.push((node as Ast.ThrowStatement).expression);
         break;
       case k.AsExpression:
       case k.TypeAssertionExpression:
@@ -195,7 +200,7 @@ export function prepare(mod: ModuleAnalysis): NonNullable<ModuleAnalysis['collec
   prefetchSignatures(mod, calls);
   prefetchReceivers(mod, typed, names);
 
-  mod.collected = { accesses, bindings, stores, calls, tags, flows, casts, tests };
+  mod.collected = { accesses, bindings, stores, calls, tags, flows, casts, tests, thrown };
   // Operations exist even when nothing is read from them yet.
   for (const call of calls) {
     if (call.kind === k.CallExpression) operationFor(mod, call as Ast.CallExpression);
@@ -371,6 +376,7 @@ export function run(mod: ModuleAnalysis): ModuleAnalysis {
   checkPutsUnseen(mod);
   mod.diagnostics.push(...elementPropErrors(mod));
   sinkFlows(mod, flows);
+  checkThrown(mod, collected.thrown);
   checkAnnotatedValues(mod, collected.flows);
   checkErasures(mod, casts);
   checkAnyTyped(mod, casts);

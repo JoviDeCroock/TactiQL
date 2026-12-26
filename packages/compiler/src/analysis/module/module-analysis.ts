@@ -182,7 +182,7 @@ export class ModuleAnalysis {
   /** A `startQuery(todo)` compiles to the runtime's `again` (see `againDeclarations`). */
   usesAgain = false;
   collected:
-    | { accesses: Ast.Node[]; bindings: Ast.BindingElement[]; stores: Ast.BinaryExpression[]; calls: CallLike[]; tags: Ast.TaggedTemplateExpression[]; flows: Ast.Node[]; casts: Ast.Node[]; tests: Ast.Node[] }
+    | { accesses: Ast.Node[]; bindings: Ast.BindingElement[]; stores: Ast.BinaryExpression[]; calls: CallLike[]; tags: Ast.TaggedTemplateExpression[]; flows: Ast.Node[]; casts: Ast.Node[]; tests: Ast.Node[]; thrown: Ast.Node[] }
     | undefined;
   preparing = false;
   definitionUses = new Map<string, DefinitionUse | null>();

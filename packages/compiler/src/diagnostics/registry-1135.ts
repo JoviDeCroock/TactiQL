@@ -397,6 +397,7 @@ export const registry1135 = {
       'argument\'s type does not have), which inside the component is not schema data to the type checker. A parameter or prop is typed any when the checker types it so: written `any`, with no type (implicit ' +
       'any), or typed by a name that does not resolve. Any inside the type counts as any: a list of any (any[], [any]), Promise<any>, a type ' +
       'argument (useState<any[]>), a narrowing to one (Array.isArray makes a readonly list of the generated module any[]). ' +
+      'So does data that is thrown (throw result.problem): what catches it has it typed any or unknown. ' +
       'Data handed to code out of sight that takes any or unknown and whose result is not ' +
       'used (JSON.stringify, a library) is another matter: TACTIQL1096.',
     recipes: [
@@ -463,6 +464,15 @@ export const registry1135 = {
         before: 'function text(get: () => any) { return get().text; }\nexport function Page() {\n  const todo = startQuery().todo({ id: "1" });\n  return todo && <p>{text(() => todo)}</p>;\n}',
         after: 'function text(get: () => string) { return get(); }\nexport function Page() {\n  const todo = startQuery().todo({ id: "1" });\n  return todo && <p>{text(() => todo.text)}</p>;\n}',
         reads: ['Todo.text'],
+      },
+      {
+        id: 'throw-the-fields',
+        when: 'Schema data is thrown (throw result.problem): a catch, a rejected promise and an error boundary have it typed any or unknown',
+        title: 'Read the fields before the throw',
+        before: 'if (todo.done) throw todo;',
+        after: 'if (todo.done) throw new Error(todo.text);',
+        setup: "export function Page() {\n  const todo = startQuery().todo({ id: '1' })!;\n  const check = () => {\n    {{recipe}}\n  };\n  return <button onClick={() => {\n    try { check(); } catch (error: any) { alert(error.message ?? error.text); }\n  }}>Check</button>;\n}",
+        reads: ['Todo.done', 'Todo.text'],
       },
       {
         id: 'type-parameter',
