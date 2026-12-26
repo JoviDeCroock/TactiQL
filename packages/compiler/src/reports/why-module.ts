@@ -795,7 +795,7 @@ export class Why {
   /** An operation of the project as `Compiler.check()` lists it: linked, when its module is one of the project's. */
   private linkedOperation(root: RootIR): LinkedOperation | undefined {
     const ir = this.compiler.analyze(root.file)?.operations.find((candidate) => candidate.name === root.name);
-    return ir ? this.compiler.link(ir as OperationIR) : undefined;
+    return ir ? this.compiler.link(ir) : undefined;
   }
 }
 
@@ -813,7 +813,7 @@ export function schemaFieldsOf(compiler: Compiler): ReadonlySet<string> {
   if (!fields) {
     const names = new Set<string>(['__typename']);
     for (const type of Object.values(compiler.schema.schema.getTypeMap())) {
-      if ('getFields' in type && !type.name.startsWith('__')) for (const name of Object.keys((type as { getFields(): Record<string, unknown> }).getFields())) names.add(name);
+      if ('getFields' in type && !type.name.startsWith('__')) for (const name of Object.keys(type.getFields())) names.add(name);
     }
     schemaFieldNames.set(compiler, (fields = names));
   }
