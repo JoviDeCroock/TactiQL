@@ -1035,6 +1035,7 @@ analysis.
 | `writeTarget` | 1 | own |  |
 | `copyOf` | 1 | path |  |
 | `dataReach` | 1 | path | whether a type is a package's |
+| `handedWithRefused` | 1 | own | a parameter of a function of the module |
 | `bindingDiffers` | 1 | own |  |
 | `keepsInside` | 1 | path |  |
 | `builtinKeeps` | 1 | path |  |
