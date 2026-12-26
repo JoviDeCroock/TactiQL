@@ -27,12 +27,7 @@ const SNAPSHOT = 'tactiql.operations.graphql';
 /** The Vitest fixture, with the snapshot asked for in its config. */
 function project(name: string): string {
   const root = fixtureProject(join(scratch, name));
-  edit(
-    root,
-    'tactiql.config.ts',
-    "runtime: '@tactiql/runtime',",
-    "runtime: '@tactiql/runtime',\n  snapshot: true,",
-  );
+  edit(root, 'tactiql.config.ts', "runtime: '@tactiql/runtime',", "runtime: '@tactiql/runtime',\n  snapshot: true,");
   return root;
 }
 
