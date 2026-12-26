@@ -12,7 +12,7 @@ import { keyOf, same } from '../../shared/node-keys.ts';
 import type { Lazy } from '../../checker/text-reads.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { isFnNode, isFunctionLiteral, qualifiedName, skipOuter, textOf } from '../syntax-helpers.ts';
-import { declarationOf, typeAt } from '../checker-access.ts';
+import { declarationOf, typeAt, withoutNullishType } from '../checker-access.ts';
 import { isConstName } from '../bindings/assignments.ts';
 import { isModuleLevel } from '../operations/definition-operations.ts';
 import { contextBinding, contextHook, isContextCreation } from '../ambient-values.ts';
@@ -105,7 +105,7 @@ function schemaCollection(mod: ModuleAnalysis, type: Sync.Type, depth = 0): stri
 /** Whether a type holds schema data anywhere a few levels down: in itself, a list, a union member or a property. */
 export function holdsDeep(mod: ModuleAnalysis, type: Sync.Type, depth: number): boolean {
   const { TypeFlags } = mod.host.backend.sync;
-  const base = mod.checker.getNonNullableType(type);
+  const base = withoutNullishType(mod, type);
   if (mod.facts.direct(base).length || mod.facts.carried(base).length) return true;
   if (depth >= 6) return false;
   if (base.flags & (TypeFlags.Union | TypeFlags.Intersection)) {

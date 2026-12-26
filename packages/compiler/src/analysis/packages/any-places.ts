@@ -22,7 +22,7 @@ import { carriedAt } from '../owners/parameter-types.ts';
 /** An object type, or a union or intersection with one: what may hold schema data under a structural type. */
 export function isObjectish(mod: ModuleAnalysis, type: Sync.Type): boolean {
   const { TypeFlags } = mod.host.backend.sync;
-  if (type.flags & TypeFlags.Object) return !mod.checker.getSignaturesOfType(type, mod.host.backend.sync.SignatureKind.Call).length;
+  if (type.flags & TypeFlags.Object) return !mod.facts.callSignaturesOf(type).length;
   if (!(type.flags & (TypeFlags.Union | TypeFlags.Intersection))) return false;
   return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => isObjectish(mod, member));
 }

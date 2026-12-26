@@ -334,6 +334,24 @@ Object.assign(label, { reset: () => undefined });`,
   );
 
   it(
+    'searches for the uses of a function once, however many of its parameters are keys',
+    async () => {
+      const { result, requests } = await check(`import { startQuery } from './graphql';
+type Key = 'text' | 'id' | 'done';
+function read<A extends Key, B extends Key, C extends Key>(todo: { text: string; id: string; done: boolean }, a: A, b: B, c: C) {
+  return [todo[a], todo[b], todo[c]];
+}
+export function page() {
+  return read(startQuery().todo({ id: 'x' })!, 'text', 'id', 'text');
+}`);
+      expect(result.diagnostics).toEqual([]);
+      expect(result.operations[0]!.document).toMatch(/\btext\b/);
+      expect(requests('getSignatureUsages')).toBeLessThan(4);
+    },
+    compileLimit(1),
+  );
+
+  it(
     'checks a local function for writes without asking for its type at every call',
     async () => {
       const calls = Array.from({ length: 48 }, () => 'label()');
