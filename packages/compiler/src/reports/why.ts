@@ -14,10 +14,10 @@ import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import type { Compiler } from '../compiler/compiler.ts';
 import type { LinkedOperation } from '../compiler/compiler-types.ts';
 import type { Diagnostic } from '../diagnostics/diagnostics.ts';
-import type { FragmentIR, OperationIR, RootIR, SelectionSet, SpreadNode } from '../ir.ts';
+import { pathTo, type FragmentIR, type OperationIR, type RootIR, type SelectionSet, type SpreadNode } from '../ir.ts';
 import { frameMethods } from '../checker/text-reads.ts';
 import { getNullableType, isListType } from 'graphql';
-import { innermost, pathTo, schemaFieldsOf, Why } from './why-module.ts';
+import { innermost, schemaFieldsOf, Why } from './why-module.ts';
 
 /**
  * - `read`: a read of schema data the compiler selected.
