@@ -86,9 +86,11 @@ type Named = { text: string };
 export function Structural() { const row: Named = startQuery().todos({ limit: 1 })[0]!; return <Box options={{ row }} />; }
 export function Cast() { const first: unknown = startQuery().todos({ limit: 1 })[0]; return <Box options={{ first: first as string }} />; }
 export function Reader() { const read = (todo: Todo) => todo.text; return <Box options={{ read }} />; }
-export function Hidden({ row }: { row: { held?: unknown } }) { return <Box options={{ ...row }} />; }
+export function Hidden({ row }: { row: { held?: unknown; style?: React.CSSProperties } }) { return <Box options={{ ...row }} />; }
 export function Whole({ rows }: { rows: { first?: Todo } }) { return <Box options={{ ...rows }} />; }
 export function Giver() { const first = startQuery().todos({ limit: 1 })[0]; return <i><Hidden row={{ held: first }} /><Whole rows={{ first }} /></i>; }
+// Plain, though the type it is a member of above may hide data.
+export function Styled({ style }: { style?: React.CSSProperties }) { return <Box options={{ ...style }} />; }
 `;
 
 /** Values for `limit` of a query guarded by what only its answer tells: each tests what it reads itself. */

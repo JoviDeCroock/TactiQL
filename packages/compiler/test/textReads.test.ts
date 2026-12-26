@@ -137,6 +137,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
       'objectNames',
       'carriedNames',
       'dataReaches',
+      'dataless',
       'held',
       'executorKinds',
       'arrays',

@@ -58,6 +58,8 @@ export class TypeFacts {
   private carriedNames = new Map<number, readonly string[]>();
   /** Whether schema data can be found below a type (see `dataReach`). */
   readonly dataReaches = new Map<number, 'nothing' | 'unknown' | 'data'>();
+  /** Types no data can be found below, which may still say nothing of what they hold. */
+  readonly dataless = new Set<number>();
   private held = new Map<number, readonly Sync.Type[]>();
   private executorKinds = new Map<number, ExecutorKind | null>();
   private arrays = new Map<number, boolean>();

@@ -116,7 +116,7 @@ export function erasedDataPath(mod: ModuleAnalysis,
   const key = `${source.id}:${target.id}`;
   if (seen.has(key)) return undefined;
   // Past the first few types, whether there is anything to find below this one is asked first: the paths can be without end.
-  if (seen.size >= FEW || mod.facts.dataReaches.has(source.id)) {
+  if (seen.size >= FEW || mod.facts.dataReaches.has(source.id) || mod.facts.dataless.has(source.id)) {
     const reach = dataReach(mod, source);
     if (reach === 'nothing' || (reach === 'unknown' && !typeOnly && !values?.().length)) return undefined;
     // (All of it any from here on, data included: named by the path so far, before the stack ends.)

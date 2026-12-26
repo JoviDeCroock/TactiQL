@@ -55,7 +55,7 @@ export function dataReach(mod: ModuleAnalysis, root: Sync.Type): DataReach {
       const before = facts.dataReaches.get(type.id);
       if (before === 'data' || seen.size > LIMIT) return data();
       if (before === 'unknown') unknown = true;
-      if (before && !argument) continue;
+      if ((before || (unknown && facts.dataless.has(type.id))) && !argument) continue;
       if (!argument) visited.push(type.id);
       if (type.flags & TypeFlags.Union) push((type as Sync.UnionOrIntersectionType).getTypes(), argument);
       else inside.push({ type, argument });
@@ -114,7 +114,11 @@ export function dataReach(mod: ModuleAnalysis, root: Sync.Type): DataReach {
     level = next;
   }
   const reach: DataReach = unknown ? 'unknown' : 'nothing';
-  for (const id of visited) facts.dataReaches.set(id, reach);
+  // (What says nothing of what it holds may be beside a type, not below it: of each type looked at, only that it reaches no data.)
+  for (const id of visited) {
+    if (unknown) facts.dataless.add(id);
+    else facts.dataReaches.set(id, reach);
+  }
   facts.dataReaches.set(root.id, reach);
   return reach;
 }
