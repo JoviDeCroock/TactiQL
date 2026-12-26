@@ -79,6 +79,7 @@ try {
     for (const job of jobs) {
       if (job.status !== 'completed' || said.has(job.databaseId)) continue;
       said.add(job.databaseId);
+      if (job.conclusion === 'skipped') continue;
       const seconds = Math.round((Date.parse(job.completedAt) - Date.parse(job.startedAt)) / 1000);
       console.log(`${job.conclusion === 'success' ? '✓' : '×'} ${job.name} (${seconds} s)`);
       if (job.conclusion !== 'success') failed.push(job);
