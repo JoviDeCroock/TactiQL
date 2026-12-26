@@ -47,7 +47,7 @@ import type { Ast } from '../checker/backend.ts';
 import { isIdentifierName, tokenize } from '../project/callers.ts';
 import type { Compiler } from '../compiler/compiler.ts';
 import type { LinkedOperation } from '../compiler/compiler-types.ts';
-import type { FragmentIR, OperationIR, SelectionSet } from '../ir.ts';
+import type { OperationIR, SelectionSet } from '../ir.ts';
 
 /** How a question was answered: by the modules that can reach what it is about, or by the whole project. */
 export type QuestionScope = 'callers' | 'project';
@@ -530,9 +530,4 @@ function walk(compiler: Compiler, fragments: readonly { name: string; file: stri
     for (const operation of analysis.operations) if (spreadsOne(operation.set, targets)) out.push(operation);
   }
   return out;
-}
-
-/** The fragments of a module, for `operationsIncluding` of all of them. */
-export function fragmentsOf(compiler: Compiler, file: string): FragmentIR[] {
-  return [...(compiler.analyze(file)?.fragments.values() ?? [])];
 }
