@@ -711,12 +711,14 @@ let React: typeof import('react');
 let ReactDOM: typeof import('react-dom/client');
 /** `document.readyState` in the browser's describes. */
 let state = 'complete';
+/** Before each of the browser's describes: a test that hydrates nothing of the server's half runs alone too (`-t`). */
+const inBrowser = async () => {
+  ({ React, ReactDOM } = await browser());
+  Object.defineProperty(document, 'readyState', { configurable: true, get: () => state });
+};
 
 describe('in the browser', () => {
-  beforeAll(async () => {
-    ({ React, ReactDOM } = await browser());
-    Object.defineProperty(document, 'readyState', { configurable: true, get: () => state });
-  });
+  beforeAll(inBrowser);
 
   it("hydrates the server's HTML from what it streamed: the comments at once, no request, no pending", async () => {
     expect(streamed.scripts).toBeDefined();
@@ -740,6 +742,8 @@ describe('in the browser', () => {
 });
 
 describe('in the browser, from a server that streams', () => {
+  beforeAll(inBrowser);
+
   /** Hydrates the page in a container holding `html`, with what a server sent in `results`, counting the requests and React's errors. */
   async function hydrate(
     html: string,
@@ -1172,6 +1176,8 @@ describe('in the browser, from a server that streams', () => {
 });
 
 describe('in the browser, without a server', () => {
+  beforeAll(inBrowser);
+
   /** Renders the page from the network, as a page without server rendering does. */
   async function render(server: ReturnType<typeof createDeferServer>, page: ReactNode) {
     const container = document.createElement('div');
@@ -1254,6 +1260,8 @@ const renameTodoMutation = {
  * ledger's rules hold there as for a response in parts the tab reads itself (later-rules.md).
  */
 describe('in the browser, between the first part and the rest of a server that streams', () => {
+  beforeAll(inBrowser);
+
   const seen: {
     data?: Data;
     mutate?: (artifact: unknown, name: string, variables: object) => Promise<unknown>;
