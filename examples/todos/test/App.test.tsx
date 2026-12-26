@@ -82,7 +82,6 @@ function setup() {
     /** The lists' answers held since `slow.now` was set. */
     answer: () => act(async () => void waiting.splice(0).forEach((resolve) => resolve())),
     button: (text: string) => [...container.querySelectorAll('button')].find((each) => each.textContent === text),
-    // An entry is an operation started, a cache's answer included: the requests are `network`.
     sent: () => log.sent,
     checked: () => [...container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')].map((box) => box.checked),
     render: (screen: ReactNode) => act(async () => root.render(<Provider value={client}><Suspense fallback="loading">{screen}</Suspense></Provider>)),
@@ -107,8 +106,7 @@ it('marks every open todo done at once, and the open count with them, then asks 
   expect(count()).toBe('3');
   screen.log.clear();
 
-  const button = [...screen.container.querySelectorAll('button')].find((each) => each.textContent === 'Mark all done')!;
-  await act(async () => button.click());
+  await act(async () => screen.button('Mark all done')!.click());
   // The patch shows while the mutation runs: both open todos, checked, and two fewer open.
   expect(screen.checked()).toEqual([true, true, true]);
   expect(count()).toBe('1');
@@ -146,8 +144,7 @@ it('polls the feed: every 30 seconds each loaded page again', async () => {
   await screen.render(<AllTodos />);
   await act(() => vi.advanceTimersByTimeAsync(50));
   expect(screen.checked()).toHaveLength(2);
-  const more = [...screen.container.querySelectorAll('button')].find((each) => each.textContent === 'Load more')!;
-  await act(async () => more.click());
+  await act(async () => screen.button('Load more')!.click());
   await act(() => vi.advanceTimersByTimeAsync(50));
   expect(screen.checked()).toHaveLength(3);
   screen.log.clear();
@@ -182,8 +179,7 @@ it('a poll that fails shows one Retry, which refreshes at once; the poll goes on
   screen.offline.now = false;
   screen.todos[0]!.text = 'Write the compiler again';
   screen.log.clear();
-  const retry = [...screen.container.querySelectorAll('button')].find((each) => each.textContent === 'Retry')!;
-  await act(async () => retry.click());
+  await act(async () => screen.button('Retry')!.click());
   await act(() => vi.advanceTimersByTimeAsync(50));
   expect(screen.container.textContent).toContain('Write the compiler again');
   expect(screen.container.querySelector('[role=alert]')).toBeNull();
@@ -205,8 +201,7 @@ it('toggles a todo in the feed: its pages are patched in place, not asked again 
   await screen.render(<AllTodos />);
   await until(() => screen.checked().length === 2);
   for (const loaded of [4, 5]) {
-    const more = [...screen.container.querySelectorAll('button')].find((each) => each.textContent === 'Load more')!;
-    await act(async () => more.click());
+    await act(async () => screen.button('Load more')!.click());
     await until(() => screen.checked().length === loaded);
   }
   // Three pages: t1 t2, t3 t4, t5.

@@ -225,8 +225,8 @@ export const api = connect({ url: '/graphql', exchanges: [normalizedCache({ ...g
 ```
 
 `normalizedCache()` takes the same options as Graphcache's `cacheExchange()`. Use it instead of that
-one: on plain `cacheExchange()`, a TactiQL screen can stay in its loading state when Graphcache drops
-a request. To move an existing client over, see [Coming from urql and
+one: with plain `cacheExchange()`, a client made by `connect()` throws at the first query and names the
+line to change. To move an existing client over, see [Coming from urql and
 Graphcache](adopting.md#coming-from-urql-and-graphcache).
 
 **Keep a failed query from clearing another screen.** A comments error can make the server
@@ -285,9 +285,6 @@ export function Retitle({ id }: { id: string }) {
   const [status, setStatus] = useState('');
   async function retitle(text: string) {
     const result = await mutation.retitleTodo({ id, text });
-    // Narrowed to Todo: the result carries what a page holding the todo reads of it, and
-    // the page is updated from it. `pin` returns a Node the code does not narrow: its id
-    // only, and that page is asked again.
     setStatus(result.__typename === 'Todo' ? `Renamed to “${result.text}”` : result.message);
   }
   return (

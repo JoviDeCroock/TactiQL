@@ -264,31 +264,15 @@ queries" includes `connect()`.
 
 ### The normalized cache in your client
 
-`connect({ url })` uses urql's document cache. For
-[Graphcache](cache.md#opting-in-to-the-normalized-cache), put `normalizedCache()` among the client's
-exchanges, with the same options as Graphcache's `cacheExchange()`:
+`connect({ url })` uses urql's document cache. For Graphcache, put `normalizedCache()` among the
+client's exchanges ([Opting in](cache.md#opting-in-to-the-normalized-cache)).
 
-```ts
-// src/client.ts
-import { normalizedCache } from '@tactiql/runtime/graphcache';
-import { fetchExchange } from 'urql';
-import { connect } from './graphql';
-import { graphcache } from './graphql.cache';
-
-const updates = {}; // your Graphcache updates
-export const api = connect({ url: '/graphql', exchanges: [normalizedCache({ ...graphcache, updates }), fetchExchange] });
-```
-
-- It takes the place of Graphcache's own `cacheExchange()`. With that one, a client made by
-  `connect()` throws at the first query and names the line to change.
 - For offline support, give it the exchange:
   `normalizedCache(offlineExchange({ ...graphcache, storage }))`.
 - It includes the mutations feature, because TactiQL then follows every mutation, urql's
   `useMutation` included.
 - `@urql/exchange-graphcache` is an optional peer dependency. An app on the document cache ships
   none of it.
-- In tests, pass it to the fixture client:
-  `mockClient(fixture, { exchanges: [normalizedCache({ ...graphcache })] })`.
 
 **A cache of your own.** A client you build yourself needs `afterCacheExchange()` right after its
 document cache or your own cache. In `connect({ exchanges })`, your own cache holds results for the

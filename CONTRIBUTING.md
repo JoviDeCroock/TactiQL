@@ -24,7 +24,7 @@ Coding agents: [AGENTS.md](AGENTS.md) has the rules for working in this reposito
 | `pnpm test:matrix:ci` | the edit matrix on GitHub's machines, for the commit you are on (`main` gets it each night, if the compiler, a bundler plugin or the lockfile changed since it passed: run it by hand before a release, or when a change cannot wait), as `pnpm test:ci` runs the checks: each of the four files in five parts (`TACTIQL_MATRIX_PART=2/5` runs the second one here). It takes over three hours of runners, so it stops when no change since the last commit it passed on is one `pnpm test:changed` names it for; `--anyway` runs it |
 | `pnpm exec vitest run <file> -t '<name>'` | one file, or one test, from the repository root |
 | `pnpm exec vitest run packages/library-oracle/` | the library oracle: the components of `packages/library-oracle/test/fixtures/oracle/src/probes/` hand a query's data to real tables, virtual lists, forms, stores, selects and charts, are compiled, and then run in jsdom on data that holds only what their documents select. `pnpm test:changed` runs it compiled on tsrs only; its typescript run is in `pnpm test` only |
-| `TACTIQL_ORACLE_SEEDS=1-2000 pnpm exec vitest run packages/compiler/test/oracleGenerated.test.ts` | the oracle on generated programs: from each seed, a program hands a query's data through a copy and one to three components (a function, an FC, forwardRef, memo, a call signature, a const naming a memo) as a prop, a props spread or a call, to reads of two fields; it is compiled on both checkers, its document must have both reads or the compiler must refuse it, and it runs on data that records every read. Without the variable it runs seeds 1-400, as `pnpm test` does. Run seeds 1-2000 (about 85 s) after a change to `analyze.ts` or `link.ts`. A failure names its seed: `TACTIQL_ORACLE_SEEDS=<seed>` runs that program alone |
+| `TACTIQL_ORACLE_SEEDS=1-2000 pnpm exec vitest run packages/compiler/test/oracleGenerated.test.ts` | the oracle on generated programs: from each seed, a program hands a query's data through a copy and one to three components (a function, an FC, forwardRef, memo, a call signature, a const naming a memo) as a prop, a props spread or a call, to reads of two fields; it is compiled on both checkers, its document must have both reads or the compiler must refuse it, and it runs on data that records every read. Without the variable it runs seeds 1-400, as `pnpm test` does. Run seeds 1-2000 (about 85 s) after a change to `packages/compiler/src/analysis/` or `link/`. A failure names its seed: `TACTIQL_ORACLE_SEEDS=<seed>` runs that program alone |
 | `TACTIQL_RECHARTS_DIR=<dir> pnpm exec vitest run packages/compiler/test/rechartsTypes.test.ts` | a manual check, skipped without the variable: the copy of recharts' declarations in the soundness fixtures against the package. Install it outside the repository first: `dir=$(mktemp -d) && (cd "$dir" && npm init -y && npm install recharts@<version in the copy's header> react@19 react-dom@19 @types/react@19)`. Run it when the copy or the version changes |
 
 To see each group as it finishes, run `TACTIQL_MATRIX_TRACE=1 pnpm test:matrix`.
@@ -165,13 +165,7 @@ asks for that attestation as soon as it is.
 
 ## Writing tests
 
-Every test runs on every merge, so each one has to catch something no other test catches.
-
-- A test must be able to fail for some change to the code it covers. Don't assert what the test set up (a mock's return value, a fixture echoed back, a constant), and don't compute the expected value with the code under test.
-- Before adding a test, look for one that covers the same path. Grep for the scenario, or run `pnpm test:changed --list` on the module. Extend that test rather than writing a twin.
-- Run a test on both checker backends only where the checker's answers change the result: analysis and incremental compiles, not printing, the CLI or bundler glue. Run it on both React and Preact only where the binding is what's tested. Say why in a comment at the `describe.each`.
-- Compile once per file unless a test edits the project. Point written projects at the runtime stub (`runtimeStub` in `packages/compiler/test/projectRuntime.ts`), and run the CLI in process (`packages/cli/test/in-process.ts`) unless the process boundary is under test.
-- Removing a redundant test is welcome: name what still covers it in the commit message. Never remove the only test that catches an untracked read, and never remove a soundness fixture.
+The rules are in [AGENTS.md](AGENTS.md#writing-tests).
 
 ## Compiler boundaries
 

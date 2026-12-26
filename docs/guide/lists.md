@@ -91,22 +91,8 @@ By default the list is asked again to confirm the row's place. `refetch` changes
 | The call | The list you inserted into | Other queries the result touches |
 | --- | --- | --- |
 | no `refetch` | asked again | asked again as [the cache's rules](cache.md#what-a-mutation-asks-again) say |
-| `refetch: []` | asked again | left alone |
+| [`refetch: []`](#each-form-of-refetch-with-a-list) | asked again | left alone |
 | `refetch: false` | left alone | left alone |
-
-```tsx
-// src/AddRow.tsx
-import { startMutation, startQuery, temporaryId } from './graphql';
-
-export function AddRow() {
-  const query = startQuery();
-  const mutation = startMutation();
-  // The list is asked again to confirm the row. No other query is.
-  const add = (text: string) =>
-    mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, status: 'OPEN' } }, refetch: [] });
-  return <button onClick={() => add('Another one')}>Add ({query.todos({ limit: 10 }).length})</button>;
-}
-```
 
 Use `refetch: false` when the server puts the object where `at` does, as for a chat message. The
 row stays there until the list is next asked. In development, the console warns if that answer has

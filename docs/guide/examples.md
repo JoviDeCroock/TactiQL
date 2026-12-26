@@ -41,7 +41,7 @@ Find a feature in working code.
 | Request policies | [preact/src/Viewer.tsx](../../examples/preact/src/Viewer.tsx#L25-L28), [worker/src/report.ts](../../examples/worker/src/report.ts#L32) |
 | A polling query (`startQuery(definition, { pollInterval })`) | [session/src/Notes.tsx](../../examples/session/src/Notes.tsx#L13), [session/test/Notes.test.tsx](../../examples/session/test/Notes.test.tsx) |
 | `refetch(query)`, `refetch(feed)` | [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L44), [todos/src/AllTodos.tsx](../../examples/todos/src/AllTodos.tsx#L58) |
-| `isRefreshing`: the data on screen is asked again | [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L44), [todos/src/AllTodos.tsx](../../examples/todos/src/AllTodos.tsx#L58-L60), [session/src/Notes.tsx](../../examples/session/src/Notes.tsx#L33), [next/src/app/inbox/Inbox.tsx](../../examples/next/src/app/inbox/Inbox.tsx#L15), [todos/test/App.test.tsx](../../examples/todos/test/App.test.tsx#L268-L329) |
+| `isRefreshing`: the data on screen is asked again | [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L44), [todos/src/AllTodos.tsx](../../examples/todos/src/AllTodos.tsx#L58-L60), [session/src/Notes.tsx](../../examples/session/src/Notes.tsx#L33), [next/src/app/inbox/Inbox.tsx](../../examples/next/src/app/inbox/Inbox.tsx#L15), [todos/test/App.test.tsx](../../examples/todos/test/App.test.tsx#L263-L324) |
 | `QueryBoundary` with Retry | [pokedex/src/Root.tsx](../../examples/pokedex/src/Root.tsx#L10-L25), [rick-and-morty/src/Root.tsx](../../examples/rick-and-morty/src/Root.tsx#L10-L24) |
 | Partial data: `partial: true` and `errorsOf()` | [todos/src/Team.tsx](../../examples/todos/src/Team.tsx#L9-L11), [todos/test/Team.test.tsx](../../examples/todos/test/Team.test.tsx) |
 
@@ -54,7 +54,7 @@ Find a feature in working code.
 | An optimistic value through a payload wrapper | [preact/src/TodoItem.tsx](../../examples/preact/src/TodoItem.tsx#L14) |
 | A mutation's `userErrors`, shown next to the field | [session/src/Notes.tsx](../../examples/session/src/Notes.tsx#L17-L24), [session/test/Notes.test.tsx](../../examples/session/test/Notes.test.tsx) |
 | An update of many objects when the mutation returns a scalar | [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L73-L82) |
-| `patch` of a value no mutation returns, such as a count | [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L79), [todos/test/App.test.tsx](../../examples/todos/test/App.test.tsx#L95-L122) |
+| `patch` of a value no mutation returns, such as a count | [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L79), [todos/test/App.test.tsx](../../examples/todos/test/App.test.tsx#L98-L123) |
 | `insert` and `remove` in a list | [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L28-L31), [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L54) |
 | A subscription, its latest event and a reducer | [todos/src/LatestTodo.tsx](../../examples/todos/src/LatestTodo.tsx#L4-L17) |
 | Graphcache with the generated options | [pokedex/src/client.ts](../../examples/pokedex/src/client.ts#L12-L15) |

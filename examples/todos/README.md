@@ -1,6 +1,6 @@
 # Todos
 
-Every feature of tactiql on a schema of its own, served by graphql-js inside the page
+Mutations and lists on a schema of its own, served by graphql-js inside the page
 ([`src/server.ts`](src/server.ts)), so it runs with no backend: a list with comments you can
 show or hide, add, toggle, delete and "Mark all done"; a subscription to new todos; a search; a
 feed of every todo that polls; a todo's details with the author's other todos. Read it after the

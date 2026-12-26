@@ -117,9 +117,8 @@ export async function POST(request: Request) {
 }
 ```
 
-**Send queries as POST.** By default the client sends short queries as GET, which this route doesn't
-answer. Set `preferGetMethod: false` in every `connect()`, or also export a `GET` that reads `documentId`
-and `variables` from the URL.
+Set `preferGetMethod: false` in every `connect()`, or also export a `GET` that reads `documentId` and
+`variables` from the URL.
 
 On every server, refuse an id that is not in the manifest. To keep older clients working, merge their manifests into the new one. Don't fall back to `query`: that
 would run any query a client sends.
