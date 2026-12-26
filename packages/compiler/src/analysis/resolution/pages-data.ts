@@ -255,9 +255,7 @@ function startedThrough(mod: ModuleAnalysis,
   if (callee.kind !== k.Identifier && callee.kind !== k.PropertyAccessExpression) return undefined;
   const fn = functionFromExpression(mod, callee);
   if (!fn?.body || seen.has(keyOf(fn))) return undefined;
-  let file: Ast.Node | undefined = fn;
-  while (file && file.kind !== k.SourceFile) file = file.parent;
-  if (!same(file, mod.sourceFile)) return undefined;
+  if (fn.getSourceFile().fileName !== mod.file) return undefined;
   seen.add(keyOf(fn));
   let found: { call: Ast.CallExpression; entry?: string } | undefined;
   const visit = (node: Ast.Node) => {

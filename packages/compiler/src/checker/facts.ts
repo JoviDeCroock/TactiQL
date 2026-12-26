@@ -849,9 +849,8 @@ export class TypeFacts {
     if (known) return known;
     const out: Sync.Type[] = [];
     const [properties, indexes] = this.recordMembers(type);
-    const types: (Sync.Type | undefined)[] = properties.length ? [...this.typesOfSymbols(properties)] : [];
-    for (const info of indexes) types.push(info.valueType);
-    const members = types.filter((member): member is Sync.Type => !!member);
+    const members: Sync.Type[] = properties.length ? [...this.typesOfSymbols(properties)] : [];
+    for (const info of indexes) members.push(info.valueType);
     if (members.length) {
       const { SignatureKind, TypeFlags } = this.backend.sync;
       // An optional method (`first?(): T`) is typed with undefined beside it, which has no signatures: its signatures are
