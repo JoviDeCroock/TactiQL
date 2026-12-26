@@ -101,9 +101,9 @@ export async function cold(root: string, mode: BuildMode): Promise<Cold> {
   return result;
 }
 
-/** Modification time and size of each file of the project (packages linked in aside). */
-export function stamps(root: string): Map<string, string> {
-  const out = new Map<string, string>();
+/** The files of the project, in order: packages a scenario writes too, not those linked in (React, which does not change). */
+function treeFiles(root: string): string[] {
+  const out: string[] = [];
   const visit = (directory: string) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       if (
@@ -113,32 +113,26 @@ export function stamps(root: string): Map<string, string> {
         continue;
       const path = join(directory, entry.name);
       if (entry.isDirectory()) visit(path);
-      else {
-        const stat = statSync(path);
-        out.set(relative(root, path), `${stat.mtimeMs}:${stat.size}`);
-      }
+      else out.push(path);
     }
   };
   visit(root);
-  return out;
+  return out.sort();
+}
+
+/** Modification time and size of each file of the project. */
+export function stamps(root: string): Map<string, string> {
+  return new Map(
+    treeFiles(root).map((path) => {
+      const stat = statSync(path);
+      return [relative(root, path), `${stat.mtimeMs}:${stat.size}`];
+    }),
+  );
 }
 
 function digestOfTree(root: string): string {
   const hash = createHash('sha256');
-  const visit = (directory: string) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      // Packages a scenario writes count; those linked in (React) do not change.
-      if (
-        ['dist', '.vite', '.cache', 'persisted-operations.json', SNAPSHOT_FILE].includes(entry.name) ||
-        entry.isSymbolicLink()
-      )
-        continue;
-      const path = join(directory, entry.name);
-      if (entry.isDirectory()) visit(path);
-      else if (statSync(path).isFile()) hash.update(`${relative(root, path)}\0${readFileSync(path)}\0`);
-    }
-  };
-  visit(root);
+  for (const path of treeFiles(root)) hash.update(`${relative(root, path)}\0${readFileSync(path)}\0`);
   return hash.digest('hex');
 }
 
