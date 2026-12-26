@@ -313,104 +313,100 @@ describe('webpack and Rspack', () => {
   // the loader's `addDependency`); webpack.test.ts runs the compilers themselves, Rspack's too.
   // The plugin treats the two alike (one `webpack` hook, one `cacheable(false)` condition): the
   // model runs as webpack only.
-  for (const framework of ['webpack'] as const) {
-    it(`${framework}: a module depends on the modules and schema its output does; one with operations, or that a module it does not know of can change, is not cached`, async () => {
-      const root = fixtureProject(join(scratch, `${framework}-cache`));
-      linkRuntime(root);
-      const plugin = tactiql.raw({ config: { schema: 'schema.graphql' } }, { framework }) as unknown as {
-        buildStart(this: object): Promise<void>;
-        transform: { handler(this: object, code: string, id: string): unknown };
-      } & Record<typeof framework, (compiler: object) => void>;
-      // The compiler's hooks the plugin taps: `done` ends the session after a build.
-      const taps = new Map<string, () => void>();
-      const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
-      plugin[framework]({
-        context: root,
-        options: { mode: 'development' },
-        hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') },
-      });
-      await plugin.buildStart.call({ addWatchFile() {} });
-      // What outside the root an output depends on: the linked runtime's declarations (its real path is outside
-      // node_modules), so a watcher compiles again when a new build of the runtime changes them, and its package.json,
-      // which says what of it the runtime publishes (`manifestFiles`).
-      const outside: string[] = [];
-      const transform = (file: string) => {
-        const id = join(root, 'src', file);
-        const loader = { dependencies: [] as string[], cacheable: [] as boolean[] };
-        const context = {
-          addWatchFile: (dependency: string) => loader.dependencies.push(dependency),
-          getNativeBuildContext: () => ({
-            framework,
-            loaderContext: { cacheable: (flag: boolean) => loader.cacheable.push(flag) },
-          }),
-          error: (error: unknown) => {
-            throw error;
-          },
-          warn() {},
-        };
-        plugin.transform.handler.call(context, readFileSync(id, 'utf8'), id);
-        outside.push(...loader.dependencies.filter((file) => !file.startsWith(`${root}/`)));
-        return {
-          dependencies: loader.dependencies
-            .filter((file) => file.startsWith(`${root}/`))
-            .map((file) => file.slice(root.length + 1))
-            .sort(),
-          cacheable: loader.cacheable,
-        };
-      };
-      try {
-        // Every output depends on the schema, the generated module and the tsconfig, and on
-        // what the checker says about the modules it imports.
-        const always = ['schema.graphql', 'src/graphql.ts', 'tsconfig.json'];
-        // The definition: its readers, and the modules importing it (a new reader is one).
-        expect(transform('queries.ts')).toEqual({
-          dependencies: [
-            ...always,
-            'src/contact.ts',
-            'src/name.spec.ts',
-            'src/name.ts',
-            'src/reads.spec.ts',
-            'src/settings.ts',
-          ].sort(),
-          cacheable: [false],
-        });
-        // The parent: its child, the modules importing it, and those writing a member named
-        // `query` (its `connect(client).query()` asked the project for each: the generated testing module).
-        expect(transform('card.ts')).toEqual({
-          dependencies: [...always, 'src/badge.ts', 'src/graphql.testing.ts', 'src/reads.spec.ts'].sort(),
-          cacheable: [false],
-        });
-        // A reader holds no operation: the modules it imports, what the analysis of the
-        // definition it reads used (the definition's other readers), and the modules
-        // importing the definition, whose readers that analysis searched. A module that
-        // starts importing the definition is none of them yet: it is not cached either.
-        expect(transform('name.ts')).toEqual({
-          dependencies: [
-            ...always,
-            'src/contact.ts',
-            'src/name.spec.ts',
-            'src/queries.ts',
-            'src/reads.spec.ts',
-            'src/settings.ts',
-          ].sort(),
-          cacheable: [false],
-        });
-        expect(transform('badge.ts')).toEqual({ dependencies: always, cacheable: [] });
-        const runtime = realpathSync(join(root, 'node_modules', '@tactiql', 'runtime'));
-        expect(outside.length).toBeGreaterThan(0);
-        expect(outside).toContain(join(runtime, 'package.json'));
-        expect(
-          outside.filter(
-            (file) =>
-              !(
-                file.startsWith(`${runtime}/`) &&
-                (/\.d\.[cm]?ts$/.test(file) || file === join(runtime, 'package.json'))
-              ),
-          ),
-        ).toEqual([]);
-      } finally {
-        taps.get('done')!();
-      }
+  it('webpack: a module depends on the modules and schema its output does; one with operations, or that a module it does not know of can change, is not cached', async () => {
+    const root = fixtureProject(join(scratch, 'webpack-cache'));
+    linkRuntime(root);
+    const plugin = tactiql.raw({ config: { schema: 'schema.graphql' } }, { framework: 'webpack' }) as unknown as {
+      buildStart(this: object): Promise<void>;
+      transform: { handler(this: object, code: string, id: string): unknown };
+      webpack(compiler: object): void;
+    };
+    // The compiler's hooks the plugin taps: `done` ends the session after a build.
+    const taps = new Map<string, () => void>();
+    const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
+    plugin.webpack({
+      context: root,
+      options: { mode: 'development' },
+      hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') },
     });
-  }
+    await plugin.buildStart.call({ addWatchFile() {} });
+    // What outside the root an output depends on: the linked runtime's declarations (its real path is outside
+    // node_modules), so a watcher compiles again when a new build of the runtime changes them, and its package.json,
+    // which says what of it the runtime publishes (`manifestFiles`).
+    const outside: string[] = [];
+    const transform = (file: string) => {
+      const id = join(root, 'src', file);
+      const loader = { dependencies: [] as string[], cacheable: [] as boolean[] };
+      const context = {
+        addWatchFile: (dependency: string) => loader.dependencies.push(dependency),
+        getNativeBuildContext: () => ({
+          framework: 'webpack',
+          loaderContext: { cacheable: (flag: boolean) => loader.cacheable.push(flag) },
+        }),
+        error: (error: unknown) => {
+          throw error;
+        },
+        warn() {},
+      };
+      plugin.transform.handler.call(context, readFileSync(id, 'utf8'), id);
+      outside.push(...loader.dependencies.filter((file) => !file.startsWith(`${root}/`)));
+      return {
+        dependencies: loader.dependencies
+          .filter((file) => file.startsWith(`${root}/`))
+          .map((file) => file.slice(root.length + 1))
+          .sort(),
+        cacheable: loader.cacheable,
+      };
+    };
+    try {
+      // Every output depends on the schema, the generated module and the tsconfig, and on
+      // what the checker says about the modules it imports.
+      const always = ['schema.graphql', 'src/graphql.ts', 'tsconfig.json'];
+      // The definition: its readers, and the modules importing it (a new reader is one).
+      expect(transform('queries.ts')).toEqual({
+        dependencies: [
+          ...always,
+          'src/contact.ts',
+          'src/name.spec.ts',
+          'src/name.ts',
+          'src/reads.spec.ts',
+          'src/settings.ts',
+        ].sort(),
+        cacheable: [false],
+      });
+      // The parent: its child, the modules importing it, and those writing a member named
+      // `query` (its `connect(client).query()` asked the project for each: the generated testing module).
+      expect(transform('card.ts')).toEqual({
+        dependencies: [...always, 'src/badge.ts', 'src/graphql.testing.ts', 'src/reads.spec.ts'].sort(),
+        cacheable: [false],
+      });
+      // A reader holds no operation: the modules it imports, what the analysis of the
+      // definition it reads used (the definition's other readers), and the modules
+      // importing the definition, whose readers that analysis searched. A module that
+      // starts importing the definition is none of them yet: it is not cached either.
+      expect(transform('name.ts')).toEqual({
+        dependencies: [
+          ...always,
+          'src/contact.ts',
+          'src/name.spec.ts',
+          'src/queries.ts',
+          'src/reads.spec.ts',
+          'src/settings.ts',
+        ].sort(),
+        cacheable: [false],
+      });
+      expect(transform('badge.ts')).toEqual({ dependencies: always, cacheable: [] });
+      const runtime = realpathSync(join(root, 'node_modules', '@tactiql', 'runtime'));
+      expect(outside.length).toBeGreaterThan(0);
+      expect(outside).toContain(join(runtime, 'package.json'));
+      expect(
+        outside.filter(
+          (file) =>
+            !(file.startsWith(`${runtime}/`) && (/\.d\.[cm]?ts$/.test(file) || file === join(runtime, 'package.json'))),
+        ),
+      ).toEqual([]);
+    } finally {
+      taps.get('done')!();
+    }
+  });
 });
