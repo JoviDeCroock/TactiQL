@@ -22,7 +22,7 @@ export interface App {
 }
 
 /** The build directory of a bundler's production build. */
-const distOf = (bundler: Bundler) => `.next-e2e-${bundler}`;
+export const distOf = (bundler: Bundler) => `.next-e2e-${bundler}`;
 
 /** The first test of the describe: builds, and starts the server and the tab the others share. */
 export function builtAndStarted(bundler: Bundler): App {
@@ -66,6 +66,7 @@ export function builtAndStarted(bundler: Bundler): App {
       'Compose_onSubmit_addTodoMutation',
       'LiveStatus_toggleTodoMutation',
       'RowQuery',
+      'Shell_DetailQuery',
       // Routes of the test (see FIXTURES): e2e_faces_page_lead, e2e_nested_page_Later, viewer_me. A module that shares
       // its file name with others takes the directories that tell it apart, and the one nearest the root keeps its name
       // (src/queries.ts, src/app/actions.ts, e2e/Live.tsx; e2e/action/actions.ts beside later/action/actions.ts).

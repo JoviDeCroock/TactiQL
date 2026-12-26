@@ -137,15 +137,22 @@ export abstract class Transforms extends ModuleDiagnostics {
     // Code of lazy components a query renders for certain: their imports start with it (see link/lazy-code.ts). With server components
     // only in a `'use client'` module: a server's module that imports a component compiles it for the server.
     const client = !this.config.serverComponents || this.server().isClientBoundary(this.serverSourceFile(analysis.file)!);
+    const loaders = new Map<number, string>();
     if (features && client && operations.some((linked) => linked.loads)) {
       const install = analysis.binding('$tactiqlLazyCode');
       declarations = `import { installLazyCode as ${install} } from ${JSON.stringify(`${features}/lazy-code`)};` + declarations;
+      // A loader that only its own call may run (`dynamic(() => import('./Details'))`) is held in a variable as that call is made.
+      const heldLoader = (start: number) => {
+        if (!loaders.has(start)) loaders.set(start, analysis.binding(`$tactiqlLoader${loaders.size || ''}`));
+        return `() => ${loaders.get(start)}?.()`;
+      };
       for (const [operation, { loads }] of linkedOf) {
         if (!loads) continue;
-        const codes = loads.map(({ specifier, when }) => `[() => import(${JSON.stringify(specifier)})${when.length ? `, ${JSON.stringify(when)}` : ''}]`);
+        const codes = loads.map(({ code, when }) => `[${typeof code === 'string' ? `() => import(${JSON.stringify(code)})` : heldLoader(code)}${when.length ? `, ${JSON.stringify(when)}` : ''}]`);
         declarations += `${install}(${analysis.artifactBinding(operation)}, [${codes.join(', ')}]);`;
       }
     }
+    if (loaders.size) declarations = `let ${[...loaders.values()].join(', ')};` + declarations;
     if (compacted) {
       declarations = `import { compactArtifact as ${analysis.binding('$tactiqlArtifact')} } from ${JSON.stringify(core)};const ${analysis.binding('$tactiqlTypes')} = ${JSON.stringify(lists.lists)};` + declarations;
     }
@@ -185,7 +192,7 @@ export abstract class Transforms extends ModuleDiagnostics {
     const edits = analysis.rewrites((operation) => analysis.ambientVariables(linkedOf.get(operation)!.variables), verify, analysis.keyRewrites(keySites));
     // `<Later>` is handed the objects its parts arrive on, as this module's compiled code reads them.
     edits.push(...analysis.laterEdits(edits, (site) => this.laterKeys(site)));
-    edits.push(...imports, ...snapshots);
+    edits.push(...imports, ...snapshots, ...[...loaders].map(([start, name]) => ({ start, end: start, text: `${name} = ` })));
     // The check's helper comes from the framework-free core where there is one: a module of
     // definitions compiled with the check loads no view library either.
     if (verify) declarations = analysis.verifyDeclarations(coreRuntimeOf(this.config.runtime) ?? this.config.runtime) + declarations;

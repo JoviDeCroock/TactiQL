@@ -300,6 +300,12 @@ The **Takes** column says which of three things a place uses:
 | --- | --- | --- | --- | --- |
 | `sinkInput` | 1 | type | Only whether the checker resolved a signature at all: an input with no parameter to land in is an error or read whole. | `optimistic/src/calls/CallErrors.tsx` |
 
+### `analysis/callbacks/loaded-components.ts`
+
+| Method | Sites | Takes | A callee that is a value | Pinned by |
+| --- | --- | --- | --- | --- |
+| `isReactLazy` | 1 | outside | Only when the component's code loads, never what is fetched: a call that is not known to be React's `lazy()` has its own loader run beside the query, or none. | `soundness/src/soundness/lazyParents.tsx` |
+
 ### `analysis/callbacks/library-keys.ts`
 
 | Method | Sites | Takes | A callee that is a value | Pinned by |
@@ -1206,6 +1212,7 @@ analysis.
 | `readLazyComponent` | 1 | nodes | what a loaded module exports (through `exportsNamed`), followed to a function |
 | `constLoader` | 1 | nodes | a const's initializer (a loader) |
 | `lazyThrough` | 1 | nodes | a const's initializer |
+| `isReactLazy` | 1 | path | whether the function a loader is handed to is of React's or Preact's packages (by the package.json's name) |
 | `unreadLoaderWhy` | 2 | nodes | a const's initializer (a message only) |
 | `passedFor` | 1 | own |  |
 | `madeBy` | 1 | nodes | a const's initializer |

@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
 import { GENERATED } from '../generated';
 import { LATER_ROUTES } from './fixtures/later';
+import { LAZY_ROUTES } from './fixtures/lazy-code';
 import { PAGE_ROUTES } from './fixtures/pages';
 import { VISITOR_ROUTES } from './fixtures/visitors';
 import { root, tactiqlBin } from './harness';
@@ -20,7 +21,7 @@ import { root, tactiqlBin } from './harness';
  * after: they show how hydration behaves (see `FIXTURES`).
  */
 export const FIXTURES_DIR = 'src/app/e2e';
-const FIXTURES: Record<string, string> = { ...PAGE_ROUTES, ...VISITOR_ROUTES, ...LATER_ROUTES };
+const FIXTURES: Record<string, string> = { ...PAGE_ROUTES, ...VISITOR_ROUTES, ...LATER_ROUTES, ...LAZY_ROUTES };
 
 /**
  * The routes of the Cache Components builds besides the fixtures' (\`*.cc.tsx\`, see \`env\`):

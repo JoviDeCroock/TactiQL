@@ -1,11 +1,15 @@
 /**
  * Components a loader names: `lazy(() => import('./Row'))`, `dynamic(...)`, and why a loader is not followed.
  */
+import { dirname } from 'node:path';
 import type { Entry } from '../analysis-results.ts';
 import type { FnNode } from '../analysis-types.ts';
 import type { Ast } from '../../checker/backend.ts';
+import type { LoadedCode } from '../../ir.ts';
+import { RENDER_HOOK_PACKAGES } from '../analyze-tables.ts';
 import { isExternalPath } from '../builtins.ts';
 import { loadedBy, loaderArgument, loadsModule, replacedBy, type Loaded } from '../../project/loader.ts';
+import { MANIFESTS } from '../../shared/own-packages.ts';
 import { MemberWrites } from './member-writes.ts';
 
 export abstract class LoadedComponents extends MemberWrites {
@@ -76,7 +80,7 @@ export abstract class LoadedComponents extends MemberWrites {
    * The `lazy()` / `dynamic()` call a JSX tag renders the function of `entry` through (`const Details = lazy(() => import('./Details'))`,
    * `memo(lazy(...))`), as written, for `tactiql why`, and what it imports; undefined when it renders it some other way.
    */
-  protected lazyThrough(tag: Ast.Node, entry: Entry): { through: string; loads: { specifier: string; file: string } } | undefined {
+  protected lazyThrough(tag: Ast.Node, entry: Entry): { through: string; loads: LoadedCode } | undefined {
     const k = this.kind;
     const visit = (expression: Ast.Node, depth: number): Ast.CallExpression | undefined => {
       if (depth > 6) return undefined;
@@ -104,8 +108,23 @@ export abstract class LoadedComponents extends MemberWrites {
     const { specifier } = lazy.loaded;
     return {
       through: (call.getSourceFile().fileName === this.file ? this.text(call) : this.foreignText(call)).replace(/\s+/g, ' '),
-      loads: { specifier: specifier.text, file: specifier.getSourceFile().fileName },
+      loads: { specifier: specifier.text, file: specifier.getSourceFile().fileName, ...(this.isReactLazy(call) ? {} : { loader: this.loaderStart(call) }) },
     };
+  }
+
+  /** `lazy()` of React or Preact, which bundlers leave as it is: the only function of theirs whose result renders what a loader loads. */
+  private isReactLazy(call: Ast.CallExpression): boolean {
+    const path = this.signatureOf(call).declaration?.path;
+    return !!path && RENDER_HOOK_PACKAGES.has(MANIFESTS.nearest(dirname(path))?.name ?? '');
+  }
+
+  /** Where the loader function of a call starts, when it is written at the top of this module (`dynamic(() => import('./Details'))`); -1 otherwise. */
+  private loaderStart(call: Ast.CallExpression): number {
+    const first = loaderArgument(this.kind, call);
+    const loader = first && this.constLoader(first);
+    if (!loader || loader.kind === this.kind.MethodDeclaration || loader.getSourceFile().fileName !== this.file) return -1;
+    for (let node = loader.parent; node; node = node.parent) if (this.isFunctionBoundary(node)) return -1;
+    return loader.getStart(this.sourceFile);
   }
 
   /** Why the loader of a `lazy()` / `dynamic()` call is not read (see `lazyComponent`), for its error. */

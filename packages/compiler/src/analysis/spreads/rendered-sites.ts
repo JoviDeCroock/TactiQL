@@ -2,10 +2,13 @@
  * Whether a component is certain to render once its parent has its data: what the code of a component made with
  * `lazy()` or `dynamic()` may be loaded for before it does (see `lazyLoads` in link/lazy-code.ts).
  */
+import { dirname } from 'node:path';
 import type { Ast } from '../../checker/backend.ts';
 import type { RootIR } from '../../ir.ts';
 import { LATER } from '../../schema/codegen.ts';
 import { same } from '../../shared/node-keys.ts';
+import { MANIFESTS } from '../../shared/own-packages.ts';
+import { RENDER_HOOK_PACKAGES } from '../analyze-tables.ts';
 import { isExternalPath } from '../builtins.ts';
 import { LaterParts } from './later-parts.ts';
 
@@ -140,7 +143,7 @@ export abstract class RenderedSites extends LaterParts {
     if (symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.facts.aliased(symbol);
     const { name: known, declarations } = symbol;
     if (declarations.some((declaration) => declaration.path === this.host.generatedPath)) return OWN_RENDER_CHILDREN.has(known);
-    if (RENDER_CHILDREN.has(known) && declarations.some((declaration) => /\/(?:@types\/react|react|preact)\//.test(declaration.path) && isExternalPath(declaration.path))) return true;
+    if (RENDER_CHILDREN.has(known) && declarations.some((declaration) => isExternalPath(declaration.path) && RENDER_HOOK_PACKAGES.has(MANIFESTS.nearest(dirname(declaration.path))?.name ?? ''))) return true;
     return declarations.some((declaration) => {
       const node = declaration.resolve();
       return node?.kind === k.ClassDeclaration && (node as Ast.ClassDeclaration).members.some((member) => {

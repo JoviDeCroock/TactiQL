@@ -146,6 +146,9 @@ when it renders, so nobody downloads code they do not need:
   `Suspense`, `<Later>`, `QueryBoundary`, context providers and error boundaries always render theirs.
 - when several components read the same definition or hook, since any of them may be the one on screen
 - in a server component, or during server rendering
+- when the component is made with `next/dynamic` or another library's wrapper in a different file than
+  the query. Move the `dynamic()` call next to the query, or use React's `lazy()`, which works from any
+  file.
 
 ## Lists and maps you fill
 

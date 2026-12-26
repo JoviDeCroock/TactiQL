@@ -73,6 +73,17 @@ export interface FieldNode {
   perSet?: true | undefined;
 }
 
+/**
+ * What a `lazy()` / `dynamic()` call imports: the specifier as written, and the module it is written in. `loader`: where the function
+ * that imports it starts there, for a call other than React's `lazy()`: a bundler may give the import inside `dynamic()` a chunk of its
+ * own (Next.js does), so only that function loads the code the component renders with. -1: not one the module can keep a hold of.
+ */
+export interface LoadedCode {
+  readonly specifier: string;
+  readonly file: string;
+  readonly loader?: number;
+}
+
 export interface SpreadNode {
   name: string;
   /** File whose analysis defines the fragment. */
@@ -104,8 +115,8 @@ export interface SpreadNode {
   bindings?: readonly Argument[] | undefined;
   /** The `lazy()` / `dynamic()` call the component is loaded through (`lazy(() => import('./Details'))`), for `tactiql why`. */
   through?: string | undefined;
-  /** What that call imports: the specifier as written, and the module it is written in (see link/lazy-code.ts). */
-  loads?: { readonly specifier: string; readonly file: string } | undefined;
+  /** What that call imports (see link/lazy-code.ts). */
+  loads?: LoadedCode | undefined;
   /**
    * Spread where a callback is called with the data: the compiler's own bookkeeping of
    * what the callback reads, merged into the set when it can be (see `isMerged` in operation-link.ts).

@@ -1,7 +1,8 @@
 /**
  * The code of a lazy component loads with the query it reads (link/lazy-code.ts): the query's module starts the import of
  * each component made with `lazy()` or `dynamic()` that renders for certain once the data is there, and of no other: code that
- * may not be needed is asked for when it renders, as before.
+ * may not be needed is asked for when it renders, as before. A `lazy()` of React is given an import beside the query; any other
+ * call (`dynamic()` of Next.js, whose import a bundler gives a chunk of its own) has its own loader run.
  */
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -31,12 +32,16 @@ export function ${name}({ id${props ? `, ${props.split(':')[0]}` : ''} }: { id: 
 
 const PAGES = `
 import { Component, lazy, memo, Suspense, createContext, useState, type ReactNode } from 'react';
+import dynamic from 'next/dynamic';
 import { defineQuery, startQuery, Later, QueryBoundary, type Todo } from './graphql';
 import { Card, Closed } from './parts/Card';
-import { Panel } from './parts/Panel';
+import { Panel, Shown } from './parts/Panel';
 
 const Rare = lazy(() => import('./parts/Rare'));
 const Picked = memo(lazy(() => import('./parts/Rare').then((m) => ({ default: m.Named }))));
+const Browser = memo(dynamic(() => import('./parts/Rare'), { ssr: false }));
+const load = async () => (await import('./parts/Rare')).Named;
+const Held2 = dynamic({ loader: load });
 const Theme = createContext('light');
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -55,6 +60,8 @@ ${page('State', 'const [open, setOpen] = useState(false);\n  if (!todo) return n
 ${page('ExitOnData', 'if (!todo || todo.done) return null;\n  return <Rare todo={todo} />;')}
 ${page('Held', 'if (!todo) return null;\n  const rare = <Rare todo={todo} />;\n  return <div>{todo.done ? rare : null}</div>;')}
 ${page('AsProp', 'if (!todo) return null;\n  return <Closed footer={<Rare todo={todo} />} />;')}
+${page('Dynamic', 'if (!todo) return null;\n  return <div><Browser todo={todo} />{open && <Held2 todo={todo} />}</div>;', 'open: boolean')}
+${page('DynamicElsewhere', 'if (!todo) return null;\n  return <Shown todo={todo} />;')}
 ${page('Prop2', 'if (!todo) return null;\n  return <div>{open && todo.done && <Rare todo={todo} />}</div>;', 'open: boolean')}
 const single = defineQuery((query, { id }: { id: string }) => query.todo({ id }));
 export function ReadsSingle({ id }: { id: string }) {
@@ -95,9 +102,15 @@ export function Named({ todo }: { todo: Todo }) { return <b>{todo.text}</b>; }`,
   'parts/Card.tsx': `import type { ReactNode } from 'react';
 export function Card({ children }: { children: ReactNode }) { return Math.random() > 2 ? <div>{children}</div> : null; }
 export function Closed(props: { footer: ReactNode }) { return null; }`,
+  '../node_modules/next/package.json': '{ "name": "next", "types": "index.d.ts" }',
+  '../node_modules/next/dynamic.d.ts': `import type { ComponentType } from 'react';
+export default function dynamic<P>(loader: (() => Promise<ComponentType<P> | { default: ComponentType<P> }>) | { loader: () => Promise<ComponentType<P>> }, options?: { ssr?: boolean }): ComponentType<P>;`,
   'parts/Panel.tsx': `import { lazy } from 'react';
+import dynamic from 'next/dynamic';
 import type { Todo } from '../graphql';
 const Deep = lazy(() => import('./Rare'));
+const Next = dynamic(() => import('./Rare'));
+export function Shown({ todo }: { todo: Todo }) { return <Next todo={todo} />; }
 export function Panel({ todo }: { todo: Todo }) { return <section>{todo.text}{todo.done}${panel}</section>; }`,
 });
 
@@ -141,8 +154,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the code of lazy components 
         return loadsIn(result.code!);
       };
       const always = '[[() => import("./parts/Rare")]]';
-      const certain = { Exit: always, Wrapped: always, InLater: always, Prop: '[[() => import("./parts/Rare"), ["open"]]]', ThroughPanel: always, useOne: always };
+      const certain = { Exit: always, Wrapped: always, InLater: always, Prop: '[[() => import("./parts/Rare"), ["open"]]]', ThroughPanel: always, useOne: always, Dynamic: '[[() => $tactiqlLoader?.()], [() => $tactiqlLoader1?.(), ["open"]]]' };
       expect(loads()).toEqual(certain);
+      const { code } = session.transform(join(root, 'src/pages.tsx'), PAGES)!;
+      expect(code).toContain('let $tactiqlLoader, $tactiqlLoader1;');
+      expect(code).toContain("const Browser = memo(dynamic($tactiqlLoader = () => import('./parts/Rare'), { ssr: false }));");
+      expect(code).toContain("const load = $tactiqlLoader1 = async () => (await import('./parts/Rare')).Named;");
 
       // The document stays the same: only whether the component renders changes, in another module.
       write({ 'parts/Panel.tsx': files('{todo.done && <Deep todo={todo} />}')['parts/Panel.tsx']! });

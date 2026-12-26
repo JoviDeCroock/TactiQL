@@ -20,6 +20,7 @@ import { cacheComponents } from './next/cache-components';
 import { nextDev } from './next/dev';
 import { notesOnTheFixtures, writeFixtures } from './next/fixtures';
 import { ownTsconfigs, removeOwnTsconfigs, root, running, runningDev, status, statusBefore, timings } from './next/harness';
+import { lazyCodeOnStart } from './next/lazy-code';
 import { laterOnStart } from './next/later-tab';
 import { pagesOnStart, streamedPromise } from './next/pages';
 import { sharedCompiler } from './next/shared-compiler';
@@ -62,6 +63,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
   laterOnStart(app);
   visitorsOnStart(app);
   pagesOnStart(app);
+  lazyCodeOnStart(bundler, app);
   builtAgain(bundler, app);
 });
 

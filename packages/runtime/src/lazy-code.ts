@@ -5,8 +5,8 @@
  */
 import { features } from './features.ts';
 
-/** An import, and the Boolean variables of the query that say its component renders (all of them; none: it always does). */
-export type LazyCode = readonly [load: () => Promise<unknown>, when?: readonly string[]];
+/** An import (nothing where a bundler left out the loader that has it), and the Boolean variables of the query that say its component renders (all of them; none: it always does). */
+export type LazyCode = readonly [load: () => Promise<unknown> | undefined, when?: readonly string[]];
 
 /** What each artifact's queries have left to load: an import runs once, whichever variables it was for. */
 const waiting = new WeakMap<object, readonly LazyCode[]>();
@@ -18,7 +18,7 @@ function load(artifact: object, variables: Readonly<Record<string, unknown>>): v
   const left = codes.filter(([start, when]) => {
     if (when?.some((name) => variables[name] !== true)) return true;
     // One that fails is not reported here: the component's own import fails when it renders, where a boundary shows it.
-    start().catch(() => {});
+    start()?.catch(() => {});
     return false;
   });
   if (left.length) waiting.set(artifact, left);
