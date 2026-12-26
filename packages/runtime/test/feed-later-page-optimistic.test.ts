@@ -25,6 +25,7 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { afterCacheExchange } from '../src/index.ts';
 import { requestLog } from '../src/testing.ts';
 import { build, scratch, viewOf, type Framework, withoutShapes } from './compiled-project.ts';
+import { feedsOf } from './later-page-feeds.ts';
 import { until } from './scenarios.ts';
 import { window } from './dom.ts';
 
@@ -91,53 +92,7 @@ export { assigns, seen } from './Row';
 export { calls } from './Todos';
 `;
 
-const feeds = {
-  root: {
-    'Todos.tsx': list('', '(query, after: string | null = null) => query.todos({ first: 1, after })'),
-    'Page.tsx': `import { Todos } from './Todos';
-${exported}
-export function Page() {
-  return <Todos />;
-}
-`,
-  },
-  key: {
-    'Todos.tsx': list(
-      'Project',
-      'parent,\n    (project, after: string | null = null) => project.todos({ first: 1, after })',
-    ),
-    'Page.tsx': `import { startQuery } from './graphql';
-import { Todos } from './Todos';
-${exported}
-export function Page() {
-  const project = startQuery().project({ id: 'p1' });
-  return project ? <Todos parent={project} /> : null;
-}
-`,
-  },
-  path: {
-    'Todos.tsx': list('Board', 'parent,\n    (board, after: string | null = null) => board.todos({ first: 1, after })'),
-    'Page.tsx': `import { startQuery } from './graphql';
-import { Todos } from './Todos';
-${exported}
-export function Page() {
-  const board = startQuery().board({ name: 'main' });
-  return board ? <Todos parent={board} /> : null;
-}
-`,
-  },
-  union: {
-    'Todos.tsx': list('Board', 'parent,\n    (board, after: string | null = null) => board.todos({ first: 1, after })'),
-    'Page.tsx': `import { startQuery } from './graphql';
-import { Todos } from './Todos';
-${exported}
-export function Page() {
-  const pinned = startQuery().pinned;
-  return pinned?.__typename === 'Board' ? <Todos parent={pinned} /> : null;
-}
-`,
-  },
-} as const;
+const feeds = feedsOf(list, exported);
 type Feed = keyof typeof feeds;
 
 /**

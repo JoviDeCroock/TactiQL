@@ -2,7 +2,7 @@ import { cpSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Window } from 'happy-dom';
-import { Client, CombinedError, cacheExchange, subscriptionExchange, type ExecutionResult } from '@urql/core';
+import { Client, CombinedError, cacheExchange, subscriptionExchange } from '@urql/core';
 import { h, render } from 'preact';
 import { act } from 'preact/test-utils';
 import { renderToStringAsync } from 'preact-render-to-string';
@@ -12,6 +12,7 @@ import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
 import type { OperationArtifact } from '../src/index.ts';
 import { installMutations } from '../src/mutations.ts';
 import { Provider, startMutation, startQuery, startSubscription } from '../src/preact.ts';
+import { createTestClient } from './test-client.ts';
 
 // Mutations built by hand, not by the compiler, which would install the store of mutations where they are.
 installMutations();
@@ -130,62 +131,6 @@ describe('executors in the browser (Preact)', () => {
     }
   });
   afterAll(() => window.close());
-
-  interface Stream {
-    kind: string;
-    query: string | undefined;
-    variables: Record<string, unknown> | undefined;
-    next(result: ExecutionResult): void;
-    complete(): void;
-    closed: boolean;
-  }
-
-  function createTestClient(respond: (variables: Record<string, unknown>) => ExecutionResult = () => ({ data: {} })) {
-    const streams: Stream[] = [];
-    const client = new Client({
-      url: 'http://localhost/graphql',
-      exchanges: [
-        subscriptionExchange({
-          enableAllOperations: true,
-          forwardSubscription: (request, operation) => ({
-            subscribe(sink) {
-              const stream: Stream = {
-                kind: operation.kind,
-                query: request.query,
-                variables: request.variables as Record<string, unknown> | undefined,
-                next: (result) => sink.next(result),
-                complete: () => sink.complete(),
-                closed: false,
-              };
-              streams.push(stream);
-              if (operation.kind === 'mutation') {
-                Promise.resolve().then(() => {
-                  // A respond that throws must fail the render, not leave it waiting for good.
-                  let result: ExecutionResult;
-                  try {
-                    result = respond(stream.variables ?? {});
-                  } catch (error) {
-                    result = {
-                      errors: [{ message: `the test's respond threw: ${String((error as Error)?.message ?? error)}` }],
-                    } as never;
-                  }
-                  sink.next(result);
-                  sink.complete();
-                });
-              }
-              return {
-                unsubscribe() {
-                  stream.closed = true;
-                },
-              };
-            },
-          }),
-        }),
-      ],
-    });
-    const open = () => streams.filter((stream) => stream.kind === 'subscription' && !stream.closed);
-    return { client, streams, open };
-  }
 
   let container: Element | undefined;
   afterEach(() => {

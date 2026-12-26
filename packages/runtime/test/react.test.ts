@@ -1,7 +1,8 @@
-import { Client, CombinedError, subscriptionExchange, type ExecutionResult } from '@urql/core';
+import { CombinedError, type Client } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { OperationArtifact } from '../src/index.ts';
 import './dom.ts';
+import { createTestClient } from './test-client.ts';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -10,61 +11,6 @@ const { createRoot } = await import('react-dom/client');
 const { Provider, startMutation, startQuery, startSubscription } = await import('../src/react.ts');
 // Mutations built by hand, not by the compiler, which would install the store of mutations where they are.
 (await import('../src/mutations.ts')).installMutations();
-
-interface Stream {
-  kind: string;
-  variables: Record<string, unknown> | undefined;
-  next(result: ExecutionResult): void;
-  complete(): void;
-  closed: boolean;
-}
-
-/** A client whose transport the test drives by hand; queries and mutations get `respond`'s answer. */
-function createTestClient(respond: (variables: Record<string, unknown>) => ExecutionResult = () => ({ data: {} })) {
-  const streams: Stream[] = [];
-  const client = new Client({
-    url: 'http://localhost/graphql',
-    exchanges: [
-      subscriptionExchange({
-        enableAllOperations: true,
-        forwardSubscription: (request, operation) => ({
-          subscribe(sink) {
-            const stream: Stream = {
-              kind: operation.kind,
-              variables: request.variables as Record<string, unknown> | undefined,
-              next: (result) => sink.next(result),
-              complete: () => sink.complete(),
-              closed: false,
-            };
-            streams.push(stream);
-            if (operation.kind === 'mutation' || operation.kind === 'query') {
-              Promise.resolve().then(() => {
-                // A respond that throws must fail the render, not leave it waiting for good.
-                let result: ExecutionResult;
-                try {
-                  result = respond(stream.variables ?? {});
-                } catch (error) {
-                  result = {
-                    errors: [{ message: `the test's respond threw: ${String((error as Error)?.message ?? error)}` }],
-                  } as never;
-                }
-                sink.next(result);
-                sink.complete();
-              });
-            }
-            return {
-              unsubscribe() {
-                stream.closed = true;
-              },
-            };
-          },
-        }),
-      }),
-    ],
-  });
-  const open = () => streams.filter((stream) => stream.kind === 'subscription' && !stream.closed);
-  return { client, streams, open };
-}
 
 const subscription: OperationArtifact = {
   kind: 'subscription',
@@ -98,6 +44,33 @@ async function mount<P>(client: Client, render: (props: P) => unknown, props: P,
   cleanup = () => root.unmount();
   await update(props);
   return update;
+}
+
+/** Renders `Probe` under an error boundary (then runs `step`); returns the errors it caught. */
+async function catching(client: Client, Probe: () => null, step?: () => void) {
+  const caught: unknown[] = [];
+  class Boundary extends Component<{ children: unknown }, { error?: unknown }> {
+    override state: { error?: unknown } = {};
+    static getDerivedStateFromError(error: unknown) {
+      caught.push(error);
+      return { error };
+    }
+    override render() {
+      return this.state.error ? null : (this.props.children as never);
+    }
+  }
+  const root = createRoot(document.createElement('div') as unknown as Element);
+  cleanup = () => root.unmount();
+  const consoleError = console.error;
+  console.error = () => {};
+  try {
+    const tree = createElement(Boundary, null, createElement(Suspense, { fallback: null }, createElement(Probe)));
+    await act(async () => root.render(createElement(Provider, { value: client }, tree)));
+    if (step) await act(async () => step());
+  } finally {
+    console.error = consoleError;
+  }
+  return caught;
 }
 
 const event = (id: string) => ({ data: { todoAdded: { __typename: 'Todo', id } } });
@@ -233,35 +206,15 @@ describe('startSubscription (React)', () => {
 
   it('throws errors while rendering, for an error boundary', async () => {
     const { client, open } = createTestClient();
-    const caught: unknown[] = [];
-    class Boundary extends Component<{ children: unknown }, { error?: unknown }> {
-      override state: { error?: unknown } = {};
-      static getDerivedStateFromError(error: unknown) {
-        caught.push(error);
-        return { error };
-      }
-      override render() {
-        return this.state.error ? null : (this.props.children as never);
-      }
-    }
-    const container = document.createElement('div');
-    const root = createRoot(container as unknown as Element);
-    const Probe = () => {
-      const executor = startSubscription() as (...args: unknown[]) => unknown;
-      executor(subscription, 'todoAdded', { listId: 'a' });
-      return null;
-    };
-    const consoleError = console.error;
-    console.error = () => {};
-    try {
-      await act(async () =>
-        root.render(createElement(Provider, { value: client }, createElement(Boundary, null, createElement(Probe)))),
-      );
-      await act(async () => open()[0]!.next({ errors: [{ message: 'Nope' }] } as never));
-    } finally {
-      console.error = consoleError;
-    }
-    cleanup = () => root.unmount();
+    const caught = await catching(
+      client,
+      () => {
+        const executor = startSubscription() as (...args: unknown[]) => unknown;
+        executor(subscription, 'todoAdded', { listId: 'a' });
+        return null;
+      },
+      () => open()[0]!.next({ errors: [{ message: 'Nope' }] } as never),
+    );
     // React renders once more before giving up; it is the same error both times.
     expect(new Set(caught).size).toBe(1);
     expect(caught[0]).toBeInstanceOf(CombinedError);
@@ -325,37 +278,15 @@ describe('startQuery (React)', () => {
       id: 'list',
       document: 'query List_Query { todos { __typename id } }',
     };
-    const caught: unknown[] = [];
     const read: unknown[] = [];
-    class Boundary extends Component<{ children: unknown }, { error?: unknown }> {
-      override state: { error?: unknown } = {};
-      static getDerivedStateFromError(error: unknown) {
-        caught.push(error);
-        return { error };
-      }
-      override render() {
-        return this.state.error ? null : (this.props.children as never);
-      }
-    }
-    const Probe = () => {
+    const caught = await catching(client, () => {
       const data = startQuery(list) as { todos: { id: string }[] };
       // The compiler sees through the generated types, never through \`any\`.
       const todo = data.todos[0] as any;
       read.push(todo.id);
       read.push(todo.text);
       return null;
-    };
-    const container = document.createElement('div');
-    const root = createRoot(container as unknown as Element);
-    const consoleError = console.error;
-    console.error = () => {};
-    try {
-      const tree = createElement(Boundary, null, createElement(Suspense, { fallback: null }, createElement(Probe)));
-      await act(async () => root.render(createElement(Provider, { value: client }, tree)));
-    } finally {
-      console.error = consoleError;
-    }
-    cleanup = () => root.unmount();
+    });
     expect(read).toEqual(['t1', 't1']); // React renders once more before giving up
     expect(String(caught[0])).toContain('tactiql: "text" was read from the data of List_Query at todos.0');
   });

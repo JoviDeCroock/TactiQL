@@ -24,6 +24,7 @@ import { afterCacheExchange } from '../src/reasons.ts';
 import { connect, refetch } from '../src/signals.ts';
 import { requestLog } from '../src/testing.ts';
 import { until } from './scenarios.ts';
+import { createServer } from './versioned-server.ts';
 
 const definition: CompiledDefinition = {
   arity: 0,
@@ -46,32 +47,6 @@ const bump: OperationArtifact = {
 };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function createServer() {
-  const server = {
-    version: 0,
-    requests: 0,
-    held: [] as { request: number; release: () => void }[],
-    fetch: (async (_url: unknown, init?: { body?: unknown }) => {
-      const body = JSON.parse(String(init?.body)) as { query: string };
-      if (body.query.includes('mutation')) {
-        server.version++;
-        return Response.json({ data: { bump: true } });
-      }
-      const request = ++server.requests;
-      const text = `v${server.version}#${request}`;
-      if (request > 1) await new Promise<void>((release) => server.held.push({ request, release }));
-      return Response.json({ data: { todo: { __typename: 'Todo', id: 't1', text } } });
-    }) as unknown as typeof fetch,
-    release(request: number) {
-      const index = server.held.findIndex((each) => each.request === request);
-      if (index < 0)
-        throw new Error(`request ${request} is not held (held: ${server.held.map((each) => each.request).join(',')})`);
-      server.held.splice(index, 1)[0]!.release();
-    },
-  };
-  return server;
-}
 
 const keys = { Todo: (todo: { id?: unknown }) => String(todo.id) };
 const passthrough = (): Exchange => mapExchange({ onOperation: (operation) => operation });
