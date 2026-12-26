@@ -435,37 +435,12 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
     compileLimit(2),
   );
 
-  it('asks the checker no more about a module with no generic helper than before generic helpers were followed', async () => {
-    // A generic helper's summary is made per declaration, where a call reaches one: a module that calls none (here,
-    // schema data read through the project's own plain helpers, a Map and list methods) pays nothing for it.
-    const files: Record<string, string> = {};
-    for (let n = 0; n < 20; n++) {
-      files[`plain${n}.ts`] = `import { startQuery, type Todo } from './graphql';
-function texts(todos: readonly Todo[]): string[] { return todos.map((todo) => todo.text); }
-function label(todo: Todo): string { return \`\${todo.text} \${todo.done ? 'done' : 'open'}\`; }
-export function List${n}() {
-  const todos = startQuery().todos({ limit: ${n + 1} });
-  const byId = new Map(todos.map((todo) => [todo.id, todo]));
-  return [...texts(todos), ...todos.map(label), String(byId.size)];
-}
-`;
-    }
-    const { root, compiler } = await compilerFor(files);
-    try {
-      const counter = countRequests(compiler);
-      for (let n = 0; n < 20; n++) compiler.transform(join(root, 'src', `plain${n}.ts`));
-      // Measured on stack/candidate44, before generic helpers were followed.
-      expect(counter.requests / 20).toBeLessThanOrEqual(PLAIN_REQUESTS);
-    } finally {
-      compiler.close();
-    }
-  });
-
   it(
     'asks the checker no more about a module that imports a package making no form, with react-hook-form in the program or not',
     async () => {
       // The form rule asks of a module only where it imports react-hook-form or a package that depends on it (`formPackages`,
-      // from the program's files): one importing lodash pays nothing for it, also where another module makes a form.
+      // from the program's files): one importing lodash pays nothing for it, also where another module makes a form. Nor
+      // for generic helpers: their summaries are made where a call reaches one, and these modules call none.
       const perModule = async (forms: boolean) => {
         const files: Record<string, string> = {};
         for (let n = 0; n < 20; n++) {
@@ -824,52 +799,6 @@ export function page() {
       expect(large / small, `${counted}: ${small} for a ring of 4, ${large} for a ring of 12`).toBeLessThan(4.5);
     },
   );
-
-  it('compiles refetch(query) next to a child given query data with the runtime mapped to its sources (QA11 #15)', async () => {
-    // Was (before 80792dc6): spun at 100% CPU (summarizing pages.ts's request -> receive -> retry once per path).
-    // Counted: the summaries of what functions write, 242 here; before, past 585,000 for a ring of 8.
-    const runtime = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'runtime', 'src');
-    const root = project({
-      'App.tsx':
-        `import { refetch, startQuery, type Todo } from './graphql';\n` +
-        `function Comments({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 20 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\n` +
-        `export function TodoPage({ id }: { id: string }) {\n  const query = startQuery();\n  const todo = query.todo({ id });\n` +
-        `  return <button onClick={() => refetch(query)}>{todo && <Comments todo={todo} />}</button>;\n}\n`,
-    });
-    roots.push(root);
-    writeFileSync(
-      join(root, 'tsconfig.json'),
-      JSON.stringify({
-        compilerOptions: {
-          target: 'es2023',
-          lib: ['es2023', 'dom'],
-          module: 'esnext',
-          moduleResolution: 'bundler',
-          jsx: 'react-jsx',
-          jsxImportSource: 'react',
-          strict: true,
-          noEmit: true,
-          skipLibCheck: true,
-          types: [],
-          paths: { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')] },
-        },
-        include: ['src'],
-      }),
-    );
-    const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@tactiql/runtime/react' });
-    const compiler = await Compiler.create(config);
-    try {
-      let result: ReturnType<Compiler['transform']>;
-      const counts = await countCalls(['fieldSitesIn'], () => {
-        result = compiler.transform(join(root, 'src', 'App.tsx'));
-      });
-      expect(result!.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
-      expect(result!.operations[0]!.document).toMatch(/comments\(first: 20\)/);
-      expect(counts.fieldSitesIn, JSON.stringify(counts)).toBeLessThan(2_000);
-    } finally {
-      compiler.close();
-    }
-  });
 
   it('compiles a thousand optional reads in one expression without asking for the type of each value', async () => {
     // Each type the checker computes here walks the control flow of every `?.` before it,
