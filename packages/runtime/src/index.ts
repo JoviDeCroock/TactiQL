@@ -240,10 +240,10 @@ declare const process: { env: { NODE_ENV?: string } };
 const documents = new WeakMap<OperationArtifact, DocumentInput>();
 const artifacts = new WeakMap<object, OperationArtifact>();
 
-/** The artifacts compiled without their document, by id: a cache copies a document (adding `__typename`), keeping its `documentId`. */
+/** The artifacts compiled without their document or with `names`, by id: a cache copies a document (adding `__typename`), keeping its `documentId`. */
 const stripped = new Map<string, OperationArtifact>();
 
-/** The artifact a document was made of by `toDocument`; for one without its text, also a copy of it. */
+/** The artifact a document was made of by `toDocument`; for one in `stripped`, also a copy of it. */
 export function artifactOf(document: unknown): OperationArtifact | undefined {
   if (typeof document !== 'object' || document === null) return undefined;
   return artifacts.get(document) ?? stripped.get((document as { documentId?: string }).documentId ?? '');
