@@ -3,11 +3,11 @@
  */
 import type { Lost, Returned, ReturnStep } from '../analysis-results.ts';
 import { ANY_FIELD, type ComputedMember, type FnNode, type Value } from '../analysis-types.ts';
-import { dependsOnVariable, lazyValue, within } from '../analyze-functions.ts';
+import { lazyValue, within } from '../analyze-functions.ts';
 import { CALLED, COMPUTED, EMPTY, REPORTED } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import type { Unresolved } from '../generic-effects.ts';
-import { type SelectionSet } from '../../ir.ts';
+import { dependsOnVariable, type SelectionSet } from '../../ir.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import type { Lazy } from '../../checker/text-reads.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';

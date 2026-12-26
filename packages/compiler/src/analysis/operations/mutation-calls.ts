@@ -3,10 +3,10 @@
  */
 import { getNullableType, isCompositeType, isInputObjectType, isListType, isObjectType, type GraphQLField, type GraphQLInputType } from 'graphql';
 import type { ExecutorCall, ExecutorMeta, FnNode } from '../analysis-types.ts';
-import { constant, lazyValue, printDefault, responsePath, shortHash } from '../analyze-functions.ts';
+import { lazyValue, printDefault, responsePath, shortHash } from '../analyze-functions.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { codes, type ExtraArgs } from '../../diagnostics/diagnostics.ts';
-import { createSelectionSet, type Argument, type ArgValue, type FragmentIR, type OperationIR } from '../../ir.ts';
+import { constant, createSelectionSet, type Argument, type ArgValue, type FragmentIR, type OperationIR } from '../../ir.ts';
 import { graphqlName } from '../../project/module-names.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import { nearestNames } from '../../shared/nearest-names.ts';
