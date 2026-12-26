@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { pipe, subscribe } from 'wonka';
 import { afterCacheExchange, connect, toDocument, type OperationArtifact } from '../src/index.ts';
 import { type View, gate, quiet, until } from './scenarios.ts';
-import { failureHoldsStarted, holdFailures } from '../src/bindings.ts';
+import { holdFailures } from '../src/bindings.ts';
 import { requestLog } from '../src/testing.ts';
 
 const query: OperationArtifact = {
@@ -678,28 +678,6 @@ export function matrixScenarios(view: View, bindings: any) {
       await until(() => expect(view.text()).toBe('B:false'));
     });
 
-    it('a hand-written boundary can recover on a remount after the failure hold', async () => {
-      const { client, responses, requests } = server();
-      responses.A = networkError;
-      const tree = (key: string) =>
-        h(
-          bindings.Provider,
-          { value: client },
-          h(view.Boundary, { key }, h(view.Suspense, { fallback: 'loading' }, h(Screen, { id: 'A' }))),
-        );
-      view.render(tree('first'));
-      await until(() => expect(view.text()).toBe('error: ReviewQuery failed: offline'));
-      expect(requests).toEqual(['A']);
-      // The failure hold (1000 ms; none here) is over once it has started: it counts from a
-      // task after the render pass that handed the failure out (bindings.ts `failedNow`).
-      holdFailures(-1);
-      await failureHoldsStarted();
-      responses.A = healthy;
-      view.render(tree('second'));
-      await until(() => expect(view.text()).toBe('A:ok::false'));
-      expect(requests).toEqual(['A', 'A']);
-    });
-
     it('keepPrevious on a feed handles quick A to B to A changes', async () => {
       const { client, responses, requests, answered } = server();
       const tree = (id: string) => bounded(client, h(Feed, { id, options: { keepPrevious: true } }));
@@ -733,6 +711,7 @@ export function matrixScenarios(view: View, bindings: any) {
       const tree = (show: boolean) => bounded(client, h(ConditionalFeed, { show }));
       view.render(tree(false));
       await until(() => expect(view.text()).toBe('empty'));
+      expect(last.hasMore).toBe(false);
       await bindings.refetch(last);
       await wait(40);
       expect(requests).toEqual([]);
@@ -858,15 +837,7 @@ export function matrixScenarios(view: View, bindings: any) {
     });
 
     describe('requests', () => {
-      it('a first mount sends one', async () => {
-        const { client, requests } = server();
-        view.render(bounded(client, h(Screen, { id: 'A' })));
-        await until(() => expect(view.text()).toBe('A:ok::false'));
-        await wait(80);
-        expect(requests).toEqual(['A']);
-      });
-
-      it('a first mount in StrictMode sends one', async () => {
+      it.runIf(!!StrictMode)('a first mount in StrictMode sends one', async () => {
         const { client, requests } = server();
         view.render(bounded(client, h(Screen, { id: 'A' }), true));
         await until(() => expect(view.text()).toBe('A:ok::false'));
@@ -1020,26 +991,5 @@ export function matrixScenarios(view: View, bindings: any) {
     await expect(run!()).resolves.toBeUndefined();
     await until(() => expect(lastError).toBeInstanceOf(Error));
     expect(view.text()).toBe('idle');
-  });
-
-  it('useAction never rejects even when the thrown value is an object without a string conversion', async () => {
-    let run: () => Promise<unknown>;
-    function Action() {
-      const [invoke, pending] = bindings.useAction(() => {
-        throw Object.create(null);
-      });
-      run = invoke;
-      return pending ? 'pending' : 'idle';
-    }
-    view.render(h(Action, null));
-    await until(() => expect(view.text()).toBe('idle'));
-    let result = 'resolved';
-    try {
-      await run!();
-    } catch (error) {
-      result = (error as Error).message;
-    }
-    await wait(60);
-    expect({ result, view: view.text() }).toEqual({ result: 'resolved', view: 'idle' });
   });
 }

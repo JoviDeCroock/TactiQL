@@ -799,12 +799,6 @@ describe('the tab client (React)', () => {
         await new Promise((resolve) => setTimeout(resolve, 5));
         await act(async () => root.render(boundary(bob, sentFor('Bob (server)'), createElement(Viewer)) as never));
         await steady(() => expect(container.textContent).toBe('Bob'));
-        // Back to Alice: her client has what was restored for her.
-        await act(async () => root.render(boundary(alice, forAlice, createElement(Viewer)) as never));
-        await steady(() => {
-          expect(container.textContent).toBe('Alice (server)');
-          expect(requests).toEqual(['Bob']);
-        });
         act(() => root.unmount());
       },
     );

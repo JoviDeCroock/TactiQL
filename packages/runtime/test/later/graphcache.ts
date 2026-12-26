@@ -303,7 +303,7 @@ export function graphcacheParts(suite: LaterSuite): void {
     // Graphcache reads a response whose part failed as still coming (`hasNext`) once the reader
     // mounts again: its own ask of the part it lacks is dropped (the fallback shows, nothing sent),
     // and the app's refetch() is one request that settles.
-    const remounted = async () => {
+    it('a part that failed, then the page left and mounted again: nothing sent; refetch() sends one request, settles and shows the part it brings', async () => {
       reset();
       const server = createDeferServer();
       server.failComments = (request) => request === 0;
@@ -334,15 +334,6 @@ export function graphcacheParts(suite: LaterSuite): void {
       );
       expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'query TodoPageQuery (refetch)']);
       log.stop();
-    };
-
-    it(
-      'a part that failed, then the page left and mounted again: nothing sent; refetch() sends one request and settles',
-      remounted,
-    );
-
-    it('a part that failed, then the page left and mounted again: refetch() shows the part it brings', async () => {
-      await remounted();
       await until(() => expect(view.text()).toBe('first;viewer me;hello'));
     });
   });

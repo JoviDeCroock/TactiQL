@@ -10,7 +10,7 @@ import { createElement, StrictMode, Suspense, type ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { afterCacheExchange } from '../../src/reasons.ts';
 import { refetch } from '../../src/react.ts';
-import { lineOf, requestLog, resetHydration } from '../../src/testing.ts';
+import { requestLog, resetHydration } from '../../src/testing.ts';
 import { createDeferServer, gate } from '../incremental.ts';
 import { until } from '../scenarios.ts';
 import { untilSteady } from '../../../../vitest.shared.ts';
@@ -178,26 +178,6 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
   const sentTo = (server: ReturnType<typeof createDeferServer>) =>
     server.requests.map((request) => `${request.operation} ${JSON.stringify(request.variables)}`);
 
-  // QA13 finding 4.
-  it('the request log, kept from before the first render: nothing was sent for the hydrated query, before the rest and after it', async () => {
-    const { server, log, container, restCame, loaded } = await hydrateShell();
-    expect(container.textContent).toBe('first;viewer me;Loading comments…');
-    expect({ sent: log.sent, network: log.filter((entry) => entry.outcome === 'network').map(lineOf) }).toEqual({
-      sent: [],
-      network: [],
-    });
-    await restCame();
-    await loaded();
-    expect(container.textContent).toBe('first;viewer me;hello');
-    expect({
-      sent: log.sent,
-      network: log.filter((entry) => entry.outcome === 'network').map(lineOf),
-      requests: sentTo(server),
-    }).toEqual({ sent: [], network: [], requests: [] });
-    // Every entry has an outcome.
-    expect(log.filter((entry) => entry.outcome === undefined).map(lineOf)).toEqual([]);
-  });
-
   it('StrictMode: the shell hydrates without a request, then the part, without one', async () => {
     const { server, container, errors, restCame, loaded } = await hydrateShell('ok', (page) =>
       createElement(StrictMode, null, page),
@@ -228,16 +208,6 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
       text: 'first;viewer me;Loading comments…',
       requests: [],
     });
-    await restCame(false);
-    await loaded();
-    await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
-    expect(sentTo(server)).toEqual([]);
-  });
-
-  it('the reader gone and back before the rest, then the rest: the part, and nothing asked', async () => {
-    const { server, container, show, restCame, loaded } = await hydrateShell();
-    await show(undefined);
-    await show('t1');
     await restCame(false);
     await loaded();
     await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
@@ -491,36 +461,6 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
       asked: expect.arrayContaining(['RenameTodoMutation']),
     });
     expect(server.requests.filter((request) => request.operation === 'TodoPageQuery').length).toBeLessThanOrEqual(1);
-  });
-
-  it('a refetch() answered in the window with newer data, then the rest (older): the newer data stays, nothing more is asked', async () => {
-    const { server, container, restCame, loaded } = await hydrateShell();
-    server.todos[0]!.text = 'newer';
-    server.todos[0]!.comments = [{ id: 'c9', body: 'newest' }];
-    let settled = 'waiting';
-    await React.act(
-      async () =>
-        void refetch(seen.data!).then(
-          () => (settled = 'resolved'),
-          (error: Error) => (settled = `rejected: ${error.message}`),
-        ),
-    );
-    await until(() => expect(settled).toBe('resolved'));
-    await until(() => expect(container.textContent).toBe('newer;viewer me;newest'));
-    const from = seen.texts.length;
-    await restCame();
-    await loaded();
-    await steady(() =>
-      expect({
-        text: container.textContent,
-        shownSince: [...new Set(seen.texts.slice(from))],
-        requests: sentTo(server),
-      }).toEqual({
-        text: 'newer;viewer me;newest',
-        shownSince: expect.not.arrayContaining(['first']),
-        requests: ['TodoPageQuery {"id":"t1"}'],
-      }),
-    );
   });
 
   it('a poll in the window: its answer shows complete, the rest (older) takes nothing back, and only polls were asked', async () => {

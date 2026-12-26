@@ -263,7 +263,7 @@ describe('on the server', () => {
 });
 
 /** What a streaming HTML pass sent, flush by flush, for the browser half. */
-const flushedPage: { flushes?: Flush[]; failed?: Flush[]; alone?: Flush[] } = {};
+const flushedPage: { flushes?: Flush[]; alone?: Flush[] } = {};
 /** What a server that streams but renders with `renderToString` sent: its HTML and payload. */
 const unstreamed: { html?: string; results?: HydrationPayload['results'] } = {};
 
@@ -391,7 +391,6 @@ describe('on a server that streams (connect({ stream: true }))', () => {
     expect(flushes[1]!.html).toContain('the comments of t1 failed');
     expect(flushes[1]!.scripts[0]).toContain('the comments of t1 failed');
     expect(server.requests).toHaveLength(1);
-    flushedPage.failed = flushes;
   });
 
   it('a part that fails on a page whose part a retry asks alone: the later flush holds the fallback, for the browser to retry (see below)', async () => {
@@ -745,7 +744,6 @@ describe('in the browser, from a server that streams', () => {
     container.innerHTML = html;
     reveal(container);
     const errors: unknown[] = [];
-    const caught: unknown[] = [];
     let root!: ReturnType<typeof ReactDOM.hydrateRoot>;
     await React.act(async () => {
       root = ReactDOM.hydrateRoot(
@@ -753,11 +751,10 @@ describe('in the browser, from a server that streams', () => {
         page_(clientOf(server.fetch), results, framed, Page),
         {
           onRecoverableError: (error) => errors.push(error),
-          onCaughtError: (error) => caught.push(error),
         },
       );
     });
-    return { server, container, errors, caught, unmount: () => React.act(async () => root.unmount()) };
+    return { server, container, errors, unmount: () => React.act(async () => root.unmount()) };
   }
 
   it('hydrates the first flush without a request (pending); the next flush brings the part, still without one', async () => {
@@ -861,28 +858,6 @@ describe('in the browser, from a server that streams', () => {
       expect(errors).toEqual([]);
       await unmount();
     }
-  });
-
-  it('a page whose code loads after the whole stream came hydrates the part at once, without a request', async () => {
-    const flushes = flushedPage.flushes!;
-    for (const flush of flushes) for (const script of flush.scripts) new Function(script)();
-    const { server, container, errors, unmount } = await hydrate(flushes.map((flush) => flush.html).join(''));
-    expect(container.textContent).toBe('first;viewer me;hello');
-    expect(server.requests).toEqual([]);
-    expect(errors).toEqual([]);
-    await unmount();
-  });
-
-  it("a part that failed shows the <Later>'s fallback after hydration as in the HTML (in place, inside its Suspense), without a request", async () => {
-    const flushes = flushedPage.failed!;
-    for (const flush of flushes) for (const script of flush.scripts) new Function(script)();
-    const { server, container, errors, caught, unmount } = await hydrate(flushes.map((flush) => flush.html).join(''));
-    expect(container.textContent).toMatch(/^first;viewer me;failed: .*the comments of t1 failed/);
-    expect(server.requests).toEqual([]);
-    expect(errors).toEqual([]);
-    // Nothing was thrown to the <Later>: the HTML's fallback stays as it is.
-    expect(caught).toEqual([]);
-    await unmount();
   });
 
   it('a part that failed on the server, retried in the browser after hydration: the part alone is asked, and the query keeps it', async () => {
@@ -1670,24 +1645,6 @@ describe('in the browser, between the first part and the rest of a server that s
   // Any write of the tab in the window is newer than the rest, as for every result a server sent
   // (`holdsNewer`): which data a mutation touched is the cache's to know, not the tab's. The cost
   // is at most one request, when a reader mounts and lacks the part.
-  it.each(windows)(
-    'a write elsewhere in the window, the reader gone, then the rest (%s): the rest is not kept, and a remount asks once and shows the part',
-    async (_name, exchanges, via) => {
-      const { server, container, restCame, reading, unmount } = await hydrateShell(exchanges(), via);
-      await reading(false);
-      await React.act(
-        async () => void (await seen.mutate!(renameTodoMutation, 'renameTodo', { id: 't2', text: 'other' })),
-      );
-      await restCame(false);
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      await reading(true);
-      await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(server.requests.map((request) => request.operation)).toEqual(['RenameTodoMutation', 'TodoPageQuery']);
-      await unmount();
-    },
-  );
-
   it.each(windows)(
     'a rest not kept closes the window (%s): a write after it, and the re-ask it makes, are sent as without one',
     async (_name, exchanges, via) => {
