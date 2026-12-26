@@ -34,16 +34,17 @@ export function printInline(node: ValueNode | ArgumentNode | DirectiveNode | Var
   }
 }
 
-export function printValue(value: ArgValue): string {
+/** An argument's value. `variable` writes a variable in a message as the code that gives it, not as a document does. */
+export function printValue(value: ArgValue, variable = (name: string) => `$${name}`): string {
   switch (value.kind) {
     case 'constant':
       return value.text;
     case 'variable':
-      return `$${value.name}`;
+      return variable(value.name);
     case 'list':
-      return `[${value.items.map(printValue).join(', ')}]`;
+      return `[${value.items.map((item) => printValue(item, variable)).join(', ')}]`;
     case 'object':
-      return `{${value.fields.map((field) => `${field.name}: ${printValue(field.value)}`).join(', ')}}`;
+      return `{${value.fields.map((field) => `${field.name}: ${printValue(field.value, variable)}`).join(', ')}}`;
   }
 }
 

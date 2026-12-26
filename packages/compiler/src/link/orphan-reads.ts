@@ -13,6 +13,7 @@
  * or calls, and whatever is spread only inside such code (a followed hand-over exists; its owner is merely not
  * rendered). So does a test's code, and a function where another error is already said.
  */
+import { isEnumType, isScalarType } from 'graphql';
 import type { Ast } from '../checker/backend.ts';
 import type { Compiler } from '../compiler/compiler.ts';
 import type { LinkedOperation } from '../compiler/compiler-types.ts';
@@ -440,18 +441,18 @@ function plainType(compiler: Compiler, text: string, reads: readonly ReadProvena
   return printed && parameter ? `${parameter}: ${printed}` : undefined;
 }
 
-/** The TypeScript of a scalar or enum type of the schema, a list of one; undefined for an object. */
+/** The TypeScript of a scalar or enum type of the schema; undefined for a list, an object, an interface or a union. */
 function scalarText(compiler: Compiler, type: { ofType?: unknown; name?: string; toString(): string }): string | undefined {
   const text = type.toString();
   if (text.startsWith('[')) return undefined;
   const name = type.name ?? text;
+  const { scalars } = compiler.config;
+  if (Object.hasOwn(scalars, name)) return scalars[name];
   if (name === 'String' || name === 'ID') return 'string';
   if (name === 'Int' || name === 'Float') return 'number';
   if (name === 'Boolean') return 'boolean';
   const named = compiler.schema.schema.getType(name);
-  if (named && 'getValues' in named) return 'string';
-  if (named && !('getFields' in named)) return Object.hasOwn(compiler.config.scalars, name) ? compiler.config.scalars[name] : 'unknown';
-  return undefined;
+  return isEnumType(named) ? 'string' : isScalarType(named) ? 'unknown' : undefined;
 }
 
 /**

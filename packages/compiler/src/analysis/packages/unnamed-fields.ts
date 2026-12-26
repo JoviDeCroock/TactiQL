@@ -173,7 +173,7 @@ export function libraryReadsAnything(mod: ModuleAnalysis, input: Input, context:
     ? (list ? undefined : handedObject(mod, input.expression, carried, fields)) ?? `an object of the fields it needs, read by name from "${text}"`
     : list
       ? `${baseOperand}.map((${item}) => ({ ${plainFields(mod, carried, item, fields).join(', ')} }))`
-      : `{ ${plainFields(mod, carried, isPlainOperand(mod, skipOuter(mod, input.expression)) ? base : `(${base})`, fields).join(', ')} }`);
+      : `{ ${plainFields(mod, carried, baseOperand, fields).join(', ')} }`);
   reportAt(mod, 'error', codes.libraryAny, input.expression,
     `"${text}" ${itself ? 'is' : 'holds'} ${carried.join(' | ')} data ${input.spread ? 'spread into an object ' : ''}handed to "${callee}" as ${place}, typed ${typeText}, which lets it read any field, and the compiler ` +
       'cannot see which it reads: only the fields the code names are fetched, so a field it reads would be missing at run time. ' +

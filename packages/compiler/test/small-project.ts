@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Compiler, resolveConfig, type BackendName, type CheckResult } from '../src/index.ts';
+import { Compiler, resolveConfig, type BackendName, type CheckResult, type TactiqlConfig } from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
@@ -26,8 +26,9 @@ export async function checkProject(
   modules: Readonly<Record<string, string>>,
   backend: BackendName,
   inspect?: (compiler: Compiler, result: CheckResult) => void,
+  options?: Partial<TactiqlConfig>,
 ): Promise<CheckResult> {
-  return (await checkEdits(schema, modules, [], backend, inspect))[0]!;
+  return (await checkEdits(schema, modules, [], backend, inspect, options))[0]!;
 }
 
 /** The same, then after each edit of the modules (`undefined` deletes one), by the same compiler. */
@@ -37,6 +38,7 @@ export async function checkEdits(
   edits: readonly Readonly<Record<string, string | undefined>>[],
   backend: BackendName,
   inspect?: (compiler: Compiler, result: CheckResult) => void,
+  options: Partial<TactiqlConfig> = {},
 ): Promise<CheckResult[]> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-small-')));
   try {
@@ -55,7 +57,7 @@ export async function checkEdits(
         join(root, 'node_modules', '@types', 'react'),
       );
     }
-    const config = resolveConfig({ root, schema: 'schema.graphql', backend });
+    const config = resolveConfig({ root, schema: 'schema.graphql', backend, ...options });
     const compiler = await Compiler.create(config);
     try {
       compiler.writeSchemaModule();

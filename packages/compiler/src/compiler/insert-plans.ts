@@ -510,9 +510,11 @@ export abstract class InsertPlans extends Edits {
           const read = known
             ? `${data.text}.${missing.call}`
             : `${base}${missing.at ? '?' : ''}.__typename === '${missing.member}' ? ${base}.${missing.call.slice(missing.at ? missing.at.length + 1 : 0)} : null`;
-          const literal = missing.at === '' && known && missing.member !== undefined
-            ? `{ __typename: '${missing.member}', id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }`
-            : `{ id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }`;
+          const literal = `{ ${[
+            ...(missing.at === '' && known && missing.member !== undefined ? [`__typename: '${missing.member}'`] : []),
+            ...this.identityOf(missing.member ?? named!.name).map((key) => `${key}: ${data.text}.${key}`),
+            `${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first}`,
+          ].join(', ')} }`;
           const where = missing.member === undefined ? '' : missing.at ? ` when its ${missing.at} is a ${missing.member}` : ` when it is a ${missing.member}`;
           if (check.value) {
             const diagnostic = analysis.diagnostic('error', codes.optimisticValue, value.start, value.end,
@@ -584,8 +586,7 @@ export abstract class InsertPlans extends Edits {
    * reader wrote it, a value every query computes (`size: AVATAR`) and an operation's
    * variable by its expression, a fragment's argument by its name.
    */
-  private writtenAs(reader: Source, name: string): string {
-    const root = reader.root;
+  private writtenAs(root: Source['root'], name: string): string {
     const ambient = 'ambient' in root && Array.isArray(root.ambient) ? root.ambient.find((value) => value.name === name) : undefined;
     if (ambient) return ambient.text;
     const variable = 'variables' in root ? root.variables.find((each) => each.name === name) : undefined;
@@ -594,7 +595,7 @@ export abstract class InsertPlans extends Edits {
 
   private argumentsOf(reader: Source, key: string): string {
     return (reader.set.fields.get(key)?.args ?? [])
-      .map((arg) => `${arg.name}: ${arg.value.kind === 'variable' ? this.writtenAs(reader, arg.value.name) : printValue(arg.value)}`).join(', ');
+      .map((arg) => `${arg.name}: ${printValue(arg.value, (name) => this.writtenAs(reader.root, name))}`).join(', ');
   }
 
   /**
@@ -688,14 +689,8 @@ export abstract class InsertPlans extends Edits {
     const variable = (value: ArgValue): boolean =>
       value.kind === 'variable' || (value.kind === 'list' && value.items.some(variable)) || (value.kind === 'object' && value.fields.some((field) => variable(field.value)));
     /** The arguments of a read as code: a variable as its reader wrote it. */
-    const written = (read: ListRead) => read.field.args.map((arg) => {
-      if (arg.value.kind !== 'variable') return `${arg.name}: ${printValue(arg.value)}`;
-      const name = arg.value.name;
-      const root = read.root;
-      const ambient = 'ambient' in root && Array.isArray(root.ambient) ? root.ambient.find((value) => value.name === name) : undefined;
-      const variable = 'variables' in root ? root.variables.find((each) => each.name === name) : undefined;
-      return `${arg.name}: ${ambient?.text ?? variable?.expr ?? name}`;
-    }).join(', ');
+    const written = (read: ListRead) =>
+      read.field.args.map((arg) => `${arg.name}: ${printValue(arg.value, (name) => this.writtenAs(read.root, name))}`).join(', ');
     const sorted = (reads: readonly ListRead[]) => [...reads].sort((a, b) => compareText(a.root.file, b.root.file) || a.root.start - b.root.start || compareText(a.path.join('.'), b.path.join('.')));
     for (const plain of check.plain) {
       const sets = new Map<string, ListRead>();

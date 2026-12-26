@@ -175,11 +175,8 @@ export function followPromise(mod: ModuleAnalysis, promise: Ast.Node, call: Ast.
 function followMaybePromise(mod: ModuleAnalysis, use: Ast.Node, call: Ast.CallExpression, name: string): void {
   const k = mod.kind;
   const parent = use.parent;
-  const member = parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, use)
-    ? textOf(mod, (parent as Ast.PropertyAccessExpression).name)
-    : parent?.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, use)
-      ? textOf(mod, (parent as Ast.ElementAccessExpression).argumentExpression).replace(/^(['"`])(.*)\1$/, '$2')
-      : undefined;
+  const member = (parent?.kind === k.PropertyAccessExpression || parent?.kind === k.ElementAccessExpression) &&
+    same((parent as Ast.PropertyAccessExpression | Ast.ElementAccessExpression).expression, use) ? promiseMemberName(mod, parent) : undefined;
   if (member === undefined || PROMISE_OWN_MEMBERS.has(member) || mod.promiseReported.has(keyOf(parent!))) return;
   mod.promiseReported.add(keyOf(parent!));
   const callText = `${textOf(mod, call.expression)}(...)`;

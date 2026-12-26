@@ -270,7 +270,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
           'TACTIQL1127[keyless] 28',
         ]);
         expect(diagnostics[0]!.message).toContain(
-          'belongs to an Issue, and the config says Issue has none (keys: { Issue: null })',
+          'belongs to an Issue, and the config says Issue has no key (keys: { Issue: null })',
         );
         expect(diagnostics[1]!.message).toContain(
           'so removeLabelsFromLabelable() cannot remove from it. Hide the object from every list instead (remove: value)',

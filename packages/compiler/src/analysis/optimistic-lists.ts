@@ -28,6 +28,7 @@ import {
   type SelectionSet,
   type WrittenObject,
 } from '../ir.ts';
+import { withArticle } from '../shared/nouns.ts';
 import { printValue } from '../shared/print.ts';
 import { argumentDefaults } from '../schema/schema-defaults.ts';
 import type { SchemaModel } from '../schema/schema.ts';
@@ -173,7 +174,7 @@ export function eventObjectField(schema: SchemaModel, type: GraphQLOutputType, e
 
 /** Why a type has no key, as a message says it: the config's `keys`, or the key fields it lacks. */
 function noKey(host: OptimisticHost, type: string): string {
-  return host.keyless?.(type) ? `the config says ${type} has none (keys: { ${type}: null })` : `${type} has no key fields (the keyFields config, \`id\` by default)`;
+  return host.keyless?.(type) ? `the config says ${type} has no key (keys: { ${type}: null })` : `${type} has no key fields (the keyFields config, \`id\` by default)`;
 }
 
 /** The types an event of `type` is or has (not in a list) that the config's `keys` gives no key. */
@@ -259,7 +260,7 @@ function eventRemove(host: ListOptionsHost, value: Ast.Node, field: GraphQLField
       !key
         ? `remove: '${name}' takes each event of ${where} as the ID of the ${name} to remove: ${keys.length ? `${name} has ${keys.length} key fields (${keys.join(', ')}), not one` : host.keyless?.(name) ? noKey(host, name) : `${name} is not an object type with key fields`}. ` +
             (host.keyless?.(name) ? `Refetch the lists on each event (refetch: ['${name}']), or give ${name} key fields in keys.` : 'Return the removed object from the subscription and write remove: true.')
-        : `remove: '${name}' takes each event as the ID of the ${name} to remove, ${/^[AEIOU]/.test(getNamedType(key.type).name) ? 'an' : 'a'} ${getNamedType(key.type).name} as its ${keys[0]} is, but each ${where} event is ${returns}. ` +
+        : `remove: '${name}' takes each event as the ID of the ${name} to remove, ${withArticle(getNamedType(key.type).name)} as its ${keys[0]} is, but each ${where} event is ${returns}. ` +
             (objects.length ? `Write remove: true to remove the ${objects.join(' or ')} the event is (or has).` : `Subscribe to a field that returns the ${name}'s ${keys[0]}.`), 'event-remove');
     return;
   }
@@ -335,7 +336,7 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
     for (const type of types) if (!keyless.includes(type) && !removed.includes(type)) removed.push(type);
     if (keyless.length) {
       host.report(codes.removeTarget, item,
-        `${keyless.join(', ')} ${keyless.length > 1 ? 'have' : 'has'} no key fields (the keyFields config, \`id\` by default), so ` +
+        `${keyless.map((type) => noKey(host, type)).join('; ').replace(/^the config/, 'The config')}, so ` +
         `nothing finds ${keyless.length > 1 ? 'them' : 'it'} in the lists on screen: ${where} cannot remove it while it runs. Leave remove out; ` +
         'the lists refresh when the mutation returns.', 'keyless');
     }
@@ -669,7 +670,7 @@ function readList(
     host.report(code, into,
       !element
         ? `"${name}" of ${parents.join(' | ')} is ${String(definition.type)}, not a list of objects or a connection, so ${where} cannot ${verb} it. ${LIST_HELP}.`
-        : `The list "${host.text(into)}" belongs to ${keyless.length > 1 ? 'objects' : `${/^[AEIOU]/.test(keyless[0]!) ? 'an' : 'a'} ${keyless[0]}`}, and ${keyless.map((each) => noKey(host, each)).join('; ')}: ` +
+        : `The list "${host.text(into)}" belongs to ${keyless.length > 1 ? 'objects' : withArticle(keyless[0]!)}, and ${keyless.map((each) => noKey(host, each)).join('; ')}: ` +
           `the lists of "${name}" on screen cannot be told apart from those of other ${keyless.join(', ')} objects, so ${where} cannot ${verb} it. ` +
           (option === 'insert' ? 'Leave insert out: the list refreshes when the mutation returns.' : 'Hide the object from every list instead (remove: value), or leave remove out: the list refreshes when the mutation returns.'),
       !element ? recipe('field') : recipe('keyless'));

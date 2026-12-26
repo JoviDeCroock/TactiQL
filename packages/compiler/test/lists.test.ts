@@ -624,7 +624,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
         'TACTIQL1129[keyless] 12',
       ]);
       for (const diagnostic of none!.diagnostics)
-        expect(diagnostic.message).toContain('the config says Todo has none (keys: { Todo: null })');
+        expect(diagnostic.message).toContain('the config says Todo has no key (keys: { Todo: null })');
       expect(none!.diagnostics[0]!.message).toContain(
         "Leave insert out and refetch the list on each event (refetch: ['Todo']), or give Todo key fields.",
       );
@@ -634,7 +634,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
         'TACTIQL1362[event-remove] 17',
       ]);
       expect(events!.diagnostics[2]!.message).toBe(
-        "remove: 'Todo' takes each event of todoDeleted() as the ID of the Todo to remove: the config says Todo has none (keys: { Todo: null }). " +
+        "remove: 'Todo' takes each event of todoDeleted() as the ID of the Todo to remove: the config says Todo has no key (keys: { Todo: null }). " +
           "Refetch the lists on each event (refetch: ['Todo']), or give Todo key fields in keys.",
       );
     },

@@ -2,7 +2,6 @@
  * What `tactiql why` and the editor ask of a read: where it lands, what it was given, the reads of
  * a module or a range, and the checks of the generated module's API methods.
  */
-import { getNamedType, getNullableType, isListType, type GraphQLInputType } from 'graphql';
 import type { LineCall, Lost, ReadProvenance } from './analysis-results.ts';
 import type { FnNode } from './analysis-types.ts';
 import { pathText, responsePath, within } from './analyze-functions.ts';
@@ -595,8 +594,9 @@ function methodFix(mod: ModuleAnalysis, holder: Ast.VariableDeclaration | Ast.Bi
     if (!ok) return;
     if (node.kind === k.Identifier && !same(node, held)) {
       const text = (node as Ast.Identifier).text;
-      if (text === local && symbolAt(mod, node)?.id === target!.id) {
-        const parent = node.parent;
+      const parent = node.parent;
+      // (`export { run }` and `{ run }` name it too, though the checker gives them a symbol of their own.)
+      if (text === local && (parent?.kind === k.ExportSpecifier || parent?.kind === k.ShorthandPropertyAssignment || symbolAt(mod, node)?.id === target!.id)) {
         if (parent?.kind === k.CallExpression && same((parent as Ast.CallExpression).expression, node)) uses.push(node);
         else ok = false;
       }
@@ -684,13 +684,15 @@ function wrapExample(mod: ModuleAnalysis, access: Ast.Node): { before: string; a
   const root = kind === 'mutation' ? mod.schema.mutationType : kind === 'subscription' ? mod.schema.subscriptionType : undefined;
   const field = root && mod.schema.field(root, textOf(mod, name));
   if (!field) return undefined;
-  const BUILTIN: Record<string, string> = { ID: 'string', String: 'string', Int: 'number', Float: 'number', Boolean: 'boolean' };
-  const typeOf = (type: GraphQLInputType): string => {
-    const own = getNullableType(type);
-    return isListType(own) ? `readonly ${typeOf(own.ofType)}[]` : BUILTIN[getNamedType(own).name] ?? getNamedType(own).name;
-  };
   const required = field.args.filter(isRequiredInput);
-  const call = `(${required.map((arg) => `${arg.name}: ${typeOf(arg.type)}`).join(', ')}) => ${textOf(mod, access)}(${required.length ? `{ ${required.map((arg) => arg.name).join(', ')} }` : ''})`;
+  // Typed as the generated method takes them: a custom scalar, and an ID, may be anything the config says.
+  const signature = mod.checker.getSignaturesOfType(typeAt(mod, access), mod.host.backend.sync.SignatureKind.Call).at(-1);
+  const given = signature && required.length ? mod.facts.parameterType(signature, 0) : undefined;
+  const typeOf = (arg: string) => {
+    const type = given && mod.facts.propertyType(given, arg);
+    return type ? mod.checker.typeToString(type) : 'unknown';
+  };
+  const call = `(${required.map((arg) => `${arg.name}: ${typeOf(arg.name)}`).join(', ')}) => ${textOf(mod, access)}(${required.length ? `{ ${required.map((arg) => arg.name).join(', ')} }` : ''})`;
   const declaration = access.parent;
   if (declaration.kind === mod.kind.VariableDeclaration && (declaration as Ast.VariableDeclaration).initializer === access) {
     const list = textOf(mod, declaration.parent);

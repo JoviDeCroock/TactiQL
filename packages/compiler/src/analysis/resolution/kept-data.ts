@@ -9,6 +9,7 @@ import { isExternalPath } from '../builtins.ts';
 import { START_PAGES } from '../../schema/codegen.ts';
 import { codes, type Diagnostic, type RecipeId } from '../../diagnostics/diagnostics.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
+import { pluralOf, withArticle } from '../../shared/nouns.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { nodeAt } from '../owners/owner-guards.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
@@ -195,7 +196,7 @@ function keptMessage(mod: ModuleAnalysis, holder: KeptHolder, type: string): str
   if (holder.kind === 'class') return classComponentMessage(mod, holder);
   if (holder.kind === 'callback') return libraryCallbackMessage(mod, holder, type);
   const one = type === 'schema' ? 'row' : type.charAt(0).toLowerCase() + type.slice(1);
-  const many = `${one}s`;
+  const many = pluralOf(one);
   const data = type === 'schema' ? 'schema data' : `${type} data`;
   if (holder.kind === 'store') {
     return `The store "${holder.name}" keeps ${data} outside the component, and the compiler cannot see who reads a store, ` +
@@ -236,14 +237,14 @@ function keptMessage(mod: ModuleAnalysis, holder: KeptHolder, type: string): str
   }
   const id = `${holder.name}Id`;
   if (refused) {
-    return `"${holder.name}" keeps a ${type === 'schema' ? 'schema object' : type} across renders (${hook}), and ${refused}. ${followed}` +
+    return `"${holder.name}" keeps ${type === 'schema' ? 'a schema object' : withArticle(type)} across renders (${hook}), and ${refused}. ${followed}` +
       `${setHere}, or keep the id instead (${reduced ? `${holder.setter ?? 'dispatch'}({ type: 'pick', id: ${one}.id })` : holder.setter ? `${holder.setter}(${one}.id)` : `${hook}(${one}.id)`}) and look the ${one} up in the query's current data: ` +
       `${many}.find((${one}) => ${one}.id === ${id}).`;
   }
   // What these give back is what the action or update returns, not what their second value is called with (a form's data).
   const from = hook === 'useActionState' ? holder.call?.arguments[1] : hook === 'useOptimistic' ? holder.call?.arguments[0] : undefined;
   const first = from && mod.facts.direct(withoutNullish(mod, typeAt(mod, from))).length && !shortText(mod, from).includes('...') ? `${shortText(mod, from)}.id` : `${one}.id`;
-  return `"${holder.name}" keeps a ${type === 'schema' ? 'schema object' : type} across renders (${hook}), so where it is read the compiler cannot tell which query's data it holds, ` +
+  return `"${holder.name}" keeps ${type === 'schema' ? 'a schema object' : withArticle(type)} across renders (${hook}), so where it is read the compiler cannot tell which query's data it holds, ` +
     'or whether that query has changed since. ' +
     `Keep the id instead (${hook === 'useActionState' || hook === 'useOptimistic' ? idsKept(mod, holder, first, 'the id') : holder.setter ? `${holder.setter}(${one}.id)` : hook === 'useRef' || hook === 'useState' ? `${hook}(${one}.id)` : `${one}.id, in what ${hook} keeps`}), and look the ${one} up in the query's current data: ` +
     `${many}.find((${one}) => ${one}.id === ${id}).`;
@@ -299,11 +300,11 @@ function libraryCallbackMessage(mod: ModuleAnalysis, holder: KeptHolder, type: s
     if (names.length && !paths.includes(names.join('.'))) paths.push(names.join('.'));
   }
   const one = parameter.text;
-  const many = `${type.charAt(0).toLowerCase()}${type.slice(1)}`.replace(/([^aeiou])y$/, '$1ie').replace(/(s|x|ch|sh)$/, '$1e') + 's';
+  const many = pluralOf(`${type.charAt(0).toLowerCase()}${type.slice(1)}`);
   // The plain row keeps each path where it was (see `plainFields`).
   const fields = plainFields(mod, [type], one, paths.filter((path) => path !== 'id'));
   const reads = paths.length ? paths.map((path) => `"${path}"`).join(', ') : 'fields';
-  return `The function handed to "${holder.name}" reads ${reads} of ${/^[AEIOU]/.test(type) ? 'an' : 'a'} ${type}, but the compiler cannot see which query's ${many} the library gives it, ` +
+  return `The function handed to "${holder.name}" reads ${reads} of ${withArticle(type)}, but the compiler cannot see which query's ${many} the library gives it, ` +
     'so it cannot add those fields to the query. ' +
     `Give the library plain rows made from the query's data, const rows = ${many}.map((${one}) => ({ id: ${one}.id${fields.length ? `, ${fields.join(', ')}` : ''} })), ` +
     `and type what reads them by that row instead of ${type}.`;

@@ -594,6 +594,3 @@ const isScalarLike = (schema: SchemaModel, name: string): boolean => {
   const type = schema.type(name);
   return !!type && !isObjectType(type) && !isAbstractType(type);
 };
-
-/** `a Bot`, `an EnterpriseUserAccount`. */
-export const named = (type: string) => `${/^[AEIO]/.test(type) ? 'an' : 'a'} ${type}`;

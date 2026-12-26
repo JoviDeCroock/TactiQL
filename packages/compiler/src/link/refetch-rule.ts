@@ -31,7 +31,8 @@
  * Read from the document, so it costs no type checker work.
  */
 import type { RefetchOption } from '../analysis/mutation-options.ts';
-import { carriedWhole, countsAsReturned, fieldOfEntry, named, type QueryPlaces, type ResultEntities, sorted, unpatched } from './query-places.ts';
+import { carriedWhole, countsAsReturned, fieldOfEntry, type QueryPlaces, type ResultEntities, sorted, unpatched } from './query-places.ts';
+import { withArticle } from '../shared/nouns.ts';
 import { insertReasons, insertsAsk, patchAsks, type PatchCall, type PatchReach, removeReasons, typesText, unlessCursor } from './list-asks.ts';
 
 /** What `tactiql print <mutation>` says of one query. */
@@ -115,7 +116,7 @@ export function feedNote(feed: NonNullable<AfterMutation['feed']>): { readonly m
 const theObject = (type: string) => `the ${type.charAt(0).toLowerCase()}${type.slice(1)}`;
 
 /** The condition on a type the result holds only where its data has one; the request log's `skipped` says `the result names no Member` otherwise. */
-const resultNames = (type: string) => `when the result names ${/^[AEIO]/.test(type) ? 'an' : 'a'} ${type}`;
+const resultNames = (type: string) => `when the result names ${withArticle(type)}`;
 
 /** The condition on a link to an object the result only names: asked where the query does not hold that one already. */
 const heldNames = (type: string) => `when the result names another ${type} than it holds`;
@@ -404,7 +405,7 @@ function mergeNamed<R extends { readonly rule: string; readonly when?: string | 
   }
   for (const [template, { types, index }] of groups) {
     if (types.length < 2) continue;
-    const listed = `${types.slice(0, -1).map(named).join(', ')} or ${named(types.at(-1)!)}`;
+    const listed = `${types.slice(0, -1).map(withArticle).join(', ')} or ${withArticle(types.at(-1)!)}`;
     out[index] = { ...out[index]!, when: `when the result names ${listed}`, rule: template.replace('\u0000', 'it') };
   }
   return out;

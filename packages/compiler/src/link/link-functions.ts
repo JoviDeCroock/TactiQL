@@ -521,8 +521,7 @@ export function collectVariables(value: ArgValue, used: Set<string>): void {
  */
 export function readsWith(set: SelectionSet, args: readonly FragmentArgument[], path: readonly string[] = []): string[] {
   const byName = new Map(args.map((arg) => [arg.name, arg]));
-  const shown = (value: ArgValue): string =>
-    value.kind === 'variable' && byName.has(value.name) ? propOf(byName.get(value.name)!) : printValue(value);
+  const shown = (value: ArgValue): string => printValue(value, (name) => (byName.has(name) ? propOf(byName.get(name)!) : `$${name}`));
   const found: string[] = [];
   for (const field of set.fields.values()) {
     const used = new Set<string>();

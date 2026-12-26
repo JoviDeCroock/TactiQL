@@ -7,6 +7,7 @@ import type { Ast, Sync } from '../../checker/backend.ts';
 import { isExternalPath } from '../builtins.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
+import { pluralOf } from '../../shared/nouns.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { isExternalCallLike } from '../owners/callbacks-given.ts';
 import { prefetchTypes, signatureOf, symbolAt, symbolReferences, typeAt } from '../checker-access.ts';
@@ -489,7 +490,7 @@ export function checkWholeReadersHanded(mod: ModuleAnalysis, calls: readonly Cal
       const list = mod.facts.isList(withoutNullish(mod, given));
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
       const fields = `{ ${unseenFields().map((field) => `${field}: ${item}.${field}`).join(', ')} }`;
-      const fix = list ? `(${item}s) => ${reader}(${item}s.map((${item}) => (${fields})))` : `(${item}) => ${reader}(${fields})`;
+      const fix = list ? `(${pluralOf(item)}) => ${reader}(${pluralOf(item)}.map((${item}) => (${fields})))` : `(${item}) => ${reader}(${fields})`;
       reportAt(mod, 'error', codes.wholeRead, argument,
         `"${reader}" is handed to ${calleeText(mod, call)}(), which calls it with ${typenames.join(' | ')} data, and it ${reader === 'JSON.stringify' ? 'reads' : 'lists'} ` +
           'every field the object has. The query selects the fields code reads by name, and "every field" is no selection (fields with ' +
