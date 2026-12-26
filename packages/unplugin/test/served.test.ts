@@ -12,12 +12,12 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
 import tactiqlRollup from '../src/rollup.ts';
-import { tactiql } from '../src/index.ts';
 import { play, type Live } from '../../vite-plugin/test/served-play.ts';
 import { errorText } from '../../vite-plugin/test/served-reference.ts';
 import { backendFor, scenarios, type Tool, toolsOf } from '../../vite-plugin/test/served-scenarios.ts';
 import { makeProject, scratch } from '../../vite-plugin/test/served.ts';
 import { rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watching.ts';
+import { webpackModel } from './webpack-model.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -273,25 +273,7 @@ interface Built {
  * runs through the context a webpack loader gives it.
  */
 async function webpackLive(root: string): Promise<Live> {
-  const plugin = tactiql.raw({ root }, { framework: 'webpack' }) as unknown as {
-    buildStart(this: object): Promise<void>;
-    watchChange(id: string, change: { event: 'create' | 'update' | 'delete' }): void;
-    transform: { handler(this: object, code: string, id: string): { code: string } | undefined };
-    webpack(compiler: object): void;
-  };
-  const taps = new Map<string, () => void>();
-  const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
-  plugin.webpack({
-    context: root,
-    watchMode: true,
-    options: { mode: 'development' },
-    hooks: {
-      afterEmit: hook('afterEmit'),
-      done: hook('done'),
-      watchRun: hook('watchRun'),
-      watchClose: hook('watchClose'),
-    },
-  });
+  const { plugin, taps } = webpackModel(root, { root }, { watchMode: true });
   const stampOf = (file: string) => {
     try {
       const stat = statSync(file);

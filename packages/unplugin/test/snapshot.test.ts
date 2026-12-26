@@ -16,11 +16,11 @@ import { afterAll, beforeEach, describe, expect, it, onTestFailed, vi } from 'vi
 import { BuildSession } from '@tactiql/compiler';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
-import { tactiql } from '../src/index.ts';
 import tactiqlRollup from '../src/rollup.ts';
 import { edit, fixtureProject } from '../../vite-plugin/test/fixture-project.ts';
 import { rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watching.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
+import { webpackModel } from './webpack-model.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-snapshot-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -222,18 +222,7 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
   it('webpack: written after each emit in watch mode, never in a one-off build', async () => {
     for (const watchMode of [false, true]) {
       const root = project(`webpack-${watchMode}`);
-      const plugin = tactiql.raw({ config }, { framework: 'webpack' }) as unknown as {
-        buildStart(this: object): Promise<void>;
-        webpack(compiler: object): void;
-      };
-      const taps = new Map<string, () => void>();
-      const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
-      plugin.webpack({
-        context: root,
-        watchMode,
-        options: { mode: 'development' },
-        hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') },
-      });
+      const { plugin, taps } = webpackModel(root, { config }, { watchMode });
       await plugin.buildStart.call({ addWatchFile() {} });
       try {
         taps.get('afterEmit')!();
