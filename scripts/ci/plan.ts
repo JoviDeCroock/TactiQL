@@ -118,3 +118,9 @@ export function quickOf(
   const kept = new Set(run);
   return { run, left: order.filter((file) => !kept.has(file)).reverse() };
 }
+
+/**
+ * The part of a budget of quiet seconds that fits when `load` processes (the load average) want `cores`: each then gets
+ * its share of a core. A quarter at least, so that a busy machine still runs the quickest tests.
+ */
+export const shareAt = (load: number, cores: number): number => Math.min(1, Math.max(1 / 4, cores / load));

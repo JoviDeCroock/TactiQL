@@ -1,8 +1,9 @@
+import { availableParallelism, loadavg } from 'node:os';
 import { BaseSequencer, type TestSpecification } from 'vitest/node';
 import { fileOf } from './file.ts';
-import { quickOf, timings } from './plan.ts';
+import { quickOf, shareAt, timings } from './plan.ts';
 
-/** How long `pnpm test:changed` may take on a quiet machine, builds aside. */
+/** How long `pnpm test:changed` may take, builds aside. On a machine that is busy already it runs less, not longer. */
 const SECONDS = 60;
 
 /**
@@ -13,10 +14,12 @@ export default class QuickSequencer extends BaseSequencer {
   override async sort(specifications: TestSpecification[]): Promise<TestSpecification[]> {
     const edited = new Set((process.env.TACTIQL_EDITED ?? '').split(',').filter(Boolean));
     const files = specifications.map((specification) => fileOf(specification.moduleId));
-    const { run, left } = quickOf(files, SECONDS * Number(this.ctx.config.maxWorkers), edited);
+    const load = loadavg()[0]!;
+    const seconds = Math.round(SECONDS * shareAt(load, availableParallelism()));
+    const { run, left } = quickOf(files, seconds * Number(this.ctx.config.maxWorkers), edited);
     if (left.length) {
       this.ctx.logger.log(
-        `\nNot run here, too slow to fit in ${SECONDS} seconds with the others (${left.length} of ${files.length} files):`,
+        `\nNot run here, too slow to fit in ${seconds} quiet seconds with the others${seconds < SECONDS ? `, fewer than ${SECONDS} at a load of ${Math.round(load)}` : ''} (${left.length} of ${files.length} files):`,
       );
       for (const file of left) this.ctx.logger.log(`  ${file} (${Math.round(timings[file]?.seconds ?? 0)} s)`);
       this.ctx.logger.log(

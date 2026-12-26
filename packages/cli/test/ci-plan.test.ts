@@ -1,6 +1,6 @@
 /** The plan CI spreads the tests by (scripts/ci/plan.ts): nothing left out, nothing run twice. */
 import { describe, expect, it } from 'vitest';
-import { partsOf, planOf, quickOf, timings, type Timings } from '../../../scripts/ci/plan.ts';
+import { partsOf, planOf, quickOf, shareAt, timings, type Timings } from '../../../scripts/ci/plan.ts';
 
 const times: Timings = {
   'slow.test.ts': { seconds: 100, pieces: { a: 40, b: 30, c: 20, d: 5 } },
@@ -70,4 +70,8 @@ describe('what pnpm test:changed runs', () => {
     });
     expect(quickOf(files, 1_000, new Set(), times).left).toEqual([]);
   });
+});
+
+it('gives `pnpm test:changed` less to do on a busy machine, never nothing', () => {
+  expect([0, 5, 10, 20, 90].map((load) => shareAt(load, 10))).toEqual([1, 1, 1, 0.5, 0.25]);
 });
