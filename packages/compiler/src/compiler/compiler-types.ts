@@ -79,6 +79,11 @@ export interface LinkedOperation {
   /** The wire copy in `sent` has fewer selections or fragment definitions than `document`. */
   optimized?: true;
   /**
+   * The response keys `sent` gives fields whose key in `document` would have two shapes (types of a union that
+   * return one field differently), by the key the code reads each by: the runtime puts those back in every result.
+   */
+  names?: Readonly<Record<string, string>> | undefined;
+  /**
    * The document the persisted manifest stores: `sent`, or with
    * `fragmentArguments: 'native'` the same operation in fragment arguments syntax.
    */

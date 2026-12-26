@@ -178,6 +178,11 @@ export abstract class Transforms extends ModuleDiagnostics {
       const install = analysis.binding('$tactiqlPatches');
       declarations = `import { installPatches as ${install} } from ${JSON.stringify(`${features}/patches`)};${install}();` + declarations;
     }
+    // Fields sent under keys of their own (types of a union that return one field differently): results get their names back.
+    if (features && [...linkedOf.values()].some((linked) => linked.names || linked.routes?.some((route) => route.pages.names))) {
+      const install = analysis.binding('$tactiqlNames');
+      declarations = `import { installNames as ${install} } from ${JSON.stringify(`${features}/names`)};${install}();` + declarations;
+    }
     // `api.preload()`, `api.pages()`, `api.watch()` and `api.setDirectives()` run outside a render: what runs them does.
     if (ofApi.calls) {
       const install = analysis.binding('$tactiqlApiCalls');

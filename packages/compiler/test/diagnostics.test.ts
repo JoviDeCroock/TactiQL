@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Kind, parse, visit } from 'graphql';
+import { Kind, parse, validate, visit } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import {
@@ -427,9 +427,8 @@ describe('help written for the site', () => {
 });
 
 describe('an invalid document', () => {
-  it('is reported at the read it comes from, not as a compiler bug, when its fields can be traced', async () => {
-    // A field two members of a union return with different types: GraphQL rejects
-    // selecting it under one name, which the compiler does not alias around yet.
+  /** The fixture's schema with `attachments` of two types that return `size` differently, compiled with `source`. */
+  async function compiled(source: string, use: (compiler: Compiler, project: string) => void) {
     const project = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-invalid-')));
     try {
       const schema = readFileSync(join(root, 'schema.graphql'), 'utf8')
@@ -439,28 +438,50 @@ describe('an invalid document', () => {
       writeFileSync(join(project, 'tsconfig.json'), readFileSync(join(root, 'tsconfig.json')));
       mkdirSync(join(project, 'src'));
       copyFileSync(runtimeStub, join(project, 'src', 'runtime.d.ts'));
-      const source =
-        "import { startQuery } from './graphql';\n\nexport function Sizes() {\n  return startQuery().attachments.map((attachment) => attachment.size);\n}\n";
       writeFileSync(join(project, 'src', 'sizes.ts'), source);
       const compiler = await Compiler.create(
         resolveConfig({ root: project, schema: 'schema.graphql', backend: 'typescript' }),
       );
       try {
-        const [diagnostic, ...rest] = compiler.check().diagnostics;
-        expect(rest).toEqual([]);
-        expect(`${diagnostic!.line}:${diagnostic!.column} ${diagnostic!.code}`).toBe('4:55 TACTIQL2003');
-        expect(diagnostic!.message).toBe(
-          'The query built for sizes_SizesQuery is not valid: Fields "size" conflict because they return conflicting types "String" and "Int!". ' +
-            'It comes from "attachment.size" here, which the compiler builds this part of the query from.',
-        );
-        expect(diagnostic!.help).toContain('the compiler does not give each type its own alias yet');
-        expect(diagnostic!.help).not.toContain('report');
+        use(compiler, project);
       } finally {
         compiler.close();
       }
     } finally {
       rmSync(project, { recursive: true, force: true });
     }
+  }
+
+  it('is none for a field two types of a union return differently: each is asked for it under a key of its own', async () => {
+    const source =
+      "import { startQuery } from './graphql';\n\nexport function Sizes() {\n  return startQuery().attachments.map((attachment) => attachment.size);\n}\n";
+    await compiled(source, (compiler, project) => {
+      const { diagnostics, operations } = compiler.check();
+      expect(diagnostics).toEqual([]);
+      const [operation] = operations;
+      expect(validate(compiler.schema.schema, parse(operation!.sent))).toEqual([]);
+      const [[key, name]] = Object.entries(operation!.names!) as [[string, string]];
+      expect(name).toBe('size');
+      expect(operation!.sent).toContain(`${key}: size`);
+      expect(compiler.transform(join(project, 'src', 'sizes.ts'))!.code).toContain(`"names":{"${key}":"size"}`);
+    });
+  });
+
+  it('is reported at the argument it comes from, not as a compiler bug, when the schema gave it another type', async () => {
+    const source =
+      "import { startQuery } from './graphql';\n\nexport function useFace() {\n  return startQuery().viewer?.avatar({ size: 48 });\n}\n";
+    await compiled(source, (compiler, project) => {
+      expect(compiler.check().diagnostics).toEqual([]);
+      const schema = join(project, 'schema.graphql');
+      writeFileSync(schema, readFileSync(schema, 'utf8').replace('avatar(size: Int!)', 'avatar(size: String!)'));
+      compiler.reloadSchema();
+      const found = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL2003');
+      expect(found.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.recipe}`)).toEqual([
+        '4:10 match-the-schema',
+      ]);
+      expect(found[0]!.help).toContain('tactiql codegen');
+      expect(found[0]!.help).not.toContain('report');
+    });
   });
 });
 

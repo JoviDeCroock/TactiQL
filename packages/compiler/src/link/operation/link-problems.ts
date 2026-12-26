@@ -7,22 +7,33 @@ import { type Argument, type ArgValue, type FragmentIR, type RootIR, type Spread
 import { printValue } from '../../shared/print.ts';
 import { collectVariables, FIELD_STEP, lackingFields, originsOf, variable } from '../link-functions.ts';
 import type { LinkProblem } from '../link.ts';
+import { ownNames, type OwnNames } from '../own-names.ts';
 import { AddedFields } from './added-fields.ts';
 
 export abstract class LinkProblems extends AddedFields {
-  protected validate(document: string, native: boolean): void {
+  /**
+   * Reports what GraphQL rejects of a document. Fields one response key cannot hold are no problem: they are sent
+   * under keys of their own (see own-names.ts), and the document with those is returned.
+   */
+  protected validate(document: string, native: boolean): OwnNames | undefined {
     const name = this.operation.name;
     const label = native ? ' (with fragment arguments)' : '';
     try {
       const parsed = parse(document, { experimentalFragmentArguments: native });
-      for (const error of validate(this.host.schema, parsed)) {
+      let errors = validate(this.host.schema, parsed);
+      const named = errors.some((error) => /conflict because (subfields|they return conflicting types)/.test(error.message))
+        ? ownNames(this.host.schema, parsed, document) : undefined;
+      if (named) errors = validate(this.host.schema, parse(named.document, { experimentalFragmentArguments: native })).length ? errors : [];
+      for (const error of errors) {
         const problem = this.problem(codes.invalidDocument, `The query built for ${name}${label} is not valid: ${error.message}`, undefined, { recipe: 'report-bug' });
         const origins = originsOf(parsed, error);
         if (origins.length && !problem.origins) problem.origins = origins;
       }
       this.incomplete(parsed);
+      return named;
     } catch (cause) {
       this.problem(codes.invalidDocument, `The query built for ${name}${label} could not be parsed: ${(cause as Error).message}`, undefined, { recipe: 'report-bug' });
+      return undefined;
     }
   }
 

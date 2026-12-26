@@ -124,8 +124,8 @@ export const notCompiled: Record<string, string> = {
     'needs a component passing 33 props on: compiler.test.ts "links props passed on through many levels in polynomial time"; the after runs in soundness.test.ts (adviceRecipes.ts)',
   'TACTIQL1015/child-with-value':
     'needs a required argument of a custom scalar: every other input type has a placeholder to send while the guard does not hold',
-  'TACTIQL2003/read-in-own-query':
-    'needs a schema where two union members return one field with different types: diagnostics.test.ts "an invalid document"',
+  'TACTIQL2003/match-the-schema':
+    'needs a schema that changed since codegen: diagnostics.test.ts "an invalid document"',
   'TACTIQL2003/report-bug': 'a compiler bug: no program is known to trigger it',
   'TACTIQL2007/narrow-to-types':
     'needs a schema where a type lacks a field of an interface it implements: schema.test.ts reports it and compiles the after',

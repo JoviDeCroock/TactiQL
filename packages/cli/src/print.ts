@@ -420,7 +420,12 @@ export function print(context: Context, compiler: Compiler, args: readonly strin
       events.map((line) => `${line}\n`).join('') +
       (patched?.length ? `${patchLines(mutationField, patched, operation, typenamesOf).join('\n')}\n` : '') + later.map((line) => `${line}\n`).join('') + retries;
     console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: tactiql print ${operation.name} --json --fields\n${asked}`);
-    if (operation.optimized) console.log(`# sent after query optimization\n${operation.sent}\n`);
+    if (operation.optimized || operation.names) {
+      console.log(`# sent ${[
+        ...(operation.optimized ? ['after query optimization'] : []),
+        ...(operation.names ? ['with a key for each type of a field that types return differently (the code reads it by its name)'] : []),
+      ].join(', ')}\n${operation.sent}\n`);
+    }
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
     if (operation.persistedDocument !== operation.sent) {
       console.log(`# persisted (fragment arguments)\n${operation.persistedDocument}`);
@@ -469,7 +474,7 @@ function printedFragments(context: Context, compiler: Compiler, canonical: Reado
     const sent = new Map<string, string[]>();
     const inlinedIn: string[] = [];
     for (const { operation } of uses) {
-      const definitions = sentDefinitions(operation.optimized ? operation.sent : operation.document, fragment.name);
+      const definitions = sentDefinitions(operation.optimized || operation.names ? operation.sent : operation.document, fragment.name);
       if (operation.optimized && definitions.length < sentDefinitions(operation.document, fragment.name).length) inlinedIn.push(operation.name);
       for (const definition of definitions) {
         sent.set(definition, [...(sent.get(definition) ?? []), operation.name]);

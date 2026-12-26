@@ -106,9 +106,9 @@ export abstract class Linking extends SiteKeys {
       .map((fragment) => ({ name: fragment.name, file: fragment.file }));
     const shorter = this.config.optimizeQueries && operation.operation === 'query' && !rejected &&
       !result.problems.length && result.native === undefined && !deferred.size
-      ? shorterQuery(this.schema.schema, result.document) : undefined;
-    const sent = shorter ?? asSent(result.document);
-    const persistedDocument = result.native ?? sent;
+      ? shorterQuery(this.schema.schema, result.named?.document ?? result.document) : undefined;
+    const sent = shorter ?? asSent(result.named?.document ?? result.document);
+    const persistedDocument = result.named?.native ?? result.native ?? sent;
     const entities = mergeEntities(result.entities, operation.entities);
     // Where the result holds the object each insert is confirmed by: null there, it inserted nothing.
     const insertedPlaces = operation.operation === 'mutation' && operation.inserts?.length && !result.problems.length
@@ -129,6 +129,7 @@ export abstract class Linking extends SiteKeys {
       file: operation.file,
       document: result.document,
       ...(shorter ? { optimized: true as const } : {}),
+      ...(result.named ? { names: result.named.names } : {}),
       sent,
       persistedDocument,
       id: createHash('sha256').update(persistedDocument).digest('hex'),
@@ -533,9 +534,11 @@ export abstract class Linking extends SiteKeys {
     if (!options.strip) artifact.document = linked.sent;
     else if (linked.kind === 'query') {
       // Without its document, the runtime still finds the lists an insert goes into by their arguments.
-      const fields = listFieldsOf(linked.sent, this.schema.schema);
+      const fields = listFieldsOf(linked.names ? linked.document : linked.sent, this.schema.schema);
       if (fields) artifact.fields = fields;
     }
+    // Fields sent under keys of their own (see own-names.ts): the runtime gives them their names back.
+    if (linked.names) artifact.names = linked.names;
     if (linked.typenames.length) artifact.typenames = linked.typenames;
     // What is asked again after a mutation: the places it can hold each keyed type.
     if (linked.places) Object.assign(artifact, compactPlaces(linked.places));
@@ -580,7 +583,7 @@ export abstract class Linking extends SiteKeys {
       if (linked.parts?.length) {
         artifact.parts = linked.parts.map((part) => {
           const retry = linked.retries?.find((way) => way.label === part.label)?.retry;
-          return retry ? { ...part, retry: { name: retry.name, id: retry.id, ...(directives ? { directives } : {}), ...(options.strip ? {} : { document: retry.sent }), by: retry.by, keys: retry.keys, variables: retry.variables } } : part;
+          return retry ? { ...part, retry: { name: retry.name, id: retry.id, ...(directives ? { directives } : {}), ...(options.strip ? {} : { document: retry.sent }), ...(retry.names ? { names: retry.names } : {}), by: retry.by, keys: retry.keys, variables: retry.variables } } : part;
         });
       }
     }

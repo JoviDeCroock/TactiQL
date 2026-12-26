@@ -64,21 +64,22 @@ export const registry2000 = {
     title: 'The generated document is not valid GraphQL',
     rule: 'Read it differently, or report it with tactiql why',
     explanation:
-      'The compiler validates every document it builds against the schema. When the invalid part comes from a read in ' +
-      'the code (a field two types of a union return with different types, say), the error is at that read and says how ' +
-      'to read it instead. At the operation, with no read to point at, it is a compiler bug. Documents are validated ' +
+      'The compiler validates every document it builds against the schema. When the invalid part comes from ' +
+      'the code (an argument whose type changed in the schema since the generated module was written, say), the error is ' +
+      'there. A field the types of a union return with different types is no error: each type is asked for it under a ' +
+      'key of its own, and the code reads it by its name. Anything else is a compiler bug. Documents are validated ' +
       'against the server\'s schema as it is: what graphql-js says of the schema itself is a note of tactiql check, never this error.',
     recipes: [
       {
-        id: 'read-in-own-query',
-        when: 'At a read: a field the types of a union return with different types, which one query cannot select under one name',
-        title: 'Read it where the value is one type, in a component that starts its own query',
-        before: 'return startQuery().attachments.map((attachment) => attachment.size);',
-        after: "return startQuery().attachments.map((attachment) =>\n  attachment.__typename === 'Photo' ? <PhotoSize id={attachment.id} /> : <NoteSize id={attachment.id} />);",
+        id: 'match-the-schema',
+        when: 'At code the schema does not allow, such as an argument whose type changed in it',
+        title: 'Run tactiql codegen, and write what the type checker then asks for',
+        before: "return startQuery().viewer?.avatar({ size: '48' });",
+        after: 'return startQuery().viewer?.avatar({ size: 48 });',
       },
       {
         id: 'report-bug',
-        when: 'At the operation, with no read to point at: the compiler built a wrong document',
+        when: 'At the operation, or where two fields conflict: the compiler built a wrong document',
         title: 'Look at the document, and report a bug with it',
         before: 'tactiql check',
         after: 'tactiql print <OperationName>   # report a bug with the document',

@@ -195,6 +195,11 @@ export interface LinkResult {
   document: string;
   /** The document with fragment arguments in RFC syntax, when configured. */
   native: string | undefined;
+  /**
+   * The documents as they are sent, where a response key would have two shapes: with keys of their own for those
+   * fields, and by each key the one the code reads the field by (see own-names.ts).
+   */
+  named?: { readonly document: string; readonly native: string | undefined; readonly names: Readonly<Record<string, string>> } | undefined;
   /** Operation variables either document uses, in definition order. */
   variables: VariableDef[];
   /**

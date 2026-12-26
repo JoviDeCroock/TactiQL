@@ -79,15 +79,16 @@ export class OperationLink extends NativeFragments {
     const document = print(inlineSet, inlineUsed, this.inlineFragments);
     const native = nativeSet && print(nativeSet, nativeUsed!, this.nativeFragments);
 
-    if (!this.problems.size) {
-      this.validate(document, false);
-      if (native !== undefined) this.validate(native, true);
-    }
+    const named = this.problems.size ? undefined : this.validate(document, false);
+    const nativeNamed = this.problems.size || native === undefined ? undefined : this.validate(native, true);
 
     return {
       sharedReads: this.sharedReads,
       document,
       native,
+      ...(named || nativeNamed ? {
+        named: { document: named?.document ?? document, native: nativeNamed?.document ?? native, names: { ...named?.names, ...nativeNamed?.names } },
+      } : {}),
       variables,
       ...(directiveVars.length ? { directiveVariables: directiveVars } : {}),
       fragments: byKey(this.fragments),

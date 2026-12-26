@@ -25,8 +25,10 @@ import {
   isObjectType,
   isUnionType,
   Kind,
+  OverlappingFieldsCanBeMergedRule,
   parse,
   print,
+  specifiedRules,
   TypeInfo,
   validate,
   visit,
@@ -150,6 +152,8 @@ export interface ImpactReport {
 export interface ImpactDocument {
   name: string;
   document: string;
+  /** The document as it is sent, where it has response keys `document` does not (`LinkedOperation.names`). */
+  sent?: string;
   at?: { file: string; line: number; column: number };
   id?: string;
   /** Made from a module `tactiql check` reports an error in. */
@@ -403,7 +407,12 @@ function mapDocument(schema: GraphQLSchema, document: DocumentNode): DocumentMap
 function failuresOf(schema: GraphQLSchema, request: ImpactDocument, map: DocumentMap): Failure[] {
   let errors: readonly GraphQLError[];
   try {
-    errors = validate(schema, map.document);
+    // Fields that types return differently are sent under keys of their own (see own-names.ts): whether those can be
+    // merged is asked of the document as it is sent, and the rest of the one that has them by name.
+    errors = request.sent === undefined ? validate(schema, map.document) : [
+      ...validate(schema, map.document, specifiedRules.filter((rule) => rule !== OverlappingFieldsCanBeMergedRule)),
+      ...validate(schema, parse(request.sent), [OverlappingFieldsCanBeMergedRule]),
+    ];
   } catch (error) {
     return [{ operation: request.name, path: [], message: (error as Error).message, key: (error as Error).message }];
   }
@@ -760,7 +769,7 @@ export function projectImpact(compiler: Compiler, next: GraphQLSchema): ImpactRe
     const start = analysis?.operations.find((each) => each.name === operation.name)?.start;
     const reported = operation.diagnostics.some((diagnostic) => diagnostic.severity === 'error') || failing.has(operation.file) || operation.dependencies.some((file) => failing.has(file));
     return {
-      name: operation.name, document: operation.document,
+      name: operation.name, document: operation.document, ...(operation.names ? { sent: operation.sent } : {}),
       ...(analysis && start !== undefined ? { at: { file: operation.file, ...lineColumn(analysis.sourceText, start) } } : {}),
       ...(reported ? { reported: true as const } : {}),
     };

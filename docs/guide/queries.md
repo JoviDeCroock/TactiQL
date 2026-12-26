@@ -120,6 +120,8 @@ concrete types, and fields with arguments become methods. The compiler then foll
    Otherwise the field is always fetched. This holds for `if`, `&&`, `||` and `?:`.
 6. **Checking `__typename` narrows a union.** Reads after `node.__typename === 'User'` go into
    `... on User`. `'text' in node` narrows too.
+   A field its types return with different types (`status` of a run and of a backfill) keeps its
+   name in your code; the request asks for each under a key of its own.
 7. **Data is the plain JSON response, and it is read-only.** Keep local state next to it:
    `{ ...todo, editing: true }`.
 

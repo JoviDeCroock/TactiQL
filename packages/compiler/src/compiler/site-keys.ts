@@ -83,7 +83,8 @@ export abstract class SiteKeys extends InsertPlans {
     }
     // GraphQL's own advice (aliases) is for whoever writes the document, which here is the compiler.
     const reason = problem.message.replace(/ Use different aliases on the fields to fetch both if this was intentional\.$/, '').replace(/\.?$/, '.');
-    const conflict = /conflict because they return conflicting types/.test(reason);
+    // Two fields under one key are the compiler's doing; the rest is code the schema does not allow.
+    const conflict = / is not valid: Fields "/.test(problem.message);
     const diagnostic = this.analysisOf(first.file)!.diagnostic(
       'error',
       codes.invalidDocument,
@@ -91,12 +92,12 @@ export abstract class SiteKeys extends InsertPlans {
       first.end,
       `${reason} It comes from "${first.text}" here${others.length ? ' (and the places listed as related)' : ''}, which the compiler builds this part of the query from.`,
       {
-        recipe: 'read-in-own-query',
+        recipe: conflict ? 'report-bug' : 'match-the-schema',
         help: conflict
-          ? 'The field has a different type on the types this object can be, and one query cannot select it under one name with both: ' +
-            'the compiler does not give each type its own alias yet. Read it where the object is narrowed to one type, in a component ' +
-            `that starts a query of its own. \`tactiql print ${name}\` shows the document.`
-          : `Read this differently, so that the query no longer needs what GraphQL rejects. \`tactiql print ${name}\` shows the document.`,
+          ? `The compiler built a query GraphQL rejects: report it with what \`tactiql print ${name}\` shows. Reading this differently, ` +
+            'so that the query no longer needs that part, avoids it.'
+          : 'The schema does not allow this. If it changed, run `tactiql codegen`: the type checker then says what to write here. ' +
+            `\`tactiql print ${name}\` shows the document.`,
       },
     );
     if (others.length) diagnostic.related = others.map((site) => this.locate(site.file, site.start, site.end, `also part of it: "${site.text}"`));

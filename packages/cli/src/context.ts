@@ -185,7 +185,7 @@ export class Context {
       // Test modules' reads of its data, checked against the document instead of added to it.
       ...(operation.leftOut?.length ? { leftOut: operation.leftOut.map((fragment) => ({ name: fragment.name, file: this.display(fragment.file) })) } : {}),
       document: operation.document,
-      ...(operation.optimized ? { sentDocument: operation.sent } : {}),
+      ...(operation.optimized || operation.names ? { sentDocument: operation.sent } : {}),
       ...(operation.persistedDocument !== operation.sent ? { persistedDocument: operation.persistedDocument } : {}),
       variables: this.variables(operation.variables),
       // The config's operation directives: each argument a variable whose value is the client's `directives`.

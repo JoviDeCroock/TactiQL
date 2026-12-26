@@ -28,6 +28,7 @@ import {
 import { createHash } from 'node:crypto';
 import { askedAgain } from './again.ts';
 import { asSent } from './link-functions.ts';
+import { ownNames } from './own-names.ts';
 import type { FragmentIR, SelectionSet } from '../ir.ts';
 import type { SchemaModel } from '../schema/schema.ts';
 
@@ -60,6 +61,8 @@ export interface PartRetry {
   readonly sent: string;
   /** SHA-256 of `sent`: the persisted operation id. */
   readonly id: string;
+  /** The keys `sent` gives fields one key cannot hold (see own-names.ts), by the key the code reads each by. */
+  readonly names?: Readonly<Record<string, string>> | undefined;
   /** How it is asked: `node`, the Query field, or `root` for a part on the query root. */
   readonly by: string;
   /** Its variables read off the object: variable name → the object's key field. */
@@ -218,8 +221,9 @@ export function partRetry(
   };
   const variablesOf = () => declared.map((definition) => definition.variable.name.value);
   const texts = (document: string) => {
-    const sent = asSent(document);
-    return { document, sent, id: createHash('sha256').update(sent).digest('hex') };
+    const named = ownNames(schema, parse(document), document);
+    const sent = asSent(named?.document ?? document);
+    return { document, sent, ...(named ? { names: named.names } : {}), id: createHash('sha256').update(sent).digest('hex') };
   };
   // A part on the query root: its fragment, with the query's variables it reads.
   if (!part.path.length) return { retry: { name, ...texts(build([spread], [])), by: 'root', keys: {}, arguments: [], variables: variablesOf() } };

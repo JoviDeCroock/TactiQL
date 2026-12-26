@@ -253,7 +253,7 @@ Jump to [following data](#following-data),
 | TACTIQL1353 | An import of `startQuery()`, or of `@tactiql/runtime` in the generated module, isn't found | Install `@tactiql/runtime` in the package of the generated module, or map the alias in the tsconfig's `paths` |
 | TACTIQL1372 | The code uses a deprecated field or argument (warning) | Use what the schema's reason names. To keep it: `// tactiql-ignore TACTIQL1372` |
 | TACTIQL2001 | Two operations, fragments or `<Later>` parts have the same name | Rename a function |
-| TACTIQL2003 | The generated document is not valid GraphQL | Follow the help at a read. At an operation it is a compiler bug: please report what `tactiql print` shows |
+| TACTIQL2003 | The generated document is not valid GraphQL | At a value the schema does not allow, run `tactiql codegen`. At an operation it is a compiler bug: please report what `tactiql print` shows |
 | TACTIQL2004 | A fragment was not found | Include the module in `tsconfig.json`. If it is there already, please report a compiler bug |
 | TACTIQL2006 | The schema uses a type it doesn't define, or a union without members | Download the schema again, or list all its files in the config's `schema` |
 | TACTIQL2008 | A module doesn't parse | Fix the syntax error |
