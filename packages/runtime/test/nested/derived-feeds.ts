@@ -357,8 +357,7 @@ export function derivedFeeds(suite: NestedSuite): void {
         },
       );
       await until(() => expect(view.text()).toBe('new,1c1,1c2,1c4 +'));
-      server.hold = () => false;
-      for (const entry of server.held.splice(0)) entry.go();
+      server.releaseAll();
       await Promise.all([added, removed]);
     });
 

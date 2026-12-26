@@ -26,7 +26,21 @@ export function calledFor(
   cacheName: NestedSuite['caches'][number][0],
   exchange: NestedSuite['caches'][number][1],
 ): void {
-  const { view, bindings, pathOf, it, h, startQuery, startPages, startMutation, app, seen, Issue, strictApp } = suite;
+  const {
+    view,
+    bindings,
+    pathOf,
+    it,
+    h,
+    startQuery,
+    startPages,
+    startMutation,
+    app,
+    seen,
+    commentsFeed,
+    Issue,
+    strictApp,
+  } = suite;
   for (const [partial, wrapped] of [
     [true, false],
     [false, false],
@@ -100,16 +114,9 @@ export function calledFor(
     const { isStale } = bindings as Bindings & { isStale(target: unknown): boolean };
     function Screen({ id }: { id: string }) {
       const data = startQuery(issueQuery, { id }, { keepPrevious: true });
-      const feed = startPages(
-        pagesQuery,
-        (after: string | null = null) => [{ after, id: data.issue.id }, after],
-        data.issue,
-        (source: Record<string, unknown>) => source.comments_k,
-        (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
-        { keepPrevious: true },
-      );
+      const feed = commentsFeed(data.issue, pagesQuery, { keepPrevious: true });
       seen.feed = feed;
-      const ids = (feed.pages as Connection[]).flatMap((page) => page.edges).map((edge) => edge.node.body);
+      const ids = feed.pages.flatMap((page) => page.edges).map((edge) => edge.node.body);
       seen.renders.push(ids);
       return h('p', null, `${ids.join(',')}${feed.hasMore ? ' +' : ''}${isStale(feed) ? ' (stale)' : ''}`);
     }
@@ -127,8 +134,7 @@ export function calledFor(
       // The previous issue's pages stay while the new issue loads, and say so.
       expect(view.text()).toMatch(/^1c1,1c2,1c3,1c4( \+)? \(stale\)$/);
     } finally {
-      server.hold = () => false;
-      for (const entry of server.held.splice(0)) entry.go();
+      server.releaseAll();
     }
     await until(() => expect(view.text()).toBe('2c1,2c2 +'));
     for (const ids of seen.renders)
@@ -167,13 +173,7 @@ export function calledFor(
       function Reader({ name, id }: { name: string; id: string }) {
         if (name === 'caller') mutate = startMutation();
         const data = startQuery(issueQuery, { id });
-        const feed = startPages(
-          pagesQuery,
-          (after: string | null = null) => [{ after, id: data.issue.id }, after],
-          data.issue,
-          (source: Record<string, unknown>) => source.comments_k,
-          (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
-        ) as Pages<Connection>;
+        const feed = commentsFeed(data.issue);
         feeds[name] = feed;
         return h(
           'p',
@@ -236,8 +236,7 @@ export function calledFor(
         // The other reader still shows the list the mutation was called for, with the change.
         expect(view.text()).toBe(`other: ${during}; caller: 2c1,2c2; `);
       } finally {
-        server.hold = () => false;
-        for (const entry of server.held.splice(0)) entry.go();
+        server.releaseAll();
         await changed;
       }
     });
@@ -246,7 +245,7 @@ export function calledFor(
   // What the kept pages show is the server's pages with the overlays pending now. While the
   // parent query keeps its previous data, the nested feed is handed the same object: it is
   // still the feed on screen, and the failed change is taken back as in any feed on screen.
-  // These pin that path; a feed's own kept list (`site.previous` in pages.ts, a root feed's
+  // These pin that path; a feed's own kept list (`site.previous` in pages/start-pages.ts, a root feed's
   // new arguments) is pinned in optimistic/feed-pages.ts ('... while new arguments load ...').
   for (const change of ['insert', 'remove'] as const) {
     it(`keepPrevious: an ${change} that fails while another issue loads is taken back in the previous issue's pages, the feed on screen under its parent's kept data (${cacheName})`, async () => {
@@ -256,16 +255,9 @@ export function calledFor(
       function Screen({ id }: { id: string }) {
         mutate = startMutation();
         const data = startQuery(issueQuery, { id }, { keepPrevious: true });
-        const feed = startPages(
-          pagesQuery,
-          (after: string | null = null) => [{ after, id: data.issue.id }, after],
-          data.issue,
-          (source: Record<string, unknown>) => source.comments_k,
-          (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
-          { keepPrevious: true },
-        );
+        const feed = commentsFeed(data.issue, pagesQuery, { keepPrevious: true });
         seen.feed = feed;
-        const ids = (feed.pages as Connection[]).flatMap((page) => page.edges).map((edge) => edge.node.body);
+        const ids = feed.pages.flatMap((page) => page.edges).map((edge) => edge.node.body);
         return h('p', null, ids.join(','));
       }
       view.render(strictApp(client, h(Screen, { id: '1' })));
@@ -309,8 +301,7 @@ export function calledFor(
         expect(overlayCount(client)).toBe(0);
         await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4'));
       } finally {
-        server.hold = () => false;
-        for (const entry of server.held.splice(0)) entry.go();
+        server.releaseAll();
       }
       await until(() => expect(view.text()).toBe('2c1,2c2'));
     });
@@ -337,17 +328,10 @@ export function calledFor(
       let errors: ReturnType<typeof errorsOf> = [];
       function Screen() {
         const data = startQuery(parent, { id: '1' });
-        const feed = startPages(
-          pages,
-          (after: string | null = null) => [{ after, id: data.issue.id }, after],
-          data.issue,
-          (source: Record<string, unknown>) => source.comments_k,
-          (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
-          partial ? { partial: true } : undefined,
-        );
+        const feed = commentsFeed(data.issue, pages, partial ? { partial: true } : undefined);
         seen.feed = feed;
         if (partial) errors = errorsOf(feed);
-        const ids = (feed.pages as Connection[]).flatMap((page) => page.edges).map((edge) => edge.node.body);
+        const ids = feed.pages.flatMap((page) => page.edges).map((edge) => edge.node.body);
         return h('p', null, `${ids.join(',')}${feed.hasMore ? ' +' : ''}${feed.error ? ' !' : ''}`);
       }
       view.render(app(client, h(Screen, null)));
