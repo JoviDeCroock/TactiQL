@@ -260,6 +260,7 @@ export function matrixScenarios(view: View, bindings: any) {
       await until(() => expect(view.text()).toBe('A:ok::false'));
       responses.A = partial;
       await expect(bindings.refetch(last)).rejects.toThrow('bad nick');
+      await quiet();
       expect(view.text()).toBe('A:ok::false');
     });
 
@@ -436,9 +437,9 @@ export function matrixScenarios(view: View, bindings: any) {
       await expect(bindings.refetch(handle!)).rejects.toThrow('bad nick');
       expect(answered.count).toBeGreaterThan(answeredBefore);
       expect(requests.length).toBeLessThanOrEqual(before + 1);
-      responses.A = (id) => healthy(id, null);
+      responses.A = () => healthy('C', null);
       await bindings.refetch(handle!);
-      await until(() => expect(view.text()).toBe(`${shown}::false`));
+      await until(() => expect(view.text()).toBe(`${shown.replaceAll('A', 'C')}::false`));
     });
 
     // Forced: the refetch is called while a request for the same data is on its way (as
