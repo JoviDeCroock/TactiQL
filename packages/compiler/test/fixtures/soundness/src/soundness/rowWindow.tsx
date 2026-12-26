@@ -33,7 +33,7 @@ export function Renamed() {
   const todos = startQuery().todos();
   return <List rowComponent={ItemRow} rowCount={todos.length} rowHeight={20} rowProps={{ items: todos }} />;
 }
-// Two lists of the same type: each is given what the row reads of either (fetched and not read at worst).
+// Two lists of the same type: each is given what the row reads of that list.
 function PairRow({ index, open, closed }: RowComponentProps<{ open: readonly Todo[]; closed: readonly Todo[] }>) {
   return <i>{open[index]?.text}{closed[index]?.done ? 'x' : ''}</i>;
 }

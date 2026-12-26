@@ -1,6 +1,6 @@
 import { startQuery } from '../graphql';
 
-// Members libraryAugmentations.ts adds to library types. Their code is a patched prototype (`Array.prototype.eachTodo = ...`) the
+// Members libraryAugmentations.ts adds to library types. Their code is a patched prototype (`Array.prototype.eachItem = ...`) the
 // compiler does not see: what it reads of the data, gives back, or calls a function with, is not followed. Each is
 // TACTIQL1007 at the access, never a read left out of the query.
 export function CallsAdded() {

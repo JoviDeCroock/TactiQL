@@ -1,7 +1,7 @@
 import { startQuery, type Todo } from '../graphql';
 import { useRemove } from './actionsObjectPropHook';
 
-// What TACTIQL1055 says to write for an object of actions passed whole (actionsObjectPropCross.ts): the action in an object written here.
+// actionsObjectPropCross.ts with the action in an object written here.
 function menu({ todo, actions }: { todo: Todo; actions: { remove: (todo: Todo) => Promise<unknown> } }) {
   return actions.remove(todo);
 }

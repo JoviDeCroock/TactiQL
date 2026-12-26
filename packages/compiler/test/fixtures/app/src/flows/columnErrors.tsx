@@ -11,7 +11,7 @@ function DataTable({ rows, columns }: { rows: readonly Todo[]; columns: readonly
 
 declare function moreColumns(): Column[];
 
-// Passed twice: which table calls it cannot be told from here.
+// Passed to two tables: followed through both.
 export function Twice() {
   const todos = startQuery().todos({});
   const columns: Column[] = [{ id: 'text', cell: (todo) => todo.text }];

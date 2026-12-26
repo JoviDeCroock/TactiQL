@@ -3,7 +3,7 @@ import { startQuery, type Todo } from '../graphql';
 
 declare function describe(row: Row<Todo>): string;
 
-// A callback that hands on a row it reaches through the library's types: not followed from here, TACTIQL1001.
+// A callback that hands on a row it reaches through the library's types: not followed from here, TACTIQL1007.
 const handedOn: Column<Todo>[] = [{ render: (info) => describe(info.row) }];
 
 export function HandedOn() {

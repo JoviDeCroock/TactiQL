@@ -11,7 +11,7 @@ const muiColumns: GridColDef<Todo>[] = [{ field: 'text', headerName: 'Text' }];
 const series = [{ key: 'text' }];
 declare function makeColumns(): ColumnsType<Todo>;
 
-// A const of columns the walk does not open (the grid may write the list): what its functions read is not seen.
+// A const of columns written in this module is opened: the field it names is selected.
 export function AntdConst() {
   return <Table dataSource={startQuery().todos({ limit: 2 })} columns={antdColumns} rowKey="id" />;
 }

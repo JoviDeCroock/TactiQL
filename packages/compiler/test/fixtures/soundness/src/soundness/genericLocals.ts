@@ -59,7 +59,7 @@ export function ListLocal() {
   return listLocal(startQuery().todos({ limit: 2 }));
 }
 
-// The same four in a helper with no constraint: the caller's callback, typed by T, names the fields.
+// The same five in a helper with no constraint: the caller's callback, typed by T, names the fields.
 function mapWith<T, U>(xs: readonly T[], read: (x: T) => U) {
   return xs.map((x) => read(x));
 }

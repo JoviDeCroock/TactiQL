@@ -6,7 +6,7 @@ function pick(props: { cb: (t: Todo) => string }) {
 
 declare function makeHandlers(): { cb: (t: Todo) => string };
 
-// What the compiler cannot see into: a computed key, an object from out of sight, a getter that branches.
+// What the compiler cannot see into: a computed key, an object from out of sight, a spread of one.
 export function UnknownKey(key: string) {
   return pick({ cb: (t) => t.text, [key]: (t: Todo) => t.id } as { cb: (t: Todo) => string });
 }

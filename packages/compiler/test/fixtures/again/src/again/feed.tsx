@@ -14,7 +14,7 @@ export function Feed() {
   return <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>{edge.node.text}<Author todo={edge.node} /></li>)}</ul>;
 }
 
-/** A row of a list, guarded by state the row owns. */
+/** A row of a list, with no guard: a request per row. */
 export function List() {
   const todos = startQuery().todos;
   return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}<Author todo={todo} /></li>)}</ul>;

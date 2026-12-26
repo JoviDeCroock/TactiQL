@@ -1,7 +1,7 @@
 import { startQuery, type Todo } from '../graphql';
 import { useRanked } from './lossSource';
 
-// Reads that cannot be traced, each lost at a different kind of expression.
+// The library call and the hook lose the data; `.with()` and a cast do not.
 
 declare function sortBy(todos: readonly Todo[], key: string): Todo[];
 
