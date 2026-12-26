@@ -353,8 +353,8 @@ export function nextDev(bundler: Bundler): void {
 
   // A cold build reports TACTIQL1002 in keyed/field.ts once a page hands it 'avatar'. The running server must too: a route
   // no existing file imports changes none of the helper's files, so the helper compiles again only because a module a
-  // file it was not told of can change compiles again at every change (before that, Turbopack kept the helper's old
-  // output: no error, and the page failed at run time on the read its document left out).
+  // file it was not told of can change compiles again at every change. With the helper's old output kept there is no
+  // error, and the page fails at run time on the read its document left out.
   describe(COLD_DEV, () => {
     const dev = coldDev(bundler, `.next-e2e-dev-${bundler}`);
     it('reports the error of a keyed helper when a route added while it runs hands it a key whose field takes arguments, and drops it when the route goes', async () => {

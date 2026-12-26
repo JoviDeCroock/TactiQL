@@ -43,7 +43,7 @@ export default async function PrivatePage() {
 `,
   // One api for every request, on purpose (its options are the same for everyone): what tells two
   // visitors apart is a variable, the todo each asks for (a visitor's token, in an app). Alice's
-  // <Hydrate> renders after Bob's, which took what her request had fetched before it was fixed.
+  // <Hydrate> renders after Bob's: a shared client could hand him what her request fetched.
   'shared-variable/Todo.tsx': `'use client';
 import { startQuery } from '../../../graphql';
 import { todoById } from '../../../queries';
@@ -244,7 +244,6 @@ export default async function BuiltPage() {
   return <p id="server">{todo?.text}</p>;
 }
 `,
-  // How many visitors' options the process holds for an HTML pass: none once responses ended.
   // All three at once: the visitor's api per request with clientComponentsAsVisitor, client
   // components under <Hydrate>, and a browser session that switches accounts with
   // connect(signal) while the page is open (a Provider above <Hydrate>, in a client layout).
@@ -659,6 +658,7 @@ export default function ActionKind() {
   return <Ask />;
 }
 `,
+  // How many visitors' options the process holds for an HTML pass: none once responses ended.
   'visitors/route.ts': `export const dynamic = 'force-dynamic';
 
 export function GET() {

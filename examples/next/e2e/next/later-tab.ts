@@ -342,7 +342,7 @@ async function laterUnderLoading(server: Server, browser: Browser): Promise<void
 }
 
 /**
- * QA13: before the part of a streamed `<Later>` page came (its shell hydrated), the reader of the
+ * Before the part of a streamed `<Later>` page came (its shell hydrated), the reader of the
  * query unmounts and mounts again, or the route is refreshed: what the page shows meanwhile and
  * who asked what, with the server's preload (`<Hydrate>`'s payload) and without (the HTML pass).
  */
@@ -538,7 +538,7 @@ export function laterOnStart(app: App): void {
     await slowPartHydrates(app.server, app.browser);
   });
 
-  it('QA13 <Later> streamed, before the part came: the reader gone and back shows the first part again and asks nothing; router.refresh() asks nothing in the browser', async () => {
+  it('<Later> streamed, before the part came: the reader gone and back shows the first part again and asks nothing; router.refresh() asks nothing in the browser', async () => {
     await windowOfLater(app.server, app.browser);
   });
 

@@ -197,10 +197,11 @@ export async function toggle(server: Server, id: string): Promise<void> {
   });
 }
 
-/** A build directory named .next-e2e-cc-* is one of Cache Components, whose routes are the `*.cc.tsx` files (`next.config.ts`). */
 /**
  * `TACTIQL_E2E`: the example's next.config.ts keeps the operations snapshot as it is (the
  * fixtures' operations must not reach it); `plain`, a server of the example as a developer runs it.
+ * A build directory named .next-e2e-cc-* is one of Cache Components, whose routes are the `*.cc.tsx`
+ * files (`next.config.ts`).
  */
 export function env(distDir: string, { plain = false, env: extra = {} }: { plain?: boolean; env?: Record<string, string> } = {}): NodeJS.ProcessEnv {
   const { NODE_ENV: _, TACTIQL_E2E: __, TACTIQL_NEXT_LOADER_TRACE: ___, ...rest } = process.env;
@@ -270,12 +271,6 @@ export async function toggleBack(server: Server, before: ServerState): Promise<v
 }
 
 /**
- * Starts `next start` or `next dev` on a free port; stops only that process. Webpack's `next
- * dev` can miss a route directory created in the first seconds after it says it is ready (404
- * until a restart, with or without tactiql; more often on a loaded machine): a test writes the
- * routes it requests first before it starts the server, and changes them after.
- */
-/**
  * A dev server's persistent cache (Turbopack's `<distDir>/dev/cache`), dropped when next.config.ts
  * or the built @tactiql/next changed since it was made, so that each test starts from what it
  * means to test. Turbopack runs cached loader tasks again with the options they were cached with
@@ -296,6 +291,12 @@ function freshCacheOf(distDir: string): void {
   writeFileSync(file, stamp);
 }
 
+/**
+ * Starts `next start` or `next dev` on a free port; stops only that process. Webpack's `next
+ * dev` can miss a route directory created in the first seconds after it says it is ready (404
+ * until a restart, with or without tactiql; more often on a loaded machine): a test writes the
+ * routes it requests first before it starts the server, and changes them after.
+ */
 export async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string, options: { plain?: boolean; keepCache?: boolean; env?: Record<string, string>; shared?: boolean } = {}, attempt = 1): Promise<Server> {
   const port = await freePort();
   const started = Date.now();
