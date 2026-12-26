@@ -40,6 +40,9 @@ describe('runnable', () => {
     ['npx tactiql init', 'yarn tactiql init'],
     ['Run "tactiql <command> --help"', 'Run "yarn tactiql <command> --help"'],
     ['(tactiql codegen).', '(yarn tactiql codegen).'],
+    ['A line of it: tactiql at src/a.ts:4', 'A line of it: yarn tactiql at src/a.ts:4'],
+    ['tactiql impact next.graphql', 'yarn tactiql impact next.graphql'],
+    ['tactiql usage --unused, tactiql lsp --stdio', 'yarn tactiql usage --unused, yarn tactiql lsp --stdio'],
     // Already a form that never downloads, a name, the config file, a message's prefix, a word, the warning.
     ['npx --no -- tactiql check', 'npx --no -- tactiql check'],
     ['pnpm exec tactiql why a', 'pnpm exec tactiql why a'],

@@ -149,17 +149,17 @@ class Server {
         case 'textDocument/codeAction':
           return this.connection.reply(id, this.codeActions(params as CodeActionParams));
         case 'textDocument/hover':
-          return this.answer(id, (signal) => this.hover(params as HoverParams, signal));
+          return await this.answer(id, (signal) => this.hover(params as HoverParams, signal));
         case 'textDocument/references':
-          return this.answer(id, (signal) => this.references(params as ReferenceParams, signal));
+          return await this.answer(id, (signal) => this.references(params as ReferenceParams, signal));
         case 'textDocument/codeLens':
-          return this.answer(id, (signal) => this.codeLenses(params as CodeLensParams, signal));
+          return await this.answer(id, (signal) => this.codeLenses(params as CodeLensParams, signal));
         case 'codeLens/resolve':
-          return this.answer(id, (signal) => this.resolveCodeLens(params as CodeLens, signal));
+          return await this.answer(id, (signal) => this.resolveCodeLens(params as CodeLens, signal));
         case 'textDocument/definition':
-          return this.answer(id, (signal) => this.definition(params as DefinitionParams, signal));
+          return await this.answer(id, (signal) => this.definition(params as DefinitionParams, signal));
         case 'textDocument/inlayHint':
-          return this.answer(id, (signal) => this.inlayHints(params as InlayHintParams, signal));
+          return await this.answer(id, (signal) => this.inlayHints(params as InlayHintParams, signal));
         case 'workspace/executeCommand':
           return this.connection.reply(id, this.executeCommand(params as { command: string; arguments?: unknown[] }));
         case 'tactiql/status':

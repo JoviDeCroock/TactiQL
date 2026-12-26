@@ -59,6 +59,7 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
    * server's, the same for either backend's checker process.
    */
   const backendOf = {
+    malformed: 'tsrs',
     restartsTogether: 'typescript',
     openedWhileShuttingDown: 'tsrs',
     endsCheck: 'typescript',
@@ -103,6 +104,39 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
       if (test(status)) return status;
     }
   }
+
+  it.runIf(on('malformed'))(
+    'answers a question without its parameters, and a message that is no object, with an error, and goes on',
+    { timeout: compileLimit(2) },
+    async () => {
+      const client = new LspClient(project('single'));
+      try {
+        await client.initialize();
+        for (const method of ['hover', 'references', 'codeLens', 'definition', 'inlayHint', 'codeAction']) {
+          const { reply } = client.requestRaw(`textDocument/${method}`, {});
+          expect((await reply).error?.code, method).toBe(-32603);
+        }
+        expect((await client.requestRaw('codeLens/resolve', undefined).reply).error?.code).toBe(-32603);
+        for (const [text, code] of [
+          ['5', -32600],
+          ['"x"', -32600],
+          ['[]', -32600],
+          ['null', -32600],
+          ['{', -32700],
+        ] as const) {
+          const from = client.received.length;
+          client.sendText(text);
+          expect(
+            await client.next((message) => (message.id === null ? message.error?.code : undefined), from),
+            text,
+          ).toBe(code);
+        }
+        await client.request('tactiql/status', null);
+      } finally {
+        client.child.kill();
+      }
+    },
+  );
 
   it.runIf(on('restartsTogether'))(
     'starts one checker for restarts that come together: two watched files in one notification, two documents opened in one read after a crash',

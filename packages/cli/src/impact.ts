@@ -292,15 +292,18 @@ export async function impactCommand(
   const ours = current.filter((failure) => !failure.deployed && !failure.reported);
   const reported = current.filter((failure) => !failure.deployed && failure.reported);
   const theirs = current.filter((failure) => failure.deployed);
+  // A request may fail in several ways: the sentences count requests.
+  const requests = (failures: typeof current) => new Set(failures.map((each) => each.operation)).size;
+  const [reportedRequests, oursRequests, theirsRequests] = [requests(reported), requests(ours), requests(theirs)];
   if (reported.length) {
-    lines.push('', `${count(new Set(reported.map((each) => each.operation)).size, 'request')} of modules with errors already ${reported.length === 1 ? 'fails' : 'fail'} against the current schema (tactiql check reports ${reported.length === 1 ? 'it' : 'them'}); left out above.`);
+    lines.push('', `${count(reportedRequests, 'request')} of modules with errors already ${reportedRequests === 1 ? 'fails' : 'fail'} against the current schema (tactiql check reports ${reportedRequests === 1 ? 'it' : 'them'}); left out above.`);
   }
   if (ours.length) {
-    lines.push('', `${count(new Set(ours.map((each) => each.operation)).size, 'request')} TactiQL wrote ${ours.length === 1 ? 'fails' : 'fail'} against the current schema: a bug of TactiQL's, please report it. Left out above:`);
+    lines.push('', `${count(oursRequests, 'request')} TactiQL wrote ${oursRequests === 1 ? 'fails' : 'fail'} against the current schema: a bug of TactiQL's, please report it. Left out above:`);
     for (const failure of ours.slice(0, SAFE_NAMES)) lines.push(`  ${failure.operation} data.${failure.path.join('.')}  ${failure.message}`);
   }
   if (theirs.length) {
-    lines.push('', `${count(new Set(theirs.map((each) => each.operation)).size, 'deployed request')} already ${theirs.length === 1 ? 'fails' : 'fail'} against the current schema: an earlier change broke ${theirs.length === 1 ? 'it' : 'them'}, not this one. Left out above:`);
+    lines.push('', `${count(theirsRequests, 'deployed request')} already ${theirsRequests === 1 ? 'fails' : 'fail'} against the current schema: an earlier change broke ${theirsRequests === 1 ? 'it' : 'them'}, not this one. Left out above:`);
     for (const failure of theirs.slice(0, SAFE_NAMES)) lines.push(`  ${failure.operation} data.${failure.path.join('.')}  ${failure.message}`);
   }
   if (failing) lines.push('', `Exit 1: --fail-on ${level}.`);

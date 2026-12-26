@@ -39,6 +39,7 @@ export const ErrorCodes = {
   RequestCancelled: -32800,
 } as const;
 
+const UNREADABLE = Symbol('not JSON');
 const SEPARATOR = Buffer.from('\r\n\r\n');
 
 /** Reads messages from `input` in order, and writes them to `output`. */
@@ -52,7 +53,8 @@ export class Connection {
     input.on('data', (chunk: Buffer) => {
       this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk;
       for (let message = this.take(); message !== undefined; message = this.take()) {
-        if (message === null) this.send({ jsonrpc: '2.0', id: null, error: { code: ErrorCodes.ParseError, message: 'The message is not JSON.' } });
+        if (message === UNREADABLE) this.send({ jsonrpc: '2.0', id: null, error: { code: ErrorCodes.ParseError, message: 'The message is not JSON.' } });
+        else if (typeof message !== 'object' || message === null || Array.isArray(message)) this.send({ jsonrpc: '2.0', id: null, error: { code: ErrorCodes.InvalidRequest, message: 'The message is not an object.' } });
         else onMessage(message);
       }
     });
@@ -60,8 +62,8 @@ export class Connection {
     input.on('close', onClose);
   }
 
-  /** The next whole message in the buffer (null: one that is not JSON), or undefined when it has not all arrived. */
-  private take(): Message | null | undefined {
+  /** The next whole message in the buffer (`UNREADABLE`: one that is not JSON), or undefined when it has not all arrived. */
+  private take(): Message | null | typeof UNREADABLE | undefined {
     const end = this.buffer.indexOf(SEPARATOR);
     if (end < 0) return undefined;
     const headers = this.buffer.subarray(0, end).toString('ascii');
@@ -69,7 +71,7 @@ export class Connection {
     if (length === undefined) {
       // A header block without a length cannot be framed: dropped.
       this.buffer = this.buffer.subarray(end + SEPARATOR.length);
-      return null;
+      return UNREADABLE;
     }
     const start = end + SEPARATOR.length;
     if (this.buffer.length < start + Number(length)) return undefined;
@@ -78,7 +80,7 @@ export class Connection {
     try {
       return JSON.parse(body) as Message;
     } catch {
-      return null;
+      return UNREADABLE;
     }
   }
 

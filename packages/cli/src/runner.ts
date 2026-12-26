@@ -87,7 +87,7 @@ function formOf(manager: string): string {
 }
 
 /** The commands of the CLI, and the `<command>` of its usage line. */
-const COMMAND_NAMES = ['init', 'codegen', 'diff', 'check', 'print', 'why', 'transform', 'persist', 'agents', 'explain', '<command>'];
+const COMMAND_NAMES = ['init', 'codegen', 'diff', 'check', 'print', 'why', 'transform', 'persist', 'at', 'usage', 'impact', 'lsp', 'agents', 'explain', '<command>'];
 
 /**
  * A command named bare, `tactiql print X` or plain `npx tactiql print X`: not after a runner's own

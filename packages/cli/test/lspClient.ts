@@ -146,7 +146,12 @@ export class LspClient {
   }
 
   private send(message: Message): void {
-    const body = Buffer.from(JSON.stringify(message), 'utf8');
+    this.sendText(JSON.stringify(message));
+  }
+
+  /** A framed message of any text, also one that is no message. */
+  sendText(text: string): void {
+    const body = Buffer.from(text, 'utf8');
     this.child.stdin.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]));
   }
 

@@ -653,6 +653,22 @@ register('data:text/javascript,' + encodeURIComponent('export async function res
     expect(JSON.stringify(result.json.changes)).not.toContain('"gone"');
   });
 
+  it('counts requests, not their errors, in the sentence of those that fail already', () => {
+    const failing = join(dir, 'failing');
+    mkdirSync(failing);
+    copyFileSync(join(fixture, 'schema.graphql'), join(failing, 'current.graphql'));
+    copyFileSync(join(fixture, 'next.graphql'), join(failing, 'next.graphql'));
+    writeFileSync(join(failing, 'old.json'), JSON.stringify({ c3: 'query Broken { todos { id gone lost } }' }));
+    const result = tactiqlInNode(
+      failing,
+      ['impact', 'next.graphql', '--manifest', 'old.json', '--schema', 'current.graphql'],
+      noTypeScript(),
+    );
+    expect(result.stdout).toContain(
+      '1 deployed request already fails against the current schema: an earlier change broke it, not this one.',
+    );
+  });
+
   it(
     'beside the source: says the requests deployed builds still send that the code no longer does',
     async () => {
