@@ -7,13 +7,12 @@
  * declarations in the soundness fixtures) and messages whose advice, taken literally, did not compile, changed what the
  * program does, or was refused again.
  */
-import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildSchema } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, tscDiagnostics } from '../../../vitest.shared.ts';
 import {
   Compiler,
   generatedFiles,
@@ -237,13 +236,7 @@ describe('the programs', () => {
   it(
     'type-check, before and after',
     () => {
-      const tsc = join(import.meta.dirname, '../../../node_modules/typescript/bin/tsc');
-      let output = '';
-      try {
-        execFileSync(process.execPath, [tsc, '-p', project()], { encoding: 'utf8' });
-      } catch (error) {
-        output = (error as { stdout: string }).stdout;
-      }
+      const output = tscDiagnostics(import.meta.dirname, ['-p', project()]);
       // (The generated module against the runtime's stub is not what is checked: the programs are.)
       const names = Object.keys(CASES).flatMap((key) =>
         [...filesOf(key, 'B'), ...filesOf(key, 'A')].map(({ name }) => `/src/${name}(`),
