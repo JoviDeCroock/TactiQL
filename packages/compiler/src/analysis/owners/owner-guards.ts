@@ -20,6 +20,7 @@ import { ambientOf } from '../ambient-values.ts';
 import { slotOf } from '../fragment-arguments.ts';
 import { exitsOf } from '../hoisting/pure-calls.ts';
 import { entryOf } from './entries.ts';
+import { carriedAt } from './parameter-types.ts';
 import { isSignalType } from '../queries-as-signals.ts';
 
 /**
@@ -110,6 +111,8 @@ function guardReason(mod: ModuleAnalysis, guard: Ast.Node, scope: Ast.Node | und
     if (readAt(mod, node.getStart(mod.sourceFile))) data = true;
     if (node.kind === k.CallExpression || node.kind === k.NewExpression) call = true;
     if (node.kind === k.Identifier) {
+      // (`nodes.length`, of a list made from the data: no field read, and no state.)
+      if (carriedAt(mod, node).length) data = true;
       const declaration = declarationOf(mod, node);
       // `const open = todo.done`: what it is computed from (query data stays query data, whatever it is named).
       if (declaration?.kind === k.VariableDeclaration && (declaration as Ast.VariableDeclaration).initializer && declaration.getSourceFile() === mod.sourceFile &&

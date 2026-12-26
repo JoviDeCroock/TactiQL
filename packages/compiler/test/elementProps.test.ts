@@ -31,6 +31,14 @@ const REPORTED: Record<string, readonly [source: string, said: RegExp]> = {
     TAB + page('const tab = <Tab todo={first} />; const { todo } = tab.props;', 'todo.author.name'),
     /props of a JSX element/,
   ],
+  'one element, asked for a name first': [
+    TAB + page('const tab = <Tab todo={first} />;', "'todo' in tab.props ? String(tab.type) : null"),
+    /"'todo' in tab\.props" comes from: it is read of the props of a JSX element/,
+  ],
+  'an element whose props are handed on': [
+    TAB + page('const tab = <Tab todo={first} />; const all = tab.props && Object.values(tab.props);', 'String(all)'),
+    /"tab\.props" comes from: it is read of the props of a JSX element/,
+  ],
   'an element kept in state': [
     TAB +
       page(
@@ -81,6 +89,7 @@ const CLEAN: Record<string, string> = {
   'an element given plain values':
     LABEL + page('const tabs = todos.map((todo) => <Tab label={todo.text} />);', 'tabs.map((tab) => tab.props.label)'),
   'an element given data, of which a plain prop is read': `function Tab({ todo, on }: { todo: Todo; on?: boolean }) { return <b>{todo.text}{on}</b>; }\n${page('const tabs = todos.map((todo) => <Tab todo={todo} on />);', 'tabs.filter((tab) => tab.props.on)')}`,
+  'an element given data, whose props are tested and asked for a plain one': `function Tab({ todo, on }: { todo: Todo; on?: boolean }) { return <b>{todo.text}{on}</b>; }\n${page('const tab: ReactElement<any> = <Tab todo={first} on />;', "tab.props && typeof tab.props === 'object' && tab.props !== null && !!tab.props && 'on' in tab.props && String((tab.props as any).on)")}`,
   'children given plain values': `${LABEL}function Bar({ children }: { children: ReactElement<any>[] }) { return <b>{children.map((each) => each.props.label)}</b>; }\n${page('', '<Bar>{todos.map((todo) => <Tab label={todo.text} />)}</Bar>')}`,
   'children of a component of another module, given plain values':
     LABEL + page('', '<Labels>{todos.map((todo) => <Tab label={todo.text} />)}</Labels>'),

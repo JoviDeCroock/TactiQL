@@ -16,6 +16,8 @@ export interface ElementPropRead {
 /** Whether a module's text may read an element's props at all. */
 const READS_PROPS = /\.\s*props\b|\{[^}]*\bprops\b[^}]*\}\s*=/;
 
+const EQUALITY = ['EqualsEqualsToken', 'EqualsEqualsEqualsToken', 'ExclamationEqualsToken', 'ExclamationEqualsEqualsToken'] as const;
+
 /** Every read of the props of what `isElement` says is an element whose props are typed `any`. */
 export function elementPropReads(sourceFile: Ast.SourceFile, k: Kinds, isElement: (node: Ast.Node) => boolean): ElementPropRead[] {
   if (!READS_PROPS.test(sourceFile.text)) return [];
@@ -24,6 +26,16 @@ export function elementPropReads(sourceFile: Ast.SourceFile, k: Kinds, isElement
     let at = node;
     while (at.parent && (at.parent.kind === k.ParenthesizedExpression || at.parent.kind === k.NonNullExpression || at.parent.kind === k.AsExpression)) at = at.parent;
     return at;
+  };
+  /** What a test of the props asks of them: a name (`'onClick' in child.props`), nothing (`typeof child.props`, `child.props !== null`), or false for any other use. */
+  const asked = (at: Ast.Node, up: Ast.Node | undefined): string | undefined | false => {
+    if (up?.kind === k.TypeOfExpression) return undefined;
+    if (up?.kind === k.PrefixUnaryExpression) return (up as Ast.PrefixUnaryExpression).operator === k.ExclamationToken ? undefined : false;
+    if (up?.kind !== k.BinaryExpression) return false;
+    const { left, right, operatorToken } = up as Ast.BinaryExpression;
+    if (operatorToken.kind === k.InKeyword) return right === at && left.kind === k.StringLiteral ? (left as Ast.StringLiteral).text : false;
+    if (operatorToken.kind === k.AmpersandAmpersandToken) return left === at ? undefined : false;
+    return EQUALITY.some((name) => operatorToken.kind === k[name]) ? undefined : false;
   };
   const taken = (pattern: Ast.Node, whole: Ast.Node): void => {
     if (pattern.kind !== k.ObjectBindingPattern) return void out.push({ node: whole, name: undefined });
@@ -37,7 +49,10 @@ export function elementPropReads(sourceFile: Ast.SourceFile, k: Kinds, isElement
         (node as Ast.PropertyAccessExpression).expression.kind !== k.ThisKeyword && isElement((node as Ast.PropertyAccessExpression).expression)) {
       const at = outer(node);
       const up = at.parent;
-      if (up?.kind === k.PropertyAccessExpression && (up as Ast.PropertyAccessExpression).expression === at) out.push({ node: up, name: (up as Ast.PropertyAccessExpression).name.text });
+      const name = asked(at, up);
+      if (name !== false) {
+        if (name !== undefined) out.push({ node: up!, name });
+      } else if (up?.kind === k.PropertyAccessExpression && (up as Ast.PropertyAccessExpression).expression === at) out.push({ node: up, name: (up as Ast.PropertyAccessExpression).name.text });
       else if (up?.kind === k.ElementAccessExpression && (up as Ast.ElementAccessExpression).expression === at) {
         const key = (up as Ast.ElementAccessExpression).argumentExpression;
         out.push({ node: up, name: key?.kind === k.StringLiteral ? (key as Ast.StringLiteral).text : undefined });
