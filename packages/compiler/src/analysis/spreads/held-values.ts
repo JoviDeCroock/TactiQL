@@ -19,6 +19,7 @@ import { bindingSource, paramPathOf, valuesAlong } from '../callbacks/parameter-
 import { declarationOf, symbolAt, symbolReferences, typeAt } from '../checker-access.ts';
 import { importedRegistry, pickedValues } from './picked-values.ts';
 import { namesOf } from './variable-names.ts';
+import { memberWrittenElsewhere } from './written-members.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
 import { functionFromDeclaration, isExternalCall } from './actions.ts';
 import { isConstName } from '../bindings/assignments.ts';
@@ -295,11 +296,12 @@ export function heldValues(mod: ModuleAnalysis, variable: Ast.VariableDeclaratio
   // (Not a write onto an instance made here that `writtenMembers` follows: `const r = new Base(); r.render = f`, in any
   // module and through any name of its type, also a function it is handed to that sets its prototype.)
   const made = skipOuter(mod, variable.initializer).kind === mod.kind.NewExpression;
+  const written: PropertyValues = { values: [], params: [], unknown: variable.name, definite: false };
   if (assignedWrite(mod, variable, made) ||
-    (!made && variable.name.kind === mod.kind.Identifier && exportedAs(mod, variable) !== undefined && mod.host.listWriter(variable))) {
-    return { values: [], params: [], unknown: variable.name, definite: false };
-  }
-  return propertyValues(mod, variable.initializer, name, depth + 1, variable);
+    (!made && variable.name.kind === mod.kind.Identifier && exportedAs(mod, variable) !== undefined && mod.host.listWriter(variable))) return written;
+  const held = propertyValues(mod, variable.initializer, name, depth + 1, variable);
+  // (Asked last: what the initializer holds is out of sight as it is for most values, `todos.map` of a query's list.)
+  return !made && !held.unknown && memberWrittenElsewhere(mod, variable, name) ? written : held;
 }
 
 /**

@@ -81,6 +81,30 @@ const PROGRAMS: Record<string, Program> = {
   'a ref set in what a pattern does not write out': ref('[ref.current] = [pick()].slice();', 'TACTIQL1055'),
   'a ref only read by a pattern': ref('const [now] = [ref.current]; void now;', 'first{text}'),
 
+  'a registry written by a pattern': registry('[registry.text] = [author];'),
+  'a registry written by a loop': registry('for (registry.text of [author]) {}'),
+  'a registry written through an object that holds it': registry(
+    'const held = { registry }; held.registry.text = author;',
+  ),
+  'a registry written through what a function returns': registry('(() => registry)().text = author;'),
+  'a registry written through a list, by a pattern': registry('const held = [registry]; [held[0]!.text] = [author];'),
+  'a registry written through a Map': registry("new Map([['a', registry]]).get('a')!.text = author;"),
+  'a registry written by its own method': registry(
+    'registry.swap();',
+    'TACTIQL1055',
+    'const registry = { text: (todo: Todo) => todo.text as unknown, swap() { this.text = author; } };',
+  ),
+  'a registry of a record type, by a key': registry(
+    'const held = { registry }; const at: string = "text"; held.registry[at] = author;',
+    'TACTIQL1055',
+    'const registry: Record<"text", (todo: Todo) => unknown> & Record<string, (todo: Todo) => unknown> = { text: (todo) => todo.text };',
+  ),
+  'a registry held, and only read there': registry('export const held = () => ({ registry });', READ_ONLY),
+  'another object of its type written through one that holds it': registry(
+    'const next = { text: author }; next.text = author; export const held = () => ({ registry });',
+    READ_ONLY,
+  ),
+
   'a registry written in a namespace a barrel names': exported(
     "import { ns } from './barrel';\nns.registry.text = author;",
     "export * as ns from './registry';",

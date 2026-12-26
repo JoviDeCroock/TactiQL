@@ -1187,6 +1187,8 @@ analysis.
 | `patternValues` | 1 | identity |  |
 | `findVariableNames` | 1 | identity | whether an imported name is the variable, or a module of the project (`import * as ns`) |
 | `declaredBy` | 1 | identity | the same, for a property of a namespace |
+| `functionWrites` | 1 | nodes | whether what a write goes to is a const that holds an object of its own: its initializer |
+| `memberWrittenElsewhere` | 1 | identity | whether two types have a member from the same declaration |
 | `givenUnder` | 1 | path | whether a property of an object spread is a field of the generated module |
 | `dynamicLoadOf` | 1 | path |  |
 | `unreadArgument` | 1 | nodes | the declaration a callee names, for a parameter of a function (`visit(column)`) whose callers' functions are followed |

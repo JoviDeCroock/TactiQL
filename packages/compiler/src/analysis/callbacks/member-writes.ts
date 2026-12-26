@@ -23,6 +23,7 @@ import { nameOfProperty } from '../module-syntax.ts';
 import { computedNames } from '../places/passed-arguments.ts';
 import { isGlobalObject, propertyValues } from '../spreads/held-values.ts';
 import { assignedWrite } from '../spreads/list-writes.ts';
+import { patternSources, placesWritten, valuesPut } from '../written-places.ts';
 import { exportedAs } from '../ambient-values.ts';
 import { classMember, classesOf } from '../places/called-classes.ts';
 import { returnedExpressions } from '../spreads/returned-items.ts';
@@ -209,7 +210,7 @@ export function holderType(mod: ModuleAnalysis, candidate: Member): Sync.Type | 
 /**
  * Every member this module writes under a name, for the project's index (`Host.membersNamed`):
  * methods, fields, accessors and parameter properties of classes; properties and methods of
- * object literals; assignments to a property (`registry.cell = fn`, `registry['cell'] = fn`).
+ * object literals; assignments to a property (`registry.cell = fn`, `registry['cell'] = fn`, `[registry.cell] = [fn]`).
  */
 export function membersNamed(mod: ModuleAnalysis, name: string): readonly Member[] {
   if (!mod.members) {
@@ -223,6 +224,19 @@ export function membersNamed(mod: ModuleAnalysis, name: string): readonly Member
         if (expression.kind === k.Identifier || expression.kind === k.PropertyAccessExpression) computed.push(expression);
       }
       entries.push([key, entry]);
+    };
+    // `[registry.cell] = [fn]`, `for (registry.cell of fns)`: each member written, with each value it may get.
+    const addPattern = (node: Ast.Node) => {
+      for (const place of placesWritten(mod, node)) {
+        const access = calleeMember(mod, place);
+        if (!access) continue;
+        const local = staysPut(mod, access.receiver);
+        for (const value of valuesPut(mod, place) ?? [undefined]) {
+          const entry: Member = { member: place, holder: access.receiver, local, ...(value ? { value } : {}) };
+          if (access.name === undefined) mod.computedWrites.push(entry);
+          else add(access.name, entry);
+        }
+      }
     };
     const clone = mod.sourceFile.text.includes(CLONE);
     const isStatic = (node: Ast.Node) => !!(node as { modifiers?: readonly Ast.Node[] }).modifiers?.some((modifier) => modifier.kind === k.StaticKeyword);
@@ -247,7 +261,9 @@ export function membersNamed(mod: ModuleAnalysis, name: string): readonly Member
           const entry = { member: left, holder: access.receiver, value: node.right, local: staysPut(mod, access.receiver) };
           if (access.name === undefined) mod.computedWrites.push(entry);
           else add(access.name, entry);
-        }
+        } else addPattern(node);
+      } else if (node.kind === k.ForOfStatement) {
+        addPattern(node);
       } else if (clone && node.kind === k.Identifier && mod.clones.has((node as Ast.Identifier).text)) {
         indexClone(mod, node as Ast.Identifier, add);
       } else if (node.kind === k.CallExpression) {
@@ -535,7 +551,7 @@ export function memberWrite(mod: ModuleAnalysis, node: Ast.Node): string | undef
     return writes.some((write) => write.name === ANY_MEMBER) ? 'a member' : writes[0]?.name;
   }
   const parent = node.parent;
-  if (!parent || !isAssignment(mod, parent) || !same(skipOuter(mod, parent.left), node)) return undefined;
+  if (!(parent && isAssignment(mod, parent) && same(skipOuter(mod, parent.left), node)) && !patternSources(mod, node).length) return undefined;
   return calleeMember(mod, node)?.name ?? 'a member';
 }
 
@@ -653,7 +669,8 @@ export function memberFunctions(mod: ModuleAnalysis, entry: Member): Passed {
   const k = mod.kind;
   const node = entry.member;
   // A built-in's write whose value is not written out (`{ get() {...} }`): unknown.
-  if (node.kind === k.CallExpression && !entry.value) return { fns: [], params: [], unknown: node };
+  // (Nor a pattern's: `[registry.cell] = pair`.)
+  if ((node.kind === k.CallExpression || node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) && !entry.value) return { fns: [], params: [], unknown: node };
   if (node.kind === k.MethodDeclaration) {
     const fn = implementationOf(mod, node as FnNode);
     // An abstract method, or an overload signature without an implementation, runs nothing of its own.
