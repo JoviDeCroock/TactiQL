@@ -30,7 +30,7 @@ import { shortText } from '../provenance.ts';
 import { importNote } from '../spreads/handed-functions.ts';
 import { argumentsUse } from './inferred-any.ts';
 import { unionMembers } from '../packages/row-types.ts';
-import { unseenFields, unseenNote } from '../packages/unnamed-fields.ts';
+import { UNSEEN_FIELD, unseenNote } from '../packages/unnamed-fields.ts';
 import { overwrittenKeys } from './erased-types.ts';
 import { calleeText } from '../owners/record-slots.ts';
 
@@ -485,7 +485,7 @@ export function checkWholeReadersHanded(mod: ModuleAnalysis, calls: readonly Cal
       const typenames = heldTypenames(mod, given);
       const list = mod.facts.isList(withoutNullish(mod, given));
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
-      const fields = `{ ${unseenFields().map((field) => `${field}: ${item}.${field}`).join(', ')} }`;
+      const fields = `{ ${UNSEEN_FIELD}: ${item}.${UNSEEN_FIELD} }`;
       const fix = list ? `(${pluralOf(item)}) => ${reader}(${pluralOf(item)}.map((${item}) => (${fields})))` : `(${item}) => ${reader}(${fields})`;
       reportAt(mod, 'error', codes.wholeRead, argument,
         `"${reader}" is handed to ${calleeText(mod, call)}(), which calls it with ${typenames.join(' | ')} data, and it ${reader === 'JSON.stringify' ? 'reads' : 'lists'} ` +

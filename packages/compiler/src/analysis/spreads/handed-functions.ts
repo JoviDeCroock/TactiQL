@@ -29,7 +29,7 @@ import { compatible, writtenValue } from '../resolution/lost-reads.ts';
 import { boxedTargets, heldTypenames, holdsFunctions } from '../resolution/loose-values.ts';
 import { fixedDataParameters } from '../callbacks/parameter-paths.ts';
 import { callbacksIn } from '../callbacks/bound-callbacks.ts';
-import { selectPath, unseenFields, unseenNote } from '../packages/unnamed-fields.ts';
+import { selectPath, UNSEEN_FIELD, unseenNote } from '../packages/unnamed-fields.ts';
 import { codeLine, foreignText } from '../places/storage.ts';
 import { keyPosition } from '../packages/keyed-callbacks.ts';
 import { anyStands } from '../packages/any-places.ts';
@@ -439,7 +439,7 @@ function spreadPicked(mod: ModuleAnalysis, node: CallLike, input: Input, express
     // Made by a library from a path or a pattern (lodash's `matches({ done: true })`, `property('text')`): what it reads is
     // in what it was made with, so the function is written here instead, reading the fields by name.
     if (made && isExternalCall(mod, skipOuter(mod, unknown) as Ast.CallExpression)) {
-      const fix = `(${names[0]}) => ${names[0]}.${unseenFields()[0]}`;
+      const fix = `(${names[0]}) => ${names[0]}.${UNSEEN_FIELD}`;
       reportAt(mod, 'error', codes.callbackUnbound, expression,
         `Cannot see which fields "${label}" reads: "${calleeText(mod, node)}" calls it with schema data, but ${what} is a function a library ` +
         'makes from the arguments it is given, and what it reads of the data is in those, which the compiler does not follow. ' +

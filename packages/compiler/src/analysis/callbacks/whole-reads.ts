@@ -15,7 +15,7 @@ import { isFunctionLiteral, isWrapper, literalKey, reportAt, skipOuter, textOf }
 import { heldTypenames, partOfSchemaType } from '../resolution/loose-values.ts';
 import { withoutNullish } from './expected-types.ts';
 import { namedPaths, plainFields, resolve } from '../resolution/traced-values.ts';
-import { selectPath, unseenFields, unseenNote } from '../packages/unnamed-fields.ts';
+import { selectPath, UNSEEN_FIELD, unseenNote } from '../packages/unnamed-fields.ts';
 import { calleeText } from '../owners/record-slots.ts';
 import { shortText } from '../provenance.ts';
 import { isPlainOperand } from '../packages/sinks.ts';
@@ -159,8 +159,8 @@ export function checkWholeReads(mod: ModuleAnalysis, calls: readonly CallLike[])
   };
   const report = (expression: Ast.Node, typenames: readonly string[], reader: string, lists: boolean, before = '') => {
     const name = shortText(mod, expression);
-    // Which fields are meant the compiler cannot see: the fix writes `unseenFields` in their place, not fields of the type.
-    const named = unseenFields();
+    // Which fields are meant the compiler cannot see: the fix writes `UNSEEN_FIELD` in their place, not fields of the type.
+    const named = [UNSEEN_FIELD];
     // The fields named on the data itself: in a literal that holds or copies it (`{ todo: one }`, `{ ...todo }`), there.
     const fieldsOf = (value: Ast.Node) => {
       const text = shortText(mod, value);
@@ -420,7 +420,7 @@ function unrelatedCopy(mod: ModuleAnalysis, call: Ast.CallExpression): void {
   const operand = isPlainOperand(mod, skipOuter(mod, argument)) ? text : `(${text})`;
   // (The paths read of the copy where the code names them, `get(omitBy(todo, f), 'author.name')`: see `namedPaths`.)
   const named = namedPaths(mod, call, argument, typenames);
-  const fields = named.length ? named : unseenFields();
+  const fields = named.length ? named : [UNSEEN_FIELD];
   const fix = `{ ${plainFields(mod, typenames, operand, fields).join(', ')} }`;
   const callee = calleeText(mod, call);
   reportAt(mod, 'error', codes.libraryAny, argument,
