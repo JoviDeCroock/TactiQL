@@ -1,7 +1,7 @@
 /**
  * What a mutation that returns an error type (`PythonError`, no key fields) asks again: nothing, but the queries that
- * show such an error, or have a field of exactly that type. One compiled project, run on React and Preact with urql's
- * document cache against graphql-js.
+ * show such an error, or have a field of exactly that type. One compiled project, with urql's document cache against
+ * graphql-js.
  */
 import { rmSync } from 'node:fs';
 import { cacheExchange, Client, fetchExchange } from '@urql/core';
@@ -9,7 +9,7 @@ import { buildSchema, graphql } from 'graphql';
 import { afterAll, describe, expect, it } from 'vitest';
 import { afterCacheExchange } from '../src/index.ts';
 import { quiet, until } from './scenarios.ts';
-import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
+import { build, scratch, viewOf } from './compiled-project.ts';
 import { window } from './dom.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -65,9 +65,10 @@ export function Buttons() {
 const schema = buildSchema(sdl);
 const refused = { __typename: 'PythonError', message: 'refused' };
 
-describe.each<Framework>(['react', 'preact'])('a mutation that returns an error type (%s)', (framework) => {
+// On React alone: the rule is the cache's, and refetch-rule.ts runs what a binding tells it on both.
+describe('a mutation that returns an error type', () => {
   async function mount(jobFails: boolean) {
-    const { exports } = await build('error-types', framework, sdl, files, 'index.tsx');
+    const { exports } = await build('error-types', 'react', sdl, files, 'index.tsx');
     const requests: string[] = [];
     const client = new Client({
       url: 'http://localhost/graphql',
@@ -90,7 +91,7 @@ describe.each<Framework>(['react', 'preact'])('a mutation that returns an error 
         return new Response(JSON.stringify(result), { headers: { 'content-type': 'application/json' } });
       }) as never,
     });
-    const view = await viewOf(framework, window as never);
+    const view = await viewOf('react', window as never);
     const { h, bindings } = view;
     const screens = ['Schedule', 'Job', 'Sync', 'Settings', 'Buttons'];
     view.render(
@@ -118,7 +119,7 @@ describe.each<Framework>(['react', 'preact'])('a mutation that returns an error 
       // And again: what the first call left alone is still in the cache, and still left alone.
       expect(await asked('stop', 'refused')).toEqual(['src_stop_stopMutation', 'src_SyncQuery']);
       expect(await asked('stopQuietly', 'refused')).toEqual(['src_stopQuietly_stopMutation']);
-      // A type without key fields that is no error: as before.
+      // A type without key fields that is no error: every query of it is asked.
       expect(await asked('dim', 'dark')).toEqual(['src_dim_dimMutation', 'src_SettingsQuery']);
     } finally {
       close();
