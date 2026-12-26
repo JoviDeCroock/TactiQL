@@ -83,7 +83,7 @@ export function writeModules(
   }
 }
 
-const swapRuntime = (code: string, from: Framework, to: Framework) =>
+export const swapRuntime = (code: string, from: Framework, to: Framework) =>
   code.replace(new RegExp(`(["'])@tactiql/runtime/${from}\\1`, 'g'), `$1@tactiql/runtime/${to}$1`);
 
 async function compile(
