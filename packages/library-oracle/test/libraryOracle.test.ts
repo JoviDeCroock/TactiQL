@@ -75,7 +75,7 @@ const SAID: Record<string, { said: string[]; unselected: string[]; says?: string
     unselected: [],
     says: ['Hand "produce" the data and the function in one call'],
   },
-  // A column helper's function reading the row by lodash's get with a path: said at the row (was silent, QA20a).
+  // A column helper's function reading the row by lodash's get with a path: said at the row.
   'tableGets.tsx#V8HelperGet': {
     said: ['10:54 TACTIQL1001'],
     unselected: ['todos.author'],

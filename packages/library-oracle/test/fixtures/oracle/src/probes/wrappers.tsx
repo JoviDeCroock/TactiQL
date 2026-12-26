@@ -3,7 +3,7 @@ import { startQuery } from '../graphql';
 export { __React, __ReactDOM } from './_rt';
 
 // lodash's wrappers, `_(value)` and `chain(value)`, with methods the compiler does not follow: what they read is said
-// (QA20a: was silent, and the cell rendered undefined). Not lodash-es's `chain`: bundled, its wrapper has no methods
+// (silent, the cell would render undefined). Not lodash-es's `chain`: bundled, its wrapper has no methods
 // (they come with the package's default export), so it does not run; its declarations are compiled in the soundness
 // project (lodashWrappers.ts).
 export function WrappedGet() {

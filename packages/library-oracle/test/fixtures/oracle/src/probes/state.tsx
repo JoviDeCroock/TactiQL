@@ -92,7 +92,7 @@ export function ContextHook() {
 }
 
 // immer's curried producer, made once and called with the query's data: what it returns is read (selected), and the call
-// is refused with the one-call form (was: "render it where the data is passed to it", for a function no component).
+// is refused with the one-call form.
 const flipRows = produce((draft: Todo[]) => { draft.reverse(); });
 export function ImmerCurried() {
   const todos = startQuery().todos({ limit: 2 });
