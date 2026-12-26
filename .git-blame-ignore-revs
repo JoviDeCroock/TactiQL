@@ -1,3 +1,5 @@
 # Commits that only format or move code: `git config blame.ignoreRevsFile .git-blame-ignore-revs`. GitHub reads this file by itself.
 # oxfmt formats the tests, benches and scripts.
 ec207b3df48f30adbac2366e5d180f4096f992163c1d09c536ed2422d653aa03
+# The analysis of a module: one chain of classes became functions.
+88e290739ff2eaf57a7ea9541957dfff9ed2f9c92b0a33769ea3933fd8074a6b
