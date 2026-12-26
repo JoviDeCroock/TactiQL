@@ -31,7 +31,7 @@ import { mergeValues, resolve, union } from '../resolution/traced-values.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
 import { memberOf } from '../resolution/member-types.ts';
 import { mayCarry, writtenAnew } from '../resolution/object-members.ts';
-import { keyExample, selectPath, selectWritten, unseenFields, unseenNote } from './unnamed-fields.ts';
+import { keyExample, selectPath, selectWritten, UNSEEN_FIELD, unseenNote } from './unnamed-fields.ts';
 import { isPlainOperand } from './sinks.ts';
 import { outermost } from '../owners/comparators.ts';
 import { mayBeObject } from '../places/defaults.ts';
@@ -813,7 +813,7 @@ export function formReturned(mod: ModuleAnalysis, call: Ast.CallExpression, inpu
 /** TACTIQL1352 at data given to a form that goes out of sight, at `where`. */
 function formLeaves(mod: ModuleAnalysis, at: Ast.Node, typenames: readonly string[], callee: string, where: string): void {
   const text = shortText(mod, at);
-  const fields = unseenFields();
+  const fields = [UNSEEN_FIELD];
   const object = isPlainOperand(mod, skipOuter(mod, at)) ? text : `(${text})`;
   const fix = `{ ${fields.map((field) => `${field}: ${object}.${field}`).join(', ')} }`;
   reportAt(mod, 'error', codes.libraryAny, at,

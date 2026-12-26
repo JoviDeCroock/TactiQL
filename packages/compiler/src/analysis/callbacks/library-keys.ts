@@ -30,7 +30,7 @@ import { keysOfArgument, keysWalk } from './key-walk.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 import { keysTyped, mentionsTied } from './key-values.ts';
 import { childInstances, renderedMembers } from '../packages/child-elements.ts';
-import { handedObject, keyExample, misspeltNear, selectPath, unfieldedKey, unseenFields, unseenNote } from '../packages/unnamed-fields.ts';
+import { handedObject, keyExample, misspeltNear, selectPath, unfieldedKey, UNSEEN_FIELD, unseenNote } from '../packages/unnamed-fields.ts';
 import { typedParameter } from '../owners/callbacks-given.ts';
 import { sayLooseRows } from '../packages/loose-rows.ts';
 import { importedLiteral } from '../spreads/picked-values.ts';
@@ -522,7 +522,7 @@ function keysOfElement(mod: ModuleAnalysis, c: KeyCall): boolean {
       }
     } else if (blocking && instances.some((instance) => !instance.parent)) {
       const keys = columns.keys.map(({ path }) => path);
-      const fields = keys.length ? [...new Set(keys.map((key) => key.split('.')[0]!))] : unseenFields();
+      const fields = keys.length ? [...new Set(keys.map((key) => key.split('.')[0]!))] : [UNSEEN_FIELD];
       const text = rowsText;
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
       const why = blocking.opaque === 'function' ? 'is a function it calls with a row, and what that reads of it the compiler does not see'
@@ -572,7 +572,7 @@ function sayListKeys(mod: ModuleAnalysis, c: KeyCall, callee: string, { name, de
           ? `If "${name}" holds a label, give it at ${rendered.map((each) => `"${each}"`).join(' or ')} instead, which ${rendered.length > 1 ? 'take' : 'takes'} what React renders and names no field. ` +
             'Otherwise hand it plain rows that name the fields: '
           : `Write ${single ? `"${name}"` : `each name in "${name}"`} as a field of ${of} (for example ${keyExample(mod, typenames)}), or hand it plain rows that name the fields: `) +
-        `${rowsOperand}.map((${item}) => ({ ${unseenFields().map((field) => `${field}: ${item}.${field}`).join(', ')} })).${unseenNote(mod, unseenFields().join())}`,
+        `${rowsOperand}.map((${item}) => ({ ${UNSEEN_FIELD}: ${item}.${UNSEEN_FIELD} })).${unseenNote(mod, UNSEEN_FIELD)}`,
       { recipe: rendered.length ? 'label-where-rendered' : 'plain-rows-that-name-the-fields' });
 }
 
@@ -617,7 +617,7 @@ function keysSaid(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean | un
       `Cannot tell which fields "${callee}" reads on "${text}": "${shortText(mod, value)}" may hold functions it calls with the data ` +
         `(${members.slice(0, 3).join(', ')}${members.length > 3 ? ', ...' : ''}), and the compiler cannot see the ones it holds${keys.length ? `, nor which fields the strings it holds name (${keys.slice(0, 3).join(', ')}${keys.length > 3 ? ', ...' : ''})` : ''}, ` +
         'so what they read is not fetched and would be missing at run time. Write the value in the call, or in a const of this module that nothing ' +
-        `changes, where the compiler follows each function${keys.length ? ' and sees each string' : ''}; or hand plain rows of the fields they read: ${rowsOperand}.map((${item}) => ({ ${unseenFields().map((field) => `${field}: ${item}.${field}`).join(', ')} })).${unseenNote(mod, unseenFields().join(), 'they read')}`,
+        `changes, where the compiler follows each function${keys.length ? ' and sees each string' : ''}; or hand plain rows of the fields they read: ${rowsOperand}.map((${item}) => ({ ${UNSEEN_FIELD}: ${item}.${UNSEEN_FIELD} })).${unseenNote(mod, UNSEEN_FIELD, 'they read')}`,
       { recipe: 'functions-in-sight' });
   }
   // (Not one that also holds functions: said with them above, or by `registryHandedOut`, one cause, one diagnostic.)
@@ -739,7 +739,7 @@ function keysFinished(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean 
     typenames.some((typename) => !!mod.schema.field(typename, name))) : [];
   if (c.recordAt && defaulted.length && !mod.reportedKeys.has(keyOf(c.recordAt))) {
     mod.reportedKeys.add(keyOf(c.recordAt));
-    const fields = unseenFields();
+    const fields = [UNSEEN_FIELD];
     const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
     reportAt(mod, 'error', codes.libraryAny, c.recordAt,
       `Cannot tell whether "${callee}" reads ${defaulted.map((name) => `"${name}"`).join(' and ')} on "${rowsText}": the keys written beside it ` +
@@ -762,7 +762,7 @@ function keysFinished(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean 
       const text = rowsText;
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
       const tag = shortText(mod, (node as Ast.JsxOpeningLikeElement).tagName);
-      const fields = unseenFields();
+      const fields = [UNSEEN_FIELD];
       reportAt(mod, 'error', codes.libraryAny, at,
         `Cannot tell which fields "${tag}" reads on "${text}": it is given ${typenames.join(' | ')} data whole, and nothing beside it names a field ` +
           'where the compiler can see it (a field name written out, a function it follows), so only the fields the code names are fetched, ' +
@@ -787,7 +787,7 @@ function keysFinished(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean 
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
       const named = asked.flatMap((each) => each.keys).filter((key): key is string => key !== undefined)
         .map((key) => key.split('.')[0]!).filter((field) => typenames.some((typename) => !!mod.schema.field(typename, field)));
-      const fields = named.length ? [...new Set(named)] : unseenFields();
+      const fields = named.length ? [...new Set(named)] : [UNSEEN_FIELD];
       const operand = list ? item : isPlainOperand(mod, skipOuter(mod, input.expression)) ? rowsText : `(${rowsText})`;
       const object = (list ? undefined : handedObject(mod, input.expression, typenames, fields)) ?? `{ ${fields.map((field) => `${field}: ${operand}.${field}`).join(', ')} }`;
       // (The member and its arguments where what it is called on is not a name: `useFormik(...).getFieldProps('text')`.)
@@ -819,7 +819,7 @@ function keysFinished(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean 
     const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
     // (The paths the code names around the call, `fp.map('author.name')(todos)`, kept where they are: see `namedPaths`.)
     const named = namedPaths(mod, node, input.expression, typenames);
-    const fields = named.length ? named : unseenFields();
+    const fields = named.length ? named : [UNSEEN_FIELD];
     const fix = list
       ? `${rowsOperand}.map((${item}) => ({ ${plainFields(mod, typenames, item, fields).join(', ')} }))`
       : handedObject(mod, input.expression, typenames, fields) ??

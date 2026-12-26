@@ -37,8 +37,13 @@ import { selectField } from '../selections.ts';
 import { writtenAnew } from '../resolution/object-members.ts';
 import { memberOf } from '../resolution/member-types.ts';
 
-/** What a fix writes in place of a field the compiler cannot see is read (see `unseenFields`). */
-const UNSEEN_FIELD = '<field>';
+/**
+ * What a fix writes for the fields that code out of sight reads, where the compiler cannot see which: `<field>`, never
+ * fields of the type. Picked from the type, they would pass for the answer, and applied as written the field really read
+ * would be missing at run time with nothing said (`template('<%= author.email %>')` handed `{ id: todo.id, name: todo.name }`).
+ * Said with `unseenNote`.
+ */
+export const UNSEEN_FIELD = '<field>';
 
 /**
  * Schema data handed to code outside the project (a declaration without code: a package's, the language's, a
@@ -296,7 +301,7 @@ export function returnedToAnything(mod: ModuleAnalysis, node: CallLike, inputs: 
         if (!typenames.length || mod.reportedKeys.has(`returned:${keyOf(returned)}`)) continue;
         mod.reportedKeys.add(`returned:${keyOf(returned)}`);
         const text = shortText(mod, returned);
-        const fields = unseenFields();
+        const fields = [UNSEEN_FIELD];
         const list = mod.facts.isList(withoutNullish(mod, typeAt(mod, returned)));
         const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
         const plain = list ? `${isPlainOperand(mod, returned) ? text : `(${text})`}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
@@ -345,25 +350,15 @@ function readsAnything(mod: ModuleAnalysis, expected: Sync.Type, depth: number):
 }
 
 /**
- * What a fix writes for the fields that code out of sight reads, where the compiler cannot see which: `<field>`, never
- * fields of the type. Picked from the type, they would pass for the answer, and applied as written the field really read
- * would be missing at run time with nothing said (`template('<%= author.email %>')` handed `{ id: todo.id, name: todo.name }`).
- * Said with `unseenNote`.
- */
-export function unseenFields(): string[] {
-  return [UNSEEN_FIELD];
-}
-
-/**
  * The fields a fix writes in an object to hand to code out of sight in place of the whole, where it cannot see which it
  * reads: the id where the type has one, since such code (analytics, a store) tells the objects apart by it, and
- * `unseenFields`.
+ * `UNSEEN_FIELD`.
  */
 export function fieldsToHand(mod: ModuleAnalysis, typenames: readonly string[]): string[] {
   return typenames.every((typename) => mod.schema.field(typename, 'id')) ? ['id', UNSEEN_FIELD] : [UNSEEN_FIELD];
 }
 
-/** The sentence after a fix that holds `unseenFields`, saying what to write there; nothing for one that names the fields. */
+/** The sentence after a fix that holds `UNSEEN_FIELD`, saying what to write there; nothing for one that names the fields. */
 export function unseenNote(mod: ModuleAnalysis, fix: string, reads = 'it reads'): string {
   return fix.includes(UNSEEN_FIELD) ? ` Write each field ${reads} in place of ${UNSEEN_FIELD}: the compiler cannot see which they are.` : '';
 }

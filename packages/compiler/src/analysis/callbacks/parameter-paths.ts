@@ -17,7 +17,7 @@ import { isConstName } from '../bindings/assignments.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 import { shortText } from '../provenance.ts';
 import { constraintOf, withoutNullish } from './expected-types.ts';
-import { unseenFields } from '../packages/unnamed-fields.ts';
+import { UNSEEN_FIELD } from '../packages/unnamed-fields.ts';
 import { isLoose } from '../packages/selected-types.ts';
 import { isGenericData, recordSlots } from '../owners/record-slots.ts';
 import { functionsCalled, mayBeProjectFunction } from './function-values.ts';
@@ -220,7 +220,7 @@ export function pickOf(mod: ModuleAnalysis, declared: Sync.Type): string {
   const index = fixedDataParameters(mod, declared)[0];
   const signature = index === undefined ? undefined : mod.facts.callSignaturesOf(callable)[0];
   const typename = signature ? mod.facts.carried(mod.facts.parameterType(signature, index!))[0] : undefined;
-  return typename ? `Pick<${typename}, ${unseenFields().map((field) => `'${field}'`).join(' | ')}>` : 'a type with the fields it reads';
+  return typename ? `Pick<${typename}, '${UNSEEN_FIELD}'>` : 'a type with the fields it reads';
 }
 
 /**
