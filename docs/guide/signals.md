@@ -97,8 +97,9 @@ import { client } from './client';
 import { connect, definePages, type Status } from './graphql';
 
 export const todoPages = definePages(
-  (query, offset = 0, filter: { status: Status } = { status: 'OPEN' }) => query.todos({ status: filter.status, limit: 10, offset }),
-  (page, offset) => (page.length === 10 ? offset + 10 : null),
+  (query, offset = 0, filter: { status: Status } = { status: 'OPEN' }) => query.todos({ status: filter.status, limit: 11, offset }),
+  // The 11th is not shown: it says that there is a next page.
+  (page, offset) => (page.length > 10 ? offset + 10 : null),
 );
 export const status = signal<Status>('OPEN');
 /** The todos of the status chosen, page by page: a new status starts again at page one. */
@@ -114,7 +115,7 @@ export function TodoPages() {
   return (
     <section>
       <ul>
-        {shown.pages.value.flat().map((todo) => (
+        {shown.pages.value.flatMap((page) => page.slice(0, 10)).map((todo) => (
           <li key={todo.id}>
             {todo.text} <button onClick={() => mutation.deleteTodo({ id: todo.id }, { remove: { from: shown, value: todo } })}>Delete</button>
           </li>

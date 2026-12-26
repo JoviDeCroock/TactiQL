@@ -13,7 +13,7 @@ export function Inbox() {
     <section>
       <ol id="inbox">{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>{edge.node.text}</li>)}</ol>
       {isRefreshing(feed) && <p id="inbox-refreshing">Updating…</p>}
-      {feed.error && <p role="alert">Could not load more: {feed.error.message}</p>}
+      {feed.error && <p role="alert">{feed.error.during === 'page' ? 'Could not load more' : 'Could not update'}: {feed.error.message}</p>}
       {(feed.hasMore || feed.error) && (
         <button id="inbox-more" disabled={feed.loading} onClick={() => (feed.error ? feed.retry() : feed.loadMore())}>
           {feed.error ? 'Retry' : feed.loading ? 'Loading…' : 'Load more'}

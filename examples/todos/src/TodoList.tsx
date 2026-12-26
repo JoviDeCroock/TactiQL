@@ -41,7 +41,7 @@ export function TodoList({ limit, showComments }: { limit: number; showComments:
         Signed in as {query.viewer.name}, {todos.length} todos, {query.openCount} open{' '}
         {/* While the list is asked again (this button, or a mutation's refetch) it stays on screen and
             the button waits: isRefreshing(query). */}
-        <button disabled={isRefreshing(query)} onClick={() => refetch(query)}>Refresh</button>{' '}
+        <button disabled={isRefreshing(query)} onClick={() => void refetch(query).catch(() => setStatus('Could not refresh'))}>Refresh</button>{' '}
         <img src={query.viewer.avatar({ size: 24 })} alt="" width={24} height={24} />
       </p>
       <ul>

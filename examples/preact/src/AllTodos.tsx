@@ -1,6 +1,6 @@
 import { refetch, startPages } from './graphql';
 
-/** Every todo, three at a time: the page parameter is an offset, 0 for the first page. Whatever failed shows its error, and "Retry" does it again. */
+/** Every todo, three at a time (a refresh that fails is in `feed.error`, so its promise is dropped): the page parameter is an offset, 0 for the first page. Whatever failed shows its error, and "Retry" does it again. */
 export function AllTodos() {
   const feed = startPages(
     (query, offset = 0) => query.todos({ limit: 3, offset }),
@@ -25,7 +25,7 @@ export function AllTodos() {
           </button>
         )
       )}{' '}
-      <button onClick={() => refetch(feed)}>Refresh all</button>
+      <button onClick={() => void refetch(feed).catch(() => {})}>Refresh all</button>
     </section>
   );
 }

@@ -268,8 +268,9 @@ too. It takes the same two functions, plus at most one argument after the page p
 import { definePages, type Status } from './graphql';
 
 export const todoFeed = definePages(
-  (query, offset = 0, status: Status = 'OPEN') => query.todos({ status, limit: 10, offset }),
-  (page, offset) => (page.length === 10 ? offset + 10 : null),
+  // One more than shown, as in RecentTodos above.
+  (query, offset = 0, status: Status = 'OPEN') => query.todos({ status, limit: 11, offset }),
+  (page, offset) => (page.length > 10 ? offset + 10 : null),
 );
 
 // src/OpenTodos.tsx
@@ -285,7 +286,7 @@ export function OpenTodos({ status }: { status: 'OPEN' | 'DONE' }) {
   return (
     <section>
       <button onMouseEnter={() => void api.preload(todoFeed, other)}>{other}</button>
-      <ul>{feed.pages.flat().map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+      <ul>{feed.pages.flatMap((page) => page.slice(0, 10)).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
       {feed.hasMore && <button onClick={() => feed.loadMore()}>More</button>}
     </section>
   );
@@ -298,14 +299,16 @@ import { todoFeed } from './feeds';
 
 export async function doneTexts(client: Client): Promise<string[]> {
   const texts: string[] = [];
-  for await (const page of connect(client).pages(todoFeed, 'DONE')) texts.push(...page.map((todo) => `${todo.text} (${todo.author.name})`));
+  for await (const page of connect(client).pages(todoFeed, 'DONE')) {
+    texts.push(...page.slice(0, 10).map((todo) => `${todo.text} (${todo.author.name})`));
+  }
   return texts;
 }
 ```
 
 ```graphql
 query feeds_todoFeedPagesQuery($status: Status, $offset: Int) {
-  todos_0daaf967: todos(limit: 10, offset: $offset, status: $status) {
+  todos_68520fe4: todos(limit: 11, offset: $offset, status: $status) {
     author {
       id
       name

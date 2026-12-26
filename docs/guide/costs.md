@@ -152,6 +152,7 @@ jobs:
         run: |
           npx --no -- tactiql diff --base "origin/$GITHUB_BASE_REF" --markdown > tactiql-diff.md
           cat tactiql-diff.md >> "$GITHUB_STEP_SUMMARY"
+          [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ] || exit 0 # a fork's token can't comment
           { echo '<!-- tactiql-diff -->'; cat tactiql-diff.md; } > comment.md
           id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
             --jq '.[] | select(.body | startswith("<!-- tactiql-diff -->")) | .id' | head -n 1)
@@ -163,6 +164,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
 ```
 
 In a monorepo, run it in the package that has the config (`working-directory:`). Add
