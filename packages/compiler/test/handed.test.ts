@@ -8,7 +8,7 @@ import { cpSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeF
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { BuildSession, type BackendName } from '../src/index.ts';
+import { BuildSession, generatedFiles, resolveConfig, type BackendName } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -18,10 +18,8 @@ const scratch = join(here, '.scratch', `handed-${process.pid}`);
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** The fixture app's modules this test needs, with the schema module and declarations they compile with. */
+/** The fixture app's modules this test needs, after the declarations they compile with. */
 const FILES = [
-  'graphql.ts',
-  'graphql.testing.ts',
   'jsx.d.ts',
   'modules.d.ts',
   'react.d.ts',
@@ -32,14 +30,23 @@ const FILES = [
   'ArgProps.tsx',
 ];
 
+/** A copy of the fixture app with some of its modules, and the generated ones made here: no other test need have run. */
+function copyApp(name: string, modules: readonly string[]): string {
+  const root = join(scratch, name);
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(join(root, 'src'), { recursive: true });
+  for (const file of ['schema.graphql', 'tsconfig.json']) cpSync(join(app, file), join(root, file));
+  for (const file of modules) cpSync(join(app, 'src', file), join(root, 'src', file));
+  for (const { path, code } of generatedFiles(resolveConfig({ root, schema: 'schema.graphql' })))
+    writeFileSync(path, code);
+  return root;
+}
+
 describe.each<BackendName>(['typescript', 'tsrs'])('a session on %s', (backend) => {
   it(
     'keeps rejecting a broken or missing schema until it can load the entire edit',
     async () => {
-      const root = join(scratch, `${backend}-reload`);
-      mkdirSync(join(root, 'src'), { recursive: true });
-      for (const name of ['schema.graphql', 'tsconfig.json']) cpSync(join(app, name), join(root, name));
-      for (const name of FILES.slice(0, 7)) cpSync(join(app, 'src', name), join(root, 'src', name));
+      const root = copyApp(`${backend}-reload`, FILES.slice(0, 5));
       const schema = join(root, 'schema.graphql');
       const original = readFileSync(schema);
       const child = join(root, 'src', 'label.ts');
@@ -100,11 +107,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session on %s', (backend) 
   it(
     'reports a module whose related location moves with an edit of another file',
     async () => {
-      const root = join(scratch, backend);
-      rmSync(root, { recursive: true, force: true });
-      mkdirSync(join(root, 'src'), { recursive: true });
-      for (const name of ['schema.graphql', 'tsconfig.json']) cpSync(join(app, name), join(root, name));
-      for (const name of FILES) cpSync(join(app, 'src', name), join(root, 'src', name));
+      const root = copyApp(backend, FILES);
       const errors = join(root, 'src', 'argErrors.tsx');
       const props = join(root, 'src', 'ArgProps.tsx');
       const session = new BuildSession({ config: { schema: 'schema.graphql', backend } });
@@ -137,12 +140,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session on %s', (backend) 
   it(
     "compiles again the parent whose document spreads a module's fragment when a module of that module's file name comes",
     async () => {
-      const root = join(scratch, `${backend}-names`);
-      rmSync(root, { recursive: true, force: true });
+      const root = copyApp(`${backend}-names`, FILES.slice(0, 5));
       mkdirSync(join(root, 'src', 'users'), { recursive: true });
       mkdirSync(join(root, 'src', 'orders'), { recursive: true });
-      for (const name of ['schema.graphql', 'tsconfig.json']) cpSync(join(app, name), join(root, name));
-      for (const name of FILES.slice(0, 7)) cpSync(join(app, 'src', name), join(root, 'src', name));
       const list = (field: string) =>
         `import type { Todo } from '../graphql';\n\nexport function List({ todo }: { todo: Todo }) {\n  return <li>{todo.${field}}</li>;\n}\n`;
       const child = join(root, 'src', 'users', 'List.tsx');
