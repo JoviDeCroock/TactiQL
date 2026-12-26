@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildSchema, parse, TypeInfo, visit, visitWithTypeInfo } from 'graphql';
+import { buildSchema } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import {
@@ -23,6 +23,7 @@ import {
   type Diagnostic,
 } from '../src/index.ts';
 import { linkRuntime, runtimeStub } from './projectRuntime.ts';
+import { selected } from './selected.ts';
 import { calls } from './advice/calls.ts';
 import { functions } from './advice/functions.ts';
 import { keys } from './advice/keys.ts';
@@ -107,22 +108,6 @@ afterAll(() => {
 });
 
 const schema = buildSchema(SDL);
-const selected = (documents: readonly string[]) => {
-  const found = new Set<string>();
-  for (const document of documents) {
-    const info = new TypeInfo(schema);
-    visit(
-      parse(document),
-      visitWithTypeInfo(info, {
-        Field(node) {
-          const parent = info.getParentType();
-          if (parent) found.add(`${parent.name}.${node.name.value}`);
-        },
-      }),
-    );
-  }
-  return [...found];
-};
 const shown = (diagnostics: readonly Diagnostic[]) =>
   diagnostics
     .filter((diagnostic) => diagnostic.severity !== 'note')
@@ -173,7 +158,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('advice applied as written, o
     expect(shown(after.diagnostics), after.diagnostics.map((diagnostic) => diagnostic.message).join('\n')).toEqual(
       kept ?? [],
     );
-    expect(selected(after.operations.map((operation) => operation.document))).toEqual(expect.arrayContaining(reads));
+    expect([
+      ...selected(
+        schema,
+        after.operations.map((operation) => operation.document),
+      ),
+    ]).toEqual(expect.arrayContaining(reads));
   });
 });
 

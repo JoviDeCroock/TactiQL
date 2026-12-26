@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildSchema, parse, TypeInfo, visit, visitWithTypeInfo } from 'graphql';
+import { buildSchema } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   Compiler,
@@ -18,6 +18,7 @@ import {
   type Recipe,
 } from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
+import { selected } from './selected.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const path = join(root, 'src', 'recipes', 'recipe.tsx');
@@ -411,24 +412,6 @@ export function programOf(recipe: Recipe, text: string, exported: ReadonlySet<st
   return (used.length ? `import { ${used.join(', ')} } from '../graphql';\n` : '') + body + '\n';
 }
 
-/** Every `Type.field` the documents select. */
-function selected(documents: readonly string[]): Set<string> {
-  const found = new Set<string>();
-  for (const document of documents) {
-    const info = new TypeInfo(schema);
-    visit(
-      parse(document),
-      visitWithTypeInfo(info, {
-        Field(node) {
-          const parent = info.getParentType();
-          if (parent) found.add(`${parent.name}.${node.name.value}`);
-        },
-      }),
-    );
-  }
-  return found;
-}
-
 /** Applies edits of one file, as an agent does: from the last to the first. */
 export function applyEdits(text: string, edits: readonly { start: number; end: number; text: string }[]): string {
   return [...edits]
@@ -530,7 +513,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('recipes on %s', (backend) =>
       after.source,
     ).toEqual([]);
     if (recipe.reads) {
-      const reads = selected(after.result.operations.map((operation) => operation.document));
+      const reads = selected(
+        schema,
+        after.result.operations.map((operation) => operation.document),
+      );
       for (const read of recipe.reads) expect([...reads], `${after.source}\nselects ${read}`).toContain(read);
     }
     // A machine fix, applied as it is, does what the after does: no error left, the same fields selected.
@@ -546,7 +532,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('recipes on %s', (backend) =>
         show(result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error' || diagnostic.code === code)),
         fixed,
       ).toEqual([]);
-      const reads = selected(result.operations.map((operation) => operation.document));
+      const reads = selected(
+        schema,
+        result.operations.map((operation) => operation.document),
+      );
       for (const read of recipe.reads ?? []) expect([...reads], `${fixed}\nselects ${read}`).toContain(read);
     }
   });
