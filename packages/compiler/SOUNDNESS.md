@@ -974,10 +974,12 @@ analysis.
 | `foreignName` | 1 | identity |  |
 | `readsOfApi` | 2 | nodes | the kind of the declaration of a member named `accept` (a signature, or code), and whether the generated module declares a call of the api |
 | `readsArgument` | 1 | nodes | an imported const's initializer (through `argumentLocal`) |
+| `readsGetter` | 1 | own | the const of the callback a guard names, for the value it is made of |
 | `pageParamText` | 1 | own |  |
 | `pageParamEdits` | 1 | nodes | an imported const's initializer (through `argumentLocal`) |
 | `movableCall` | 1 | own |  |
 | `accessorSymbolMayThrow` | 2 | nodes | the bodies of getters and setters declared in other files |
+| `runsGetter` | 1 | path | whether a getter is declared by a signals library, whose value is state |
 | `valueCandidates` | 1 | nodes | the kind of a callee's declaration |
 | `callMayThrow` | 2 | nodes | the body of the function a call runs |
 | `pureCall` | 1 | path | whether every declaration of a method a call names (`text.trim`, `Math.max`) is in a file of the language's library (`lib.*.d.ts`) |
@@ -1308,6 +1310,7 @@ analysis.
 | `adhocCaptures` | 3 | nodes | the kind of a captured name's declaration, and whether it is a `let` |
 | `capturedKey` | 1 | nodes | the kind of a captured name's declaration |
 | `wholeCaptureRead` | 1 | identity |  |
+| `readsLiveCapture` | 1 | own | the const of the callback a guard names, for the value it is made of |
 | `variableOrigin` | 1 | path |  |
 | `methodFix` | 2 | nodes | the statement declaring an imported API object (a fix only) |
 | `isTakenMethod` | 1 | identity |  |
