@@ -661,12 +661,6 @@ function keysSaid(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean | un
 function keysFinished(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean {
   const k = mod.kind;
   const { node, input, call, declared, declaration, own, curried, given, item, targets, typenames, rowsInside, rowsText, rowsOperand, holder, routed, untracedRows, untracedWhy, saidBefore, tied, names, writtenAt, certainKeys, unfielded, recordNamed, unknown, opaque, plainOther, listOther, beside } = c;
-  // An element out of sight (a package's, or one declared without a body) given the data whole, where nothing beside
-  // it names a field the compiler can see (no string naming one, no function it follows) and nothing above said so
-  // (`<Grid rows={rows} columns={[{ field: name }]} />`, a grid given rows alone, which may show every field), nor in this
-  // call (a renderer of another module, TACTIQL1055): which fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
-  // Keys a call leaves out of what it returns (lodash's `omit(todo, ['comments'])`, see `leftOutArguments`): the fields
-  // they name are not read, so neither selected nor said.
   // The paths named, as paths of the data (see `toData`): one past a holder's member, or with an index in it, read where it lands.
   if (routed || [...names.keys(), ...unfielded.keys()].some((name) => name.split('.').some(isIndex))) {
     const named = [...names];
@@ -706,6 +700,8 @@ function keysFinished(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean 
     // (An object written in the call whose data no path reaches: left to the place it is handed to, as before.)
     if (holder.length && !names.size && mod.diagnostics.length === saidBefore) return false;
   }
+  // Keys a call leaves out of what it returns (lodash's `omit(todo, ['comments'])`, see `leftOutArguments`): the fields
+  // they name are not read, so neither selected nor said.
   const leftOut = call && node.kind === k.CallExpression ? leftOutArguments(mod, node as Ast.CallExpression, declaration) : [];
   const outside = (at: Ast.Node) => !leftOut.some((argument) => argument.pos <= at.pos && at.end <= argument.end);
   // (Untraced rows: what the call names of them would not be fetched. Said where they are lost, as a read of them is; with
@@ -752,6 +748,10 @@ function keysFinished(mod: ModuleAnalysis, c: KeyCall, callee: string): boolean 
         `${rowsOperand}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).${unseenNote(mod, fields.join())}`,
       { recipe: 'plain-rows-for-the-library' });
   }
+  // An element out of sight (a package's, or one declared without a body) given the data whole, where nothing beside
+  // it names a field the compiler can see (no string naming one, no function it follows) and nothing above said so
+  // (`<Grid rows={rows} columns={[{ field: name }]} />`, a grid given rows alone, which may show every field), nor in this
+  // call (a renderer of another module, TACTIQL1055): which fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
   const whole = !call && !names.size && !c.followedFunction && !unknown.length && !opaque.length && mod.diagnostics.length === saidBefore &&
     (!beside.length || beside.some((each) => !each.empty));
   if (whole) {
