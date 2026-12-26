@@ -58,7 +58,7 @@ export const drop = (feed: Feed, from: number) => {
 };
 
 export type Why = Omit<RequestTag, 'id'>;
-/** A `<Later>` in a page's rows retrying: the page is asked again (`refetch: retry`). */
+/** A `<Later>` in a page's rows retrying (the page is asked again), and `feed.retry()`: `refetch: retry`. */
 export const RETRY: Why = { reason: 'refetch', cause: { name: 'retry' } };
 /** Why a page `loadMore()` (or `loadPrevious()`) asked for is sent: `page`, with the direction of a `{ previous }` feed. */
 export const pageWhy = (feed: Feed, param: unknown): Why =>

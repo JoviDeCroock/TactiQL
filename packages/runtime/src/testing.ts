@@ -530,6 +530,7 @@ class Seen {
 }
 
 const partName = (part: RequestPart) => `${part.label}${part.path.length ? ` at ${part.path.join('.')}` : ''}${part.outcome === 'failed' ? ' failed' : ''}`;
+const note = (entry: RequestEntry, text: string) => void ((entry as { detail?: string }).detail = `${entry.detail ? `${entry.detail}, ` : ''}${text}`);
 
 /** What a request log hears of the exchanges (reasons.ts): parts of answers, answers, and what the cache forwarded. */
 function heard(seen: Seen): Listener {
@@ -598,7 +599,7 @@ function heard(seen: Seen): Listener {
         for (const earlier of byId.values()) {
           if (earlier.id >= before || earlier.outcome || !reasked.has(earlier) || keyOf.get(earlier) !== key) continue;
           earlier.outcome = 'cache';
-          (earlier as { detail?: string }).detail = `${earlier.detail ? `${earlier.detail}, ` : ''}${detail}`;
+          note(earlier, detail);
           if (print) seen.settle(earlier);
         }
       };
@@ -633,13 +634,13 @@ function heard(seen: Seen): Listener {
         if (sent) {
           sent.outcome = 'network';
           entry.outcome = 'cache';
-          (entry as { detail?: string }).detail = `${entry.detail ? `${entry.detail}, ` : ''}answered by #${sent.id}'s request`;
+          note(entry, `answered by #${sent.id}'s request`);
           if (print) seen.settle(sent);
         } else if (server) {
           // What a server's render sent reached an operation that went out: its own answer settles it.
           if (wentOut.has(entry)) return;
           entry.outcome = outcome;
-          (entry as { detail?: string }).detail = `${entry.detail ? `${entry.detail}, ` : ''}sent by the server's render`;
+          note(entry, "sent by the server's render");
         } else {
           // Where tactiql sees what the cache forwards, an operation it never saw go out was answered by the cache.
           entry.outcome = outcome === 'network' && key !== undefined && seesForwards(client) && !wentOut.has(entry) ? 'cache' : outcome;
@@ -650,11 +651,11 @@ function heard(seen: Seen): Listener {
     // Seen as the ask passes, before the log heard of it (tactiql looks first): its entry is there a microtask later.
     loop(tag) {
       queueMicrotask(() => {
-        const entry = byId.get(tag.id) as { outcome?: RequestEntry['outcome']; detail?: string } | undefined;
+        const entry = byId.get(tag.id);
         if (!entry || entry.outcome) return;
         entry.outcome = 'cancelled';
-        entry.detail = `${entry.detail ? `${entry.detail}, ` : ''}the cache sent nothing: not asked, two queries undo each other's data`;
-        if (print) seen.settle(entry as RequestEntry);
+        note(entry, "the cache sent nothing: not asked, two queries undo each other's data");
+        if (print) seen.settle(entry);
       });
     },
     // What the cache forwarded, as `afterCacheExchange()` saw it: a request. An operation sent
@@ -683,9 +684,8 @@ function heard(seen: Seen): Listener {
       // an entry it gave to another operation's reader is still this request's.
       queueMicrotask(() => {
         if (entry.outcome !== undefined && entry.outcome !== 'cache' && entry.outcome !== 'cancelled') return;
-        const writable = entry as { outcome?: RequestEntry['outcome']; detail?: string };
-        if (writable.outcome === 'cancelled' && torn.delete(entry)) writable.detail = `${entry.detail ? `${entry.detail}, ` : ''}answered after urql let go of its key: read by nothing`;
-        writable.outcome = result.data == null ? 'failed' : 'network';
+        if (entry.outcome === 'cancelled' && torn.delete(entry)) note(entry, 'answered after urql let go of its key: read by nothing');
+        entry.outcome = result.data == null ? 'failed' : 'network';
         if (print) seen.settle(entry);
       });
     },
@@ -720,7 +720,7 @@ function onOperation(seen: Seen, operation: Operation): void {
     // goes on after a teardown) is a request after all once it comes (see `answered`).
     for (const [other, key] of keyOf) {
       if (key !== operation.key || other.outcome) continue;
-      (other as { outcome?: RequestEntry['outcome'] }).outcome = 'cancelled';
+      other.outcome = 'cancelled';
       torn.add(other);
       if (print) seen.settle(other);
     }
@@ -733,7 +733,7 @@ function onOperation(seen: Seen, operation: Operation): void {
   if (answered) {
     entry.outcome = answered;
     early.delete(tag.id);
-    if (earlyFromServer.delete(tag.id)) (entry as { detail?: string }).detail = `${entry.detail ? `${entry.detail}, ` : ''}sent by the server's render`;
+    if (earlyFromServer.delete(tag.id)) note(entry, "sent by the server's render");
   }
   byId.set(tag.id, entry);
   if (operation.kind === 'query') keyOf.set(entry, operation.key);
@@ -741,9 +741,8 @@ function onOperation(seen: Seen, operation: Operation): void {
   // tactiql asks for what the cache dropped (see reasons.ts, `dropped`): that ask of the cache sent nothing.
   const dropped = tag.cause?.name === 'dropped' && tag.after !== undefined ? byId.get(tag.after) : undefined;
   if (dropped && !dropped.outcome) {
-    const writable = dropped as { outcome?: RequestEntry['outcome']; detail?: string };
-    writable.outcome = 'cancelled';
-    writable.detail = `${dropped.detail ? `${dropped.detail}, ` : ''}the cache sent nothing: asked as #${entry.id}`;
+    dropped.outcome = 'cancelled';
+    note(dropped, `the cache sent nothing: asked as #${entry.id}`);
     if (print) seen.settle(dropped);
   }
   if (operation.context.requestPolicy === 'network-only' && !tag.reasked) asking.add(entry);
@@ -765,18 +764,18 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   // An answer older than one shown already was dropped before any cache stored it (see ledger.ts).
   const stopSuperseded = onSuperseded(client, (operation) => {
     const tag = tagOf(operation);
-    const entry = tag && !cleared.has(tag.id) ? (byId.get(tag.id) as { outcome?: RequestEntry['outcome']; detail?: string } | undefined) : undefined;
+    const entry = tag && !cleared.has(tag.id) ? byId.get(tag.id) : undefined;
     if (!entry) return;
     // An entry the cache answered (what a server's render sent, its rest coming after a newer answer)
     // was no request of this tab: it stays `cache`, and says its rest was dropped (once, a response in parts too).
     if (entry.outcome === 'cache') {
       const dropped = 'its rest came after a request sent later: not shown';
-      if (!entry.detail?.includes(dropped)) entry.detail = `${entry.detail ? `${entry.detail}, ` : ''}${dropped}`;
+      if (!entry.detail?.includes(dropped)) note(entry, dropped);
       return;
     }
     entry.outcome = 'superseded';
-    entry.detail = `${entry.detail ? `${entry.detail}, ` : ''}answered after a request sent later: not shown`;
-    if (print) seen.settle(entry as RequestEntry);
+    note(entry, 'answered after a request sent later: not shown');
+    if (print) seen.settle(entry);
   });
   Object.defineProperties(log, {
     clear: { value: () => {

@@ -15,7 +15,7 @@ import type { PagesSource, RequestPolicy } from '../pages.ts';
 import { type Callbacks, deferred, type Deferred, type Feed, NO_ERROR, type Page, type Pager, type Refresh, type Site } from './feed.ts';
 import { sameParam } from './lists.ts';
 import { chainOf, shownData } from './values.ts';
-import { close, consistency, open, pageFor, pageWhy, request, type Why } from './requests.ts';
+import { close, consistency, open, pageFor, pageWhy, request, RETRY, type Why } from './requests.ts';
 import { settleOutside, site } from './settle.ts';
 import { resultFor } from './nested.ts';
 
@@ -232,9 +232,8 @@ export const retry = (site: Site): Promise<void> => {
   const during = feed?.error?.during;
   if (!feed || !during) return Promise.resolve();
   if (during === 'page') return loadMore(site);
-  const again: Why = { reason: 'refetch', cause: { name: 'retry' } };
   if (during === 'refetch' || during === 'poll') {
-    const done = because(again, () => refetchPages(site, 'network-only'));
+    const done = because(RETRY, () => refetchPages(site, 'network-only'));
     site.update();
     return done.catch(() => {
       // It shows in `feed.error`.
@@ -243,7 +242,7 @@ export const retry = (site: Site): Promise<void> => {
   const pending = feed.wanted ?? feed.pages.find((page) => page.more)?.more;
   if (pending) return pending.promise;
   const wanted = deferred();
-  if (!askFailed(feed, wanted, () => again)) {
+  if (!askFailed(feed, wanted, () => RETRY)) {
     // The page that failed was never on screen and was dropped: the feed ends before it.
     feed.error = NO_ERROR;
     wanted.resolve();

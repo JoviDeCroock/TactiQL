@@ -411,7 +411,7 @@ function describeFiles(value: unknown, seen: Set<object>): unknown {
   return copy ?? value;
 }
 
-function isPlain(value: unknown): value is object {
+export function isPlain(value: unknown): value is object {
   if (typeof value !== 'object' || value === null) return false;
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === Array.prototype || prototype === null;

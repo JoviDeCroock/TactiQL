@@ -2,7 +2,7 @@
  * Where the lists a page's value holds lie in the page's data, and whether two pages, two page
  * parameters or two pieces of data are the same.
  */
-import { unguarded } from '../guard.ts';
+import { isPlain, unguarded } from '../guard.ts';
 
 /**
  * Whether two page parameters are the same: `Object.is` for primitives, and by
@@ -14,12 +14,6 @@ export function sameParam(a: unknown, b: unknown): boolean {
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
   return keys.every((key) => Object.hasOwn(b, key) && sameParam((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
-}
-
-function isPlain(value: unknown): value is object {
-  if (typeof value !== 'object' || value === null) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === Array.prototype || prototype === null;
 }
 
 /**
