@@ -2,8 +2,9 @@
  * Schema data that is thrown: what catches it has it typed any or unknown, so the fields read there are not known.
  * Refused at the throw (TACTIQL1160); a throw without data is not.
  */
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import type { CheckResult } from '../src/index.ts';
 import { checkProject } from './small-project.ts';
 
 const SDL = `
@@ -34,69 +35,64 @@ export function Save() {
 }
 `;
 
-describe.each(['tsrs', 'typescript'] as const)('data that is thrown (%s)', (backend) => {
-  const check = async (code: string) => {
-    const { diagnostics, operations } = await checkProject(SDL, { 'App.tsx': code }, backend);
-    return {
-      errors: diagnostics.filter((each) => each.severity === 'error').map((each) => `${each.code} ${each.message}`),
-      document: operations.find((each) => each.kind === 'mutation')?.document ?? '',
-    };
-  };
-
-  it.each([
-    ['the data', 'throw result.problem;'],
-    ['an object holding it', "throw { problem: result.problem, at: 'save' };"],
-    ['a copy', 'throw { ...result.problem };'],
-    ['the result', 'throw result;'],
-    ['a const of it', '{ const { problem } = result; throw problem; }'],
-    ['one of two', "throw result.problem ?? new Error('unknown');"],
-  ])(
-    'refuses %s',
-    async (_, then) => {
-      const { errors } = await check(button(then));
-      expect(errors).toEqual([expect.stringMatching(/^TACTIQL1160 .*thrown here/)]);
-    },
-    compileLimit(2),
-  );
-
-  it.each([
-    ['an error with its fields', 'throw new Error(result.problem.message);', undefined],
-    ['a field', 'throw result.problem.message;', 'String(error)'],
-    ['an object of fields', 'throw { message: result.problem.message };', undefined],
-  ])(
-    'takes %s',
-    async (_, then, caught) => {
-      const { errors, document } = await check(button(then, caught));
-      expect(errors).toEqual([]);
-      expect(document).toMatch(/problem \{\s*(__typename\s*)?message/);
-    },
-    compileLimit(2),
-  );
-
-  it(
-    'says it once for data put in an error of its own class',
-    async () => {
-      const { errors } = await check(
-        button('throw new SaveError(result.problem);', "error instanceof SaveError ? 'refused' : ''"),
-      );
-      expect(errors).toEqual([expect.stringMatching(/^TACTIQL1007 .*"SaveError" keeps what its constructor is given/)]);
-    },
-    compileLimit(2),
-  );
-
-  it(
-    'takes a promise thrown to suspend, and an error thrown on',
-    async () => {
-      const { errors } = await check(`${HEAD}
+const REFUSED = {
+  'the data': 'throw result.problem;',
+  'an object holding it': "throw { problem: result.problem, at: 'save' };",
+  'a copy': 'throw { ...result.problem };',
+  'the result': 'throw result;',
+  'a const of it': '{ const { problem } = result; throw problem; }',
+  'one of two': "throw result.problem ?? new Error('unknown');",
+};
+const TAKEN: Record<string, readonly [then: string, caught?: string]> = {
+  'an error with its fields': ['throw new Error(result.problem.message);'],
+  'a field': ['throw result.problem.message;', 'String(error)'],
+  'an object of fields': ['throw { message: result.problem.message };'],
+};
+const KEPT = button('throw new SaveError(result.problem);', "error instanceof SaveError ? 'refused' : ''");
+const SUSPENDS = `${HEAD}
 export function Suspends({ ready }: { ready: boolean }) {
   const mutation = startMutation();
   if (!ready) throw mutation.save({ email: 'x' });
   try { alert('x'); } catch (error) { throw error; }
   return <p>{startQuery().me.name}</p>;
 }
-`);
-      expect(errors.filter((each) => each.includes('thrown here'))).toEqual([]);
-    },
-    compileLimit(2),
-  );
+`;
+/** Every case is a module of one project. */
+const MODULES = {
+  ...Object.fromEntries(Object.values(REFUSED).map((then, index) => [`Refused${index}.tsx`, button(then)])),
+  ...Object.fromEntries(Object.values(TAKEN).map((each, index) => [`Taken${index}.tsx`, button(...each)])),
+  'Kept.tsx': KEPT,
+  'Suspends.tsx': SUSPENDS,
+};
+
+describe.each(['tsrs', 'typescript'] as const)('data that is thrown (%s)', (backend) => {
+  let result: CheckResult;
+  beforeAll(async () => {
+    result = await checkProject(SDL, MODULES, backend);
+  }, compileLimit(3));
+  const errors = (name: string) =>
+    result.diagnostics
+      .filter((each) => each.severity === 'error' && each.file.endsWith(`/${name}.tsx`))
+      .map((each) => `${each.code} ${each.message}`);
+
+  it.each(Object.keys(REFUSED).map((name, index) => [name, index] as const))('refuses %s', (_, index) => {
+    expect(errors(`Refused${index}`)).toEqual([expect.stringMatching(/^TACTIQL1160 .*thrown here/)]);
+  });
+
+  it.each(Object.keys(TAKEN).map((name, index) => [name, index] as const))('takes %s', (_, index) => {
+    expect(errors(`Taken${index}`)).toEqual([]);
+    expect(result.operations.find((each) => each.name === `Taken${index}_save_saveMutation`)?.document).toMatch(
+      /problem \{\s*(__typename\s*)?message/,
+    );
+  });
+
+  it('says it once for data put in an error of its own class', () => {
+    expect(errors('Kept')).toEqual([
+      expect.stringMatching(/^TACTIQL1007 .*"SaveError" keeps what its constructor is given/),
+    ]);
+  });
+
+  it('takes a promise thrown to suspend, and an error thrown on', () => {
+    expect(errors('Suspends')).toEqual([]);
+  });
 });
