@@ -33,3 +33,14 @@ export function readSourceText(file: string): string {
 export function withMarkOf(original: string, text: string): string {
   return hasByteOrderMark(original) && !hasByteOrderMark(text) ? BYTE_ORDER_MARK + text : text;
 }
+
+/** 1-based line and column (UTF-16) of an offset. */
+export function lineColumn(text: string, offset: number): { line: number; column: number } {
+  let line = 1;
+  let start = 0;
+  for (let index = text.indexOf('\n'); index !== -1 && index < offset; index = text.indexOf('\n', index + 1)) {
+    line++;
+    start = index + 1;
+  }
+  return { line, column: offset - start + 1 };
+}

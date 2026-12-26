@@ -10,6 +10,7 @@ import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
 import { keyFieldsOf } from '../analysis/optimistic.ts';
 import type { SchemaModel } from './schema.ts';
 import { quote } from '../shared/literal.ts';
+import { lineColumn } from '../shared/source-text.ts';
 import { hasDefault } from './schema-defaults.ts';
 
 /** The package Graphcache comes in, and the first version with `possibleTypes`. */
@@ -322,7 +323,6 @@ export function graphcacheVersionDiagnostic(root: string): Diagnostic | undefine
   const at = text.indexOf(`"${GRAPHCACHE_PACKAGE}"`);
   const file = at >= 0 && manifest ? manifest : installed.file;
   const start = at >= 0 ? at : 0;
-  const before = (at >= 0 ? text : '').slice(0, start);
   return {
     severity: 'warning',
     code: codes.graphcacheVersion,
@@ -333,8 +333,7 @@ export function graphcacheVersionDiagnostic(root: string): Diagnostic | undefine
     file,
     start,
     end: at >= 0 ? start + GRAPHCACHE_PACKAGE.length + 2 : 0,
-    line: before.split('\n').length,
-    column: start - (before.lastIndexOf('\n') + 1) + 1,
+    ...lineColumn(text, start),
   };
 }
 

@@ -2,7 +2,7 @@
  * The schema as the compiler asks it, and how it is read: SDL files, introspection results, an
  * endpoint.
  */
-import { readSourceText } from '../shared/source-text.ts';
+import { lineColumn, readSourceText } from '../shared/source-text.ts';
 import { isAbsolute, relative } from 'node:path';
 import { codes } from '../diagnostics/diagnostics.ts';
 import { nearestNote, nearestPhrase, nearestTypeNames } from '../shared/nearest-names.ts';
@@ -108,9 +108,7 @@ export class SchemaModel {
     if (!at) return undefined;
     if (at.introspection) return { file: at.file, introspection: true };
     const start = loc.start - at.start;
-    const before = at.text.slice(0, start);
-    const line = before.split('\n').length;
-    return { file: at.file, start, end: loc.end - at.start, line, column: start - before.lastIndexOf('\n') };
+    return { file: at.file, start, end: loc.end - at.start, ...lineColumn(at.text, start) };
   }
 
   /** The parsed SDL (its nodes are the schema's `astNode`s already): `problems` builds from it without parsing again. */
@@ -454,10 +452,11 @@ function schemaText(file: string, base: string): { text: string; introspection: 
 /** Where JSON.parse stops in `text` (`3:15`) and why (`unexpected ","`), for a message that names the file. */
 export function notJson(text: string): { at: string; why: string } {
   const offset = jsonError(text);
+  const { line, column } = lineColumn(text, offset);
   const char = text[offset];
   // A space JSON does not take (a no-break space in pasted text) looks like one it does: said by its code.
   const code = char !== undefined && /[^\S ]/.test(char) ? ` (U+${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')})` : '';
-  return { at: lineColumn(text, offset), why: char === undefined ? 'it ends early' : `unexpected ${JSON.stringify(char)}${code}` };
+  return { at: `${line}:${column}`, why: char === undefined ? 'it ends early' : `unexpected ${JSON.stringify(char)}${code}` };
 }
 
 /** A JSON string, number or literal, from `lastIndex`. */
@@ -510,11 +509,6 @@ function jsonError(text: string): number {
   }
 }
 
-function lineColumn(text: string, offset: number): string {
-  const before = text.slice(0, offset).split('\n');
-  return `${before.length}:${before.at(-1)!.length + 1}`;
-}
-
 /** A schema codegen cannot type (TACTIQL2006): thrown when the compiler starts, with the places in the schema files. */
 class SchemaError extends Error {
   readonly code = codes.untypeableSchema;
@@ -525,12 +519,11 @@ function place(offset: number | undefined, sdl: string, files: readonly SchemaFi
   if (offset === undefined) return '';
   const owner = files?.findLast((file) => file.start <= offset);
   const text = owner ? owner.text : sdl;
-  const at = owner ? offset - owner.start : offset;
-  const before = text.slice(0, at).split('\n');
+  const { line, column } = lineColumn(text, owner ? offset - owner.start : offset);
   const file = owner ? owner.shown ?? (isAbsolute(owner.file) ? displayed(owner.file) : owner.file) : 'the schema';
   // An introspection result's SDL is printed here: its lines are none of the file's.
   if (owner?.introspection) return `${file} (introspection)`;
-  return `${file}:${before.length}:${before.at(-1)!.length + 1}`;
+  return `${file}:${line}:${column}`;
 }
 
 /**

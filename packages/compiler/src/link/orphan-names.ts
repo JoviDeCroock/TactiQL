@@ -22,7 +22,7 @@ export function bindingScope(compiler: Compiler, node: Ast.Node, name: string): 
   return undefined;
 }
 
-export function isFunction(compiler: Compiler, node: Ast.Node): boolean {
+export function isFunction(compiler: Pick<Compiler, 'backend'>, node: Ast.Node): boolean {
   const k = compiler.backend.ast.SyntaxKind;
   return node.kind === k.FunctionDeclaration || node.kind === k.ArrowFunction || node.kind === k.FunctionExpression || node.kind === k.MethodDeclaration;
 }

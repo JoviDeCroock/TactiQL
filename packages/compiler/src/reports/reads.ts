@@ -23,6 +23,7 @@ import { within } from '../checker/text-reads.ts';
 import { boundLine, type ListBound } from './list-bounds.ts';
 import { didYouMean, nearestNames, nearestTypeNames } from '../shared/nearest-names.ts';
 import { compareNames } from '../shared/compare-names.ts';
+import { lineColumn } from '../shared/source-text.ts';
 import { formatConditions } from './why-conditions.ts';
 import { plainSchemaReadAt, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
 import { rootPath } from './why-module.ts';
@@ -293,7 +294,7 @@ function ownCoordinates(read: ReadAt): FieldCoordinate[] {
   return own.length ? own : read.coordinates;
 }
 
-const firstSentence = (message: string) => /^[\s\S]*?[.!?](?=\s|$)/.exec(message)?.[0] ?? message;
+export const firstSentence = (message: string) => /^[\s\S]*?[.!?](?=\s|$)/.exec(message)?.[0] ?? message;
 
 /** The Markdown of a hover: the field and where it lands, then a line per operation. */
 function hoverMarkdown(hover: Omit<ReadHover, 'markdown'>, why: string): string {
@@ -568,17 +569,6 @@ export function schemaCoordinate(compiler: Compiler, coordinate: string): { type
     throw new UnknownCoordinate(`${typeName} has no field "${fieldName}".${didYouMean(nearest)}`, nearest);
   }
   return { type: typeName, field: fieldName };
-}
-
-/** 1-based line and column (UTF-16) of an offset. */
-function lineColumn(text: string, offset: number): { line: number; column: number } {
-  let line = 1;
-  let start = 0;
-  for (let index = text.indexOf('\n'); index !== -1 && index < offset; index = text.indexOf('\n', index + 1)) {
-    line++;
-    start = index + 1;
-  }
-  return { line, column: offset - start + 1 };
 }
 
 /** Every read of the project by `Type.field`, with its operations: a whole check, once per snapshot (`Compiler.perSnapshot`). */
