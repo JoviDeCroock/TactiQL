@@ -688,7 +688,7 @@ export function $Draft() {
 `,
   },
   // A context made in a function and read as a member of what it returns: the context made at the top level is the fix.
-  // (Preact's own types make its Provider a component given the data: "on Preact's types" below.)
+  // (Preact's own types make its Provider a component given the data: "on Preact's types" in adviceFits.test.ts.)
   K1007pc: {
     reported: ['TACTIQL1001[context-at-module-level]'],
     says: '`const RowContext = createContext<Todo | null>(null)`, provide it with <RowContext.Provider value={...}>, and read it with useContext(RowContext)',

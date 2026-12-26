@@ -3,9 +3,9 @@
  * one met most, and each again with the advice of its message applied as it is written. The before is reported with that
  * code and recipe (and, where the message spells the change, that text); the after has no error or warning of its own,
  * type-checks, and selects what the program reads. Both type-check as they are. The recipe test compiles each recipe's own
- * example; these are programs it does not hold: shapes of real libraries (zustand, lodash, TanStack Table, recharts, by their
- * declarations in the soundness fixtures) and messages whose advice, taken literally, did not compile, changed what the
- * program does, or was refused again.
+ * example; these are programs it does not hold: shapes of real libraries (zustand, TanStack Table, recharts, by their
+ * declarations in the soundness fixtures; lodash by its own types) and messages whose advice, taken literally, did not
+ * compile, changed what the program does, or was refused again.
  */
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

@@ -81,7 +81,7 @@ export const notCompiled: Record<string, string> = {
   'TACTIQL1001/compare-a-prop':
     "memo with a comparator, from a package's declaration (the app fixture's memo is a global of one argument): test/soundness.test.ts reports each read of one (memoComparedAliased.tsx) and accepts one that compares by identity",
   'TACTIQL1001/pass-by-itself':
-    'a guard of main (c0b595c): the compiler following a value to data of a type it cannot be with no cast, check or declared type saying so; no program is known to reach it',
+    'a guard: the compiler following a value to data of a type it cannot be with no cast, check or declared type saying so; no program is known to reach it',
   'TACTIQL1007/consume-as-source':
     'a package.json change, in a monorepo: test/monorepo.test.ts reports a component of a built package and compiles it consumed as source',
   'TACTIQL2004/include-module':
@@ -92,7 +92,7 @@ export const notCompiled: Record<string, string> = {
   'TACTIQL1012/read-in-reader':
     'a live query: needs the live fixture (live.test.ts "reports live queries out of a module-level const, ...")',
   'TACTIQL1033/report-it':
-    'a compiler bug, not a program: rewrites are made inside out (2769a0f), so no program overlaps two; compiler.test.ts "reports rewrites that would overlap instead of throwing" injects one',
+    'a compiler bug, not a program: rewrites are made inside out, so no program overlaps two; compiler.test.ts "reports rewrites that would overlap instead of throwing" injects one',
   'TACTIQL1020/call-by-name':
     'reported by check(), which links every module: test/adviceFits.test.ts (K1020a) reports it and selects what the after reads',
   'TACTIQL1020/plain-parameter':
@@ -120,7 +120,7 @@ export const notCompiled: Record<string, string> = {
   'TACTIQL1186/cache-per-request':
     'a server module: needs the rsc fixture (server.test.ts), and its fix in fixes.test.ts',
   'TACTIQL2001/rename':
-    'two modules or functions of one name: compiler.test.ts "reports colliding fragment names and response keys, unknown keys and guards it cannot hoist"',
+    'two modules or functions of one name: imports.test.ts "names the other module of a duplicate name relative to the root (TACTIQL2001)"',
   'TACTIQL1040/pass-from-start':
     'needs a component passing 33 props on: compiler.test.ts "links props passed on through many levels in polynomial time"; the after runs in soundness.test.ts (adviceRecipes.ts)',
   'TACTIQL1015/child-with-value':
@@ -135,7 +135,7 @@ export const notCompiled: Record<string, string> = {
   'TACTIQL2006/add-definition':
     'a schema file change; the schema error is thrown when the compiler starts: schema.test.ts',
   'TACTIQL1250/update-graphcache':
-    'a package.json change: compiler.test.ts and project-setup.test.ts check an old Graphcache installed',
+    'a package.json change: graphcache.test.ts and project-setup.test.ts check an old Graphcache installed',
   'TACTIQL1250/stop-generating': 'a tactiql.config.ts change',
   'TACTIQL1251/say-graphcache':
     'a tactiql.config.ts change: imports.test.ts "warns where the app sets up Graphcache and the config does not say so (TACTIQL1251)"',
@@ -159,9 +159,10 @@ export const notCompiled: Record<string, string> = {
     'needs a schema with a deprecated field (fixtures/deprecated): test/deprecated.test.ts reports the before and not the after',
   'TACTIQL1372/send-replacement':
     'needs a schema with a deprecated argument (fixtures/deprecated): test/deprecated.test.ts reports the before and not the after',
-  'TACTIQL1340/run-codegen': 'a generated file: snapshot.test.ts and cli.test.ts check a stale snapshot',
+  'TACTIQL1340/run-codegen': 'a generated file: packages/cli/test/diff.test.ts checks a stale snapshot',
   'TACTIQL1340/turn-off': 'a tactiql.config.ts change',
-  'TACTIQL1341/run-codegen': 'a generated file: cli.test.ts checks a missing snapshot the config asks for',
+  'TACTIQL1341/run-codegen':
+    'a generated file: packages/cli/test/diff.test.ts checks a missing snapshot the config asks for',
   'TACTIQL1341/turn-off': 'a tactiql.config.ts change',
   'TACTIQL1347/config-later':
     "a tactiql.config.ts change (later: 'defer'): later.test.ts compiles a schema without @defer with it and without it",
