@@ -343,6 +343,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
       AddedInConst: ['done', 'name', 'viewer'],
       AddedBelow: ['name', 'text', 'viewer'],
       CastKey: [],
+      ConstOfConsts: ['text'],
+      TooManyConsts: [],
     });
     // A values object made of two queries' data: each path selects on the data that has that field (the viewer's is a
     // query of its own).
@@ -354,7 +356,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
     expect(two.find((document) => document.includes('viewer'))).toMatch(/\bname\b/);
     expect(two.find((document) => document.includes('viewer'))).not.toMatch(/\btext\b/);
     // A path known only when the program runs.
-    expect(errors('forms.tsx')).toEqual(['80:30 TACTIQL1013', '214:20 TACTIQL1013']);
+    expect(errors('forms.tsx')).toEqual(['80:30 TACTIQL1013', '214:20 TACTIQL1013', '230:20 TACTIQL1013']);
   });
 
   it('says where a react-hook-form form or its values go out of sight, at the data given to useForm', () => {

@@ -22,6 +22,7 @@ import { isConstName } from '../bindings/assignments.ts';
 import { handedBackToPackage } from './passed-through.ts';
 import { callbackOf } from '../owners/callbacks-given.ts';
 import { returnsOf } from '../resolution/lost-reads.ts';
+import { carriesString } from '../packages/row-functions.ts';
 import { keyPosition } from '../packages/keyed-callbacks.ts';
 
 export function mentionsTied(mod: ModuleAnalysis, c: KeyCall, type: Sync.Type): boolean {
@@ -220,10 +221,14 @@ export function keysUntied(mod: ModuleAnalysis, c: KeyCall, fn: FnNode, declared
  */
 export function keysTyped(mod: ModuleAnalysis, c: KeyCall, valueType: Sync.Type, declaredTypes: readonly Sync.Type[], keyed: boolean, path: readonly string[], value: Ast.Node,
   where: readonly string[], depth: number): void {
-  if (depth > 6) return;
   const seen = `${valueType.id}:${declaredTypes.map((each) => each.id).join(',')}:${keyed ? 1 : 0}:${path.join('.')}:${keyOf(value)}`;
   if (c.typedSeen.has(seen)) return;
   c.typedSeen.add(seen);
+  // (Nested deeper than is looked into: a string there may be a key. A type that holds itself ends above.)
+  if (depth > 16) {
+    if (carriesString(mod, valueType, 0) && !c.unknown.some((each) => same(each.value, value))) c.unknown.push({ value, where });
+    return;
+  }
   const { TypeFlags } = mod.host.backend.sync;
   const members = unionMembers(mod, [valueType]);
   // A string at a key position; an object or a list there (`ColumnDef<TData>`, an alias applied to `T`) is looked into.

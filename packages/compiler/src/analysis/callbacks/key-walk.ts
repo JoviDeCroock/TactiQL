@@ -23,6 +23,9 @@ import { writtenAnew } from '../resolution/object-members.ts';
 import { callsRows, keysTyped, keysUntied } from './key-values.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 import { childProp } from '../packages/child-elements.ts';
+import { carriesString } from '../packages/row-functions.ts';
+import { computedNames } from '../places/passed-arguments.ts';
+import { returnsOf } from '../resolution/lost-reads.ts';
 import { isConstName } from '../bindings/assignments.ts';
 import { importedRegistry } from '../spreads/picked-values.ts';
 import { followedByName } from '../spreads/handed-functions.ts';
@@ -355,10 +358,17 @@ function keysWalkObject(mod: ModuleAnalysis, c: KeyCall, value: Ast.ObjectLitera
         keysWalk(mod, c, (property as Ast.SpreadAssignment).expression, type, keyed, mapped, path, depth + 1);
         continue;
       }
-      const name = nameOfProperty(mod, (property as Ast.PropertyAssignment).name);
-      const initializer = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
-        : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
-      if (name === undefined || !initializer) continue;
+      const named = nameOfProperty(mod, (property as Ast.PropertyAssignment).name);
+      // (A getter, `get accessorKey() { return 'done' as const; }`: each value it returns.)
+      const written = property.kind === k.PropertyAssignment ? [(property as Ast.PropertyAssignment).initializer]
+        : property.kind === k.ShorthandPropertyAssignment ? [(property as Ast.ShorthandPropertyAssignment).name]
+        : property.kind === k.GetAccessor ? returnsOf(mod, property as Ast.GetAccessorDeclaration) : [];
+      // A key only the running program knows (`{ [key]: 'done' }`): each name its type has, else any, so also one that takes a key.
+      const names = named !== undefined ? [named] : computedNames(mod, ((property as Ast.PropertyAssignment).name as Ast.ComputedPropertyName).expression) ?? [];
+      if (!names.length && written.some((each) => carriesString(mod, typeAt(mod, each), 0)) && (mapped || takesKeys(mod, c, type))) {
+        for (const each of written) c.unknown.push({ value: mapped ? (property as Ast.PropertyAssignment).name : each, where: [] });
+      }
+      for (const name of names) for (const initializer of written) {
       const declaredType = mapped ? [] : genericMember(mod, type, name);
       // (Beside the rows in the object that holds them, `plot({ data: todos, parsing: {...} })`: see `recordKeys`.)
       if (value.properties.some((other) => other.kind === k.PropertyAssignment &&
@@ -430,7 +440,14 @@ function keysWalkObject(mod: ModuleAnalysis, c: KeyCall, value: Ast.ObjectLitera
         continue;
       }
       keysWalk(mod, c, initializer, declaredType, false, false, path, depth + 1);
+      }
     }
+}
+
+/** Whether an object of these types has a member that takes a key of the rows (`accessorKey`), or is made of them. */
+function takesKeys(mod: ModuleAnalysis, c: KeyCall, type: readonly Sync.Type[]): boolean {
+  return type.some((each) => keyPosition(mod, each, c.tied, 0) || unionMembers(mod, [each]).some((member) => mod.checker.getPropertiesOfType(member).some((property) =>
+    genericMember(mod, type, property.name).some((declared) => keyPosition(mod, declared, c.tied, 0) || plainKeyType(mod, declared)))));
 }
 
 /** (A name there, by `keysWalk`: whether the walk of the value ends with it.) */

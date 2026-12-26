@@ -271,13 +271,14 @@ function formSiteValues(mod: ModuleAnalysis, site: Ast.Node, except: Ast.Node | 
  * The paths written in a value handed where a form takes one (`'text'`, `` `tags.${at}` ``, `['author.name']`, the
  * members of an options object), each as its steps with where it is written: a step the program fills in between two
  * others (`comments.${i}.body`) is an item of a list there, and dropped. A value known only when the program runs
- * goes to `runtime`, said where its type takes a path (see `formInput`). Functions are not looked into: what they are
+ * goes to `runtime`, said where its type takes a path (see `formInput`). `depth`: the consts it was written through, `from`: the first of them. Functions are not looked into: what they are
  * given is followed where they read it (see `formValue`).
  */
-function formKeys(mod: ModuleAnalysis, node: Ast.Node, keys: FormKey[], runtime: Ast.Node[], depth: number): void {
+function formKeys(mod: ModuleAnalysis, node: Ast.Node, keys: FormKey[], runtime: Ast.Node[], depth: number, from?: Ast.Node): void {
   const k = mod.kind;
-  if (depth > 4) return;
   const inner = skipOuter(mod, node);
+  // (Through more consts than are followed: known only when the program runs, for all the compiler sees.)
+  if (depth > 8) return void runtime.push(from ?? inner);
   if (inner.kind === k.StringLiteral || inner.kind === k.NoSubstitutionTemplateLiteral) {
     keys.push({ path: (inner as Ast.StringLiteral).text.split('.'), at: inner });
     return;
@@ -291,18 +292,18 @@ function formKeys(mod: ModuleAnalysis, node: Ast.Node, keys: FormKey[], runtime:
     return;
   }
   if (inner.kind === k.ConditionalExpression) {
-    formKeys(mod, (inner as Ast.ConditionalExpression).whenTrue, keys, runtime, depth + 1);
-    formKeys(mod, (inner as Ast.ConditionalExpression).whenFalse, keys, runtime, depth + 1);
+    formKeys(mod, (inner as Ast.ConditionalExpression).whenTrue, keys, runtime, depth, from);
+    formKeys(mod, (inner as Ast.ConditionalExpression).whenFalse, keys, runtime, depth, from);
     return;
   }
   if (inner.kind === k.ArrayLiteralExpression) {
-    for (const element of (inner as Ast.ArrayLiteralExpression).elements) formKeys(mod, element, keys, runtime, depth + 1);
+    for (const element of (inner as Ast.ArrayLiteralExpression).elements) formKeys(mod, element, keys, runtime, depth, from);
     return;
   }
   if (inner.kind === k.ObjectLiteralExpression) {
     for (const property of (inner as Ast.ObjectLiteralExpression).properties) {
-      if (property.kind === k.PropertyAssignment) formKeys(mod, (property as Ast.PropertyAssignment).initializer, keys, runtime, depth + 1);
-      else if (property.kind === k.ShorthandPropertyAssignment) formKeys(mod, (property as Ast.ShorthandPropertyAssignment).name, keys, runtime, depth + 1);
+      if (property.kind === k.PropertyAssignment) formKeys(mod, (property as Ast.PropertyAssignment).initializer, keys, runtime, depth, from);
+      else if (property.kind === k.ShorthandPropertyAssignment) formKeys(mod, (property as Ast.ShorthandPropertyAssignment).name, keys, runtime, depth, from);
       else if (property.kind === k.SpreadAssignment) runtime.push((property as Ast.SpreadAssignment).expression);
     }
     return;
@@ -314,7 +315,7 @@ function formKeys(mod: ModuleAnalysis, node: Ast.Node, keys: FormKey[], runtime:
     const declaration = declarationOf(mod, inner);
     if (declaration?.kind === k.VariableDeclaration && declaration.getSourceFile().fileName === mod.file &&
       isConstName(mod, (declaration as Ast.VariableDeclaration).name) && (declaration as Ast.VariableDeclaration).initializer) {
-      formKeys(mod, (declaration as Ast.VariableDeclaration).initializer!, keys, runtime, depth + 1);
+      formKeys(mod, (declaration as Ast.VariableDeclaration).initializer!, keys, runtime, depth + 1, from ?? inner);
       return;
     }
   }

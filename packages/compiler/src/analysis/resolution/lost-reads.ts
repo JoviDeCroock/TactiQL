@@ -224,7 +224,7 @@ export function compatible(mod: ModuleAnalysis, targets: readonly Target[], type
 }
 
 /** Expressions a function can return. */
-export function returnsOf(mod: ModuleAnalysis, fn: FnNode): Ast.Node[] {
+export function returnsOf(mod: ModuleAnalysis, fn: FnNode | Ast.GetAccessorDeclaration): Ast.Node[] {
   const k = mod.kind;
   if (!fn.body) return [];
   if (fn.body.kind !== k.Block) return [fn.body];

@@ -213,3 +213,19 @@ export function CastKey({ field }: { field: string }) {
   const { watch } = useForm({ defaultValues: { ...todo } });
   return <p>{watch(field as any)}</p>;
 }
+
+export function ConstOfConsts() {
+  const { watch } = useForm({ defaultValues: startQuery().todos({ limit: 1 })[0]! });
+  const one = 'text' as const;
+  const two = one;
+  const three = two;
+  const four = three;
+  const five = four;
+  return <p>{watch(five)}</p>;
+}
+export function TooManyConsts() {
+  const { watch } = useForm({ defaultValues: startQuery().todos({ limit: 1 })[0]! });
+  const one = 'text' as const;
+  const two = one, three = two, four = three, five = four, six = five, seven = six, eight = seven, nine = eight, ten = nine;
+  return <p>{watch(ten)}</p>;
+}
