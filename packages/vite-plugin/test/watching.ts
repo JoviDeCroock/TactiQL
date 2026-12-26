@@ -8,6 +8,7 @@
  * watcher takes its options from here.
  */
 import { readdirSync, utimesSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { lookUntil } from '../../../vitest.shared.ts';
 
@@ -69,7 +70,8 @@ export function touch(paths: Iterable<string>): void {
  * Waits until a chokidar watcher (Vite's `server.watcher`) has each path in its set. A
  * polling watcher reads a directory it is given some time after (Vite adds the project's
  * after its first `ready`), and takes a file it finds then as one that was always there: an
- * edit made before is never reported. False once `timeout` ms have passed and it has looked
+ * edit made before is never reported. Nor is one made before its first look at the file, which this waits for
+ * too (`firstLook`). False once `timeout` ms have passed and it has looked
  * `timeout / 25` times (`lookUntil`'s rule: a stall of this process does not use up the wait).
  */
 export async function watched(
@@ -83,7 +85,20 @@ export async function watched(
     (count) => count === 0,
     { timeout, every: 25 },
   );
-  return missing === 0;
+  if (missing) return false;
+  await firstLook(wanted);
+  return true;
+}
+
+/**
+ * Waits until a polling watcher has looked once at files it just took. `fs.watchFile` reads a file
+ * the first time on Node's thread pool, after it returned, and compares each later look with that
+ * one: an edit made before it is what it starts from, and is never reported. The pool takes work in
+ * turn, so a read asked for now starts after the watcher's. It has four threads: five reads, one
+ * after the other, are not done while a thread still has to come to the watcher's.
+ */
+export async function firstLook(paths: readonly string[]): Promise<void> {
+  for (let read = 0; read < 5; read++) await Promise.all(paths.map((path) => stat(path).catch(() => undefined)));
 }
 
 /** The paths a chokidar watcher does not have in its set (see `watched`), for a failure's message. */
