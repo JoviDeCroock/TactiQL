@@ -20,7 +20,7 @@ import { providerNamed } from '../contexts/context-shapes.ts';
 import { isContextCreation } from '../ambient-values.ts';
 import { isListValue, memberOf } from '../resolution/member-types.ts';
 import { mergeLost, resolve, union } from '../resolution/traced-values.ts';
-import { functionsCalled, mayBeProjectFunction, unchangedList } from './function-values.ts';
+import { functionsCalled, mayBeProjectFunction, writtenList } from './function-values.ts';
 import { reportUnresolved, spreadEach } from './called-values.ts';
 import { sink } from '../packages/sinks.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
@@ -211,13 +211,7 @@ export function expandArguments(mod: ModuleAnalysis, args: readonly Ast.Node[]):
       expanded.push(arg);
       continue;
     }
-    let list = skipOuter(mod, (arg as Ast.SpreadElement).expression);
-    if (list.kind === k.Identifier) {
-      const declaration = declarationOf(mod, list);
-      const variable = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration) : undefined;
-      if (variable && unchangedList(mod, variable)) list = skipOuter(mod, variable.initializer!);
-    }
-    const elements = list.kind === k.ArrayLiteralExpression ? (list as Ast.ArrayLiteralExpression).elements : undefined;
+    const elements = writtenList(mod, (arg as Ast.SpreadElement).expression);
     if (elements && !elements.some((element) => element.kind === k.SpreadElement || element.kind === k.OmittedExpression)) expanded.push(...elements);
     else expanded.push({ spread: (arg as Ast.SpreadElement).expression });
   }

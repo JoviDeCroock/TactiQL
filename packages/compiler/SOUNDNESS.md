@@ -1234,8 +1234,7 @@ analysis.
 | `staysLocal` | 2 | own |  |
 | `writtenMembers` | 1 | nodes | a const's initializer |
 | `providedFunctionContexts` | 1 | nodes | a const's initializer (`createContext`) |
-| `listItems` | 1 | nodes | a const's initializer (an array literal, `.apply()`'s list), where `unchangedList` finds nothing changes it (this module: `assignedWrite`; another: the host's `listWriter`) |
-| `expandArguments` | 1 | nodes | a const's initializer (an array literal spread into a call), where `unchangedList` finds nothing changes it (this module: `assignedWrite`; another: the host's `listWriter`) |
+| `writtenList` | 1 | nodes | a const's initializer (an array literal, spread into a call or `.apply()`'s list), where `unchangedList` finds nothing changes it (this module: `assignedWrite`; another: the host's `listWriter`) |
 | `passCallbacks` | 1 | nodes | the function a call runs |
 | `bindCallbacks` | 4 | nodes | the function a call runs |
 | `bindListedCallbacks` | 1 | nodes | the kind of a held list's declaration (a message only: where a module changes it, the host's `listWriter`) |
