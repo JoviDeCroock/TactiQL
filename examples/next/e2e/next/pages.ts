@@ -220,7 +220,7 @@ export function pagesOnStart(app: App): void {
     click(page, '#more');
     await until(() => $(page, '#feed')!.children.length === 4, 10_000);
     // Page one preloaded by the page on the server, the next from the browser.
-    expect(names(await log(app.server)).filter((name) => name === 'queries_inboxPagesQuery').length).toBeGreaterThanOrEqual(2);
+    expect(names(await log(app.server)).filter((name) => name === 'queries_inboxPagesQuery')).toHaveLength(2);
     await page.close();
   });
 
