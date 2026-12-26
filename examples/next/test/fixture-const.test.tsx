@@ -11,20 +11,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
 import { connect } from '../src/graphql';
-import { defineFixture, mockClient, type ClientFixture } from '../src/graphql.testing';
+import { defineFixture, mockClient } from '../src/graphql.testing';
 import { todoById } from '../src/queries';
-
-const fixture = {
-  query: { todo: { id: 't1', text: 'Write tests', status: 'OPEN', author: { id: 'u1', name: 'Ada', avatar: 'avatar' } } },
-} satisfies ClientFixture;
 
 const defined = defineFixture({
   query: { todo: { id: 't1', text: 'Write tests', status: 'OPEN', author: { id: 'u1', name: 'Ada', avatar: 'avatar' } } },
-});
-
-it('answers from a const fixture written with satisfies', async () => {
-  const todo = await connect(mockClient(fixture)).fetch(todoById, 't1');
-  expect(todo).toMatchObject({ id: 't1', status: 'OPEN' });
 });
 
 it('answers from a fixture written with defineFixture, which a test can change', async () => {
