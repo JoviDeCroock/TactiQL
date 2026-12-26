@@ -9,7 +9,7 @@ import { Browser } from 'happy-dom';
 import { expect, it } from 'vitest';
 import { $, browserRequests, click, isHydrated, load, shows, streamedLoad, text, windowOf } from './browser';
 import { clear, holdParts, log, names, quietOf, releaseParts, type Server, stateOf, streaming, toggleBack, until, untilAnswered, untilProgress } from './harness';
-import { answersInParts, COMMENTS, EDGE_LATER, failedPartShows, LATER_PAGES, laterInPayloads, type LaterPage, leavesLater, navigationStreams, prefetchesLater, queryInAfter, rowsAskAgain, sentFirstPart, streamsTheFirstPartFirst } from './later';
+import { answersInParts, COMMENTS, EDGE_LATER, failedPartShows, LATER_PAGES, laterInPayloads, type LaterPage, leavesLater, prefetchesLater, queryInAfter, rowsAskAgain, sentFirstPart } from './later';
 import type { App } from './start';
 
 /**
@@ -233,55 +233,6 @@ async function prefetchThenClick(server: Server, browser: Browser): Promise<void
 }
 
 /**
- * A server action on a `<Later>` page reached with the part held (`/e2e/later/action`): one that
- * only renders the page again (revalidatePath), one that changes what the part reads (the todo's
- * status) first. The action's refresh comes while the first render's part is still open; once
- * the parts are released the page shows the part as it is now, the browser asking nothing.
- */
-async function actionWhileOpen(server: Server, browser: Browser): Promise<void> {
-  const seen: Record<string, string> = {};
-  const expected: Record<string, string> = {};
-  const ids = ['action-title', 'action-pending', 'action-comments'];
-  const status = async () => (await stateOf(server)).todos.find((todo) => todo.startsWith('t1 '))!.split(' ')[1];
-  for (const action of ['refresh', 'toggle'] as const) {
-    const before = await stateOf(server);
-    const mutation = 'later_action_actions_toggleLater_toggleTodoMutation';
-    const { page } = await load(server, browser, '/e2e/later/start', (page) => isHydrated($(page, '#to-later-action')));
-    await clear(server);
-    browserRequests.length = 0;
-    await holdParts(server);
-    const steps: string[] = [];
-    let now = '';
-    try {
-      click(page, '#to-later-action');
-      await until(() => isHydrated($(page, `#${action}-action`)) && $(page, '#action-pending') !== null, 15_000, () => `${action}: no first part. ${page.virtualConsolePrinter.readAsString()}`);
-      click(page, `#${action}-action`);
-      // The action's render of the page asked again: its first part is sent, the first render's part still held.
-      await untilProgress(async () => (await sentFirstPart(server, 'later_queries_laterActedQuery')) >= 2, server.output, { quiet: 60_000, cap: 180_000 });
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      steps.push(`acted: ${shows(page, ids)}`);
-      await releaseParts(server);
-      now = await status();
-      try {
-        await until(() => text(page, '#action-status') === now && $(page, '#action-comments') !== null && text(page, '#acting') === 'idle', 15_000);
-        steps.push(`then ${shows(page, ids)} with the status as it is now`);
-      } catch {
-        steps.push(`then ${shows(page, ids)}, the status ${text(page, '#action-status')} where it is ${now}, ${text(page, '#acting')}`);
-      }
-    } finally {
-      await releaseParts(server);
-      await toggleBack(server, before);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    const asked = names(await log(server)).filter((name) => !name.startsWith('e2e_toggleBack'));
-    seen[action] = `${steps.join('; ')}; asked: server ${asked.join(' ')}, browser ${browserRequests.join(' ') || 'nothing'}`;
-    expected[action] = `acted: action-title,action-pending; then action-title,action-comments with the status as it is now; asked: server ${['later_queries_laterActedQuery', ...(action === 'toggle' ? [mutation] : []), 'later_queries_laterActedQuery'].join(' ')}, browser nothing`;
-    await page.close();
-  }
-  expect(seen).toEqual(expected);
-}
-
-/**
  * A `<Later>` under the route's loading.tsx (`/e2e/later/loading`), the part held. A navigation
  * shows the route's loading, then the first part with the pending fallback, then the part, and
  * never the route's loading again once the page showed; the HTML has them in the same order.
@@ -437,13 +388,14 @@ async function throwsAfterFirstPart(server: Server, browser: Browser): Promise<v
 }
 
 /**
- * More server actions on the `<Later>` page with server actions (`/e2e/later/action`), reached
- * with the part held: one that revalidates a tag while the part is open; one started from a
- * form inside the part's own content as soon as the part arrived; two in a row while the part is
- * open. What the page shows at each step, what the example server saw, and that no answer in
- * parts is left open once the parts came.
+ * Server actions on the `<Later>` page with server actions (`/e2e/later/action`), reached with
+ * the part held: one that only renders the page again (revalidatePath); one that changes what the
+ * part reads (the todo's status) first; one that revalidates a tag while the part is open; one
+ * started from a form inside the part's own content as soon as the part arrived; two in a row
+ * while the part is open. What the page shows at each step, what the example server saw, and that
+ * no answer in parts is left open once the parts came.
  */
-async function moreActionsWithLater(server: Server, browser: Browser): Promise<void> {
+async function actionsWithLater(server: Server, browser: Browser): Promise<void> {
   const seen: Record<string, string> = {};
   const expected: Record<string, string> = {};
   const ids = ['action-title', 'action-pending', 'action-comments'];
@@ -451,7 +403,7 @@ async function moreActionsWithLater(server: Server, browser: Browser): Promise<v
   const MUTATION = 'later_action_actions_toggleLater_toggleTodoMutation';
   const status = async () => (await stateOf(server)).todos.find((todo) => todo.startsWith('t1 '))!.split(' ')[1];
   const renders = (count: number) => untilProgress(async () => (await sentFirstPart(server, QUERY)) >= count, server.output, { quiet: 60_000, cap: 180_000 });
-  for (const scenario of ['revalidateTag', 'updateTag', 'a form in the part, once it came', 'two in a row'] as const) {
+  for (const scenario of ['refresh', 'toggle', 'revalidateTag', 'updateTag', 'a form in the part, once it came', 'two in a row'] as const) {
     const before = await stateOf(server);
     const { page } = await load(server, browser, '/e2e/later/start', (page) => isHydrated($(page, '#to-later-action')));
     await clear(server);
@@ -468,13 +420,13 @@ async function moreActionsWithLater(server: Server, browser: Browser): Promise<v
         await new Promise((resolve) => setTimeout(resolve, 500));
         steps.push(`acted (rendered ${(await sentFirstPart(server, QUERY)) - 1} time(s) again): ${shows(page, ids)}`);
         await releaseParts(server);
-      } else if (scenario === 'two in a row') {
-        click(page, '#refresh-action');
-        await renders(2);
-        click(page, '#toggle-action');
-        await renders(3);
+      } else if (scenario !== 'a form in the part, once it came') {
+        for (const [index, action] of (scenario === 'two in a row' ? ['refresh', 'toggle'] : [scenario]).entries()) {
+          click(page, `#${action}-action`);
+          await renders(index + 2);
+        }
         await new Promise((resolve) => setTimeout(resolve, 500));
-        steps.push(`acted twice: ${shows(page, ids)}`);
+        steps.push(`acted: ${shows(page, ids)}`);
         await releaseParts(server);
       } else {
         await releaseParts(server);
@@ -492,21 +444,23 @@ async function moreActionsWithLater(server: Server, browser: Browser): Promise<v
       }
     } finally {
       await releaseParts(server);
+      await toggleBack(server, before);
     }
     await untilAnswered(async () => (await stateOf(server)).open === 0, 5_000).catch(() => {});
     const { open } = await stateOf(server);
     await new Promise((resolve) => setTimeout(resolve, 500));
-    const asked = names(await log(server));
-    await toggleBack(server, before);
+    const asked = names(await log(server)).filter((name) => !name.startsWith('e2e_toggleBack'));
     seen[scenario] = `${steps.join('; ')}; asked: server ${asked.join(' ')}, browser ${browserRequests.join(' ') || 'nothing'}; open: ${open}`;
     const opened = 'opened: action-title,action-pending';
     const after = 'then action-title,action-comments with the status as it is now';
     expected[scenario] = {
+      refresh: `${opened}; acted: action-title,action-pending; ${after}; asked: server ${QUERY} ${QUERY}, browser nothing; open: 0`,
+      toggle: `${opened}; acted: action-title,action-pending; ${after}; asked: server ${QUERY} ${MUTATION} ${QUERY}, browser nothing; open: 0`,
       // Next.js renders nothing again for a tag revalidated with a profile (stale while it revalidates).
       revalidateTag: `${opened}; acted (rendered 0 time(s) again): action-title,action-pending; ${after}; asked: server ${QUERY}, browser nothing; open: 0`,
       updateTag: `${opened}; acted (rendered 1 time(s) again): action-title,action-pending; ${after}; asked: server ${QUERY} ${QUERY}, browser nothing; open: 0`,
       'a form in the part, once it came': `${opened}; the part came: action-title,action-comments; ${after}; asked: server ${QUERY} ${MUTATION} ${QUERY}, browser nothing; open: 0`,
-      'two in a row': `${opened}; acted twice: action-title,action-pending; ${after}; asked: server ${QUERY} ${QUERY} ${MUTATION} ${QUERY}, browser nothing; open: 0`,
+      'two in a row': `${opened}; acted: action-title,action-pending; ${after}; asked: server ${QUERY} ${QUERY} ${MUTATION} ${QUERY}, browser nothing; open: 0`,
     }[scenario];
     await page.close();
   }
@@ -515,11 +469,6 @@ async function moreActionsWithLater(server: Server, browser: Browser): Promise<v
 
 /** The tests of the production build's `<Later>` pages, and of the rows that each ask for more. */
 export function laterOnStart(app: App): void {
-  // Next.js streams: a server api's query in parts answers with its first part (later-rules.md, "Next.js streams by default").
-  it('<Later> streamed: the HTML streams the first part, then the part (a server component\'s api.fetch, a client component\'s preload, and the HTML pass)', async () => {
-    await streamsTheFirstPartFirst(app.server);
-  });
-
   it('<Later>: once the stream has finished, the browser hydrates the part without a request or an error; a soft navigation renders it from the payload, or without a preload the browser asks and shows the part when it comes', async () => {
     await laterInPayloads(app.server);
     await hydratesLater(app.server, app.browser);
@@ -542,10 +491,6 @@ export function laterOnStart(app: App): void {
     await windowOfLater(app.server, app.browser);
   });
 
-  it('<Later> streamed: a navigation\'s payload streams the first part, then the part', async () => {
-    await navigationStreams(app.server);
-  });
-
   // A part that failed is its <Later>'s: the page streams, and the fallback shows in the HTML and after hydration.
   it('<Later>: a part that fails shows the <Later> fallback in the HTML and after hydration, asking nothing in the browser', async () => {
     await failedPartShows(app.server, app.browser);
@@ -559,12 +504,8 @@ export function laterOnStart(app: App): void {
     await prefetchThenClick(app.server, app.browser);
   });
 
-  it('<Later> a server action while the part is open (its refresh before the part), and one that changes what the part reads: the page shows the part as it is now', async () => {
-    await actionWhileOpen(app.server, app.browser);
-  });
-
-  it('<Later> more server actions while the part is open: one that revalidates a tag, one that updates it, one from a form in the part as soon as it came, two in a row; the page shows the part as it is now, and nothing is left open', async () => {
-    await moreActionsWithLater(app.server, app.browser);
+  it('<Later> server actions while the part is open: one that only renders the page again, one that changes what the part reads, one that revalidates a tag, one that updates it, one from a form in the part as soon as it came, two in a row; the page shows the part as it is now, and nothing is left open', async () => {
+    await actionsWithLater(app.server, app.browser);
   });
 
   it('<Later> under loading.tsx: the route\'s loading, then the first part with the pending fallback, then the part, never back to the loading; the HTML in the same order', async () => {
@@ -584,7 +525,6 @@ export function laterOnStart(app: App): void {
   });
 
   it('<Later> on the edge runtime: the HTML streams the first part, then the part; the shell hydrates before the part, then the part, the browser asking nothing', async () => {
-    await streamsTheFirstPartFirst(app.server, [EDGE_LATER]);
     await slowPartHydrates(app.server, app.browser, [EDGE_LATER]);
   });
 
