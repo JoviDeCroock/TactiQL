@@ -7,29 +7,19 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import { edit, fixtureProject } from './fixture-project.ts';
-import { pollingEnv } from './watching.ts';
+import { vitest, vitestEnvironment } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Inside the package, so the project resolves `@tactiql/vite-plugin`, the runtime and Vitest.
 const scratch = join(here, '.scratch', `vitest-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
-const vitest = join(dirname(createRequire(import.meta.url).resolve('vitest/package.json')), 'vitest.mjs');
 
 const project = (name: string) => fixtureProject(join(scratch, name));
-
-/** The environment of a Vitest of its own, not a worker of this one. */
-function environment(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env))
-    if (!/^(VITEST|TEST|NODE_ENV$|FORCE_COLOR$)/.test(key)) env[key] = value;
-  return { ...env, ...pollingEnv, NO_COLOR: '1', CI: '1' };
-}
 
 /** The lines a spec of the project appended, one per run of it. */
 function log(root: string, name: 'reads' | 'name'): unknown[] {
@@ -67,7 +57,7 @@ describe('vitest with the module cache on disk', () => {
       let output = '';
       const child: ChildProcess = spawn(process.execPath, [vitest, '--watch'], {
         cwd: root,
-        env: environment(),
+        env: vitestEnvironment(),
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       child.stdout!.on('data', (chunk) => void (output += chunk));

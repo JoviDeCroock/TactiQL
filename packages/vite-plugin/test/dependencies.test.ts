@@ -10,8 +10,7 @@
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { BuildSession, type BackendName } from '@tactiql/compiler';
 import { build, createServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -30,7 +29,7 @@ import {
   type Operation,
   type Step,
 } from './deps.ts';
-import { pollingEnv, projectFiles, viteBuildWatch, viteWatch, watched } from './watching.ts';
+import { projectFiles, viteBuildWatch, vitest, vitestEnvironment, viteWatch, watched } from './watching.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -278,14 +277,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
   });
 
   describe('Vitest, in child processes', () => {
-    const vitest = join(dirname(createRequire(import.meta.url).resolve('vitest/package.json')), 'vitest.mjs');
-    /** The environment of a Vitest of its own, not a worker of this one. */
-    const environment = () => {
-      const env: NodeJS.ProcessEnv = {};
-      for (const [key, value] of Object.entries(process.env))
-        if (!/^(VITEST|TEST|NODE_ENV$|FORCE_COLOR$)/.test(key)) env[key] = value;
-      return { ...env, ...pollingEnv, NO_COLOR: '1', CI: '1' };
-    };
     const project = (name: string) => {
       const root = depsProject(name);
       writeFileSync(join(root, 'tactiql.config.ts'), `export default ${JSON.stringify(config)};\n`);
@@ -312,7 +303,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
         let output = '';
         const child: ChildProcess = spawn(process.execPath, [vitest, '--watch'], {
           cwd: root,
-          env: environment(),
+          env: vitestEnvironment(),
           stdio: ['ignore', 'pipe', 'pipe'],
         });
         child.stdout!.on('data', (chunk) => void (output += chunk));
@@ -348,7 +339,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
         const run = () => {
           const result = spawnSync(process.execPath, [vitest, 'run'], {
             cwd: root,
-            env: environment(),
+            env: vitestEnvironment(),
             encoding: 'utf8',
           });
           expect(result.status, result.stdout + result.stderr).toBe(0);
