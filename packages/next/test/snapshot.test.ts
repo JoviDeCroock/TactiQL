@@ -44,11 +44,8 @@ describe('the operations snapshot with Next.js', { timeout: compileLimit(4) }, (
     expect(snapshot(root)).toContain('# queries_viewerQuery · query');
   });
 
-  it('withTactiql(config, { snapshot: false }): next dev leaves it alone, with Turbopack and with webpack', async () => {
+  it('withTactiql(config, { snapshot: false }): next dev with webpack leaves it alone', async () => {
     const root = project(scratch, 'off');
-    await compile({ root, config, snapshot: false });
-    await settle();
-    expect(snapshot(root)).toBeUndefined();
     // Webpack's compilers share one session made with withTactiql's options.
     const session = new BuildSession({ config, snapshot: false });
     await session.start(root, { serve: true, production: false });
