@@ -272,8 +272,11 @@ export function parameterDefault(mod: ModuleAnalysis, fn: FnNode, index: number)
 function mapEntryName(mod: ModuleAnalysis, pair: Ast.ArrayLiteralExpression, index: number): string | undefined {
   const k = mod.kind;
   if (index !== 1 || pair.elements.length !== 2) return undefined;
-  let entries: Ast.Node = pair.parent;
-  if (entries?.kind !== k.ArrayLiteralExpression) return undefined;
+  let written: Ast.Node = pair;
+  while (written.parent && isWrapper(mod, written.parent)) written = written.parent;
+  const list = written.parent;
+  if (list?.kind !== k.ArrayLiteralExpression) return undefined;
+  let entries: Ast.Node = list;
   while (entries.parent && isWrapper(mod, entries.parent)) entries = entries.parent;
   const made = entries.parent;
   if (made?.kind !== k.NewExpression || !same((made as Ast.NewExpression).arguments?.[0], entries) ||
@@ -283,11 +286,20 @@ function mapEntryName(mod: ModuleAnalysis, pair: Ast.ArrayLiteralExpression, ind
   const declaration = held.parent;
   if (declaration?.kind !== k.VariableDeclaration || !same((declaration as Ast.VariableDeclaration).initializer, held)) return undefined;
   const base = nameOfProperty(mod, (declaration as Ast.VariableDeclaration).name);
-  const key = skipOuter(mod, pair.elements[0]!);
-  const spelled = key.kind === k.StringLiteral || key.kind === k.NoSubstitutionTemplateLiteral || key.kind === k.NumericLiteral
-    ? (key as Ast.StringLiteral).text.replace(/\W+/g, '_') : undefined;
-  const position = (entries as Ast.ArrayLiteralExpression).elements?.findIndex((element) => same(skipOuter(mod, element), pair));
-  return base && `${base}_${spelled || (position ?? 0) + 1}`;
+  const label = (element: Ast.Node, position: number): string => {
+    const each = skipOuter(mod, element);
+    const first = each.kind === k.ArrayLiteralExpression ? (each as Ast.ArrayLiteralExpression).elements[0] : undefined;
+    const key = first && skipOuter(mod, first);
+    const spelled = key && (key.kind === k.StringLiteral || key.kind === k.NoSubstitutionTemplateLiteral || key.kind === k.NumericLiteral)
+      ? (key as Ast.StringLiteral).text.replace(/\W+/g, '_') : undefined;
+    return spelled || String(position + 1);
+  };
+  const { elements } = list as Ast.ArrayLiteralExpression;
+  const position = elements.findIndex((element) => same(skipOuter(mod, element), pair));
+  const own = label(pair, position);
+  // `'a-b'` and `'a_b'`, or `'2'` before a key that is no literal: the later one goes by its place too.
+  const taken = elements.slice(0, position).some((element, at) => label(element, at) === own);
+  return base && `${base}_${own}${taken ? `_${position + 1}` : ''}`;
 }
 
 /**

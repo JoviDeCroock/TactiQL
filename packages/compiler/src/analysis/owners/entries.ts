@@ -214,14 +214,15 @@ export function ownerName(mod: ModuleAnalysis, node: Ast.Node): string | undefin
   return undefined;
 }
 
-/** `boundName` of every function literal handed to a call or JSX element, in source order. */
+/** `boundName` of every function literal and method of an object literal handed to a call or JSX element, in source order. */
 function boundBases(mod: ModuleAnalysis): ReadonlyMap<string, string> {
   if (mod.boundNames) return mod.boundNames;
   const names = new Map<string, string>();
   const ordinals = new Map<string, number>();
   prepare(mod);
-  for (const fn of mod.functions) {
-    if (!isFunctionLiteral(mod, fn)) continue;
+  // The methods last: a function literal keeps the name it has without them.
+  const methods = mod.functions.filter((fn): fn is Ast.MethodDeclaration => fn.kind === mod.kind.MethodDeclaration);
+  for (const fn of [...mod.functions.filter((fn) => isFunctionLiteral(mod, fn)), ...methods]) {
     const site = callbackSite(mod, fn);
     if (!site) continue;
     const base = `${qualifiedName(mod, ownerName(mod, fn))}_${graphqlName(site.name ?? calleeText(mod, site.node))}`;
