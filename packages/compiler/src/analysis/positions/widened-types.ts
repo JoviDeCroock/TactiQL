@@ -149,7 +149,8 @@ export function keptIn(mod: ModuleAnalysis, value: Ast.Node): Ast.Node | undefin
   if (root.kind !== k.Identifier) return undefined;
   const declaration = declarationOf(mod, root);
   if (declaration?.kind !== k.VariableDeclaration || isExternalPath(declaration.getSourceFile().fileName)) return undefined;
-  for (let at: Ast.Node | undefined = declaration.parent; at; at = at.parent) if (isFnNode(mod, at)) return undefined;
+  // (One of another module is imported from it, so no function's.)
+  if (declaration.getSourceFile().fileName === mod.file) for (let at: Ast.Node | undefined = declaration.parent; at; at = at.parent) if (isFnNode(mod, at)) return undefined;
   return declaration;
 }
 
