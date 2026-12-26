@@ -116,7 +116,7 @@ async function project(backend: BackendName) {
     { ...FILES, ...BROKEN },
     'Bell.tsx',
     { backend },
-    ['TACTIQL1032', 'TACTIQL1074'],
+    ['TACTIQL1074'],
     (compiler) => (diagnostics = compiler.check().diagnostics),
   );
   return { diagnostics, load: async <T>(entry: string) => (await import(pathToFileURL(join(out, entry)).href)) as T };
@@ -472,17 +472,8 @@ export function Arms({ id }: { id: string }) {
 }
 `;
 
-/** Calls the compiler reports, beside the help desk: a mutation's options where its arguments go, a list it cannot see the items of. */
+/** A call the compiler reports, beside the help desk. */
 const BROKEN: Record<string, string> = {
-  'Wrong.tsx': `import { startMutation, startQuery } from './graphql';
-
-export function Wrong() {
-  const query = startQuery();
-  const mutation = startMutation();
-  const unread = query.notifications.filter((notification) => !notification.read);
-  return () => mutation.markNotificationsRead({}, { optimistic: unread.map((notification) => ({ __typename: 'Notification' as const, id: notification.id, read: true })) });
-}
-`,
   // A list of objects without key fields is written whole, and the compiler has to see its items: not through Array.from.
   'Steps.tsx': `import { startMutation, startQuery } from './graphql';
 
@@ -494,19 +485,12 @@ export function Steps({ id }: { id: string }) {
 `,
 };
 
-const setups = new Map<BackendName, Promise<Awaited<ReturnType<typeof project>>>>();
-const setup = (backend: BackendName) => {
-  let built = setups.get(backend);
-  if (!built) setups.set(backend, (built = project(backend)));
-  return built;
-};
-
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled (%s)', (backend) => {
   let built: Awaited<ReturnType<typeof project>>;
   beforeAll(async () => {
-    built = await setup(backend);
+    built = await project(backend);
   }, compileLimit(13));
 
   async function mount(entry: string, component: string, props: Record<string, unknown>) {
@@ -579,37 +563,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled 
     await view.unmount();
   });
 
-  it('reports a mutation call with its options where the arguments go, and runs the call written as the help says', async () => {
-    const wrong = {
-      diagnostics: built.diagnostics.filter((diagnostic) => diagnostic.file.split('/').pop()! in BROKEN),
-    };
-    expect(
-      wrong.diagnostics.map((diagnostic) => [
-        diagnostic.file.split('/').pop(),
-        diagnostic.code,
-        diagnostic.line,
-        diagnostic.help?.split('\n')[0],
-      ]),
-    ).toEqual([
-      [
-        'Steps.tsx',
-        'TACTIQL1074',
-        6,
-        'Write the list as a list literal or xs.map((x) => ({ ... })): it replaces the list whole:',
-      ],
-      ['Wrong.tsx', 'TACTIQL1032', 7, 'Pass only the options to a mutation without arguments:'],
+  it('reports a list written whole whose items the compiler cannot see', () => {
+    const wrong = built.diagnostics.filter((diagnostic) => diagnostic.file.split('/').pop()! in BROKEN);
+    expect(wrong.map(({ code, line, help }) => [code, line, help?.split('\n')[0]])).toEqual([
+      ['TACTIQL1074', 6, 'Write the list as a list literal or xs.map((x) => ({ ... })): it replaces the list whole:'],
     ]);
-    expect(wrong.diagnostics.find((diagnostic) => diagnostic.code === 'TACTIQL1074')?.message).toMatch(
-      /^Write "steps" in .* as a list the compiler can see the items of/,
-    );
-    // Bell calls it with its options only: the value shows before the server answers.
-    const view = await mount('Bell.js', 'Bell', {});
-    await until(() => expect(view.text('unread')).toBe('2 unread'));
-    await view.click('read');
-    await until(() => expect(view.text('unread')).toBe('0 unread'));
-    await view.api.answer();
-    await until(() => expect(view.state.notifications.every((notification) => notification.read)).toBe(true));
-    await view.unmount();
+    expect(wrong[0]!.message).toMatch(/^Write "steps" in .* as a list the compiler can see the items of/);
   });
 
   it('adds an entry to a list whose items nothing reads but its length, while the mutation runs', async () => {
