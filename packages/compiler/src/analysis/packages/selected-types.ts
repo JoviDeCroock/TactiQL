@@ -102,7 +102,7 @@ function selectInto(mod: ModuleAnalysis, targets: readonly Target[], expected: S
     return;
   }
   const { widening } = mod;
-  const memo = `${targets.map((target) => setId(mod, target.set)).join(',')}:${type.id}${widening ? `:${mod.widenings.get(widening) ?? mod.widenings.set(widening, mod.widenings.size).get(widening)}` : ''}`;
+  const memo = `${targets.map((target) => targetId(mod, target)).join(',')}:${type.id}${widening ? `:${mod.widenings.get(widening) ?? mod.widenings.set(widening, mod.widenings.size).get(widening)}` : ''}`;
   if (mod.selectedExpected.has(memo)) return;
   mod.selectedExpected.add(memo);
   for (const wider of widening?.get(type.id) ?? []) {
@@ -195,7 +195,7 @@ function selectInto(mod: ModuleAnalysis, targets: readonly Target[], expected: S
       else if (!mod.schema.isFieldName(name) && allowsUndefined(mod, types[index]!)) mod.ownFields.add(name);
       return;
     }
-    if (definition.args.length && !readableWithout(definition)) {
+    if (definition.args.length && !readableWithout(definition) && !targets.every((target) => target.over?.has(name))) {
       // (Where TACTIQL1352 stands over it, a package's type that reads every field, `defaultValues: DeepPartial<T>`, the fix
       // is the fields handed as a plain object, said there; calling a field here is not one the user can make.)
       const start = site.getStart(mod.sourceFile);
@@ -220,6 +220,15 @@ function setId(mod: ModuleAnalysis, set: SelectionSet): number {
   let id = mod.setIds.get(set);
   if (id === undefined) mod.setIds.set(set, (id = mod.setIds.size));
   return id;
+}
+
+/** What is read of a target is its selection's, but for the fields a copy writes: two copies of one object are two. */
+function targetId(mod: ModuleAnalysis, { set, over, written }: Target): string {
+  const id = `${setId(mod, set)}`;
+  if (!over && !written) return id;
+  let copy = written && mod.writtenIds.get(written);
+  if (written && copy === undefined) mod.writtenIds.set(written, (copy = mod.writtenIds.size));
+  return `${id}[${copy ?? ''}|${[...over ?? []].sort().join('|')}]`;
 }
 
 /**

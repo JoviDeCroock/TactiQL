@@ -389,6 +389,8 @@ export class ModuleAnalysis {
   /** The app's own optional members of schema data read here, by name (see `collectOwnFields`). */
   readonly ownFields = new Set<string>();
   setIds = new Map<SelectionSet, number>();
+  /** Ids of what copies of data write anew, for the same memo (see `targetId`). */
+  writtenIds = new Map<NonNullable<Target['written']>, number>();
   selectedExpected = new Set<string>();
   // A signature's references need not include calls through an alias, .bind or .apply.
   // Keep the unresolved reads to check against the arguments the caller actually passed.

@@ -182,6 +182,11 @@ export interface Target {
    * tell. Kept here, not only in the value's `members`: a list, a `Map` or a pattern passes on the targets.
    */
   written?: ReadonlyMap<string, readonly Lazy<Value>[]>;
+  /**
+   * The fields a copy of the data always writes itself, after the spread (`status` of `{ ...run, status: run.runStatus }`):
+   * read of the copy, they are never the data's own, so nothing is selected for them there.
+   */
+  over?: ReadonlySet<string>;
 }
 
 /** See `Target.written`. */

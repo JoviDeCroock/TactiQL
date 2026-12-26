@@ -1086,6 +1086,7 @@ analysis.
 | `containerStep` | 1 | own |  |
 | `isEmptyCollection` | 1 | path |  |
 | `madeHere` | 1 | own |  |
+| `writtenOver` | 1 | path | whether a field of an object that is spread is declared in the generated module |
 | `signalHeld` | 1 | own |  |
 | `isMockValue` | 2 | own |  |
 | `isMock` | 1 | nodes | the path of `mock`'s declarations, and through `declaredInModule` whether one sits inside `declare module '@tactiql/runtime/testing'` |

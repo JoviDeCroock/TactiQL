@@ -28,6 +28,7 @@ import { importNote } from '../spreads/handed-functions.ts';
 import { argumentsUse } from './inferred-any.ts';
 import { unionMembers } from '../packages/row-types.ts';
 import { unseenFields, unseenNote } from '../packages/unnamed-fields.ts';
+import { overwrittenKeys } from './erased-types.ts';
 import { calleeText } from '../owners/record-slots.ts';
 
 // ---------------------------------------------------------------------------
@@ -143,7 +144,8 @@ export function sinkFlows(mod: ModuleAnalysis, candidates: readonly Ast.Node[]):
       continue;
     }
     if (!expected || isLoose(mod, expected) || mod.facts.carried(expected).length) continue;
-    sink(mod, node, expected, undefined);
+    // (What is written after a spread is not read from what is spread.)
+    sink(mod, node, expected, undefined, node.parent?.kind === k.SpreadAssignment ? overwrittenKeys(mod, node) : undefined);
   }
 }
 

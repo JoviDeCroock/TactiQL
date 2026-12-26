@@ -165,6 +165,14 @@ function withWrittenOf(kept: Target, a: Target | undefined, b: Target): Target {
   return written && kept.written !== written ? { ...kept, written } : kept;
 }
 
+/** One of two targets on the same selection: a field is written over only where both copies write it. */
+function withOverOf(kept: Target, a: Target | undefined, b: Target): Target {
+  if (!a || a.over === b.over) return kept;
+  const { over: _, ...target } = kept;
+  const over = new Set([...a.over ?? []].filter((name) => b.over?.has(name)));
+  return over.size ? { ...target, over } : target;
+}
+
 export function dedupeTargets(targets: readonly Target[]): readonly Target[] {
   if (targets.length < 2) return targets;
   // A late target wins over another one on the same selection: it drops conditions.
@@ -172,7 +180,8 @@ export function dedupeTargets(targets: readonly Target[]): readonly Target[] {
   for (const target of targets) {
     const other = seen.get(target.set);
     const kept = other?.late || !other ? other ?? target : target;
-    seen.set(target.set, !other?.written || !target.written || other === target ? withWrittenOf(kept, other, target) : { ...kept, written: mergeWritten(other.written, target.written) });
+    const merged = !other?.written || !target.written || other === target ? withWrittenOf(kept, other, target) : { ...kept, written: mergeWritten(other.written, target.written) };
+    seen.set(target.set, withOverOf(merged, other, target));
   }
   return seen.size === targets.length ? targets : [...seen.values()];
 }

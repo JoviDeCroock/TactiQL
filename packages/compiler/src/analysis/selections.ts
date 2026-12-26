@@ -44,6 +44,8 @@ export function selectField(mod: ModuleAnalysis,
   let feedKey: string | undefined;
   if (feed) targets = [...targets].sort((a, b) => Number(b.root === feed) - Number(a.root === feed));
   for (const target of targets) {
+    // Written over by the copy that is read (`{ ...run, status: run.runStatus }`): what it is written as is read below.
+    if (target.over?.has(fieldName)) continue;
     const cond = target.late ? null : conditionOf(mod, access, target.root);
     if (!target.late && target.set === target.root.set && target.root.kind === 'operation') checkRootGuard(mod, access, target.root, fieldName);
     if (fieldName === '__typename') {

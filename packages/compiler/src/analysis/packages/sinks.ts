@@ -31,7 +31,7 @@ import { selectField } from '../selections.ts';
 import { listItemTypes } from './row-types.ts';
 import { constraintOf, withoutNullish } from '../callbacks/expected-types.ts';
 import { shortText } from '../provenance.ts';
-import { isMock, madeHere } from '../resolution/written-objects.ts';
+import { isMock, madeHere, writtenOver } from '../resolution/written-objects.ts';
 import { isLooseList, looseContainer, valuesMadeWith, withoutNull } from './filled-containers.ts';
 import { isLoose, selectExpected } from './selected-types.ts';
 import { isContainer } from '../bindings/container-puts.ts';
@@ -405,9 +405,9 @@ function inFixture(mod: ModuleAnalysis, expression: Ast.Node): boolean {
  * (`unknown`, a type parameter, `{}`), the properties of a structural type, and it
  * is an error when the type is schema data, since its reads are out of sight.
  * `unseen` undefined means the place is in sight: parts typed as schema data stay
- * traced where they are read, so they need nothing here.
+ * traced where they are read, so they need nothing here. `after`: the names written after it, where it is spread.
  */
-export function sink(mod: ModuleAnalysis, expression: Ast.Node, expected: Sync.Type, unseen: string | undefined): void {
+export function sink(mod: ModuleAnalysis, expression: Ast.Node, expected: Sync.Type, unseen: string | undefined, after?: ReadonlySet<string>): void {
   // The list `insert.into` names is rewritten to where the runtime finds it: not handed on.
   if (mod.notReads.has(keyOf(skipOuter(mod, expression)))) return;
   // What a test puts in a fixture (`mockClient({ query: { todos } })`, `defineFixture(...)`) is answered, not read.
@@ -465,7 +465,7 @@ export function sink(mod: ModuleAnalysis, expression: Ast.Node, expected: Sync.T
       untraceable(mod, expression, value.why);
       return;
     }
-    selectExpected(mod, value.targets, expected, expression, unseen, 0);
+    selectExpected(mod, after ? writtenOver(mod, value.targets, expression, after) : value.targets, expected, expression, unseen, 0);
     return;
   }
   if (!mayHoldSchema(mod, expression) && !libraryHolds(mod, expression)) return;

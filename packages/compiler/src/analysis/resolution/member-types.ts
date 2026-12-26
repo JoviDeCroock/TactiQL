@@ -52,7 +52,8 @@ export function memberOf(mod: ModuleAnalysis, base: Value, name: string, access:
   if (base.open) return { targets: EMPTY.targets, why: `"${name}" may come from a spread the compiler cannot follow` };
   // A box a library made of schema data (`Object.groupBy(todos, ...).OPEN`): what it
   // holds under any name are the objects it was given.
-  if (base.targets.length && !base.members && !base.lazy && receiver && !mod.facts.direct(typeAt(mod, receiver)).length) {
+  // (Also where names were written beside it, `{ ...byId, extra }`: this is none of those.)
+  if (base.targets.length && receiver && !mod.facts.direct(typeAt(mod, receiver)).length) {
     const typenames = heldTypenames(mod, typeAt(mod, access));
     const targets = typenames.length ? compatible(mod, base.targets, typenames) : [];
     if (targets.length) return { targets };

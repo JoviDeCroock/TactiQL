@@ -20,6 +20,7 @@ import { calleeMember, isFnNode, isFunctionLiteral, skipOuter, textOf } from '..
 import { carriedAt } from '../owners/parameter-types.ts';
 import { isEmptyArray } from '../contexts/context-readers.ts';
 import { declarationOf, typeAt } from '../checker-access.ts';
+import { withoutNullish } from '../callbacks/expected-types.ts';
 import { isAssignment, isConstName } from '../bindings/assignments.ts';
 import { isEmptyContainer } from '../bindings/container-puts.ts';
 import { fillsOf } from '../bindings/list-fills.ts';
@@ -41,14 +42,15 @@ export function resolveObjectLiteral(mod: ModuleAnalysis, literal: Ast.ObjectLit
   const k = mod.kind;
   const members = new Map<string, Ast.Node[]>();
   const lazy = new Map<string, Lazy<Value>>();
-  const targets: Target[] = [];
+  // Each object spread, with the fields written after it.
+  const spreads: { targets: readonly Target[]; from: Ast.Node; over: Set<string> }[] = [];
   let param: ParamPath | undefined;
   let open = false;
   const computed: ComputedMember[] = [];
   for (const property of literal.properties) {
     if (property.kind === k.SpreadAssignment) {
       const spread = resolve(mod, (property as Ast.SpreadAssignment).expression);
-      targets.push(...spread.targets);
+      if (spread.targets.length) spreads.push({ targets: spread.targets, from: (property as Ast.SpreadAssignment).expression, over: new Set() });
       computed.push(...(spread.computed ?? []));
       for (const [name, nodes] of spread.members ?? []) members.set(name, [...nodes]);
       for (const [name, get] of spread.lazy ?? []) {
@@ -81,6 +83,7 @@ export function resolveObjectLiteral(mod: ModuleAnalysis, literal: Ast.ObjectLit
       continue;
     }
     lazy.delete(name);
+    if (property.kind !== k.GetAccessor && property.kind !== k.SetAccessor) for (const { over } of spreads) over.add(name);
     if (property.kind === k.PropertyAssignment) members.set(name, [(property as Ast.PropertyAssignment).initializer]);
     else if (property.kind === k.ShorthandPropertyAssignment) members.set(name, [(property as Ast.ShorthandPropertyAssignment).name]);
     else {
@@ -90,10 +93,24 @@ export function resolveObjectLiteral(mod: ModuleAnalysis, literal: Ast.ObjectLit
       else members.delete(name);
     }
   }
+  const targets = spreads.flatMap((spread) => writtenOver(mod, spread.targets, spread.from, spread.over));
   return {
     targets: withWritten(mod, dedupeTargets(targets), members, lazy, computed), members, param, open, lazy: lazy.size ? lazy : undefined,
     computed: computed.length ? computed : undefined,
   };
+}
+
+/**
+ * The targets of an object spread into another, where fields are written after it (see `Target.over`). Only fields of the
+ * data itself, not of what a list or a record of it holds (`{ ...byId, status }`): its items have the same targets.
+ */
+export function writtenOver(mod: ModuleAnalysis, targets: readonly Target[], spread: Ast.Node, after: ReadonlySet<string>): readonly Target[] {
+  const names = [...after].filter((name) => mod.schema.isFieldName(name));
+  if (!names.length || !targets.length) return targets;
+  const type = withoutNullish(mod, typeAt(mod, spread));
+  if (mod.facts.isList(type)) return targets;
+  const own = names.filter((name) => mod.facts.propertySymbol(type, name)?.declarations.some((handle) => handle.path === mod.host.generatedPath));
+  return own.length ? targets.map((target) => ({ ...target, over: new Set([...target.over ?? [], ...own]) })) : targets;
 }
 
 /**

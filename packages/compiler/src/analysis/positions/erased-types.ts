@@ -224,7 +224,7 @@ function getterOrigins(mod: ModuleAnalysis, value: Ast.Node): Origin[] {
 }
 
 /** A later named property replaces that member of an earlier spread. */
-function overwrittenKeys(mod: ModuleAnalysis, expression: Ast.Node): Set<string> | undefined {
+export function overwrittenKeys(mod: ModuleAnalysis, expression: Ast.Node): Set<string> | undefined {
   const k = mod.kind;
   const spread = expression.parent;
   if (!spread || (spread.kind !== k.JsxSpreadAttribute && spread.kind !== k.SpreadAssignment)) return;
