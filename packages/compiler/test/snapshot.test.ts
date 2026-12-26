@@ -177,6 +177,12 @@ const CASES: Case[] = [
     edit: replace('Sidebar.tsx', '{showName && viewer?.name}', '{showName}{viewer?.name}'),
     kinds: ['unconditional'],
   },
+  {
+    // Another condition than before: not `was always`.
+    name: 'conditional-otherwise',
+    edit: replace('Sidebar.tsx', '{showName && viewer?.name}', '{!showName && viewer?.name}'),
+    kinds: ['conditional'],
+  },
   { name: 'arguments', edit: replace('List.tsx', 'limit: 50', 'limit: 20'), kinds: ['arguments'] },
   {
     // The page reads the todo's comments: addTodo's result does not have them, so the page is asked again after it.

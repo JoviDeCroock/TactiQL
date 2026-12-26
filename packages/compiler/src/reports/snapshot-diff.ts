@@ -702,7 +702,7 @@ function headline(change: Change): string {
     case 'unconditional':
       return `~ ${change.field} is fetched always now (was ${change.before})${change.perItemOf ? `, per item of ${change.perItemOf.join(' › ')}` : ''}`;
     case 'conditional':
-      return `~ ${change.field} is fetched only ${change.after} now (was always)`;
+      return `~ ${change.field} is fetched only ${change.after} now (was ${change.before})`;
     case 'later':
       return `~ ${change.field} now arrives later, in part ${change.after}${change.before === 'the first part' ? '' : ` (was in part ${change.before})`}${change.path ? `   in ${change.path}` : ''}`;
     case 'first-part':

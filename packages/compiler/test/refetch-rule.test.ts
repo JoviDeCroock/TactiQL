@@ -783,6 +783,33 @@ describe('what a mutation result carries for other queries', () => {
   });
 });
 
+// By default a mutation selects only what its call reads: narrowing the union adds nothing for another query.
+it.each([false, true])(
+  'with mutationResults own, print does not say to narrow a union (Graphcache: %s)',
+  async (graphcache) => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'print-scenarios');
+    const compiler = await Compiler.create(
+      resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache }),
+    );
+    try {
+      const { operations } = compiler.check();
+      const queries = operations.filter((operation) => operation.kind === 'query');
+      for (const call of ['narrowed', 'unnarrowed']) {
+        const linked = operations.find(
+          (operation) => operation.kind === 'mutation' && operation.name.startsWith(`calls_${call}_`),
+        )!;
+        const { cache, rows } = compiler.afterMutation(linked, queries);
+        const lines = afterMutationLines(call, rows, 0, cache).join('\n');
+        expect(lines).toContain('DetailQuery: asked again when it holds the todo: reads Todo.author, reads Todo.done');
+        expect(lines).not.toMatch(/narrows/);
+      }
+    } finally {
+      compiler.close();
+    }
+  },
+  compileLimit(2),
+);
+
 // With Graphcache the result carries what any query reads, and a query that holds an object of
 // the result and selects a field the result does not carry (here: at a union the code does not
 // narrow) is asked again: Graphcache keeps the old value of that field.

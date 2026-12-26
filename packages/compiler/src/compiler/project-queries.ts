@@ -36,6 +36,12 @@ export abstract class ProjectQueries extends ProjectFiles {
    * `tactiql print`, the snapshot and the request log's checks say.
    */
   afterMutation(operation: LinkedOperation, queries: readonly LinkedOperation[]): { readonly cache: MutationCache; readonly rows: AfterMutation[] } {
+    const { cache, rows } = this.afterMutationRows(operation, queries);
+    // Narrowing has the result carry what other queries read only where results are shared with them.
+    return { cache, rows: this.config.mutationResults === 'shared' ? rows : rows.map(({ narrow: _, ...row }) => row) };
+  }
+
+  private afterMutationRows(operation: LinkedOperation, queries: readonly LinkedOperation[]): { readonly cache: MutationCache; readonly rows: AfterMutation[] } {
     if (this.graphcache()) {
       const byName = new Map(queries.map((query) => [query.name, query]));
       const selections = (name: string, type: string) => {
