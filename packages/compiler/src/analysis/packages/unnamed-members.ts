@@ -28,6 +28,7 @@ import { isExternalPath } from '../builtins.ts';
 import { listItem } from '../spreads/handed-functions.ts';
 import { listItemTypes } from './row-types.ts';
 import { dataReach } from '../positions/data-reach.ts';
+import { NOTHING_HELD } from '../positions/widened-types.ts';
 import { packageCode } from '../spreads/returned-items.ts';
 import { skipOuterUp } from '../bindings/container-puts.ts';
 
@@ -253,7 +254,7 @@ export function looseGifts(mod: ModuleAnalysis, isLoose: IsLooseName): LooseGift
     : property.kind === k.SpreadAssignment ? (property as Ast.SpreadAssignment).expression : undefined;
   const dataOf = (value: Ast.Node): readonly string[] => {
     const plain = skipOuter(mod, value);
-    if (PLAIN.some((kind) => plain.kind === k[kind])) return [];
+    if (NOTHING_HELD.some((kind) => plain.kind === k[kind])) return [];
     // (An object or a list written out holds what is written in it: its own type is not asked for.)
     const within = plain.kind === k.ObjectLiteralExpression ? (plain as Ast.ObjectLiteralExpression).properties.map(writtenIn)
       : plain.kind === k.ArrayLiteralExpression ? [...(plain as Ast.ArrayLiteralExpression).elements].map((each) => (each.kind === k.SpreadElement ? (each as Ast.SpreadElement).expression : each)) : undefined;
@@ -439,10 +440,6 @@ function namedMember(mod: ModuleAnalysis, name: Ast.Node, type: Sync.Type): Type
 function memberAt(mod: ModuleAnalysis, access: Ast.PropertyAccessExpression, name: string): TypedMember | undefined {
   return name.startsWith('#') ? namedMember(mod, access.name, typeAt(mod, access)) : looseMember(mod, typeAt(mod, access.expression), name);
 }
-
-/** Values that are no schema data, whatever place they are given to. */
-const PLAIN = ['StringLiteral', 'NoSubstitutionTemplateLiteral', 'TemplateExpression', 'NumericLiteral', 'TrueKeyword', 'FalseKeyword', 'NullKeyword',
-  'JsxElement', 'JsxSelfClosingElement', 'JsxFragment', 'PrefixUnaryExpression'] as const satisfies readonly (keyof typeof Ast.SyntaxKind)[];
 
 /** Where this module uses what `members` hold, or hands it on to other members. */
 export function looseUses(mod: ModuleAnalysis, members: readonly LooseMember[]): readonly LooseUse[] {

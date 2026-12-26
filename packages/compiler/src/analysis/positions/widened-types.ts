@@ -326,7 +326,7 @@ const WRAPS = ['ObjectLiteralExpression', 'PropertyAssignment', 'ShorthandProper
   'ParenthesizedExpression', 'AsExpression', 'SatisfiesExpression', 'NonNullExpression', 'ConditionalExpression', 'JsxExpression'] as const satisfies readonly (keyof typeof Ast.SyntaxKind)[];
 
 /** Expressions that are no object and hold none. */
-const NOTHING_HELD = ['StringLiteral', 'NoSubstitutionTemplateLiteral', 'TemplateExpression', 'NumericLiteral', 'TrueKeyword', 'FalseKeyword', 'NullKeyword',
+export const NOTHING_HELD = ['StringLiteral', 'NoSubstitutionTemplateLiteral', 'TemplateExpression', 'NumericLiteral', 'TrueKeyword', 'FalseKeyword', 'NullKeyword',
   'JsxElement', 'JsxSelfClosingElement', 'JsxFragment', 'PrefixUnaryExpression', 'TypeOfExpression', 'VoidExpression'] as const satisfies readonly (keyof typeof Ast.SyntaxKind)[];
 
 function once<T>(make: () => T): () => T {
