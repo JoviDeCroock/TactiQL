@@ -1,6 +1,7 @@
 /**
  * The analysis of each module, and the host through which it asks about others (`hostFor`).
  */
+import { isInterfaceType, isObjectType, print } from 'graphql';
 import { basename } from 'node:path';
 import '../analysis/analysis-frames.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
@@ -271,6 +272,16 @@ export abstract class Analyses extends Dependents {
         uses()?.analyses.add(child.file);
         plan(root);
         return this.passesOn(spread, child, root);
+      },
+      termsOf: (spread, child, root) => {
+        uses()?.analyses.add(child.file);
+        plan(root);
+        return this.linker.termsOf(spread, child, root);
+      },
+      defaultOf: (type, field, argument) => {
+        const owner = this.schema.schema.getType(type);
+        const arg = isObjectType(owner) || isInterfaceType(owner) ? owner.getFields()[field]?.args.find((each) => each.name === argument) : undefined;
+        return arg?.astNode?.defaultValue && print(arg.astNode.defaultValue);
       },
     };
   }

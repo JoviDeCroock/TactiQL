@@ -23,7 +23,8 @@ export const registry1300 = {
       'starts, from a definition, a hook or a context, adds nothing to that operation: the document the app sends, and the ' +
       'persisted manifest, are what the app\'s own modules read. Were it otherwise, a field a test reads would be fetched ' +
       'for every user, and the manifest would change with the tests. A read in a test of a field the document does not ' +
-      'have, with those arguments, would be undefined; a query the test starts itself selects what the test reads, and ' +
+      'have would be undefined, and with other arguments than the app passes there (a component of the app the test renders ' +
+      'at another size) it would be what the app fetched; a query the test starts itself selects what the test reads, and ' +
       'is left out of the manifest.',
     recipes: [
       {

@@ -149,6 +149,50 @@ it('reads the todo', async () => {
 });
 `;
 
+/** Components with a field argument: the app shows author `one` at one size, and the author of `both` at two. */
+const SIZES = {
+  'Avatar.tsx': `import type { User } from './graphql';
+export function Avatar({ user, size }: { user: User; size: number }) {
+  return <img src={user.avatar({ size }) ?? ''} />;
+}
+export function Card({ user, size }: { user: User; size: number }) {
+  return <Avatar user={user} size={size} />;
+}
+`,
+  'Page.tsx': `import { startQuery, defineQuery } from './graphql';
+import { Card } from './Avatar';
+export const one = defineQuery((query) => query.todo({ id: '1' }));
+export const both = defineQuery((query) => query.todo({ id: '2' }));
+export function One() {
+  const todo = startQuery(one);
+  return todo?.author ? <Card user={todo.author} size={24} /> : null;
+}
+export function Both() {
+  const todo = startQuery(both);
+  return todo?.author ? <p><Card user={todo.author} size={24} /><Card user={todo.author} size={48} /></p> : null;
+}
+`,
+  'Page.test.tsx': `import { startQuery, type User } from './graphql';
+import { Avatar, Card } from './Avatar';
+import { both, one } from './Page';
+const Own = ({ user, size }: { user: User; size: number }) => <i>{user.avatar({ size })}</i>;
+export const Same = () => <Card user={startQuery(one)!.author!} size={24} />;
+export const Unknown = ({ size }: { size: number }) => <Card user={startQuery(one)!.author!} size={size} />;
+export const Other = () => <Card user={startQuery(one)!.author!} size={48} />;
+export const Inner = () => <Avatar user={startQuery(one)!.author!} size={49} />;
+export const Read = () => <Own user={startQuery(one)!.author!} size={50} />;
+export const Second = () => <Card user={startQuery(both)!.author!} size={48} />;
+export function Two() {
+  const user = startQuery(both)!.author!;
+  return <p><Card user={user} size={24} /><Card user={user} size={48} /></p>;
+}
+export function Three() {
+  const user = startQuery(both)!.author!;
+  return <p><Card user={user} size={24} /><Card user={user} size={51} /></p>;
+}
+`,
+};
+
 describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backend) => {
   const roots: string[] = [];
   afterAll(() => {
@@ -250,6 +294,29 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
 
       // The app's own modules have nothing to say about it.
       expect(errors(result).filter((diagnostic) => !diagnostic.file.endsWith('.test.tsx'))).toEqual([]);
+    } finally {
+      compiler.close();
+    }
+  });
+
+  it('a test that renders a component of the app with arguments the app does not fetch there is TACTIQL1320', async () => {
+    const { root, compiler } = await create(SIZES);
+    try {
+      const result = compiler.check();
+      const text = readFileSync(join(root, 'src', 'Page.test.tsx'), 'utf8');
+      const found = result.diagnostics.map(
+        (each) => `${text.slice(each.start, each.end)}: ${each.code} ${each.message.split(': a test cannot')[0]}`,
+      );
+      const gets = 'where it gets what the app fetches for its own components, User.avatar(size: 24)';
+      const renders = (component: string, query: string, size: number) =>
+        `TACTIQL1320 ${component}, which this test renders with the data of Page_${query}Query, reads User.avatar(size: ${size}), ${gets}`;
+      expect(found).toEqual([
+        `user.avatar: TACTIQL1320 user.avatar reads User.avatar(size: 50) from Page_oneQuery, ${gets}`,
+        `startQuery(one)!.author!: ${renders('Card', 'one', 48)}`,
+        `startQuery(one)!.author!: ${renders('Avatar', 'one', 49)}`,
+        `startQuery(both)!.author!: ${renders('Card', 'both', 48)}`,
+        `user: ${renders('Card', 'both', 51)}`,
+      ]);
     } finally {
       compiler.close();
     }
