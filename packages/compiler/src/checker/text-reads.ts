@@ -213,8 +213,86 @@ export class ReadingCache<K, V> {
     return this.entries.has(key);
   }
 
+  delete(key: K): void {
+    this.entries.delete(key);
+  }
+
   clear(): void {
     this.entries.clear();
+  }
+}
+
+/**
+ * A `ReadingCache` whose computations may ask for one another, or for themselves (`window.track = window.track || f`).
+ * What asks for an entry that is being computed gets what `pending` makes, as nothing it finds is left out: the one
+ * being computed goes on to collect it. An entry computed from such an answer lacks what the other still finds, so it is
+ * `partial`: used again only until the one it waits for is done, and then computed anew.
+ */
+export class CyclicCache<K, V> {
+  private readonly done = new ReadingCache<K, V>();
+  private readonly partial = new ReadingCache<K, V>();
+  /** For each partial entry, the place in `running` of the outermost entry it waits for. */
+  private readonly waits = new Map<K, number>();
+  private readonly running: K[] = [];
+  /** The outermost entry that what runs now has asked for before it was done. */
+  private waited = Infinity;
+
+  private readonly pending: () => V;
+
+  constructor(pending: () => V) {
+    this.pending = pending;
+  }
+
+  get(key: K, compute: () => V): { readonly value: V; readonly partial: boolean } {
+    if (this.done.has(key)) return { value: this.done.get(key, compute), partial: false };
+    const at = this.running.indexOf(key);
+    if (at >= 0 || this.partial.has(key)) {
+      this.waited = Math.min(this.waited, at >= 0 ? at : this.waits.get(key)!);
+      return { value: at >= 0 ? this.pending() : this.partial.get(key, compute), partial: true };
+    }
+    const before = this.waited;
+    const index = this.running.length;
+    this.waited = Infinity;
+    this.running.push(key);
+    let value: V;
+    try {
+      value = this.partial.get(key, compute);
+    } catch (error) {
+      this.settle(index);
+      this.waited = before;
+      throw error;
+    } finally {
+      this.running.pop();
+    }
+    const waited = this.waited;
+    this.waited = Math.min(before, waited < index ? waited : Infinity);
+    if (waited < index) {
+      this.waits.set(key, waited);
+      return { value, partial: true };
+    }
+    this.done.get(key, () => this.partial.get(key, compute));
+    this.partial.delete(key);
+    this.settle(index);
+    return { value, partial: false };
+  }
+
+  has(key: K): boolean {
+    return this.done.has(key);
+  }
+
+  clear(): void {
+    this.done.clear();
+    this.partial.clear();
+    this.waits.clear();
+  }
+
+  /** Forgets the partial entries that waited for the entry at `index`. */
+  private settle(index: number): void {
+    for (const [key, waited] of this.waits) {
+      if (waited < index) continue;
+      this.waits.delete(key);
+      this.partial.delete(key);
+    }
   }
 }
 

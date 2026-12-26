@@ -69,7 +69,7 @@ export function memberImplementations(mod: ModuleAnalysis, callee: Ast.Node): Pa
   const distinct = dynamic.some((write) => write.created?.()) && classReceiver(mod, member.receiver);
   const byType = `${member.name}:${receiver.id}:${typed.map((declaration) => keyOf(declaration)).join(',')}:${inTest}:${distinct}`;
   const name = member.name;
-  const known = mod.host.implementationsByType.get(byType, name, () => {
+  const { value: known, partial } = mod.host.implementationsByType.get(byType, name, () => {
     const out: Passed = { fns: [], params: [] };
     const add = (fn: FnNode) => {
       if (!out.fns.some((other) => same(other, fn))) out.fns.push(fn);
@@ -133,7 +133,7 @@ export function memberImplementations(mod: ModuleAnalysis, callee: Ast.Node): Pa
     }
     return out;
   });
-  mod.implementations.set(key, known);
+  if (!partial) mod.implementations.set(key, known);
   return dispatched(known);
 }
 

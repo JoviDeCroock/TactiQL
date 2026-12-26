@@ -180,8 +180,8 @@ export abstract class Analyses extends Dependents {
             analyses.add(fileOf(member.member));
             if (compiler.isTest(fileOf(member.holder))) importers.add(fileOf(member.holder));
           }
-          const found = compiler.implementationCache.get(key, compute);
-          return found && passed(found);
+          const { value, partial } = compiler.implementationCache.get(key, compute);
+          return { value: value && passed(value), partial };
         },
       },
       // Whether only test files import it (never, for a file not named as a test): a module

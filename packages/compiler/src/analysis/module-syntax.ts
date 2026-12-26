@@ -14,6 +14,7 @@ import { storeHookName } from './resolution/kept-data.ts';
 import { providerNamed } from './contexts/context-shapes.ts';
 import { isGlobalObject, jsxAttributes } from './spreads/held-values.ts';
 import { stringKey } from './provenance.ts';
+import { skipOuterUp } from './bindings/container-puts.ts';
 import { hookName } from './returns/settled-bindings.ts';
 import { returnedExpressions } from './spreads/returned-items.ts';
 import { returnedLeaves } from './callbacks/returned-functions.ts';
@@ -85,6 +86,12 @@ export function functionName(mod: ModuleAnalysis, fn: FnNode): string | undefine
       case k.PropertyAssignment:
         return nameOfProperty(mod, (parent as Ast.PropertyAssignment).name);
       case k.BinaryExpression:
+        // `cells.done = cells.done || ((todo) => ...)`: what the property holds where it had nothing.
+        if ([k.BarBarToken, k.QuestionQuestionToken].includes((parent as Ast.BinaryExpression).operatorToken.kind) && same((parent as Ast.BinaryExpression).right, node)) {
+          const outer = skipOuterUp(mod, parent.parent);
+          if (outer.kind === k.BinaryExpression) continue;
+          return undefined;
+        }
         // `cells.done = (todo) => ...`: the property it is put in, as when it is written in the object.
         return assignedProperty(mod, parent as Ast.BinaryExpression, node);
       case k.PropertyDeclaration: {

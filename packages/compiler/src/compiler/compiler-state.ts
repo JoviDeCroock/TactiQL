@@ -25,7 +25,7 @@ import { type FragmentIR, type OperationIR } from '../ir.ts';
 import { Linker, type LinkResult } from '../link/link.ts';
 import { SchemaModel } from '../schema/schema.ts';
 import { ServerGraph } from '../project/server.ts';
-import { assertWatched, ReadingCache, unattributedReads, type ReadFrame } from '../checker/text-reads.ts';
+import { assertWatched, CyclicCache, ReadingCache, unattributedReads, type ReadFrame } from '../checker/text-reads.ts';
 import { type FormPackages, type LinkedOperation, type EditEffect, type Uses, type CheckResult, type CompilerOptions, type ListRead, type Carried } from './compiler-types.ts';
 
 export abstract class CompilerState {
@@ -153,7 +153,7 @@ export abstract class CompilerState {
   /** Per snapshot: the members the project writes under each name (see `membersNamed`). */
   protected memberIndex = new ReadingCache<string, readonly Member[]>();
   /** Per snapshot: the implementations of a member a receiver's type admits, by member and type (see `memberImplementations`). */
-  protected readonly implementationCache = new ReadingCache<string, Passed | undefined>();
+  protected readonly implementationCache = new CyclicCache<string, Passed | undefined>(() => ({ fns: [], params: [] }));
   readonly implementationsByType: AnalysisHost['implementationsByType'] = { get: (key, _name, compute) => this.implementationCache.get(key, compute) };
   /** What the project writes onto instances of a type under a member name (see `writtenMembers`). */
   protected readonly writesCache = new ReadingCache<string, WritesOfType>();

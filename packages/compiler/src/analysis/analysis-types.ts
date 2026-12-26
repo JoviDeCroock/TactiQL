@@ -140,8 +140,8 @@ export interface AnalysisHost {
   /** What a `const` of another module holds at a name, asked of its module (see `ModuleAnalysis.heldValues`). */
   heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined;
   /** The implementations of a member a receiver's type admits, by member name and type, for the whole project (see `memberImplementations`). */
-  /** Another module's answer for the same member and type, or `compute`'s (see `Compiler.implementationsByType`). */
-  readonly implementationsByType: { get(key: string, name: string, compute: () => Passed | undefined): Passed | undefined };
+  /** Another module's answer for the same member and type, or `compute`'s (see `Compiler.implementationsByType`); `partial` while one it asked for is still being found (see `CyclicCache`). */
+  readonly implementationsByType: { get(key: string, name: string, compute: () => Passed | undefined): { readonly value: Passed | undefined; readonly partial: boolean } };
   /** What writes a member of the name onto a value of the type, computed once (see `Compiler.writesByType`). */
   readonly writesByType: { get(key: string, compute: () => WritesOfType): WritesOfType };
   /** Whether a file is a test file (`*.test.ts`, `*.spec.ts`, `__tests__/`) only test files import, directly or not. */
