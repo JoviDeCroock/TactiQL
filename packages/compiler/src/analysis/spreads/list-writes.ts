@@ -12,6 +12,7 @@ import { callbackOf, isExternalCallLike } from '../owners/callbacks-given.ts';
 import { calleeBodies, functionsOf } from '../fragment-arguments.ts';
 import { calleeMember, isFnNode, isFunctionBoundary, isFunctionLiteral, isWrapper, skipOuter } from '../syntax-helpers.ts';
 import { isAssignment, isConstName } from '../bindings/assignments.ts';
+import { writtenAt } from '../written-places.ts';
 import { builtinMemberWrites } from '../callbacks/member-writes.ts';
 import { namesBound } from '../module/compiled-imports.ts';
 import { declarationOf, symbolAt, symbolReferences, typeAt } from '../checker-access.ts';
@@ -107,14 +108,11 @@ function assignedThrough(mod: ModuleAnalysis, references: readonly Ast.Node[], d
     }
     const parent = node.parent;
     if (!parent) continue;
-    if (isAssignment(mod, parent) && same(parent.left, node) && !same(node, reference)) {
-      if (own && (node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) &&
-          same(skipOuter(mod, (node as Ast.PropertyAccessExpression).expression), reference)) continue;
-      return parent;
-    }
-    if ((parent.kind === k.PrefixUnaryExpression || parent.kind === k.PostfixUnaryExpression || parent.kind === k.DeleteExpression) && !same(node, reference)) {
-      const operator = (parent as Ast.PrefixUnaryExpression).operator;
-      if (parent.kind === k.DeleteExpression || operator === k.PlusPlusToken || operator === k.MinusMinusToken) return parent;
+    const written = same(node, reference) ? undefined : writtenAt(mod, node);
+    if (written) {
+      const member = calleeMember(mod, node);
+      if (own && member && same(member.receiver, reference) && (isAssignment(mod, written) || written.kind === k.ForOfStatement)) continue;
+      return written;
     }
     // `Object.assign(columns[0], ...)`, `Reflect.set(columns, ...)`
     if (parent.kind === k.CallExpression && same((parent as Ast.CallExpression).arguments[0], node)) {
@@ -542,30 +540,3 @@ function propUse(mod: ModuleAnalysis, props: Ast.ParameterDeclaration, name: str
   }
   return undefined;
 }
-
-/** An assignment, update or `delete` that writes `node`: its left side, also inside a destructuring target (`[list[0]] = [x]`). */
-function writtenAt(mod: ModuleAnalysis, node: Ast.Node): Ast.Node | undefined {
-  const k = mod.kind;
-  let target = node;
-  for (let depth = 0; depth < 8; depth++) {
-    while (target.parent && isWrapper(mod, target.parent)) target = target.parent;
-    const parent = target.parent;
-    if (!parent) return undefined;
-    if (isAssignment(mod, parent)) return same(parent.left, target) ? parent : undefined;
-    if (parent.kind === k.DeleteExpression) return parent;
-    if (parent.kind === k.PrefixUnaryExpression || parent.kind === k.PostfixUnaryExpression) {
-      const operator = (parent as Ast.PrefixUnaryExpression).operator;
-      return operator === k.PlusPlusToken || operator === k.MinusMinusToken ? parent : undefined;
-    }
-    if ((parent.kind === k.ForOfStatement || parent.kind === k.ForInStatement) && same((parent as Ast.ForOfStatement).initializer, target)) return parent;
-    // Inside a pattern written as a literal: `[a, list[0]] = ...`, `({ cell: item.cell } = ...)`.
-    if (parent.kind === k.ArrayLiteralExpression || parent.kind === k.SpreadElement || parent.kind === k.ShorthandPropertyAssignment || parent.kind === k.SpreadAssignment ||
-        (parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).initializer, target)) || parent.kind === k.ObjectLiteralExpression) {
-      target = parent;
-      continue;
-    }
-    return undefined;
-  }
-  return undefined;
-}
-

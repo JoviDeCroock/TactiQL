@@ -20,7 +20,8 @@ import { declarationOf, symbolAt, symbolReferences, typeAt } from '../checker-ac
 import { importedRegistry, namesOf, pickedValues } from './picked-values.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
 import { functionFromDeclaration, isExternalCall } from './actions.ts';
-import { isAssignment, isConstName } from '../bindings/assignments.ts';
+import { isConstName } from '../bindings/assignments.ts';
+import { patternSources, writtenAt, writtenOut } from '../written-places.ts';
 import { assignedWrite, mutatedList } from './list-writes.ts';
 import { exportedAs } from '../ambient-values.ts';
 import { calleeBodies } from '../fragment-arguments.ts';
@@ -684,17 +685,12 @@ export function refValues(mod: ModuleAnalysis, variable: Ast.VariableDeclaration
       const use = callAround(mod, reference) ?? reference;
       return lostKept(mod, use, `${usedAt(mod, label, 'handed on', use)}, where what is assigned to "${label}.current" is out of sight`);
     }
-    let outer: Ast.Node = access;
-    while (outer.parent && isWrapper(mod, outer.parent)) outer = outer.parent;
-    const parent = outer.parent;
-    if (parent && isAssignment(mod, parent) && same(parent.left, outer)) {
-      if (parent.operatorToken.kind !== k.EqualsToken) return lostKept(mod, parent, `${usedAt(mod, `${label}.current`, 'changed', parent)} with what the compiler does not follow`);
-      out.values.push(parent.right);
-    } else if (parent && (parent.kind === k.DeleteExpression || parent.kind === k.PostfixUnaryExpression || (parent.kind === k.PrefixUnaryExpression &&
-        // (`!ref.current`, `-ref.current`: read. `++ref.current`: changed.)
-        [k.PlusPlusToken, k.MinusMinusToken].includes((parent as Ast.PrefixUnaryExpression).operator)))) {
-      return lostKept(mod, parent, `${usedAt(mod, `${label}.current`, 'changed', parent)} with what the compiler does not follow`);
-    }
+    const write = writtenAt(mod, access);
+    if (!write) continue;
+    // `ref.current = read`, and in a pattern whose value is written out: `[ref.current] = [read]`, `for (ref.current of [read])`.
+    const values = patternSources(mod, access).map((source) => writtenOut(mod, source));
+    if (!values.length || values.includes(undefined)) return lostKept(mod, write, `${usedAt(mod, `${label}.current`, 'changed', write)} with what the compiler does not follow`);
+    out.values.push(...values.flatMap((value) => value!));
   }
   return out;
 }

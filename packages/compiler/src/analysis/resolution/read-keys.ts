@@ -13,7 +13,8 @@ import { keyOf } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { isFnNode, literalKey, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { declarationOf, typeAt } from '../checker-access.ts';
-import { isAssignment, isConstName } from '../bindings/assignments.ts';
+import { isConstName } from '../bindings/assignments.ts';
+import { writesName } from '../written-places.ts';
 import { lineOf } from './lost-reads.ts';
 import { constraintOf } from '../callbacks/expected-types.ts';
 
@@ -149,17 +150,7 @@ export function keysPassed(mod: ModuleAnalysis, expression: Ast.Node): string[] 
   const fn = parameter.parent;
   if (!fn || !isFnNode(mod, fn) || !fn.body || isExternalPath(fn.getSourceFile().fileName)) return undefined;
   const name = ((parameter as Ast.ParameterDeclaration).name as Ast.Identifier).text;
-  let assigned = false;
-  const visit = (child: Ast.Node): void => {
-    if (assigned) return;
-    const target = isAssignment(mod, child) ? child.left
-      : child.kind === k.PrefixUnaryExpression || child.kind === k.PostfixUnaryExpression ? (child as Ast.PrefixUnaryExpression).operand : undefined;
-    const inner = target && skipOuter(mod, target);
-    if (inner?.kind === k.Identifier && (inner as Ast.Identifier).text === name) assigned = true;
-    else child.forEachChild(visit);
-  };
-  visit(fn.body);
-  if (assigned) return undefined;
+  if (writesName(mod, fn, name)) return undefined;
   return mod.host.keysPassed(fn, fn.parameters.indexOf(parameter as Ast.ParameterDeclaration));
 }
 

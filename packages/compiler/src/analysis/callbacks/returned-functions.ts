@@ -16,7 +16,8 @@ import { returnedName } from '../module-syntax.ts';
 import { callbacksIn } from './bound-callbacks.ts';
 import { declarationOf, typeAt } from '../checker-access.ts';
 import { withoutNullish } from './expected-types.ts';
-import { isAssignment, isConstName } from '../bindings/assignments.ts';
+import { isConstName } from '../bindings/assignments.ts';
+import { writesName } from '../written-places.ts';
 
 /**
  * Whether `callbacksIn` follows what a call returns past `CALLS_DEEP`: a call of functions of the project none of which
@@ -155,16 +156,7 @@ function passedFor(mod: ModuleAnalysis, call: Ast.CallExpression, fn: FnNode, re
   const index = fn.parameters.findIndex((other) => same(other, parameter));
   if (parameter.dotDotDotToken || parameter.name.kind !== k.Identifier) return 'unknown';
   const name = (parameter.name as Ast.Identifier).text;
-  let assigned = false;
-  const visit = (node: Ast.Node): void => {
-    if (assigned) return;
-    const target = isAssignment(mod, node) ? node.left
-      : node.kind === k.PrefixUnaryExpression || node.kind === k.PostfixUnaryExpression ? (node as Ast.PrefixUnaryExpression).operand : undefined;
-    if (target && skipOuter(mod, target).kind === k.Identifier && (skipOuter(mod, target) as Ast.Identifier).text === name) assigned = true;
-    else node.forEachChild(visit);
-  };
-  if (fn.body) visit(fn.body);
-  if (assigned) return 'unknown';
+  if (writesName(mod, fn, name)) return 'unknown';
   const args = call.arguments.slice(0, index + 1);
   if (args.some((arg) => arg.kind === k.SpreadElement)) return 'unknown';
   const arg = call.arguments[index];

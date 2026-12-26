@@ -17,9 +17,9 @@ import { carriedAt } from '../owners/parameter-types.ts';
 import { resolve } from '../resolution/traced-values.ts';
 import { referencesIn, slotOf } from '../fragment-arguments.ts';
 import { ambientOf, contextHook } from '../ambient-values.ts';
+import { patternSources } from '../written-places.ts';
 import { signalRead } from '../returns/settled-bindings.ts';
 import { pureCall, pureOperands, whyNotPure } from '../hoisting/pure-calls.ts';
-import { nameOfProperty } from '../module-syntax.ts';
 
 // ---------------------------------------------------------------------------
 // Writes: bindings that are assigned after their declaration
@@ -324,9 +324,10 @@ export function classifyWrite(mod: ModuleAnalysis, reference: Ast.Node, out: Wri
   }
   if (parent && isAssignment(mod, parent) && same(parent.left, node)) {
     const operator = parent.operatorToken.kind;
+    // (`[x = fallback] = list`: the default is one value, the element another.)
+    if (operator === k.EqualsToken) return destructuredWrite(mod, reference, out);
     // Arithmetic and concatenation (`+=`) cannot produce schema objects.
     if (
-      operator === k.EqualsToken ||
       operator === k.QuestionQuestionEqualsToken ||
       operator === k.BarBarEqualsToken ||
       operator === k.AmpersandAmpersandEqualsToken
@@ -335,8 +336,6 @@ export function classifyWrite(mod: ModuleAnalysis, reference: Ast.Node, out: Wri
     } else {
       out.push({ kind: 'other', node: parent });
     }
-    // `[x = fallback] = list`: the default is one value, the element another.
-    if (operator === k.EqualsToken) destructuredWrite(mod, parent, reference, out);
     return;
   }
   if (
@@ -364,7 +363,7 @@ export function classifyWrite(mod: ModuleAnalysis, reference: Ast.Node, out: Wri
     out.push({ kind: 'opaque', node: reference });
     return;
   }
-  destructuredWrite(mod, node, reference, out);
+  destructuredWrite(mod, reference, out);
 }
 
 /** A binding element of a `var` pattern (`var { t } = view`), which may declare a binding again. */
@@ -376,41 +375,11 @@ function isVarRedeclaration(mod: ModuleAnalysis, element: Ast.Node): boolean {
     !!node.parent && !(node.parent.flags & mod.host.backend.ast.NodeFlags.Let);
 }
 
-/** `({ a: x } = value)`, `[x] = list`, `for (x of list)`: what `x` gets out of a pattern. */
-function destructuredWrite(mod: ModuleAnalysis, start: Ast.Node, reference: Ast.Node, out: Write[]): void {
-  const k = mod.kind;
-  // From the binding up to the pattern: property names, or null for list elements.
-  const steps: (string | null)[] = [];
-  let opaque = false;
-  let node = start;
-  for (;;) {
-    const parent = node.parent;
-    if (!parent) return;
-    if (parent.kind === k.ShorthandPropertyAssignment && same((parent as Ast.ShorthandPropertyAssignment).name, node)) {
-      const fallback = (parent as Ast.ShorthandPropertyAssignment).objectAssignmentInitializer;
-      if (fallback) out.push({ kind: 'value', node: fallback });
-      steps.push((node as Ast.Identifier).text);
-      node = parent.parent;
-    } else if (parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).initializer, node)) {
-      const name = nameOfProperty(mod, (parent as Ast.PropertyAssignment).name);
-      if (name === undefined) opaque = true;
-      steps.push(name ?? '');
-      node = parent.parent;
-    } else if (parent.kind === k.SpreadAssignment) {
-      opaque = true; // `{ ...rest } = value`: a copy of the remaining properties
-      node = parent.parent;
-    } else if (parent.kind === k.SpreadElement || parent.kind === k.ArrayLiteralExpression) {
-      steps.push(null);
-      node = parent.kind === k.SpreadElement ? parent.parent : parent;
-    } else if (isAssignment(mod, parent) && parent.operatorToken.kind === k.EqualsToken && same(parent.left, node)) {
-      if (!steps.length) return; // a plain assignment, handled by the caller
-      return pushPatternWrite(mod, steps.reverse(), parent.right, reference, opaque, out);
-    } else if (parent.kind === k.ForOfStatement && same((parent as Ast.ForOfStatement).initializer, node)) {
-      return pushPatternWrite(mod, [null, ...steps.reverse()], (parent as Ast.ForOfStatement).expression, reference, opaque, out);
-    } else {
-      return; // a read
-    }
-    if (!node) return;
+/** `({ a: x } = value)`, `[x] = list`, `for (x of list)`: what `x` gets out of a pattern, a default of it or of a pattern around it too. */
+function destructuredWrite(mod: ModuleAnalysis, target: Ast.Node, out: Write[]): void {
+  for (const { source, steps, opaque } of patternSources(mod, target)) {
+    if (!steps.length && !opaque) out.push({ kind: 'value', node: source });
+    else pushPatternWrite(mod, steps.map((step) => (typeof step === 'string' ? step : null)), source, target, opaque, out);
   }
 }
 
