@@ -220,7 +220,9 @@ export function page(consumer: Function) {
   it(
     'looks for schema data in the type arguments of every member of an object together',
     async () => {
-      const members = Array.from({ length: 24 }, (_, i) => `box${i}: Map<string, Set<{ label${i}: string }>>;`).join(' ');
+      const members = Array.from({ length: 24 }, (_, i) => `box${i}: Map<string, Set<{ label${i}: string }>>;`).join(
+        ' ',
+      );
       const { result, requests } = await check(
         `import { startQuery } from './graphql';
 import { labels, show } from './labels';
