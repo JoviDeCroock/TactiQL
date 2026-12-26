@@ -67,7 +67,9 @@ export function nextDev(bundler: Bundler): void {
   // and more, and compiles each page again): each leaves the example server as it found it, which
   // the afterEach below checks of the test that just ran. A test that needs a cold start or edits
   // files has a server of its own (below).
-  describe('on one server', () => {
+  // Turbopack, Next.js's default: these read pages, whose HTML and payloads come from the runtime, not the bundler. What
+  // webpack compiles is read by the same checks under next start (start.ts), and its next dev by the cold starts below.
+  describe.runIf(bundler === 'turbopack')('on one server', () => {
     let started: Promise<Server> | undefined;
     let found: ServerState | undefined;
     /** The group's next dev, in a build directory of its own: started by the first test that asks for it. */
