@@ -63,34 +63,11 @@ function Comments({ todo }: { todo: Data['todo'] }) {
     ...todo.comments.map((comment) => createElement('li', { key: comment.body }, comment.body)),
   );
 }
-function TodoPage({ id }: { id: string }) {
-  const data = startQuery(todoPage, { id }) as Data;
-  return createElement(
-    'article',
-    null,
-    createElement('h1', null, `${data.todo.text};`),
-    createElement('span', null, `viewer ${data.viewer.name};`),
-    createElement(Later, {
-      pending: createElement('p', null, 'Loading comments…'),
-      fallback: (error: Error) => `failed: ${error.message}`,
-      $parts: [
-        {
-          label: 'TodoPage_Comments',
-          of: data.todo,
-          has: [
-            ['comments', '*', 'body'],
-            ['comments', '*', 'id'],
-          ],
-        },
-      ],
-      children: createElement(Comments, { todo: data.todo }),
-    } as never),
-  );
-}
-
-/** The page whose part a retry asks alone (`todoPageAlone`), its fallback a button that retries. */
-function TodoPageAlone({ id }: { id: string }) {
-  const data = startQuery(todoPageAlone, { id }) as Data;
+type PageProps = { id: string; artifact?: typeof todoPage; onData?: (data: Data) => void };
+/** The todo's page, its `<Later>`'s fallback a button that retries; `onData` keeps what a test acts on. */
+function TodoPage({ id, artifact = todoPage, onData }: PageProps) {
+  const data = startQuery(artifact, { id }) as Data;
+  onData?.(data);
   return createElement(
     'article',
     null,
@@ -142,11 +119,11 @@ const page_ = (
   client: Client,
   results: HydrationPayload['results'] = {},
   framed: false | 'under' | 'above' = false,
-  Page = TodoPage,
+  artifact = todoPage,
 ) => {
   const hydrate = (children: ReactNode) =>
     createElement(HydrateClient, { config, results, sentAt: Date.now() }, children);
-  const todo = createElement(Page, { id: 't1' });
+  const todo = createElement(TodoPage, { id: 't1', artifact });
   const tree =
     framed === 'above'
       ? createElement(Frame, { id: 't1' }, hydrate(todo))
@@ -396,7 +373,7 @@ describe('on a server that streams (connect({ stream: true }))', () => {
   it('a part that fails on a page whose part a retry asks alone: the later flush holds the fallback, for the browser to retry (see below)', async () => {
     const server = createDeferServer();
     server.failComments = () => true;
-    const { flushes, done } = streamRequest(page_(clientOf(server.fetch, true), {}, false, TodoPageAlone));
+    const { flushes, done } = streamRequest(page_(clientOf(server.fetch, true), {}, false, todoPageAlone));
     await done;
     expect(flushes.map((flush) => flush.html).join('')).toContain('the comments of t1 failed');
     expect(server.requests).toHaveLength(1);
@@ -693,12 +670,52 @@ describe('Preact on a server, with stream: true', () => {
   });
 });
 
-describe('in the browser', () => {
-  let React: typeof import('react');
-  let ReactDOM: typeof import('react-dom/client');
+/**
+ * What a server that streams sent of the page's query, as a navigation's payload has it (server
+ * components): the first part, and the rest `<Hydrate>` passes as a promise (see HydrateClient).
+ */
+async function navigationPayload() {
+  const server = createDeferServer();
+  const query = toDocument(todoPage);
+  const fetched: OperationResult[] = [];
+  const complete = gate();
+  const fetching = server
+    .client(false)
+    .query(query, { id: 't1' })
+    .subscribe((result) => {
+      fetched.push(result);
+      if (!result.hasNext) complete.release();
+    });
+  await complete.promise;
+  fetching.unsubscribe();
+  const startedAt = now();
+  const sent = (result: OperationResult, at: number): SentResult => ({
+    data: JSON.stringify(result.data),
+    ...(result.hasNext ? { hasNext: true } : {}),
+    at,
+  });
+  const { key } = createRequest(query, { id: 't1' });
+  const restOf = gate<Record<string, SentResult>>();
+  return {
+    props: {
+      results: { [key]: sent(fetched[0]!, startedAt) },
+      sentAt: startedAt,
+      request: { id: `navigation ${startedAt}`, startedAt },
+      rest: restOf.promise,
+    },
+    rest: () => restOf.release({ [key]: sent(fetched.at(-1)!, startedAt + 1) }),
+  };
+}
 
+let React: typeof import('react');
+let ReactDOM: typeof import('react-dom/client');
+/** `document.readyState` in the browser's describes. */
+let state = 'complete';
+
+describe('in the browser', () => {
   beforeAll(async () => {
     ({ React, ReactDOM } = await browser());
+    Object.defineProperty(document, 'readyState', { configurable: true, get: () => state });
   });
 
   it("hydrates the server's HTML from what it streamed: the comments at once, no request, no pending", async () => {
@@ -723,21 +740,12 @@ describe('in the browser', () => {
 });
 
 describe('in the browser, from a server that streams', () => {
-  let React: typeof import('react');
-  let ReactDOM: typeof import('react-dom/client');
-  let state = 'complete';
-
-  beforeAll(async () => {
-    ({ React, ReactDOM } = await browser());
-    Object.defineProperty(document, 'readyState', { configurable: true, get: () => state });
-  });
-
   /** Hydrates the page in a container holding `html`, with what a server sent in `results`, counting the requests and React's errors. */
   async function hydrate(
     html: string,
     results: HydrationPayload['results'] = {},
     framed: false | 'under' | 'above' = false,
-    Page = TodoPage,
+    artifact = todoPage,
   ) {
     const server = createDeferServer();
     const container = document.createElement('div');
@@ -748,7 +756,7 @@ describe('in the browser, from a server that streams', () => {
     await React.act(async () => {
       root = ReactDOM.hydrateRoot(
         container as unknown as Element,
-        page_(clientOf(server.fetch), results, framed, Page),
+        page_(clientOf(server.fetch), results, framed, artifact),
         {
           onRecoverableError: (error) => errors.push(error),
         },
@@ -867,7 +875,7 @@ describe('in the browser, from a server that streams', () => {
       flushes.map((flush) => flush.html).join(''),
       {},
       false,
-      TodoPageAlone,
+      todoPageAlone,
     );
     expect(container.textContent).toMatch(/^first;viewer me;failed: .*the comments of t1 failed/);
     expect(server.requests).toEqual([]);
@@ -1045,40 +1053,15 @@ describe('in the browser, from a server that streams', () => {
 
   it('the rest of a first part that comes while nothing reads it (a render read it and let go, before it committed) is what the read after it gets, asking nothing', async () => {
     try {
-      // What the server fetched: the first part, and the response once complete.
+      const { props, rest } = await navigationPayload();
       const server = createDeferServer();
       const query = toDocument(todoPage);
       const variables = { id: 't1' };
-      const fetched: OperationResult[] = [];
-      const complete = gate();
-      const fetching = server
-        .client(false)
-        .query(query, variables)
-        .subscribe((result) => {
-          fetched.push(result);
-          if (!result.hasNext) complete.release();
-        });
-      await complete.promise;
-      fetching.unsubscribe();
-      const sent = (result: OperationResult, at: number): SentResult => ({
-        data: JSON.stringify(result.data),
-        ...(result.hasNext ? { hasNext: true } : {}),
-        at,
-      });
-      const startedAt = now();
-      const request = { id: 'navigation', startedAt };
-      const { key } = createRequest(query, variables);
-      server.requests.length = 0;
       vi.stubGlobal('fetch', server.fetch);
       const client = connect({ url: '/graphql', preferGetMethod: false, stream: true }).client;
       // A navigation's payload: the first part, and the rest on its way (see HydrateClient).
-      restore(client, { results: { [key]: sent(fetched[0]!, startedAt) }, sentAt: startedAt, request });
-      const rest = gate();
-      followRest(
-        client,
-        rest.promise.then(() => ({ [key]: sent(fetched.at(-1)!, startedAt + 1) })),
-        { sentAt: startedAt, request },
-      );
+      restore(client, props);
+      followRest(client, props.rest, props);
       // A render reads it and lets go (urql reads during a render, and subscribes once it committed).
       const first: OperationResult[] = [];
       client
@@ -1086,7 +1069,7 @@ describe('in the browser, from a server that streams', () => {
         .subscribe((result) => first.push(result))
         .unsubscribe();
       expect(first.map((result) => !!result.hasNext)).toEqual([true]);
-      rest.release();
+      rest();
       await new Promise((resolve) => setTimeout(resolve, 0));
       // The read once it committed: what the cache has.
       const after: OperationResult[] = [];
@@ -1189,15 +1172,6 @@ describe('in the browser, from a server that streams', () => {
 });
 
 describe('in the browser, without a server', () => {
-  let React: typeof import('react');
-  let ReactDOM: typeof import('react-dom/client');
-
-  beforeAll(async () => {
-    await renderRequest(createElement('p'));
-    React = await import('react');
-    ReactDOM = await import('react-dom/client');
-  });
-
   /** Renders the page from the network, as a page without server rendering does. */
   async function render(server: ReturnType<typeof createDeferServer>, page: ReactNode) {
     const container = document.createElement('div');
@@ -1280,54 +1254,21 @@ const renameTodoMutation = {
  * ledger's rules hold there as for a response in parts the tab reads itself (later-rules.md).
  */
 describe('in the browser, between the first part and the rest of a server that streams', () => {
-  let React: typeof import('react');
-  let ReactDOM: typeof import('react-dom/client');
-  let state = 'complete';
   const seen: {
     data?: Data;
     mutate?: (artifact: unknown, name: string, variables: object) => Promise<unknown>;
     texts: string[];
   } = { texts: [] };
 
-  /** TodoPage, keeping what the test acts on. */
-  function WritablePage({ id }: { id: string }) {
-    const data = startQuery(todoPage, { id }) as Data;
+  const keep = (data: Data) => {
     seen.data = data;
     seen.texts.push(data.todo.text);
-    return createElement(
-      'article',
-      null,
-      createElement('h1', null, `${data.todo.text};`),
-      createElement('span', null, `viewer ${data.viewer.name};`),
-      createElement(Later, {
-        pending: createElement('p', null, 'Loading comments…'),
-        fallback: (error: Error) => `failed: ${error.message}`,
-        $parts: [
-          {
-            label: 'TodoPage_Comments',
-            of: data.todo,
-            has: [
-              ['comments', '*', 'body'],
-              ['comments', '*', 'id'],
-            ],
-          },
-        ],
-        children: createElement(Comments, { todo: data.todo }),
-      } as never),
-    );
-  }
+  };
   /** Renders nothing: the page's mutations. */
   function Mutator() {
     seen.mutate = startMutation() as never;
     return null;
   }
-
-  beforeAll(async () => {
-    await renderRequest(createElement('p'));
-    React = await import('react');
-    ReactDOM = await import('react-dom/client');
-    Object.defineProperty(document, 'readyState', { configurable: true, get: () => state });
-  });
 
   /** The last page's unmount: a test that failed midway leaves nothing mounted for the next. */
   let leave: (() => Promise<void>) | undefined;
@@ -1335,43 +1276,6 @@ describe('in the browser, between the first part and the rest of a server that s
     await leave?.();
     leave = undefined;
   });
-
-  /**
-   * What a server that streams sent of the page's query, as a navigation's payload has it (server
-   * components): the first part, and the rest `<Hydrate>` passes as a promise (see HydrateClient).
-   */
-  async function navigationPayload() {
-    const server = createDeferServer();
-    const query = toDocument(todoPage);
-    const fetched: OperationResult[] = [];
-    const complete = gate();
-    const fetching = server
-      .client(false)
-      .query(query, { id: 't1' })
-      .subscribe((result) => {
-        fetched.push(result);
-        if (!result.hasNext) complete.release();
-      });
-    await complete.promise;
-    fetching.unsubscribe();
-    const startedAt = now();
-    const sent = (result: OperationResult, at: number): SentResult => ({
-      data: JSON.stringify(result.data),
-      ...(result.hasNext ? { hasNext: true } : {}),
-      at,
-    });
-    const { key } = createRequest(query, { id: 't1' });
-    const restOf = gate<Record<string, SentResult>>();
-    return {
-      props: {
-        results: { [key]: sent(fetched[0]!, startedAt) },
-        sentAt: startedAt,
-        request: { id: `navigation ${startedAt}`, startedAt },
-        rest: restOf.promise,
-      },
-      rest: () => restOf.release({ [key]: sent(fetched.at(-1)!, startedAt + 1) }),
-    };
-  }
 
   /**
    * The page between its first part and the rest, with an api of its own (its requests counted).
@@ -1415,7 +1319,7 @@ describe('in the browser, between the first part and the rest of a server that s
         createElement(
           HydrateClient,
           hydrateProps(),
-          reading ? createElement(WritablePage, { id: 't1' }) : null,
+          reading ? createElement(TodoPage, { id: 't1', onData: keep }) : null,
           createElement(Mutator),
         ),
       );
