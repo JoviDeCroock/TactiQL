@@ -16,7 +16,6 @@ import {
   resolveConfig,
   resolveLens,
   snapshotOf,
-  writeSchemaModule,
   type BackendName,
   type Lens,
 } from '../src/index.ts';
@@ -98,7 +97,6 @@ describe.each<BackendName>(['typescript'])('lenses on %s', (backend) => {
     copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     for (const [name, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', name), text);
     const config = resolveConfig({ root, schema: 'schema.graphql', backend });
-    writeSchemaModule(config);
     compiler = await Compiler.create(config);
   }, compileLimit(2));
   afterAll(() => {

@@ -154,10 +154,7 @@ describe('elements cloneElement() may change', () => {
     async () => {
       const page = module('return <Holder><Tab t={t} /></Holder>;', "import { Holder } from './Holder';\n", 'any');
       const holder = (body: string) => `import { cloneElement } from 'react';\n${body}\n`;
-      const plain = holder('export function Holder({ children }: { children: any }) { return children; }').replace(
-        /import.*\n/,
-        '',
-      );
+      const plain = 'export function Holder({ children }: { children: any }) { return children; }\n';
       const { root, compiler, close } = await project({ 'Page.tsx': page, 'Holder.tsx': plain });
       const read = () => flat(compiler.check().operations);
       try {

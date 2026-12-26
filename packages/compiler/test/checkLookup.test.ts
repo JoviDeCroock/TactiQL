@@ -67,7 +67,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a check of a checked snapsho
 
   beforeAll(async () => {
     root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-check-lookup-')));
-    for (const [name, text] of Object.entries({ ...FILES })) {
+    for (const [name, text] of Object.entries(FILES)) {
       mkdirSync(dirname(join(root, name)), { recursive: true });
       writeFileSync(join(root, name), text);
     }

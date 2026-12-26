@@ -248,10 +248,10 @@ async function load(code: string, documents: (artifact: Artifact) => string = (a
   };
   const memo = <T>(component: T) => component;
   const id = `keys${loaded++}`;
-  (globalThis as Record<string, unknown>)[id] = { startQuery, verifyArguments, h, Fragment, memo, createElement: h };
+  (globalThis as Record<string, unknown>)[id] = { startQuery, verifyArguments, h, Fragment, memo };
   const source =
     `/** @jsxRuntime classic */\n/** @jsx h */\n/** @jsxFrag Fragment */\n` +
-    `const { startQuery, verifyArguments: ${verifyName}, h, Fragment, memo, createElement } = globalThis.${id};\n` +
+    `const { startQuery, verifyArguments: ${verifyName}, h, Fragment, memo } = globalThis.${id};\n` +
     code.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/^declare function .*$/gm, '');
   const path = join(scratch, `${id}.tsx`);
   writeFileSync(path, source);

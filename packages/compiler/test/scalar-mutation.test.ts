@@ -11,12 +11,7 @@ import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const path = join(root, 'src', 'recipes', 'recipe.tsx');
 
-const page = (
-  body: string,
-  imports = 'startMutation, startQuery',
-  above = '',
-) => `import { ${imports} } from '../graphql';
-${above}
+const page = (body: string, imports = 'startMutation, startQuery') => `import { ${imports} } from '../graphql';
 export function Todos({ router }: { router: { refresh(): void } }) {
   const query = startQuery();
   const mutation = startMutation();

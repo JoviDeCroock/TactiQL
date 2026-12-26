@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema } from 'graphql';
 import { describe, expect, it } from 'vitest';
+import { NOTHING_PASSED } from '../src/analysis/analyze-tables.ts';
 import { createSelectionSet, type OperationIR } from '../src/ir.ts';
 import { Linker } from '../src/link/link.ts';
 
@@ -17,11 +18,11 @@ const operation = (): OperationIR => {
     name: 'Row_todo',
     file: '/app/src/Row.tsx',
     cond: null,
-    passed: new Map(),
+    passed: NOTHING_PASSED,
     start: 0,
     end: 0,
-  } as never);
-  set.fields.set('todos', { name: 'todos', key: 'todos', args: [], cond: null, set: todos } as never);
+  });
+  set.fields.set('todos', { name: 'todos', key: 'todos', args: [], cond: null, set: todos });
   return {
     kind: 'operation',
     operation: 'query',

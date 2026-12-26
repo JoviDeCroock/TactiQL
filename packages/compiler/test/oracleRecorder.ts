@@ -565,11 +565,6 @@ function unknown(this: unknown, ...args: unknown[]): unknown {
   return first;
 }
 
-/** What a module imports that is not another module of the program. */
-export interface Imports {
-  graphql: Record<string, unknown>;
-}
-
 const React = fromRuntime('react') as typeof import('react');
 const { transformSync: transform, parseSync } = fromUnplugin('rolldown/experimental') as {
   transformSync(name: string, code: string, options: object): { code: string; map: object; errors: unknown[] };
