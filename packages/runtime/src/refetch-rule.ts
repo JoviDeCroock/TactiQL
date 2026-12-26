@@ -671,7 +671,8 @@ function stays(result: Result, places: Places, feed: FeedOf): { places: Places; 
     for (const page of feed.pages) {
       for (const item of allIn(page, (object) => object.__typename === type)) {
         const key = result.keyOf(item);
-        if (key !== undefined && !shown.has(key)) shown.set(key, item);
+        // Read in two places (one list with two sets of arguments), it shows what each selects.
+        if (key !== undefined) shown.set(key, { ...shown.get(key), ...item });
       }
     }
     const names = new Set<string>();

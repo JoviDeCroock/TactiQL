@@ -46,6 +46,11 @@ export abstract class AddedFields extends LinkState {
       return types.filter((each) => keysOf(each).length > 0);
     };
     const keyed = (type: string) => !!schema.getType(type) && keysOf(type).length > 0;
+    /** A union or an interface without key fields of its own that is always an object with key fields: a link, as one to an object type is. */
+    const keyedMembers = (name: string) => {
+      const type = schema.getType(name);
+      return !!type && isAbstractType(type) && schema.getPossibleTypes(type).length > 0 && schema.getPossibleTypes(type).every((each) => keysOf(each.name).length > 0);
+    };
     // The types the code narrowed to at an interface or union: what it wrote `... on Todo` for.
     // Only those carry what other queries read (see below); the rest get their keys.
     const narrowed = new Set<SelectionSet>();
@@ -222,7 +227,7 @@ export abstract class AddedFields extends LinkState {
           if (added.has(set) && keysOf(set.type).includes(name)) continue;
           const named = getNamedType(definition.type);
           if (!isCompositeType(named)) candidates.push({ set, name, child: undefined });
-          else if (!isListType(getNullableType(definition.type)) && keyed(named.name)) candidates.push({ set, name, child: named.name });
+          else if (!isListType(getNullableType(definition.type)) && (keyed(named.name) || (!event && keyedMembers(named.name)))) candidates.push({ set, name, child: named.name });
           else if (event && keyless(definition.type) && (isListType(getNullableType(definition.type)) || carriesReads(reads, named.name))) {
             candidates.push({ set, name, child: named.name });
           } else if (event) this.unbrought.add(`${set.type}.${name}`);
@@ -241,6 +246,7 @@ export abstract class AddedFields extends LinkState {
         if ((shapes.get(parents.get(set) ?? set)!.get(name)?.size ?? 0) > 1) continue;
         add(set, name, child, 'for other queries');
         const node = set.fields.get(name);
+        if (!event && child !== undefined && node?.set && !keyed(child)) concrete(node.set);
         if (event && child !== undefined && node?.set && node.note === 'for other queries') {
           // Followed once per type on the way down: a type below itself (`User.manager`) stops there.
           const above = new Set([...(trail.get(set) ?? []), set.type]);

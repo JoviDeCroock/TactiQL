@@ -537,7 +537,15 @@ export function selectionsOn(schema: SchemaModel, document: string, type: string
   const root = schema.schema.getQueryType();
   if (!operation || !root) return undefined;
   const out = new Set<string>();
+  // The same field nodes under the same type select the same: once. By node, not by name: a list
+  // read with two argument sets, or a name found under two owners, is each time another selection.
   const seen = new Set<string>();
+  const ids = new Map<SelectionSetNode, number>();
+  const idOf = (set: SelectionSetNode) => {
+    let id = ids.get(set);
+    if (id === undefined) ids.set(set, (id = ids.size));
+    return id;
+  };
   const walk = (owner: string, sets: readonly (SelectionSetNode | undefined)[], depth: number) => {
     if (depth > 64) return;
     for (const nodes of collect(sets, owner).values()) {
@@ -552,15 +560,18 @@ export function selectionsOn(schema: SchemaModel, document: string, type: string
         const aliased = nodes.some((node) => (node.alias?.value ?? name) !== name);
         out.add(args.length || aliased ? `${name}(${args.map((arg) => `${arg}:`).join('')})`
           : composite && isList(field.type) ? `${name}[]`
-            : composite && !keyFieldsOf(named).length ? `${name}{}`
+            // A link to a union or an interface, by the objects it can hold, as `queryPlaces` has it.
+            : composite && !schema.possibleTypes(named).every((each) => keyFieldsOf(each).length) ? `${name}{}`
               : name);
       }
       if (!composite) continue;
+      const children = nodes.map((node) => node.selectionSet);
+      const selection = children.flatMap((set) => (set ? [idOf(set)] : [])).join();
       for (const each of schema.possibleTypes(named)) {
-        const at = `${depth}:${each}:${name}`;
+        const at = `${each}:${selection}`;
         if (seen.has(at)) continue;
         seen.add(at);
-        walk(each, nodes.map((node) => node.selectionSet), depth + 1);
+        walk(each, children, depth + 1);
       }
     }
   };
