@@ -136,6 +136,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
       'childrenByType',
       'objectNames',
       'carriedNames',
+      'dataReaches',
       'held',
       'executorKinds',
       'arrays',
@@ -247,6 +248,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     traced: 'the records',
     watched: 'the API modules watched',
     entries: "a ReadingCache's own entries, with what computing each read",
+    waits: 'places in the list of entries being computed (`CyclicCache`), whose values are ReadingCaches',
   },
   'shared/node-keys.ts': { fileIds: 'ids of file names', fileIdOf: 'ids of file names' },
   'shared/file-identity.ts': {
@@ -281,7 +283,7 @@ describe('text reads', () => {
     const caches = new Set(
       [
         ...read('compiler/compiler-state.ts').matchAll(
-          /^ {2}(?:private |protected |readonly )*(\w+) = new ReadingCache</gm,
+          /^ {2}(?:private |protected |readonly )*(\w+) = new (?:Reading|Cyclic)Cache</gm,
         ),
       ].map((match) => match[1]!),
     );

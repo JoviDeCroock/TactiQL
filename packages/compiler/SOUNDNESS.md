@@ -1034,6 +1034,7 @@ analysis.
 | `classesOf` | 2 | nodes | a class declaration's members |
 | `writeTarget` | 1 | own |  |
 | `copyOf` | 1 | path |  |
+| `dataReach` | 1 | path | whether a type is a package's |
 | `bindingDiffers` | 1 | own |  |
 | `keepsInside` | 1 | path |  |
 | `builtinKeeps` | 1 | path |  |
