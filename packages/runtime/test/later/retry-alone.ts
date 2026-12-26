@@ -37,9 +37,9 @@ export function retryAlone(suite: LaterSuite): void {
       }).client;
     const failed = 'first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed';
     /** The retry's entry in the log has its answer. */
-    const answered = (log: ReturnType<typeof requestLog>, count = 1) =>
+    const answered = (log: ReturnType<typeof requestLog>) =>
       until(() =>
-        expect(log.filter((entry) => entry.reason === 'part' && entry.outcome !== undefined)).toHaveLength(count),
+        expect(log.filter((entry) => entry.reason === 'part' && entry.outcome !== undefined)).toHaveLength(1),
       );
 
     it.each<Cached>(['document cache', 'Graphcache'])(

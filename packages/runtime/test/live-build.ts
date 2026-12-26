@@ -17,7 +17,7 @@ import { setRuntimeGuard } from '../src/index.ts';
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = join(here, '.scratch', `live-${process.pid}`);
 
-export const SDL = `
+const SDL = `
 type Query {
   todo(id: ID!): Todo
   todos(limit: Int): [Todo!]!
@@ -44,7 +44,7 @@ type Comment {
 const schema = buildSchema(SDL);
 
 /** What the server knows: todo `n` has text `todo n`, an author `user n`, `first` comments, a note in the locale asked. */
-export function rootValue() {
+function rootValue() {
   const user = (n: string) => ({
     id: `u${n}`,
     name: `user ${n}`,
@@ -84,7 +84,6 @@ export interface Sent {
 
 export interface Project {
   root: string;
-  backend: BackendName;
   compiler: Compiler;
   /** Every diagnostic of the project. */
   diagnostics: Diagnostic[];
@@ -122,7 +121,6 @@ export async function project(name: string, backend: BackendName, files: Record<
   const value = rootValue();
   return {
     root,
-    backend,
     compiler,
     diagnostics: compiler.check().diagnostics,
     sent,
