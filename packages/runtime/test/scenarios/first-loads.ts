@@ -200,7 +200,7 @@ export function firstLoads(suite: ScenariosSuite): void {
                   {
                     pending: h('span', null, 'loading'),
                     fallback: (error: Error, retry: () => void) =>
-                      h('p', null, h('button', { 'data-reset': '', onClick: retry }, `error: ${error.message}`)),
+                      h('p', null, h('button', { onClick: retry }, `error: ${error.message}`)),
                   },
                   child,
                 )
@@ -251,7 +251,7 @@ export function firstLoads(suite: ScenariosSuite): void {
                 {
                   pending: h('span', null, 'loading'),
                   fallback: (error: Error, retry: () => void) =>
-                    h('p', null, h('button', { 'data-reset': '', onClick: retry }, `error: ${error.message}`)),
+                    h('p', null, h('button', { onClick: retry }, `error: ${error.message}`)),
                 },
                 child,
               )
