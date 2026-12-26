@@ -17,7 +17,7 @@ import { isFunctionBoundary, isFunctionLiteral, isWrapper, literalKey, reportAt,
 import { declarationOf, primitiveOnly, signatureOf, symbolAt, typeAt } from '../checker-access.ts';
 import { usesOf } from '../argument-sites.ts';
 import { classifyWrite, isAssignment } from '../bindings/assignments.ts';
-import { lineOf, returnsOf } from '../resolution/lost-reads.ts';
+import { lineIn, returnsOf } from '../resolution/lost-reads.ts';
 import { computedNames } from '../places/passed-arguments.ts';
 import { genericFlow } from './generic-calls.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
@@ -365,7 +365,7 @@ function keyListChange(mod: ModuleAnalysis, fn: FnNode, index: number, depth = 0
 function unfollowedKeyItem(mod: ModuleAnalysis, key: Ast.Node, fn: FnNode): string | undefined {
   const each = within(key, fn) ? keyItemOf(mod, key, fn) : undefined;
   if (!each) return undefined;
-  const where = (node: Ast.Node) => `"${shortText(mod, node)}", ${node.getSourceFile().fileName === mod.file ? `line ${lineOf(mod, node)}` : mod.host.position(node)}`;
+  const where = (node: Ast.Node) => `"${shortText(mod, node)}", ${lineIn(mod, node)}`;
   if (each.written) return `it assigns "${each.item.text}" another key (${where(each.written.parent ?? each.written)})`;
   const index = unwrittenParameter(mod, fn, each.list, true);
   if (index === undefined) return `"${each.item.text}" is each item of "${shortText(mod, each.list)}", which is no list of keys the call gives`;

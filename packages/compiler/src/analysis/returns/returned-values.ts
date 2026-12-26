@@ -19,7 +19,7 @@ import { writtenAnew } from '../resolution/object-members.ts';
 import { declarationOf, prefetchTypes, primitiveOnly, typeAt } from '../checker-access.ts';
 import { summarize, typeHolds } from './summaries.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
-import { lineOf, lossIn } from '../resolution/lost-reads.ts';
+import { lineIn, lossIn } from '../resolution/lost-reads.ts';
 import { memberImplementations } from '../callbacks/member-writes.ts';
 import { functionsRun } from '../callbacks/bound-callbacks.ts';
 import { actionsOf, calleeFunction, functionFromDeclaration } from '../spreads/actions.ts';
@@ -227,10 +227,9 @@ function besideResult(mod: ModuleAnalysis, call: Ast.CallExpression, fn: FnNode)
     beside ??= effects.unresolved.find((each) => each.kind === 'beside' && !calledParameter(mod, each.at, fn));
   }
   if (!beside || (!carriedAt(mod, call).length && !typeHolds(mod, typeAt(mod, call)))) return undefined;
-  const where = beside.at.getSourceFile().fileName === mod.file ? `line ${lineOf(mod, beside.at)}` : mod.host.position(beside.at);
   return {
     targets: EMPTY.targets,
-    why: `it is what "${shortText(mod, call.expression)}" returns, which may also be "${shortText(mod, beside.at)}" (${where}), a value the compiler ` +
+    why: `it is what "${shortText(mod, call.expression)}" returns, which may also be "${shortText(mod, beside.at)}" (${lineIn(mod, beside.at)}), a value the compiler ` +
       `cannot follow. Pass that value to "${shortText(mod, call.expression)}" as a parameter, or read the fields before the call`,
   };
 }

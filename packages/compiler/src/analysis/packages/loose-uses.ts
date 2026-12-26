@@ -28,7 +28,7 @@ import { followHanded, listItem, rowTargets } from '../spreads/handed-functions.
 import { fieldsToHand, selectPath, unseenAside } from './unnamed-fields.ts';
 import { isPlainOperand } from './sinks.ts';
 import { isExternalCallLike } from '../owners/callbacks-given.ts';
-import { lineOf } from '../resolution/lost-reads.ts';
+import { lineIn } from '../resolution/lost-reads.ts';
 import { skipOuterUp } from '../bindings/container-puts.ts';
 import { reportEscape } from './generic-calls.ts';
 import { keptLoosely } from './unnamed-members.ts';
@@ -216,7 +216,6 @@ export function looseLiterals(mod: ModuleAnalysis, node: Ast.CallExpression | As
 export function sayLoose(mod: ModuleAnalysis, effects: Effects, at: { expression: Ast.Node; typenames: readonly string[]; targets: readonly Target[]; lead: string; name: string;
   typeText: string; list: boolean; fn: FnNode; fix?: string; call?: Ast.CallExpression; input?: Input; read?: Ast.Node | undefined }): boolean {
   const { expression, typenames, targets, lead, name, list, fn, call, input } = at;
-  const where = (node: Ast.Node) => node.getSourceFile().fileName === mod.file ? `line ${lineOf(mod, node)}` : mod.host.position(node);
   const typed = `${typenames.join(' | ')}${list ? '[]' : ''}`;
   const instead = at.fix ? `hand it the fields it needs as a plain object: ${at.fix}${unseenAside(mod, at.fix)}` : 'hand it plain objects of the fields it needs';
   let said = false;
@@ -234,7 +233,7 @@ export function sayLoose(mod: ModuleAnalysis, effects: Effects, at: { expression
     }
     if (names.length !== read.path.length) {
       reportAt(mod, 'error', codes.computedKey, expression,
-        `Cannot tell which field is read: ${lead}, and ${name} reads it by a key the compiler cannot tell ("${shortText(mod, read.at)}", ${where(read.at)}). ` +
+        `Cannot tell which field is read: ${lead}, and ${name} reads it by a key the compiler cannot tell ("${shortText(mod, read.at)}", ${lineIn(mod, read.at)}). ` +
           `Read it by a literal field name, or ${instead}.`,
         { recipe: 'type-key' });
       said = true;
@@ -265,7 +264,7 @@ export function sayLoose(mod: ModuleAnalysis, effects: Effects, at: { expression
       if (!composite) break;
       if (at === fields.length - 1) {
         reportAt(mod, 'error', codes.slotNotTraceable, expression,
-          `${lead}, and ${name} reads "${fields.join('.')}" of it ("${shortText(mod, read.at)}", ${where(read.at)}), an object whose own reads the compiler ` +
+          `${lead}, and ${name} reads "${fields.join('.')}" of it ("${shortText(mod, read.at)}", ${lineIn(mod, read.at)}), an object whose own reads the compiler ` +
             `does not follow there, so they are not fetched. Type that place with the data's type (${typed}), or ${instead}.`,
           { recipe: 'type-with-fields' });
         said = true;
@@ -284,7 +283,7 @@ export function sayLoose(mod: ModuleAnalysis, effects: Effects, at: { expression
   const whole = effects.unresolved.find((each) => each.kind === 'whole');
   if (whole) {
     reportAt(mod, 'error', codes.wholeRead, expression,
-      `${lead}, and ${name} hands it whole to ${whole.reader} ("${shortText(mod, whole.at)}", ${where(whole.at)}), ` +
+      `${lead}, and ${name} hands it whole to ${whole.reader} ("${shortText(mod, whole.at)}", ${lineIn(mod, whole.at)}), ` +
         `which ${whole.lists ? 'lists' : 'reads'} every field the object has. The query selects the fields code reads by name, and "every field" is no ` +
         `selection, so it would get only what other code happens to read. Name the fields in ${name}, or ${instead}.`,
       { recipe: whole.lists ? 'read-fields-by-name' : 'name-the-fields' });
@@ -295,7 +294,7 @@ export function sayLoose(mod: ModuleAnalysis, effects: Effects, at: { expression
   if (outside) {
     const reader = outside.kind === 'loose' ? `"${outside.reader}" as ${outside.place}, typed ${outside.typed}` : outside.reader;
     reportAt(mod, 'error', codes.libraryAny, expression,
-      `${lead}, and ${name} hands it to ${reader} ("${shortText(mod, outside.at)}", ${where(outside.at)}), which lets it read any field, and the ` +
+      `${lead}, and ${name} hands it to ${reader} ("${shortText(mod, outside.at)}", ${lineIn(mod, outside.at)}), which lets it read any field, and the ` +
         'compiler cannot see which it reads: only the fields the code names are fetched, so a field it reads would be missing at run time. ' +
         `Type that place with the data's type (${typed}), or ${instead}.`,
       { recipe: list ? 'map-to-fields' : 'hand-the-fields' });
@@ -304,7 +303,7 @@ export function sayLoose(mod: ModuleAnalysis, effects: Effects, at: { expression
   const key = effects.unresolved.find((each) => each.kind === 'key');
   if (key) {
     reportAt(mod, 'error', codes.computedKey, expression,
-      `Cannot tell which field is read: ${lead}, and ${name} ${key.why.replace(/^it /, '')} ("${shortText(mod, key.at)}", ${where(key.at)}). ` +
+      `Cannot tell which field is read: ${lead}, and ${name} ${key.why.replace(/^it /, '')} ("${shortText(mod, key.at)}", ${lineIn(mod, key.at)}). ` +
         `Read it by a literal field name, or ${instead}.`,
       { recipe: 'type-key' });
     said = true;
@@ -320,7 +319,7 @@ export function sayLoose(mod: ModuleAnalysis, effects: Effects, at: { expression
     : effects.unresolved.find((each) => each.kind === 'unfollowed' || each.kind === 'shape' || each.kind === 'beside' || (each.kind === 'escape' && !call));
   if (other) {
     reportAt(mod, 'error', codes.slotNotTraceable, expression,
-      `${lead}, and in ${name} ${other.why} ("${shortText(mod, other.at)}", ${where(other.at)}), where the compiler does not follow it, ` +
+      `${lead}, and in ${name} ${other.why} ("${shortText(mod, other.at)}", ${lineIn(mod, other.at)}), where the compiler does not follow it, ` +
         `so what is read of it there is not fetched. Type that place with the data's type (${typed}), or ${instead}.`,
       { recipe: 'type-with-fields' });
     said = true;
