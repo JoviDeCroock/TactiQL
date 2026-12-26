@@ -171,11 +171,6 @@ fragment Row on Run {
     expect(named.document).toMatch(/on Backfill \{\n      status\n      extra \{/);
   });
 
-  it('is none for a document whose keys have one shape each', () => {
-    const document = 'query Q { feed { id ... on Run { status } ... on Backfill { id } } }';
-    expect(ownNames(schema, parse(document), document)).toBeUndefined();
-  });
-
   it('makes any selection of those types valid, and gives back what it selects', () => {
     let seed = 1;
     const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
@@ -205,6 +200,7 @@ fragment Row on Run {
       const document = [`query Q ${set('Query', 3)}`, ...fragments].join('\n');
       const errors = validate(schema, parse(document));
       const named = ownNames(schema, parse(document), document);
+      // None for a document whose keys have one shape each.
       expect(!!named, document).toBe(errors.length > 0);
       if (named) renamed++;
       expect(validate(schema, parse(named?.document ?? document)), document).toEqual([]);
