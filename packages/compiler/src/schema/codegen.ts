@@ -287,7 +287,7 @@ class SchemaModuleText extends TypeText {
         out += `export type ${type.name} = {\n`;
         for (const def of Object.values(type.getFields())) {
           out += doc(def.description, def.deprecationReason, '  ');
-          out += `  readonly ${def.name}${isOptionalInput(def) ? '?' : ''}: ${this.input(def.type)};\n`;
+          out += `  readonly ${def.name}${isOptionalInput(def) ? '?' : ''}: ${this.typeText(def.type)};\n`;
         }
         out += '};\n\n';
       }
@@ -501,7 +501,7 @@ class SchemaModuleText extends TypeText {
       .filter((arg) => directive.arguments.some((each) => each.name === arg.name));
     const entry = (directive: (typeof directives)[number]) => {
       const list = argumentsOf(directive);
-      return { required: !list.every(isOptionalInput), text: `{ ${list.map((arg) => `readonly ${arg.name}${isOptionalInput(arg) ? '?' : ''}: ${this.input(arg.type)}`).join('; ')} }` };
+      return { required: !list.every(isOptionalInput), text: `{ ${list.map((arg) => `readonly ${arg.name}${isOptionalInput(arg) ? '?' : ''}: ${this.typeText(arg.type)}`).join('; ')} }` };
     };
     const entries = directives.map((directive) => ({ directive, ...entry(directive) }));
     out += '\n/**\n * The values of the config\'s operation directives, written on every operation of the kinds each is\n';
@@ -561,7 +561,7 @@ class SchemaModuleText extends TypeText {
         const keys = identityFields(model, options.keyFields ?? [], name, options.keys);
         if (!isObjectType(type) || !keys.length) return [];
         const fields = type.getFields();
-        return [`{ readonly __typename: '${name}'; ${keys.map((key) => `readonly ${key}: ${fields[key] ? this.output(fields[key].type) : 'unknown'}`).join('; ')} }`];
+        return [`{ readonly __typename: '${name}'; ${keys.map((key) => `readonly ${key}: ${fields[key] ? this.typeText(fields[key].type) : 'unknown'}`).join('; ')} }`];
       });
       out += '\n/** What `remove` takes: query data, or an object\'s typename and key fields. */\n';
       out += `type $Ref = $EntityRef<$Typename>${refs.map((ref) => `\n  | ${ref}`).join('')};\n`;
@@ -584,7 +584,7 @@ class SchemaModuleText extends TypeText {
         const root = model.schema.getQueryType();
         const rootFields = root ? Object.values(root.getFields()).filter((def) => !def.args.length && !isCompositeType(getNamedType(def.type))) : [];
         const rootPatch = root && rootFields.length
-          ? `{ readonly __typename: '${root.name}'; ${rootFields.map((def) => `readonly ${def.name}?: ${this.output(def.type)}`).join('; ')} }`
+          ? `{ readonly __typename: '${root.name}'; ${rootFields.map((def) => `readonly ${def.name}?: ${this.typeText(def.type)}`).join('; ')} }`
           : undefined;
         out += '/** What `patch` takes on any mutation: objects that say their type, and the root\'s own values. */\n';
         out += `type $Patch = ${rootPatch ? `$OptimisticPatch | ${rootPatch}` : '$OptimisticPatch'};\n`;
@@ -621,7 +621,7 @@ class SchemaModuleText extends TypeText {
       out += `export interface ${SUBSCRIPTION_STREAM} {\n`;
       for (const def of Object.values(subscriptionType.getFields())) {
         const comment = doc(def.description, def.deprecationReason, '  ');
-        out += `${comment}  ${def.name}(${this.executorParams(def, ['options?: $StreamOptions<$Typename>'])}): AsyncIterable<${this.output(def.type)}>;\n`;
+        out += `${comment}  ${def.name}(${this.executorParams(def, ['options?: $StreamOptions<$Typename>'])}): AsyncIterable<${this.typeText(def.type)}>;\n`;
       }
       out += '}\n';
     }
