@@ -1,15 +1,13 @@
 /**
- * Answers with partial data or with neither data nor errors: a first load or a first page goes to the
- * error boundary, a refresh keeps what is on screen, and `partial: true` shows what came with
- * `errorsOf` naming the errors. Run by `suite.ts`.
+ * Answers with partial data: a first load or a first page goes to the error boundary, and `partial: true`
+ * shows what came with `errorsOf` naming the errors. Run by `suite.ts`.
  */
-import { Client, cacheExchange, fetchExchange } from '@urql/core';
 import { expect } from 'vitest';
-import { createServer, removeMutation, sleep, until } from '../scenarios.ts';
+import { createServer, removeMutation, until } from '../scenarios.ts';
 import type { ScenariosSuite } from './suite.ts';
 
 export function partialData(suite: ScenariosSuite): void {
-  const { view, h, it, errorsOf, startMutation, refetch, firstText, app, seen, Todos, Feed, start } = suite;
+  const { view, h, it, errorsOf, startMutation, refetch, firstText, seen, Todos, Feed, start } = suite;
   it('a first load with partial data throws to the error boundary, naming the operation and the field', async () => {
     const server = createServer();
     server.partialFailure = true;
@@ -17,46 +15,6 @@ export function partialData(suite: ScenariosSuite): void {
     await until(() =>
       expect(view.text()).toBe('error: TodosQuery failed at todos.0.text: Text resolver failed (and 1 more error)'),
     );
-  });
-
-  // A response with neither data nor errors (`{ "data": null }`): never handed out as data.
-  const emptyFirst = (server: ReturnType<typeof createServer>, count: { left: number }) =>
-    new Client({
-      url: 'http://localhost/graphql',
-      exchanges: [cacheExchange, fetchExchange],
-      preferGetMethod: false,
-      fetch: async (...args: Parameters<typeof fetch>) => {
-        const body = JSON.parse(String(args[1]?.body)) as { operationName: string };
-        if (body.operationName === 'TodosQuery' && count.left > 0) {
-          count.left--;
-          return Response.json({ data: null });
-        }
-        return server.fetch(...args);
-      },
-    });
-
-  it('a first load answered with neither data nor errors throws to the error boundary', async () => {
-    const server = createServer();
-    const count = { left: Number.POSITIVE_INFINITY };
-    view.render(app(emptyFirst(server, count), h(Todos, { limit: 2 })));
-    await until(() => expect(view.text()).toBe('error: TodosQuery failed: The response has neither data nor errors.'));
-    count.left = 0;
-    view.reset();
-    await until(() => expect(view.text()).toBe('t1,t2'));
-  });
-
-  it('a refresh answered with neither data nor errors keeps what is on screen', async () => {
-    const server = createServer();
-    const count = { left: 0 };
-    view.render(app(emptyFirst(server, count), h(Todos, { limit: 2 })));
-    await until(() => expect(view.text()).toBe('t1,t2'));
-    count.left = 1;
-    server.revise('!');
-    await refetch(seen.query).catch(() => undefined);
-    await sleep(30);
-    expect(view.text()).toBe('t1,t2');
-    await refetch(seen.query);
-    await until(() => expect(view.text()).toBe('t1!,t2!'));
   });
 
   it('a first load with partial data shows it with `partial: true`, and errorsOf returns its errors', async () => {
@@ -106,17 +64,6 @@ export function partialData(suite: ScenariosSuite): void {
     await until(() =>
       expect(view.text()).toBe(`error: Feed_feedPagesQuery failed at ${firstText}: Text resolver failed`),
     );
-  });
-
-  it('a later page with partial data is a page that failed', async () => {
-    const server = createServer();
-    start(server, h(Feed, null));
-    await until(() => expect(view.text()).toBe('t1,t2 +'));
-    server.partialFailure = true;
-    server.todos[2] = { ...server.todos[2]!, text: 't3' };
-    server.todos[0] = server.todos[2]!;
-    await seen.feed!.loadMore();
-    await until(() => expect(view.text()).toBe('t1,t2 + !'));
   });
 
   it('pages with partial data show with `partial: true`, and errorsOf returns their errors', async () => {

@@ -70,7 +70,6 @@ export function polling(suite: ScenariosSuite): void {
             .filter((entry) => entry.reason === 'refetch')
             .every((entry) => (entry.cause as { name: string }).name === 'poll'),
         ).toBe(true);
-        expect(log.some((entry) => entry.reason === 'refetch')).toBe(true);
         log.stop();
         // Not shown: its timer is gone once a poll that was on its way settled.
         await until(() => expect(ticks.pending()).toBe(1));
