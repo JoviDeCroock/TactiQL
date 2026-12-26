@@ -67,7 +67,7 @@ export interface BrowserClientConfig {
 /**
  * What `connect(options)` takes: urql's client options (all of them reach the client:
  * `url`, `fetch`, `fetchOptions`, `preferGetMethod`, `requestPolicy`, ...), `exchanges`
- * optional (`cacheExchange` and `fetchExchange`), and three of tactiql's own.
+ * optional (`cacheExchange` and `fetchExchange`), and tactiql's own below.
  */
 export type ConnectOptions = Omit<ClientOptions, 'exchanges'> & {
   exchanges?: Exchange[];

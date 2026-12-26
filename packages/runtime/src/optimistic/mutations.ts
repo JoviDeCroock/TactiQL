@@ -24,10 +24,6 @@ declare const process: { env: { NODE_ENV?: string } };
 
 let sequence = 0;
 
-// ---------------------------------------------------------------------------
-// The mutation's side
-// ---------------------------------------------------------------------------
-
 export interface Pending {
   /** The mutation succeeded: `data` is its result's data, `value` its root field's. */
   confirm(value: unknown, data: unknown): void;

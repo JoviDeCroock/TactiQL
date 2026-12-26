@@ -351,7 +351,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     again = false,
     /** The operation's artifact when it has parts (see parts.ts), in the browser. */
     parts?: OperationArtifact,
-    /** The query's artifact: the refetch rule says whether a mutation that settled meanwhile makes its answer older (see `stale` in optimistic.ts). */
+    /** The query's artifact: the refetch rule says whether a mutation that settled meanwhile makes its answer older (see `stale` in optimistic/staleness.ts). */
     places?: OperationArtifact,
     /**
      * The call site's hook reads this request (it subscribes as the render commits): the read
@@ -414,7 +414,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
           // suspending) tore it down, which ends every source of it. The next render asks again.
           if (result) {
             // As new as when it went to the network: the hook that shows it next gets it from
-            // the cache, which says nothing of that (see `watch` in optimistic.ts).
+            // the cache, which says nothing of that (see `mounted` in optimistic/staleness.ts).
             optimism.fetched(client, key, result);
             // A mutation (or event) that changed one of its types settled while it was on its
             // way: the answer may be older than that result, and the call site is no view yet
@@ -1276,7 +1276,6 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const refreshing = !stale && !hydratingHTML && typeof document !== 'undefined' && refreshingKey(client, good.key);
     site.refreshing = refreshing;
     // The objects the parts arrive on, for `<Later>`: retrying asks the request again, as `refetch` does.
-    // A `<Later>` that retries asks the request again, as `refetch` does (`refetch: retry`).
     if (partsOwnErrors && request) {
       // Sent at once: the part's response ended, and an ask still on its way for the key is no answer
       // to wait for (Graphcache asks again by itself while its cache lacks a deferred field, and its

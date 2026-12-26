@@ -50,7 +50,7 @@ export function tabClient(config: BrowserClientConfig): Client {
  * all the page holds, it names an entry in this process's memory, and the entry is gone
  * when the response ends (the framework's `after()`) or, as a backstop, some minutes after
  * it was filed. A handle that finds nothing (an aborted request, a prerender's hole
- * rendered later, a runtime without a shared global) gives today's url-only client,
+ * rendered later, a runtime without a shared global) gives a client with the url only,
  * silently. The browser never looks a handle up.
  */
 

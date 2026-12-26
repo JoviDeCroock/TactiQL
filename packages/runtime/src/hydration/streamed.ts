@@ -275,7 +275,7 @@ export function streamedScript(client: Client, tab?: string): string | undefined
     const result = asSent(fetched);
     if (failsWhole(result)) continue;
     hydration.streamed.set(key, fetched);
-    // After the response's first script, what it gained since (finding: a part per row of a
+    // After the response's first script, what it gained since (a part per row of a
     // list would send the whole result again with each part).
     results[key] = (last && increment(asSent(last), result)) ?? result;
     any = true;

@@ -13,7 +13,7 @@
  *   settles, with the server's key or taken back. Then it renders again; the parent renders the
  *   object with the server's key, or the row is gone and the component with it.
  *
- * The wait is a read-only subscription to the overlays (`watch` in optimistic.ts: its view's
+ * The wait is a read-only subscription to the overlays (`watch` in views.ts: its view's
  * `changed()` runs whenever they change), opened when the component first waits and closed when
  * they change: no timer, and nothing left once the mutation settled.
  */

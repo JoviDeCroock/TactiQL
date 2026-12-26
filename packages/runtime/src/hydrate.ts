@@ -79,7 +79,7 @@ function tell(client: Client, say: (message: string) => void, message: string): 
 
 /**
  * What the boundary gives the HTML pass besides the payload: the handle of the visitor's
- * options (`clientComponentsAsVisitor`), or in development the names of the options the
+ * options (`clientComponentsAsVisitor`), or in development that the api has options the
  * HTML pass goes without. Refuses to file an api that cannot be the visitor's. Outside a
  * framework that says which render it is (`scope`), two requests are not told apart.
  */

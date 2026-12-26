@@ -423,7 +423,7 @@ let held: (client: Client, key: number) => boolean = () => false;
  * Tells the ledger which keys urql holds although nothing of them is on its way: their latest
  * result says `hasNext` once their response ended (Graphcache's read lacking a part that failed
  * or was cut, see parts.ts). urql drops every ask of such a key that is not `network-only`, the
- * cache's own after a write to it included: the ledger lets urql go of it first, as `forward` does.
+ * cache's own after a write to it included: the ledger lets urql go of it first, as `force` does.
  */
 export function heldWhen(predicate: (client: Client, key: number) => boolean): void {
   held = predicate;
