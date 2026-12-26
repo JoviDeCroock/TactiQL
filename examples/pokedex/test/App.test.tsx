@@ -10,7 +10,7 @@ import { lineOf, requestLog } from '@tactiql/runtime/testing';
 import { normalizedCache } from '@tactiql/runtime/graphcache';
 import { act, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App';
 import { graphcache } from '../src/graphql.cache';
 import { mockClient, type ClientFixture } from '../src/graphql.testing';
@@ -111,4 +111,54 @@ describe.each([
     expect(log.sent).toEqual(['page usePokedexPagesQuery (arguments)']);
     log.stop();
   });
+});
+
+it('asks for a page that failed once more when Retry is clicked, not while the end of the grid stays in view', async () => {
+  // An observer as a browser's: it says at once whether what it is given is in view.
+  const observed: boolean[] = [];
+  vi.stubGlobal('IntersectionObserver', class {
+    callback: IntersectionObserverCallback;
+    on = true;
+    constructor(callback: IntersectionObserverCallback) {
+      this.callback = callback;
+    }
+    observe() {
+      observed.push(true);
+      setTimeout(() => this.on && this.callback([{ isIntersecting: true } as IntersectionObserverEntry], this as never), 0);
+    }
+    disconnect() {
+      this.on = false;
+    }
+  });
+  let fails = true;
+  const { pokemon } = fixture.query;
+  const mock = mockClient({
+    query: {
+      ...fixture.query,
+      pokemon: (args) => {
+        if (args.offset && fails) throw new Error('Too many requests');
+        return pokemon(args);
+      },
+    },
+  });
+  const log = requestLog(mock);
+  const pages = () => log.filter((entry) => entry.outcome !== 'cache' && !!entry.variables?.offset);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<Provider value={mock}><Suspense fallback="loading"><App /></Suspense></Provider>));
+    await until(() => !!container.textContent?.includes('Could not load more'));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(observed.length).toBeGreaterThan(0);
+    expect(pages()).toHaveLength(1);
+    fails = false;
+    await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Retry')!.click());
+    await until(() => container.querySelectorAll('main > ul.grid > li').length === 30);
+    expect(container.querySelectorAll('main > ul.grid > li')).toHaveLength(30);
+    expect(pages()).toHaveLength(2);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+    log.stop();
+  }
 });

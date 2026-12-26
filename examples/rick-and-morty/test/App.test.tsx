@@ -9,7 +9,7 @@ import { render } from 'preact';
 import { afterAll, expect, it, vi } from 'vitest';
 import { App } from '../src/App';
 import { client } from '../src/client';
-import type { Character } from '../src/graphql';
+import { refetch, type Character } from '../src/graphql';
 import { mockClient } from '../src/graphql.testing';
 import { character } from '../src/queries';
 import { Root } from '../src/Root';
@@ -95,6 +95,14 @@ it('preloads a character when its card is hovered: its page then opens from the 
   await until(() => text().includes('last seen on Citadel of Ricks'));
   expect(text()).toContain('Character 2');
   expect(sent()).toEqual([]);
+
+  // A refresh leaves it on screen while it runs.
+  const refreshed = refetch(character);
+  await until(() => character.loading.value);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(text()).toContain('Character 2');
+  await refreshed;
+  log.clear();
 });
 
 it('shows what mockLive() puts in the live query, and requests nothing', async () => {

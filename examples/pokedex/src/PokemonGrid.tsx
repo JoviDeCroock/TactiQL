@@ -12,7 +12,8 @@ interface Props {
 /** The grid, loaded page by page as its end scrolls into view (or More is clicked). */
 export function PokemonGrid({ search, type, team, onOpen, onToggleTeam }: Props) {
   const feed = usePokedex(search, type);
-  // Observed again after every render: while the end stays in view, the next page loads.
+  // Observed again after every render: while the end stays in view, the next page loads. Not after
+  // an error: the end is still in view then, and would ask again and again. Retry asks once.
   const loadWhenSeen = (end: HTMLButtonElement | null) => {
     if (!end || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(([entry]) => entry?.isIntersecting && feed.loadMore());
@@ -31,7 +32,7 @@ export function PokemonGrid({ search, type, team, onOpen, onToggleTeam }: Props)
       </ul>
       {feed.error && <p>Could not load more: {feed.error.message}</p>}
       {feed.hasMore && (
-        <button ref={loadWhenSeen} disabled={feed.loading} onClick={() => feed.loadMore()}>
+        <button ref={feed.error ? undefined : loadWhenSeen} disabled={feed.loading} onClick={() => (feed.error ? feed.retry() : feed.loadMore())}>
           {feed.loading ? 'Loading…' : feed.error ? 'Retry' : 'More'}
         </button>
       )}

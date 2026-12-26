@@ -35,11 +35,15 @@ export const current = connect(client).live(todo, selectedId);
 import { current } from './queries';
 
 export function TodoTitle() {
+  const todo = current.data.value;
+  if (todo) return <h1>{todo.text} by {todo.author.name}</h1>;
   if (current.loading.value) return <p>Loading</p>;
-  if (current.error.value) return <p>The todo could not load.</p>;
-  return <h1>{current.data.value?.text} by {current.data.value?.author.name}</h1>;
+  return <p>{current.error.value ? 'The todo could not load.' : 'No such todo.'}</p>;
 }
 ```
+
+Test `data` first: during a refresh, and after one that failed, it still holds the todo while
+`loading` or `error` is set.
 
 The request starts when a component or an effect first reads a signal, and is shared by all readers.
 When the last reader goes away the query stops. With React, use the `@preact/signals-react` Babel
