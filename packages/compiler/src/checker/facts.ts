@@ -572,12 +572,10 @@ export class TypeFacts {
     // (Or the deep form, each value a type made of `Todo[K]` that keeps its shape: immer's `{ -readonly [K in keyof T]:
     // Draft<T[K]> }`, valtio's `Snapshot<T[K]>`, react-hook-form's `DeepPartial<T[K]>`. Not one that makes something else of
     // it, as the fixture of a subscription's `AsyncIterable<T[K]> | ((args) => ...)`: see `keepsShape`.)
-    const deep = (each: Sync.Type | undefined): Sync.Type | undefined => {
-      if (!each || each.isIndexedAccessType()) return each;
-      const access = each.getAliasTypeArguments()[0]?.isIndexedAccessType() ? each.getAliasTypeArguments()[0]
-        : each.isConditionalType() && each.getCheckType().isIndexedAccessType() ? each.getCheckType() : undefined;
-      return access && keepsShape(each, access, 0) ? access : undefined;
-    };
+    const value = template.length === 1 ? template[0]! : undefined;
+    const access = !value || value.isIndexedAccessType() ? value
+      : value.getAliasTypeArguments()[0]?.isIndexedAccessType() ? value.getAliasTypeArguments()[0]
+      : value.isConditionalType() && value.getCheckType().isIndexedAccessType() ? value.getCheckType() : undefined;
     // A mapped type, or a conditional with a branch that is the value as it is (`T extends Primitive ? T : ...`), in its own
     // branches or a branch nested in them.
     const keepsShape = (each: Sync.Type, access: Sync.Type, depth: number): boolean => {
@@ -586,13 +584,14 @@ export class TypeFacts {
       const check = each.getCheckType();
       return [each.getTrueType(), each.getFalseType()].some((branch) => branch.id === check.id || keepsShape(branch, access, depth + 1));
     };
-    const access = template.length === 1 ? deep(template[0]) : undefined;
-    if (!access?.isIndexedAccessType() || access.getIndexType().id !== type.getTypeParameter().id) return NONE;
+    if (!value || !access?.isIndexedAccessType() || access.getIndexType().id !== type.getTypeParameter().id) return NONE;
     const mapped = access.getObjectType();
+    // Whether it is schema data at all comes first: a library's own types (zod's, a form's) have branches without end to walk.
     const names = this.direct(mapped);
+    if (names.length !== 1 || (value !== access && !keepsShape(value, access, 0))) return NONE;
     const fields = new Set(this.checker.getPropertiesOfType(type).map((property) => property.name));
     const own = this.checker.getPropertiesOfType(mapped);
-    return names.length === 1 && own.length > 0 && own.every((property) => fields.has(property.name)) ? names : NONE;
+    return own.length > 0 && own.every((property) => fields.has(property.name)) ? names : NONE;
   }
 
   /**
@@ -683,17 +682,19 @@ export class TypeFacts {
     if (depth < 4 && inside.length) yield* all(...inside.map((each) => this.fetchCarried(each, depth + 1, met)));
   }
 
-  /** What `mappedOver` asks of a mapped type: its template, and the branches of a conditional one. */
+  /** What `mappedOver` asks of a mapped type, as far as the type it is mapped over. */
   private *fetchMappedOver(type: Sync.MappedType): Asking {
     if (this.directNames.has(type.id) || (yield* type.getNameType.gen())) return;
     const { TypeFlags, all } = this.backend.sync;
     const values = yield* type.getTemplateType.gen();
     const members = values.flags & TypeFlags.Union ? yield* (values as Sync.UnionOrIntersectionType).getTypes.gen() : [values];
-    const template = members.filter((each) => !(each.flags & (TypeFlags.Undefined | TypeFlags.Null)));
-    const [only] = template;
-    if (template.length === 1 && only!.isConditionalType() && (yield* only.getCheckType.gen()).isIndexedAccessType()) {
-      yield* all(only.getTrueType.gen(), only.getFalseType.gen());
-    }
+    const [value, more] = members.filter((each) => !(each.flags & (TypeFlags.Undefined | TypeFlags.Null)));
+    if (!value || more) return;
+    const checked = value.isConditionalType() ? yield* value.getCheckType.gen() : value;
+    if (!checked.isIndexedAccessType()) return;
+    yield* all(checked.getIndexType.gen(), type.getTypeParameter.gen());
+    const over = yield* checked.getObjectType.gen();
+    if (over.flags & TypeFlags.Object) yield* over.getSymbol.gen();
   }
 
   /**
