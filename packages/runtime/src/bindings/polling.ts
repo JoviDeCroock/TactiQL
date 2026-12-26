@@ -18,13 +18,13 @@ export function every(interval: number | undefined, ask: () => Promise<unknown> 
   let stopped = false;
   let last = now();
   const schedule = (delay: number) => {
-    if (stopped || busy || timer !== undefined) return;
+    if (stopped) return;
     timer = setTimeout(tick, Math.max(0, delay));
   };
   const tick = () => {
     timer = undefined;
     // A hidden page waits; becoming visible resumes it.
-    if (stopped || !visible()) return;
+    if (!visible()) return;
     last = now();
     const answer = ask();
     if (!answer) return schedule(interval);
