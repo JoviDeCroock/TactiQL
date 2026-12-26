@@ -4,12 +4,11 @@ import { appendFileSync, cpSync, mkdtempSync, realpathSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { format } from 'node:util';
 import { Compiler } from '@tactiql/compiler';
 import { afterAll } from 'vitest';
-import { main, useCompilerPool } from '../dist/index.js';
+import { useCompilerPool } from '../dist/index.js';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
-import { oneAtATime } from './in-process.ts';
+import { oneAtATime, runAlone } from './in-process.ts';
 
 export const here = dirname(fileURLToPath(import.meta.url));
 export const bin = join(here, '..', 'bin', 'tactiql.js');
@@ -61,46 +60,14 @@ export interface Run {
  * on a compiler of its own with `own`.
  */
 export function runHere(cwd: string, args: string[], own = false): Promise<Run> {
-  return oneAtATime(() => runCaptured(cwd, args, own));
-}
-
-export async function runCaptured(cwd: string, args: string[], own: boolean): Promise<Run> {
-  const out: string[] = [];
-  const err: string[] = [];
-  const saved = {
-    log: console.log,
-    error: console.error,
-    warn: console.warn,
-    write: process.stdout.write,
-    exitCode: process.exitCode,
-    color: process.env.NO_COLOR,
-  };
-  console.log = (...values: unknown[]) => void out.push(`${format(...values)}\n`);
-  console.error = console.warn = (...values: unknown[]) => void err.push(`${format(...values)}\n`);
-  process.stdout.write = ((chunk: string | Uint8Array) => (
-    out.push(String(chunk)),
-    true
-  )) as typeof process.stdout.write;
-  process.env.NO_COLOR = '1';
-  process.exitCode = undefined;
-  ownCompiler = own;
-  try {
-    await main([...args, '--cwd', cwd]);
-    return {
-      status: typeof process.exitCode === 'number' ? process.exitCode : Number(process.exitCode ?? 0),
-      stdout: out.join(''),
-      stderr: err.join(''),
-    };
-  } finally {
-    ownCompiler = false;
-    console.log = saved.log;
-    console.error = saved.error;
-    console.warn = saved.warn;
-    process.stdout.write = saved.write;
-    process.exitCode = saved.exitCode;
-    if (saved.color === undefined) delete process.env.NO_COLOR;
-    else process.env.NO_COLOR = saved.color;
-  }
+  return oneAtATime(async () => {
+    ownCompiler = own;
+    try {
+      return await runAlone(cwd, args);
+    } finally {
+      ownCompiler = false;
+    }
+  });
 }
 
 /** Runs the built CLI in a process of its own, in a directory. */
