@@ -16,6 +16,7 @@ import { adhocLocal, argumentLocal, hasDefaults, isModuleContextRead, readsArgum
 import { copiedThis, readsWholeCapture, thisOwner } from '../module/captures.ts';
 import { moduleConstMember } from '../argument-sites.ts';
 import { pureCall, pureOperands } from './pure-calls.ts';
+import { keyRunsGetter, pathRunsGetter } from './quiet-code.ts';
 
 // ---------------------------------------------------------------------------
 // Hoisting: expressions that become operation variables
@@ -40,21 +41,36 @@ export function canHoist(mod: ModuleAnalysis, expression: Ast.Node, operation: O
     // answer the second time otherwise and the code read a field the request left out: such a guard is not
     // written into the call, and what it guards is fetched whatever it answers (QA13 #16). A signal's
     // `value` is state, the same in one render.
-    if (result && rule === 'guard' && readsGetter(mod, expression)) result = false;
+    if (result && rule === 'guard' && readsGetter(mod, expression, meta)) result = false;
     mod.hoistable.set(cacheKey, result);
   }
   return result;
 }
 
-/** Whether an expression reads a property through a getter (`get open() { ... }`), other than a signal's value. */
-function readsGetter(mod: ModuleAnalysis, expression: Ast.Node): boolean {
+/**
+ * Whether an expression reads a property through a getter (`get open() { ... }`), other than a signal's value: by its name,
+ * by a key (`box['open']`), or in a const of the callback, whose value the call evaluates in its place (`const { open } = box`).
+ */
+function readsGetter(mod: ModuleAnalysis, expression: Ast.Node, meta: OperationMeta): boolean {
   const k = mod.kind;
   let found = false;
+  const local = (node: Ast.Node): { value: Ast.Node; path: readonly string[] } | undefined => {
+    const declaration = meta.pages && declarationOf(mod, node);
+    if (!declaration || declaration.getSourceFile().fileName !== mod.file || !within(declaration, meta.pages!.page)) return undefined;
+    const value = meta.pages!.kind === 'adhoc' ? adhocLocal(mod, declaration, meta.pages!.page) : undefined;
+    const initializer = value?.initializer ?? argumentLocal(mod, declaration);
+    return initializer && { value: initializer, path: value?.path ?? [] };
+  };
   const visit = (node: Ast.Node): void => {
     if (found || isFunctionLiteral(mod, node)) return;
     if (node.kind === k.PropertyAccessExpression && !signalRead(mod, node)) {
       const symbol = symbolAt(mod, (node as Ast.PropertyAccessExpression).name);
       if (symbol && symbol.flags & mod.host.backend.sync.SymbolFlags.GetAccessor) found = true;
+    } else if (node.kind === k.ElementAccessExpression) found = keyRunsGetter(mod, node as Ast.ElementAccessExpression);
+    else if (node.kind === k.Identifier) {
+      const from = local(node);
+      if (from && pathRunsGetter(mod, from.value, from.path)) found = true;
+      else if (from) visit(from.value);
     }
     node.forEachChild(visit);
   };

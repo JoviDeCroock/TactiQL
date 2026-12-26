@@ -2,7 +2,7 @@
  * Whether code may throw when it runs earlier than written: member reads, calls, iteration, defaults.
  */
 import type { FnNode, Throwing } from '../analysis-types.ts';
-import { HOOK_MODULES, HOOKS_THAT_DO_NOT_THROW, QUIET, QUIET_ITERABLES, THROWS } from '../analyze-tables.ts';
+import { HOOK_MODULES, HOOKS_THAT_DO_NOT_THROW, QUIET, QUIET_ITERABLES, SIGNAL_PATH, THROWS } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { isExternalPath } from '../builtins.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
@@ -102,21 +102,56 @@ function accessorMayThrow(mod: ModuleAnalysis, access: Ast.PropertyAccessExpress
   const read = !assigned || (parent.parent as Ast.BinaryExpression).operatorToken.kind !== k.EqualsToken;
   if (access.kind === k.ElementAccessExpression) {
     const element = access as Ast.ElementAccessExpression;
-    const key = constantKey(mod, element.argumentExpression);
-    return propertiesMayThrow(mod, element.expression, key === undefined ? 'all' : [key], read, assigned);
+    return propertiesMayThrow(mod, element.expression, constantKeys(mod, element.argumentExpression) ?? 'all', read, assigned);
   }
   return accessorSymbolMayThrow(mod, symbolAt(mod, (access as Ast.PropertyAccessExpression).name), read, assigned, false);
 }
 
-/** A key known before the code runs: a literal (`x['count']`, `x[0]`), or what a constant's type says (`x[key]`). */
-function constantKey(mod: ModuleAnalysis, node: Ast.Node): string | undefined {
+/** The keys known before the code runs: a literal (`x['count']`, `x[0]`), or those the type of `x[key]`'s key says it can be. */
+function constantKeys(mod: ModuleAnalysis, node: Ast.Node): string[] | undefined {
   const literal = literalKey(mod, node);
-  if (literal !== undefined) return literal;
+  if (literal !== undefined) return [literal];
   const { TypeFlags } = mod.host.backend.sync;
   const type = typeAt(mod, skipOuter(mod, node));
-  if (type.flags & TypeFlags.StringLiteral) return (type as Sync.StringLiteralType).value;
-  if (type.flags & TypeFlags.NumberLiteral) return String((type as Sync.NumberLiteralType).value);
-  return undefined;
+  const keys: string[] = [];
+  for (const member of type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type]) {
+    if (!(member.flags & (TypeFlags.StringLiteral | TypeFlags.NumberLiteral))) return undefined;
+    keys.push(String((member as Sync.StringLiteralType | Sync.NumberLiteralType).value));
+  }
+  return keys;
+}
+
+/** The accessors reading these properties of a value of a type runs, `all` those it has: of each member of a union. */
+function accessorsOf(mod: ModuleAnalysis, of: Sync.Type, names: readonly string[] | 'all'): Sync.Symbol[] {
+  const { TypeFlags, SymbolFlags } = mod.host.backend.sync;
+  const type = mod.checker.getNonNullableType(of);
+  const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+  // A primitive's and a list's (the library's) members are not accessors.
+  return members.filter((member) => !!(member.flags & (TypeFlags.Object | TypeFlags.Intersection)) && !mod.facts.isList(member))
+    .flatMap((member) => (names === 'all' ? mod.checker.getPropertiesOfType(member) : names.flatMap((name) => mod.facts.propertySymbol(member, name) ?? [])))
+    .filter((symbol) => !!(symbol.flags & SymbolFlags.Accessor));
+}
+
+/** Whether reading these properties runs a getter, other than a signal's value: that is state, the same in one render. */
+const runsGetter = (mod: ModuleAnalysis, of: Sync.Type, names: readonly string[] | 'all'): boolean =>
+  accessorsOf(mod, of, names).some((symbol) => !symbol.declarations.every((handle) => SIGNAL_PATH.test(handle.path)));
+
+/** Whether a read by a key (`box['open']`, `box[key]`) runs a getter: any the type has where the key is not known. */
+export function keyRunsGetter(mod: ModuleAnalysis, access: Ast.ElementAccessExpression): boolean {
+  return runsGetter(mod, typeAt(mod, access.expression), constantKeys(mod, access.argumentExpression) ?? 'all');
+}
+
+/** Whether a pattern on a value runs a getter where it takes this path of it (`const { page: { open } } = box`). */
+export function pathRunsGetter(mod: ModuleAnalysis, value: Ast.Node, path: readonly string[]): boolean {
+  let types = [typeAt(mod, value)];
+  for (const name of path) {
+    if (types.some((type) => runsGetter(mod, type, [name]))) return true;
+    types = types.flatMap((type) => {
+      const property = mod.facts.propertySymbol(mod.checker.getNonNullableType(type), name);
+      return property ? [mod.checker.getTypeOfSymbol(property)!] : [];
+    });
+  }
+  return false;
 }
 
 /**
@@ -127,21 +162,11 @@ function constantKey(mod: ModuleAnalysis, node: Ast.Node): string | undefined {
  * `Object.defineProperty`, is outside the model: see SOUNDNESS.md).
  */
 function propertiesMayThrow(mod: ModuleAnalysis, object: Ast.Node, names: readonly string[] | 'all' | 'own', read: boolean, assigned: boolean): Throwing {
-  const { TypeFlags, SymbolFlags } = mod.host.backend.sync;
-  const type = mod.checker.getNonNullableType(typeAt(mod, object));
-  const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
   let low = Infinity;
-  for (const member of members) {
-    // A primitive's and a list's (the library's) members are not accessors.
-    if (!(member.flags & (TypeFlags.Object | TypeFlags.Intersection)) || mod.facts.isList(member)) continue;
-    const symbols = typeof names === 'string'
-      ? mod.checker.getPropertiesOfType(member).filter((symbol) => !!(symbol.flags & SymbolFlags.Accessor))
-      : names.flatMap((name) => mod.facts.propertySymbol(member, name) ?? []);
-    for (const symbol of symbols) {
-      const found = accessorSymbolMayThrow(mod, symbol, read, assigned, names === 'own');
-      if (found.throws) return THROWS;
-      low = Math.min(low, found.low);
-    }
+  for (const symbol of accessorsOf(mod, typeAt(mod, object), names === 'own' ? 'all' : names)) {
+    const found = accessorSymbolMayThrow(mod, symbol, read, assigned, names === 'own');
+    if (found.throws) return THROWS;
+    low = Math.min(low, found.low);
   }
   return low === Infinity ? QUIET : { throws: false, low };
 }

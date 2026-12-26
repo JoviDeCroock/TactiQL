@@ -107,7 +107,7 @@ export function argumentLocal(mod: ModuleAnalysis, declaration: Ast.Node): Ast.E
  * to compute it there. Patterns with defaults, rest elements, computed keys or array
  * patterns are not followed.
  */
-export function adhocLocal(mod: ModuleAnalysis, declaration: Ast.Node, callback: FnNode): { initializer: Ast.Expression; text: string } | undefined {
+export function adhocLocal(mod: ModuleAnalysis, declaration: Ast.Node, callback: FnNode): { initializer: Ast.Expression; path: readonly string[]; text: string } | undefined {
   const k = mod.kind;
   const path: string[] = [];
   let node: Ast.Node = declaration;
@@ -130,7 +130,7 @@ export function adhocLocal(mod: ModuleAnalysis, declaration: Ast.Node, callback:
   const inner = hoistText(mod, initializer);
   const base = /^[\w$.]+$/.test(inner) ? inner : `(${inner})`;
   const plain = (name: string) => /^[A-Za-z_$][\w$]*$/.test(name);
-  return { initializer, text: base + path.map((key) => (plain(key) ? `.${key}` : `[${JSON.stringify(key)}]`)).join('') };
+  return { initializer, path, text: base + path.map((key) => (plain(key) ? `.${key}` : `[${JSON.stringify(key)}]`)).join('') };
 }
 
 /** Whether a parameter has a default value, its own or one inside its destructuring. */
