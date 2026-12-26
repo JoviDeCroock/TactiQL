@@ -151,8 +151,7 @@ function inFrame(method: (...args: unknown[]) => unknown, frameOf: (self: object
   return function (this: object) {
     const frame = frameOf(this);
     if (!frame || frame === top) return method.apply(this, arguments as unknown as unknown[]);
-    const args = arguments as unknown as unknown[];
-    return within(frame, () => method.apply(this, args));
+    return within(frame, () => method.apply(this, arguments as unknown as unknown[]));
   };
 }
 
@@ -200,13 +199,6 @@ export class ReadingCache<K, V> {
       replay({ id: '', texts: entry.texts, entered: entry.entered, client: entry.client });
     }
     return entry.value;
-  }
-
-  /** The entry when there is one, replayed; undefined without computing. */
-  peek(key: K): V | undefined {
-    const entry = this.entries.get(key);
-    if (entry) replay({ id: '', texts: entry.texts, entered: entry.entered, client: entry.client });
-    return entry?.value;
   }
 
   has(key: K): boolean {
