@@ -72,7 +72,6 @@ export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
   [/may return what a function written in it is given/, 'keep-the-id'],
   [/is memo's comparator/, 'compare-a-prop'],
   [/passes through .+? here and comes back typed as|a cast hides/, 'drop-the-cast'],
-  [/as the seed of the reduce over "[^"]*" inside the reduce that fills it/, 'one-list'],
   [/is an object made before Object\.assign\(\) puts data into it/, 'copy-into-new'],
   [/is filled |Fill it |is handed on at line|is given data at line \d+ /, 'fill-where-read'],
   [/is returned at line \d+, and where it goes its methods/, 'return-what-is-read'],

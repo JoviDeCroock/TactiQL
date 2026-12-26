@@ -14,6 +14,12 @@ const MAYBE = 'const maybe = flag ? first : undefined;';
 /** `first` put into `rows`, a copy of `list`. */
 const filled = (code: string, comes = BOTH, before = ''): Program =>
   body(`const rows = [...list]; ${code} return <p>{rows.map((row) => row.text)}</p>;`, comes, before);
+const boxes = (code: string, comes = BOTH): Program =>
+  body(
+    `const rows = [...list]; ${code} return <p>{a.first().text}</p>;`,
+    comes,
+    "import { createBox, type Boxed } from 'box';",
+  );
 const spread = (object: string, comes = BOTH): Program =>
   body(`const it = ${object}; return <p>{it.todo.text}</p>;`, comes);
 /** An item of a list typed object, given back by a method. */
@@ -64,6 +70,48 @@ const PROGRAMS: Record<string, Program> = {
     'return <Row todo={first} />;',
     'first{author{name}}',
     'function Row(props: { todo: Todo; read?: Read }) { const { todo, read = readAuthor } = props; return <p>{read(todo)}</p>; }',
+  ),
+
+  'a push through a cast': filled('(rows as Todo[]).push(first);'),
+  'a push through `!`': filled('rows!.push(first);'),
+  'a push called with `?.(`': filled('rows.push?.(first);'),
+  'a push after a comment': filled('rows /* all of them */.push(first);'),
+  'a push into one or the other': filled('(rows ?? []).push(first);'),
+  'a push through a let': filled('let out = rows; out.push(first);'),
+  'a push through `??`': filled('const out = rows ?? []; out.push(first);'),
+  'a push through a name assigned later': filled('let out: Todo[] = []; if (flag) out = rows; out.push(first);'),
+  'a push through an object that holds it': filled('const held = { rows }; held.rows.push(first);'),
+  'a push through a Map it is set in': filled(
+    "const by = new Map<string, Todo[]>(); by.set('a', rows); by.get('a')!.push(first);",
+  ),
+  'a push through a ref': filled('const ref = useRef(rows); ref.current.push(first);'),
+  'a push into what a function gives back': filled(
+    'same(rows).push(first);',
+    BOTH,
+    'function same(rows: Todo[]) { return rows; }',
+  ),
+  'a let that takes nothing in': filled('let out = rows; if (flag) out = [];', 'list{text}'),
+  'a Map it is set in, given another list': filled(
+    "const by = new Map<string, Todo[]>(); by.set('a', rows); by.set('b', [first]);",
+    'list{text}',
+  ),
+  'two lists, one of them picked by a let': body(
+    'const open: Todo[] = [], done: Todo[] = []; for (const todo of list) { let into = open; if (todo.done) into = done; into.push(todo); } return <p>{[...open, ...done].map((todo) => todo.text)}</p>;',
+    'list{done text}',
+  ),
+  'a push through an angle cast': {
+    body: 'const rows = [...list]; (<Todo[]>rows).push(first); return rows.map((row) => row.text).join();',
+    comes: BOTH,
+    ts: true,
+  },
+  'a second box of a list given with satisfies': boxes(
+    'const a = createBox(rows); const b = createBox(rows satisfies Todo[]); b.add(first);',
+  ),
+  'a second box of a list under another name': boxes(
+    'const same = rows; const a = createBox(rows); const b = createBox(same); b.add(first);',
+  ),
+  'a second box that is written with satisfies': boxes(
+    'const a = createBox(rows); const b = createBox(rows) satisfies Boxed<Todo>; b.add(first);',
   ),
 
   'a list a flatMap callback writes out with a spread': body(

@@ -20,9 +20,6 @@ export function IeForm({ todo }: { todo: Todo }) {
 function ieFirst(g: Record<string, Todo>) { return Object.values(g).map((t) => t.text); }
 export function IeRecord() { return <ul>{ieFirst({ all: startQuery().todos({ limit: 5 })[0]! })}</ul>; }
 
-function ieAuthors(todos: readonly Todo[]) { return todos.reduce((all, t) => t.comments().reduce((all, c) => [...all, c.author], all) ?? all, [] as User[]); }
-export function IeAuthors() { return <ul>{ieAuthors(startQuery().todos({ limit: 5 })).map((u) => <li>{u.name}</li>)}</ul>; }
-
 const ieCells: Record<string, (todo: Todo) => string> = { text: (todo) => todo.text, author: (todo) => todo.author?.name ?? '' };
 export function IeCells({ column }: { column: string }) { return <ul>{startQuery().todos({ limit: 5 }).map((todo) => <li>{ieCells[column]?.(todo)}</li>)}</ul>; }
 

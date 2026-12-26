@@ -2,15 +2,17 @@
  * Lists, Maps and records filled after they are made: which statements and calls put data in (`fillsOf`), in this
  * module or another.
  */
-import type { CallLike, Value } from '../analysis-types.ts';
+import type { CallLike, FnNode, Value } from '../analysis-types.ts';
+import { lazyValue } from '../analyze-functions.ts';
 import { CYCLE, EMPTY } from '../analyze-tables.ts';
+import { type Lazy } from '../../checker/text-reads.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
-import { FILLER_CALLS, isExternalPath } from '../builtins.ts';
+import { isExternalPath } from '../builtins.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
-import { isFnNode, isWrapper, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
-import { elementOfContainer, fillAdvice, filledElsewhere, handedTo, helperFills, holdsContainers, isContainer, isContainerType, isEmptyContainer, isRecordType, nestedReduce, putsOf, skipOuterUp, syntacticPuts, takenOut } from './container-puts.ts';
+import { calleeMember, isFnNode, isWrapper, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
+import { elementOfContainer, fillAdvice, filledElsewhere, handedTo, helperFills, holdsContainers, isContainer, isContainerType, isEmptyContainer, isRecordType, putsOf, skipOuterUp, syntacticPuts, takenOut } from './container-puts.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 import { isEmptyLiteral, mergeLost, resolve, union } from '../resolution/traced-values.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
@@ -25,10 +27,14 @@ import { storageHint } from '../packages/selected-types.ts';
 import { hookName } from '../returns/settled-bindings.ts';
 import { isExternalCall } from '../spreads/actions.ts';
 import { isAssignment, isConstName, keepsWhatIsSet } from './assignments.ts';
+import { givesBack, keeperOf, seedOf, usesOfList } from './kept-again.ts';
 import { isDependencyList } from './held-state.ts';
 import { mayBeKey } from '../places/passed-arguments.ts';
 import { calleeBodies, implementationOf } from '../fragment-arguments.ts';
 import { valueCallees } from '../callbacks/function-values.ts';
+import { outermost } from '../owners/comparators.ts';
+import { valuesPut, writtenAt } from '../written-places.ts';
+import { fillNames } from './fill-names.ts';
 
 /**
  * A list, `Map` or `Set` the code makes (`const byId = new Map()`) with what is put into
@@ -43,8 +49,9 @@ export function withFills(mod: ModuleAnalysis, value: Value, name: Ast.Node, ini
   const label = (name as Ast.Identifier).text;
   const inner = skipOuter(mod, initializer);
   // `const acc = { open: [], done: [] }`: each list in it is filled through `acc.open`.
-  if (inner.kind === k.ObjectLiteralExpression && (inner as Ast.ObjectLiteralExpression).properties.length && value.members && !value.lazy) {
+  if (inner.kind === k.ObjectLiteralExpression && (inner as Ast.ObjectLiteralExpression).properties.length && (value.members || value.lazy)) {
     let members: Map<string, readonly Ast.Node[]> | undefined;
+    let lazy: Map<string, Lazy<Value>> | undefined;
     for (const property of (inner as Ast.ObjectLiteralExpression).properties) {
       if (property.kind !== k.PropertyAssignment || !isContainer(mod, (property as Ast.PropertyAssignment).initializer)) continue;
       const member = nameOfProperty(mod, property.name!);
@@ -52,10 +59,17 @@ export function withFills(mod: ModuleAnalysis, value: Value, name: Ast.Node, ini
       const fills = fillsOf(mod, name as Ast.Identifier, `${label}.${member}`, member);
       if (!fills?.length) continue;
       if (typeof fills === 'string') return { targets: EMPTY.targets, why: fills };
+      // (`{ open: [], ...given }`: what a spread after it may have put there is worked out when read.)
+      const given = value.lazy?.get(member);
+      if (given) {
+        const either: Map<string, Lazy<Value>> = lazy ??= new Map(value.lazy);
+        either.set(member, lazyValue(() => mergeLost(mod, [given(), union(mod, fills)])));
+        continue;
+      }
       const filled: Map<string, readonly Ast.Node[]> = members ??= new Map(value.members);
       filled.set(member, [...(filled.get(member) ?? []), ...fills]);
     }
-    return members ? { ...value, members } : value;
+    return members || lazy ? { ...value, members: members ?? value.members, lazy: lazy ?? value.lazy } : value;
   }
   // `const box = createBox(rows)`, `const fuse = new Fuse(rows)`: a package's object made of the data, filled through its
   // methods that take what it holds (`box.add(row)`, `fuse.setCollection(rows)`).
@@ -232,20 +246,16 @@ function sharedFills(mod: ModuleAnalysis, args: readonly Ast.Node[], name: Ast.N
   const out: Ast.Node[] = [];
   for (const arg of args) {
     const list = skipOuter(mod, arg);
-    const symbol = list.kind === k.Identifier ? mod.checker.getSymbolAtLocation(list) : undefined;
-    if (!symbol) continue;
-    for (const handle of symbolReferences(mod, symbol)) {
-      const reference = handle.resolve();
-      if (!reference || same(reference, list)) continue;
-      let at = reference;
-      while (at.parent && (at.parent.kind === k.ParenthesizedExpression || at.parent.kind === k.NonNullExpression || at.parent.kind === k.AsExpression)) at = at.parent;
+    if (list.kind !== k.Identifier) continue;
+    for (const reference of usesOfList(mod, list as Ast.Identifier)) {
+      if (same(reference, list)) continue;
+      const at = outermost(mod, reference);
       const made = at.parent;
       if (!made || (made.kind !== k.CallExpression && made.kind !== k.NewExpression) || !(made as Ast.CallExpression).arguments?.some((given) => same(given, at)) ||
           !packageCode(mod, made as CallLike)) continue;
       const typedBy = mod.facts.typeArguments(withoutNullish(mod, typeAt(mod, made)));
       if (!typedBy.length || takesIn(mod, withoutNullish(mod, typeAt(mod, made)), typedBy, false, 0) === 'none') continue;
-      let outer: Ast.Node = made;
-      while (outer.parent && (outer.parent.kind === k.ParenthesizedExpression || outer.parent.kind === k.NonNullExpression || outer.parent.kind === k.AsExpression)) outer = outer.parent;
+      const outer = outermost(mod, made);
       const held = outer.parent?.kind === k.VariableDeclaration && same((outer.parent as Ast.VariableDeclaration).initializer, outer) ? (outer.parent as Ast.VariableDeclaration).name : undefined;
       const kept = held && !same(held, name) ? packageContainer(mod, made, held) : undefined;
       if (!kept) {
@@ -331,31 +341,21 @@ function keptByHook(mod: ModuleAnalysis, call: Ast.CallExpression, depth: number
   if (depth >= 8) return false;
   const hook = hookName(mod, call.expression);
   if ((hook !== 'useRef' && hook !== 'useState') || !isExternalCall(mod, call)) return false;
-  let made: Ast.Node = call;
-  while (made.parent && (made.parent.kind === k.ParenthesizedExpression || made.parent.kind === k.NonNullExpression || made.parent.kind === k.AsExpression ||
-    made.parent.kind === k.SatisfiesExpression)) made = made.parent;
+  const made = outermost(mod, call);
   const declaration = made.parent;
   if (declaration?.kind !== k.VariableDeclaration || !same((declaration as Ast.VariableDeclaration).initializer, made)) return false;
   const bound = (declaration as Ast.VariableDeclaration).name;
-  const outer = (at: Ast.Node) => {
-    let node = at;
-    while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.NonNullExpression || node.parent.kind === k.AsExpression ||
-      node.parent.kind === k.SatisfiesExpression)) node = node.parent;
-    return node;
-  };
   if (hook === 'useRef' && bound.kind === k.Identifier) {
     const ref = mod.checker.getSymbolAtLocation(bound);
     if (!ref) return false;
     for (const handle of symbolReferences(mod, ref)) {
       const reference = handle.resolve();
       if (!reference || same(reference, bound)) continue;
-      const at = outer(reference);
+      const at = outermost(mod, reference);
       const access = at.parent;
       if (access?.kind === k.PropertyAccessExpression && same((access as Ast.PropertyAccessExpression).expression, at) && (access as Ast.PropertyAccessExpression).name.text === 'current') {
         // (Set to another object, `ref.current = other`: that one is the ref's from then on, and this one holds what it did.)
-        const current = outer(access);
-        const set = current.parent;
-        if (!(set && isAssignment(mod, set) && same(set.left, current))) to.put(current);
+        if (!writtenAt(mod, access)) to.put(outermost(mod, access));
       } else if (!isDependencyList(mod, access)) to.hidden(call);
     }
     return true;
@@ -396,36 +396,25 @@ function namesGiven(mod: ModuleAnalysis): ReadonlySet<string> {
   return names;
 }
 
-/** This filter only inspects the source text. Bindings with the same spelling
- * share it; their actual writes are still resolved in their own lexical scopes. */
+/**
+ * Whether the checker has to be asked what is put into a binding of this name, or into its `member`: 'none' where nothing
+ * is, by the syntax alone (see `fillNames`); 'local' where only its own names are; 'references' where a list taken out of
+ * it, a copy, something it is kept in or a function given it may be filled. Bindings of one name share the answer.
+ */
 function fillSearch(mod: ModuleAnalysis, name: string, member: string | undefined): 'none' | 'local' | 'references' {
-  const escaped = name.replaceAll('$', '\\$');
-  // A cheap filter before asking the checker for references: the module puts something into it
-  // (`list.push(...)`, `(open ? a : b).push(...)`, `acc.open.push(...)`, `list[i] = ...`), or names it again (`const out = list`).
-  const text = mod.sourceFile.text;
-  const path = member ? `\\s*\\.\\s*${member.replaceAll('$', '\\$')}` : '';
-  // Its lists taken out, where they may be filled (`m.values()`, `m.forEach(...)`, `Object.values(m)`, `for (... of m)`, `[...m]`), or it handed to a function.
-  const takenOutText = new RegExp(`(^|[^\\w$])${escaped}\\s*\\.\\s*(values|entries|forEach|map|flatMap|filter|find|findLast|some|every|reduce|reduceRight|at|pop|shift)\\s*\\(|` +
-    `(\\bof\\s+|\\.\\.\\.\\s*|[(,]\\s*)${escaped}\\s*[),\\]]`);
-  // (Only where something else is filled: a list taken out, or a function given it.)
-  let elsewhere = false;
-  if (!member && takenOutText.test(text)) {
-    mod.fillerNames ??= new Set(Array.from(text.matchAll(FILLER_CALLS), (match) => match[1]!));
-    // (Also something else of the same name: `function add(items, todo) { items.push(todo); }`, given another `items`.)
-    elsewhere = mod.fillerNames.size > (mod.fillerNames.has(name) ? 1 : 0) || (mod.fillerNames.has(name) && namesGiven(mod).has(name));
+  const { filled, fillers, again, takenOut, copied, members, kept } = fillNames(mod);
+  if (member ? members.has(`${name}\0${member}`) : copied.has(name)) return 'references';
+  // (Only where something else is filled: a list taken out, or a function given it. Also something else of the same name:
+  // `function add(items, todo) { items.push(todo); }`, given another `items`.)
+  if (!member && takenOut.has(name) && (fillers.size > (fillers.has(name) ? 1 : 0) || (fillers.has(name) && namesGiven(mod).has(name)))) return 'references';
+  // Kept in an object or a list that is filled (`const lists = { open }; lists.open.push(todo)`).
+  if (!member && kept.has(name) && [...fillers].some((each) => each !== name || namesGiven(mod).has(name))) return 'references';
+  const names = new Set([name]);
+  for (const each of names) {
+    if (filled.has(each)) return 'local';
+    for (const other of again.get(each) ?? []) names.add(other);
   }
-  // Copied (`new Map(groups)`): the copy holds the same lists, and may be filled however it is named.
-  const copied = !member && new RegExp(`new\\s+(Map|Set|WeakMap|WeakSet|Array)\\s*(<[^(]*>)?\\s*\\(\\s*${escaped}\\s*[,)]`).test(text);
-  // A member's list named again (`const out = acc.open`): found through the checker (see `fillsOf`).
-  const aliased = !!member && new RegExp(`=\\s*${escaped}${path}\\s*[;\\n]`).test(text);
-  if (!new RegExp(`(^|[^\\w$])${escaped}${path}\\s*(:[^;)]*)?(\\)\\s*)?([!?]?\\s*\\.\\s*(push|unshift|splice|fill|set|add)\\s*\\(|\\[[^\\]]*\\]\\s*(\\?\\?|\\|\\||&&)?=[^=])`).test(text) &&
-      (member || !new RegExp(`=\\s*${escaped}\\s*[;\\n]`).test(text)) && !aliased &&
-      // A list kept in it, filled where it is read by key (`m.get(key)!.push(todo)`, `(rec[key] ??= []).push(todo)`).
-      (member || !new RegExp(`(^|[^\\w$])${escaped}\\s*(\\[|\\.\\s*get\\s*\\(|[!?]?\\s*\\.\\s*[\\w$]+\\s*([!?]?\\s*\\.\\s*(push|unshift|splice|fill|set|add)\\s*\\(|(\\?\\?|\\|\\|)=))`).test(text)) &&
-      // Its member filled through a key computed where it is filled (`groups[todo.done ? 'a' : 'b'].push(todo)`).
-      !(member && new RegExp(`(^|[^\\w$])${escaped}\\s*\\[[^\\]]*\\]\\s*\\.\\s*(push|unshift|splice|fill|set|add)\\s*\\(`).test(text)) &&
-      !elsewhere && !copied) return 'none';
-  return elsewhere || copied || aliased ? 'references' : 'local';
+  return 'none';
 }
 
 /**
@@ -482,32 +471,20 @@ export function fillsOf(mod: ModuleAnalysis, name: Ast.Identifier, label: string
         'where its methods may put data into it that the compiler does not follow. Fill it where it is read, with its methods that take the data, and pass on what is read of it';
     }
     if (!force || !escape) return undefined;
-    const nested = nestedReduce(mod, label, escape);
-    if (nested) return nested;
     return `"${label}" is handed on at line ${lineOf(mod, escape)} ("${shortText(mod, escape.parent!.kind === k.ShorthandPropertyAssignment ? escape.parent!.parent! : escape.parent!)}"), where code may put schema data into it that the compiler does not follow. ` +
       fillAdvice(mod, name, label, escape);
   }
   if (!escape) return puts;
-  const nested = nestedReduce(mod, label, escape);
-  if (nested) return nested;
   return `"${label}" is filled at line ${lineOf(mod, filled[0]!)}, and handed on at line ${lineOf(mod, escape)} ("${shortText(mod, escape.parent!.kind === k.ShorthandPropertyAssignment ? escape.parent!.parent! : escape.parent!)}"), ` +
     'where code may put other data into it. ' + (typedBy ? 'Fill it where it is read, with its methods that take the data, and pass on what is read of it' : fillAdvice(mod, name, label, escape));
 }
 
-/** A node with the parentheses, `!`, `as` and `satisfies` around it. */
-function unwrapped(mod: ModuleAnalysis, start: Ast.Node): Ast.Node {
-  const k = mod.kind;
-  let node = start;
-  while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.NonNullExpression || node.parent.kind === k.AsExpression ||
-    node.parent.kind === k.SatisfiesExpression)) node = node.parent;
-  return node;
-}
-
-function fillPutBy(mod: ModuleAnalysis, f: FillSearch, access: Ast.PropertyAccessExpression): void {
+function fillPutBy(mod: ModuleAnalysis, f: FillSearch, access: Ast.PropertyAccessExpression | Ast.ElementAccessExpression): void {
   const k = mod.kind;
   const { label, typedBy, filled } = f;
-  const call = access.parent;
-  const called = call?.kind === k.CallExpression && same((call as Ast.CallExpression).expression, access);
+  const callee = outermost(mod, access);
+  const call = callee.parent;
+  const called = call?.kind === k.CallExpression && same((call as Ast.CallExpression).expression, callee);
   // A package's object: what its method takes where its type is what the object holds (`add(doc: T)`, `reset(docs: T[])`).
   // Taken another way (`from(() => docs)`), or given back in something that takes more (`group()`, a builder's `this`,
   // a list of its own changed in place: `rows().push(doc)`, `items.push(doc)`), or a method taken off it (`box.add.bind(box)`,
@@ -522,16 +499,15 @@ function fillPutBy(mod: ModuleAnalysis, f: FillSearch, access: Ast.PropertyAcces
         if (ways.some((way) => way !== 'none')) mod.packageFills.set(keyOf(arg), mod.fillMadeBy);
       });
     } else {
-      const set = unwrapped(mod, access).parent;
-      if (set && isAssignment(mod, set) && same(set.left, unwrapped(mod, access))) return;
+      if (writtenAt(mod, access)) return;
     }
     const at = called ? call! : access;
     const result = withoutNullish(mod, typeAt(mod, at));
     if (!mod.facts.isArray(result) && !mod.checker.isTupleType(result) && takesIn(mod, result, typedBy, false, 0) !== 'none') f.hiddenBy ??= at;
     else if (mod.facts.isArray(result) && takesIn(mod, result, typedBy, true, 0) !== 'none') {
-      const outer = unwrapped(mod, at).parent;
+      const outer = outermost(mod, at).parent;
       if (outer?.kind === k.PropertyAccessExpression && ['push', 'unshift', 'splice', 'fill', 'copyWithin'].includes((outer as Ast.PropertyAccessExpression).name.text) ||
-          outer?.kind === k.ElementAccessExpression && outer.parent && isAssignment(mod, outer.parent) && same(outer.parent.left, outer) ||
+          outer?.kind === k.ElementAccessExpression && writtenAt(mod, outer) ||
           outer?.kind === k.VariableDeclaration && (outer as Ast.VariableDeclaration).name.kind === k.Identifier && !isConstName(mod, (outer as Ast.VariableDeclaration).name)) {
         f.hiddenBy ??= at;
       } else if (outer?.kind === k.VariableDeclaration && (outer as Ast.VariableDeclaration).name.kind === k.Identifier) {
@@ -543,7 +519,7 @@ function fillPutBy(mod: ModuleAnalysis, f: FillSearch, access: Ast.PropertyAcces
     return;
   }
   if (!called) return;
-  const method = access.name.text;
+  const method = calleeMember(mod, access)?.name;
   const args = (call as Ast.CallExpression).arguments;
   if (method === 'push' || method === 'unshift' || method === 'add') filled.push(...args);
   else if (method === 'splice') filled.push(...args.slice(2));
@@ -557,23 +533,23 @@ function fillPutBy(mod: ModuleAnalysis, f: FillSearch, access: Ast.PropertyAcces
 function fillScan(mod: ModuleAnalysis, f: FillSearch, binding: Ast.Node, owner: Sync.Symbol, depth: number, shared = false): void {
   const k = mod.kind;
   const { member } = f;
+  f.scanned.add(owner.id);
   for (const handle of symbolReferences(mod, owner)) {
     const reference = handle.resolve();
-    if (!reference || same(reference, binding)) continue;
-    let node = unwrapped(mod, reference);
+    // (Its declaration, where it is followed from an assignment: `let into = open; into = done`.)
+    if (!reference || same(reference, binding) || (reference.parent?.kind === k.VariableDeclaration && same((reference.parent as Ast.VariableDeclaration).name, reference))) continue;
+    let node = outermost(mod, reference);
     if (member) {
       // Only `acc.open` puts into or hands on the list; `acc.done` is another, and `acc` handed on hands on all of them.
       const access = node.parent;
       if (access?.kind === k.PropertyAccessExpression && same((access as Ast.PropertyAccessExpression).expression, node)) {
         if ((access as Ast.PropertyAccessExpression).name.text !== member) continue;
-        node = unwrapped(mod, access);
+        node = outermost(mod, access);
       } else if (access?.kind === k.ElementAccessExpression && same((access as Ast.ElementAccessExpression).expression, node)) {
         // `groups[todo.done ? 'a' : 'b']` is this member's list when the key may name it, another's when it cannot;
         // written whole (`groups[key] = list`), it may be any.
-        const outer = unwrapped(mod, access).parent;
-        const assigned = !!outer && isAssignment(mod, outer) && same(skipOuter(mod, outer.left), access);
-        if (assigned) f.escape ??= node;
-        else if (mayBeKey(mod, (access as Ast.ElementAccessExpression).argumentExpression, member)) fillUse(mod, f, unwrapped(mod, access), depth);
+        if (writtenAt(mod, access)) f.escape ??= node;
+        else if (mayBeKey(mod, (access as Ast.ElementAccessExpression).argumentExpression, member)) fillUse(mod, f, outermost(mod, access), depth);
         continue;
       }
     }
@@ -612,13 +588,13 @@ function fillUse(mod: ModuleAnalysis, f: FillSearch, start: Ast.Node, depth: num
   if (!member && !typedBy) {
     // A list in it (`m.get(key)!.push(todo)`, `(rec[key] ??= []).push(todo)`, `const list = rec[key] ?? (rec[key] = [])`):
     // what is put into that list is put into it (what reads it hands out the lists' items too).
-    const element = elementOfContainer(mod, node, (at: Ast.Node) => unwrapped(mod, at));
+    const element = elementOfContainer(mod, node, (at: Ast.Node) => outermost(mod, at));
     // `rows[1] ??= todo`: put in where nothing was there.
-    const place = node.parent?.kind === k.ElementAccessExpression || node.parent?.kind === k.PropertyAccessExpression ? unwrapped(mod, node.parent) : undefined;
-    if (!shared && element && place?.parent && isAssignment(mod, place.parent) && same(place.parent.left, place) && keepsWhatIsSet(mod, place.parent)) filled.push(place.parent.right);
+    const place = node.parent?.kind === k.ElementAccessExpression || node.parent?.kind === k.PropertyAccessExpression ? node.parent : undefined;
+    if (!shared && element && place) putThere(mod, f, place);
     if (element) {
       let at = element;
-      while (at.parent?.kind === k.ConditionalExpression && !same((at.parent as Ast.ConditionalExpression).condition, at)) at = unwrapped(mod, at.parent);
+      while (at.parent?.kind === k.ConditionalExpression && !same((at.parent as Ast.ConditionalExpression).condition, at)) at = outermost(mod, at.parent);
       const up = at.parent;
       if (up?.kind === k.VariableDeclaration && same((up as Ast.VariableDeclaration).initializer, at) && (up as Ast.VariableDeclaration).name.kind === k.Identifier) {
         // (An item, `const selected = byId.get(id)`, is data: what is written into it is said there.)
@@ -628,19 +604,27 @@ function fillUse(mod: ModuleAnalysis, f: FillSearch, start: Ast.Node, depth: num
       return;
     }
     // Lists taken out of it (`for (const list of m.values())`, `m.forEach((list) => ...)`, `Object.values(rec)`).
-    const taken = takenOut(mod, node, (at: Ast.Node) => unwrapped(mod, at));
+    const taken = takenOut(mod, node, (at: Ast.Node) => outermost(mod, at));
     if (taken) {
       for (const item of taken) fillList(mod, f, item, depth);
       return;
     }
   }
-  // `(open ? a : b).push(todo)`: either one is filled. (A package's object after a test, `return ok && box`: where the
-  // whole goes, it goes.)
-  const after = (at: Ast.Node) => !!typedBy && at.parent?.kind === k.BinaryExpression && same((at.parent as Ast.BinaryExpression).right, at) &&
-    [k.AmpersandAmpersandToken, k.BarBarToken, k.QuestionQuestionToken].includes((at.parent as Ast.BinaryExpression).operatorToken.kind);
-  while ((node.parent?.kind === k.ConditionalExpression && !same((node.parent as Ast.ConditionalExpression).condition, node)) || after(node)) node = unwrapped(mod, node.parent!);
+  // `(open ? a : b).push(todo)`, `(rows ?? []).push(todo)`: any of them is filled. Where the whole goes, it goes (`return ok && box`).
+  for (;;) {
+    const up = node.parent;
+    if (up?.kind === k.ConditionalExpression ? same((up as Ast.ConditionalExpression).condition, node) : !up || !givesOperand(mod, up, node)) break;
+    // `into = rows`: one more name for it.
+    if (isAssignment(mod, up!)) {
+      const name = skipOuter(mod, up.left);
+      if (name.kind !== k.Identifier) break;
+      fillAgain(mod, f, node, name as Ast.Identifier, depth, shared);
+    }
+    node = outermost(mod, up!);
+  }
   const parent = node.parent;
-  if (!parent) return;
+  // (`into = rows;`, `ok && add(rows);`: what the whole gives goes nowhere. A call as it is, `lists.forEach(fill);`, is where it goes.)
+  if (!parent || (parent.kind === k.ExpressionStatement && !same(node, start))) return;
   // A list of a hook's dependencies (`useEffect(() => ..., [box])`): React compares what is in it, nothing reads through it.
   if (isDependencyList(mod, parent)) return;
   // Rendered, or a prop (`<List rows={open} />`): a component of the project that puts data into it is refused there.
@@ -654,9 +638,8 @@ function fillUse(mod: ModuleAnalysis, f: FillSearch, start: Ast.Node, depth: num
   if (parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, node)) {
     if (shared) return;
     // `rec.own = todo` on a record puts it in, as `rec[key] = todo` does.
-    const outer = parent.parent;
-    if (!member && outer && isAssignment(mod, outer) && same(outer.left, parent) && keepsWhatIsSet(mod, outer) && isRecordType(mod, typeAt(mod, node))) {
-      filled.push(outer.right);
+    if (!member && writtenAt(mod, parent) && isRecordType(mod, typeAt(mod, node))) {
+      putThere(mod, f, parent);
       return;
     }
     fillPutBy(mod, f, parent as Ast.PropertyAccessExpression);
@@ -671,9 +654,10 @@ function fillUse(mod: ModuleAnalysis, f: FillSearch, start: Ast.Node, depth: num
         .includes((parent as Ast.BinaryExpression).operatorToken.kind))) return;
   if (parent.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, node)) {
     // `list[i] = todo` puts it in; `list[0]` reads. (A package's object by key, `box['add'](todo)`: not followed.)
-    const outer = parent.parent;
-    if (!shared && outer && isAssignment(mod, outer) && same(outer.left, parent) && keepsWhatIsSet(mod, outer)) filled.push(outer.right);
+    if (!shared && writtenAt(mod, parent)) putThere(mod, f, parent);
     else if (typedBy) f.hiddenBy ??= parent;
+    // `list['push'](todo)`: as `list.push(todo)`.
+    else if (!shared) fillPutBy(mod, f, parent as Ast.ElementAccessExpression);
     return;
   }
   // Assigned (`list = list.concat(todo)`): what it is assigned is followed with the binding's writes.
@@ -729,16 +713,9 @@ function fillUse(mod: ModuleAnalysis, f: FillSearch, start: Ast.Node, depth: num
       return;
     }
     // Another name for it (`const out = list`): what goes through that name counts too. (For a member, `const out =
-    // acc.open`, the list itself.)
-    if (member && declared.kind === k.Identifier && isConstName(mod, declared) && depth < 8) {
-      const through = fillsOf(mod, declared as Ast.Identifier, label, undefined, true, typedBy);
-      if (typeof through === 'string') f.heldWhy ??= through;
-      else if (through) filled.push(...through);
-      return;
-    }
-    const alias = !member && declared.kind === k.Identifier && isConstName(mod, declared) ? mod.checker.getSymbolAtLocation(declared) : undefined;
-    if (alias && depth < 8) {
-      fillScan(mod, f, declared, alias, depth + 1, shared);
+    // acc.open`, the list itself.) A `let` too, whatever else it is set to: what goes through it may go into either.
+    if (declared.kind === k.Identifier) {
+      fillAgain(mod, f, node, declared as Ast.Identifier, depth, shared);
       return;
     }
   }
@@ -746,7 +723,7 @@ function fillUse(mod: ModuleAnalysis, f: FillSearch, start: Ast.Node, depth: num
   // into them through it is put into these. What is put into the copy itself (`copy.set(key, other)`) is not (see `shared`).
   if (!member && parent.kind === k.NewExpression && isContainer(mod, parent) && same((parent as Ast.NewExpression).arguments?.[0], node) && depth < 8) {
     // Held in a `let` too: what it holds later only adds.
-    const copy = unwrapped(mod, parent);
+    const copy = outermost(mod, parent);
     const declared = copy.parent?.kind === k.VariableDeclaration && same((copy.parent as Ast.VariableDeclaration).initializer, copy) ? (copy.parent as Ast.VariableDeclaration).name : undefined;
     const alias = declared?.kind === k.Identifier ? mod.checker.getSymbolAtLocation(declared) : undefined;
     if (alias) fillScan(mod, f, declared!, alias, depth + 1, true);
@@ -759,13 +736,46 @@ function fillUse(mod: ModuleAnalysis, f: FillSearch, start: Ast.Node, depth: num
     hidden: (at) => { f.hiddenBy ??= at; },
   })) return;
   if ((parent.kind === k.CallExpression || parent.kind === k.NewExpression) && !same((parent as Ast.CallExpression).expression, node)) {
-    if (fillCall(mod, f, node, parent)) return;
+    if (fillCall(mod, f, node, parent, depth, shared)) return;
   }
   f.escape ??= node;
 }
 
+/** Whether an expression may be one of its operands as it is: `a ?? b`, `a || b`, `a && b` (the right), `(a, b)`, `x = b`, `x ??= b`. */
+function givesOperand(mod: ModuleAnalysis, node: Ast.Node, operand: Ast.Node): boolean {
+  const k = mod.kind;
+  if (node.kind !== k.BinaryExpression) return false;
+  const { right, operatorToken: { kind: operator } } = node as Ast.BinaryExpression;
+  if (operator === k.BarBarToken || operator === k.QuestionQuestionToken) return true;
+  return same(right, operand) && (operator === k.AmpersandAmpersandToken || operator === k.CommaToken || (isAssignment(mod, node) && keepsWhatIsSet(mod, node)));
+}
+
+/** One more name for the container, or for the member of it that is searched for (`const out = acc.open`): what goes through that name goes into it. */
+function fillAgain(mod: ModuleAnalysis, f: FillSearch, node: Ast.Node, name: Ast.Identifier, depth: number, shared: boolean): void {
+  if (depth >= 8) {
+    f.escape ??= node;
+    return;
+  }
+  if (f.member && skipOuter(mod, node).kind !== mod.kind.Identifier) {
+    const through = fillsOf(mod, name, f.label, undefined, true, f.typedBy);
+    if (typeof through === 'string') f.heldWhy ??= through;
+    else if (through) f.filled.push(...through);
+    return;
+  }
+  const symbol = mod.checker.getSymbolAtLocation(name);
+  if (!symbol) f.escape ??= node;
+  else if (!f.scanned.has(symbol.id)) fillScan(mod, f, name, symbol, depth + 1, shared);
+}
+
+/** What an assignment, a pattern or a loop puts at a place of the container (`rows[0] = todo`, `[rows[0]] = [todo]`). */
+function putThere(mod: ModuleAnalysis, f: FillSearch, place: Ast.Node): void {
+  const put = valuesPut(mod, place);
+  if (put) f.filled.push(...put);
+  else if (put === undefined) f.hiddenBy ??= writtenAt(mod, place);
+}
+
 /** A call or `new` it is handed to (not the one it is the callee of): what the function puts in. True where that settles it. */
-function fillCall(mod: ModuleAnalysis, f: FillSearch, node: Ast.Node, parent: Ast.Node): boolean {
+function fillCall(mod: ModuleAnalysis, f: FillSearch, node: Ast.Node, parent: Ast.Node, depth: number, shared: boolean): boolean {
   const k = mod.kind;
   const { label, member, typedBy, filled } = f;
   // `Array.prototype.push.call(list, todo)`: a method run on it, which may put data in.
@@ -773,12 +783,14 @@ function fillCall(mod: ModuleAnalysis, f: FillSearch, node: Ast.Node, parent: As
   // (The container itself, not the member filled.)
   const whole = node.kind === k.Identifier;
   const indirect = callee.kind === k.PropertyAccessExpression && ['call', 'apply'].includes((callee as Ast.PropertyAccessExpression).name.text);
+  if (!typedBy && !shared && depth < 8 && parent.kind === k.CallExpression && !(member && whole)) fillKept(mod, f, node, parent as Ast.CallExpression, depth);
   // `const add = flag ? addTodo : addOther; add(list, todo)`: what each function it may be puts in, not the one the
   // checker names; one the compiler cannot follow, or code that does not show what it puts in, hands it on.
   const values = !indirect && parent.kind === k.CallExpression ? valueCallees(mod, parent as Ast.CallExpression) : undefined;
   if (values) {
     const fns = values.unknown || (member && whole) ? [] : values.fns.map((fn) => implementationOf(mod, fn) ?? fn);
     const puts = fns.map((fn) => (fn.body ? helperFills(mod, parent as Ast.CallExpression, fn, node, label, typedBy) : undefined));
+    if (fns.length) fillBack(mod, f, node, parent as Ast.CallExpression, fns, depth, shared);
     if (fns.length && puts.every((put) => put !== undefined)) {
       for (const put of puts) {
         if (typeof put === 'string') f.heldWhy ??= put;
@@ -805,6 +817,7 @@ function fillCall(mod: ModuleAnalysis, f: FillSearch, node: Ast.Node, parent: As
   }
   // A function of this module that fills it (`addTo(groups, key, todo)`): what it puts in, as this call passes it.
   if (!indirect && fn && isFnNode(mod, fn) && parent.kind === k.CallExpression) {
+    fillBack(mod, f, node, parent as Ast.CallExpression, [fn], depth, shared);
     const put = helperFills(mod, parent as Ast.CallExpression, fn, node, label, typedBy, whole ? member : undefined);
     if (put) {
       if (typeof put === 'string') f.heldWhy ??= put;
@@ -812,7 +825,37 @@ function fillCall(mod: ModuleAnalysis, f: FillSearch, node: Ast.Node, parent: As
       return true;
     }
   }
-return false;
+  return false;
+}
+
+/**
+ * The list kept in something else (`by.set('a', rows)`, `lists.push(rows)`, `useRef(rows)`): what is put into it there
+ * (`by.get('a')!.push(todo)`) goes into it. What is put into the other itself does not.
+ */
+function fillKept(mod: ModuleAnalysis, f: FillSearch, node: Ast.Node, call: Ast.CallExpression, depth: number): void {
+  const inside = new FillSearch(f.label, undefined, undefined);
+  for (const id of f.scanned) inside.scanned.add(id);
+  // The seed of a reduce is the first parameter of its callback (`todos.reduce((all, todo) => { all.push(todo); return all; }, rows)`).
+  const seeded = seedOf(mod, call, node);
+  const carried = seeded && mod.checker.getSymbolAtLocation(seeded);
+  if (carried && !f.scanned.has(carried.id)) fillScan(mod, f, seeded, carried, depth + 1);
+  const keeper = keeperOf(mod, call);
+  const symbol = keeper && mod.checker.getSymbolAtLocation(keeper);
+  if (symbol && !inside.scanned.has(symbol.id)) fillScan(mod, inside, keeper, symbol, depth + 1, true);
+  if (!keeper) keptByHook(mod, call, depth, {
+    put: (current) => fillUse(mod, inside, current, depth + 1),
+    held: (binding, kept) => fillScan(mod, inside, binding, kept, depth + 1),
+    hidden: () => undefined,
+  });
+  f.filled.push(...inside.filled);
+}
+
+/** The list given back by a function it is passed to (`add(rows, todo).push(other)`): the call is one more name for it. */
+function fillBack(mod: ModuleAnalysis, f: FillSearch, node: Ast.Node, call: Ast.CallExpression, fns: readonly FnNode[], depth: number, shared: boolean): void {
+  const index = call.arguments.findIndex((arg) => same(arg, node));
+  if (index < 0 || (f.member && node.kind === mod.kind.Identifier) || depth >= 8 || !fns.some((fn) => givesBack(mod, fn, index))) return;
+  const back = outermost(mod, call);
+  if (back.parent?.kind !== mod.kind.ExpressionStatement) fillUse(mod, f, back, depth + 1, shared);
 }
 
 /** What one search of `fillsOf` has found so far, as it follows the uses of a container. */
@@ -824,6 +867,8 @@ class FillSearch {
   // (A package's object given data some other way than as what it holds: `from(() => rows)`, `group().add(row)`.)
   hiddenBy: Ast.Node | undefined;
   heldWhy: string | undefined;
+  /** The bindings whose uses are looked at already (`a = b; b = a`). */
+  readonly scanned = new Set<number>();
   readonly label: string;
   readonly member: string | undefined;
   readonly typedBy: readonly Sync.Type[] | undefined;

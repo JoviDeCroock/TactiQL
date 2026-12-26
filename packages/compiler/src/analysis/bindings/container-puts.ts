@@ -8,13 +8,14 @@ import type { Ast, Sync } from '../../checker/backend.ts';
 import { NEW_LISTS, FILLERS, isExternalPath, ITEM_CALLBACKS, ONE_ITEM, RETURNS_RECEIVER, SAME_ITEMS } from '../builtins.ts';
 import { same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
-import { calleeMember, isFunctionBoundary, isFunctionLiteral, skipOuter, textOf } from '../syntax-helpers.ts';
-import { outermost } from '../owners/comparators.ts';
+import { calleeMember, isFunctionBoundary, isFunctionLiteral, isWrapper, skipOuter, textOf } from '../syntax-helpers.ts';
 import { shortText } from '../provenance.ts';
 import { lineOf } from '../resolution/lost-reads.ts';
 import { declarationOf, typeAt, withoutNullishType } from '../checker-access.ts';
 import { calleeBodies } from '../fragment-arguments.ts';
 import { isAssignment } from './assignments.ts';
+import { placesWritten, valuesPut } from '../written-places.ts';
+import { valuesOf } from './fill-names.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
 import { heldTypenames } from '../resolution/loose-values.ts';
 import { functionName, nameOfProperty } from '../module-syntax.ts';
@@ -28,50 +29,6 @@ import { mayBeKey } from '../places/passed-arguments.ts';
 export interface HandedCall {
   call: Ast.CallExpression;
   index: number;
-}
-
-/**
- * The accumulator of a reduce handed on as the seed of another reduce inside its callback (`todos.reduce((all, todo) =>
- * todo.comments()?.reduce((all, comment) => ..., all) ?? all, [])`): what to write instead, one list reduced once.
- */
-export function nestedReduce(mod: ModuleAnalysis, label: string, escape: Ast.Node): string | undefined {
-  const k = mod.kind;
-  let callback: Ast.Node | undefined = escape.parent;
-  while (callback && !isFunctionLiteral(mod, callback)) callback = callback.parent;
-  const accumulator = callback && (callback as FnNode).parameters[0]?.name;
-  if (accumulator?.kind !== k.Identifier || textOf(mod, accumulator) !== label) return undefined;
-  const outer = skipOuterUp(mod, callback!.parent);
-  const outerMember = outer.kind === k.CallExpression && same((outer as Ast.CallExpression).arguments[0], outermost(mod, callback!))
-    ? calleeMember(mod, (outer as Ast.CallExpression).expression) : undefined;
-  if (!outerMember?.name?.startsWith('reduce') || !outerMember.receiver) return undefined;
-  // The reduce inside the callback that is seeded with the accumulator.
-  let inner: { call: Ast.CallExpression; receiver: Ast.Node } | undefined;
-  const visit = (node: Ast.Node): void => {
-    if (inner) return;
-    if (node.kind === k.CallExpression) {
-      const call = node as Ast.CallExpression;
-      const member = calleeMember(mod, call.expression);
-      const seed = call.arguments[1] && skipOuter(mod, call.arguments[1]);
-      if (member?.name?.startsWith('reduce') && member.receiver && seed?.kind === k.Identifier && textOf(mod, seed) === label) {
-        inner = { call, receiver: member.receiver };
-        return;
-      }
-    }
-    node.forEachChild(visit);
-  };
-  visit((callback as FnNode).body!);
-  if (!inner) return undefined;
-  const { call, receiver } = inner;
-  const item = (callback as FnNode).parameters[1]?.name;
-  const items = shortText(mod, receiver);
-  // `todo.comments()?.reduce(...)`: the list may be missing.
-  const each = (call.expression as Ast.PropertyAccessExpression).questionDotToken ? `${items} ?? []` : items;
-  const flat = item?.kind === k.Identifier
-    ? `${shortText(mod, outerMember.receiver)}.flatMap((${textOf(mod, item)}) => ${each}).reduce(...)`
-    : `list.flatMap((item) => ${each}).reduce(...)`;
-  return `"${label}" is handed on at line ${lineOf(mod, call)} as the seed of the reduce over "${items}" inside the ` +
-    `reduce that fills it, and the compiler does not follow what that reduce puts into it. Make one list of the items first and ` +
-    `reduce it once: ${flat}`;
 }
 
 /**
@@ -113,7 +70,11 @@ export function elementOfContainer(mod: ModuleAnalysis, container: Ast.Node, unw
   const k = mod.kind;
   const parent = container.parent;
   let element: Ast.Node | undefined;
-  if (parent?.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, container)) element = parent;
+  // (Not a method by its name: `rows['push'](todo)`.)
+  if (parent?.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, container)) {
+    const callee = unwrap(parent);
+    if (callee.parent?.kind !== k.CallExpression || !same((callee.parent as Ast.CallExpression).expression, callee)) element = parent;
+  }
   else if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, container) &&
       (parent as Ast.PropertyAccessExpression).name.text === 'get' && parent.parent?.kind === k.CallExpression &&
       same((parent.parent as Ast.CallExpression).expression, parent)) element = parent.parent;
@@ -305,7 +266,7 @@ export function putsOf(mod: ModuleAnalysis, fn: FnNode, index: number, member?: 
   // (`extra = other; rows.push(extra)`: not what the call gives.)
   const assigned = new Set<string>();
   const assignments = (node: Ast.Node): void => {
-    if (isAssignment(mod, node) && node.left.kind === k.Identifier) assigned.add((node.left as Ast.Identifier).text);
+    for (const place of placesWritten(mod, node)) if (place.kind === k.Identifier) assigned.add((place as Ast.Identifier).text);
     node.forEachChild(assignments);
   };
   assignments(fn.body);
@@ -519,6 +480,9 @@ export function syntacticPuts(mod: ModuleAnalysis, name: Ast.Identifier, member:
     if (inner.kind === k.ConditionalExpression) {
       return named((inner as Ast.ConditionalExpression).whenTrue) || named((inner as Ast.ConditionalExpression).whenFalse);
     }
+    // `rows ?? []`, `into = rows`, `rec[key] ??= []`, `rec[key] ?? (rec[key] = [])`.
+    const values = inner.kind === k.BinaryExpression ? valuesOf(mod, inner) : undefined;
+    if (values && values[0] !== inner) return values.some(named);
     if (wide && (inner.kind === k.Identifier ? lists.has((inner as Ast.Identifier).text) : partOf(mod, inner, named, whole))) return true;
     if (member) {
       // `groups[todo.done ? 'a' : 'b']`: the member, when the key may name it.
@@ -537,11 +501,6 @@ export function syntacticPuts(mod: ModuleAnalysis, name: Ast.Identifier, member:
       const get = calleeMember(mod, (inner as Ast.CallExpression).expression);
       return get?.name === 'get' && named(get.receiver);
     }
-    if (inner.kind === k.BinaryExpression) {
-      const operator = (inner as Ast.BinaryExpression).operatorToken.kind;
-      return [k.QuestionQuestionToken, k.BarBarToken, k.QuestionQuestionEqualsToken, k.BarBarEqualsToken].includes(operator) &&
-        named((inner as Ast.BinaryExpression).left);
-    }
     return false;
   };
   if (wide) wide.names = named;
@@ -550,12 +509,19 @@ export function syntacticPuts(mod: ModuleAnalysis, name: Ast.Identifier, member:
     if (node.kind === k.CallExpression) {
       const member = calleeMember(mod, (node as Ast.CallExpression).expression);
       if (member && FILLERS.has(member.name ?? '') && named(member.receiver)) puts.push(...(node as Ast.CallExpression).arguments);
-    } else if (isAssignment(mod, node) && node.left.kind === k.ElementAccessExpression && named((node.left as Ast.ElementAccessExpression).expression)) {
-      puts.push(node.right);
     } else if (!member && node.kind === k.VariableDeclaration && (node as Ast.VariableDeclaration).name.kind === k.Identifier &&
         (node as Ast.VariableDeclaration).initializer && named((node as Ast.VariableDeclaration).initializer!)) {
       // `const out = list`: what is put in through `out` counts too (a later declaration is found on the next pass).
       names.add(((node as Ast.VariableDeclaration).name as Ast.Identifier).text);
+    } else if (!member && isAssignment(mod, node) && named(node.right)) {
+      const again = skipOuter(mod, node.left);
+      if (again.kind === k.Identifier) names.add((again as Ast.Identifier).text);
+    }
+    // `list[0] = todo`, `[list[0]] = [todo]`, `rec.own = todo` of a record.
+    for (const place of placesWritten(mod, node)) {
+      if (place.kind !== k.ElementAccessExpression && place.kind !== k.PropertyAccessExpression) continue;
+      const { expression } = place as Ast.PropertyAccessExpression;
+      if (named(expression) && (place.kind === k.ElementAccessExpression || isRecordType(mod, typeAt(mod, expression)))) puts.push(...valuesPut(mod, place) ?? [place]);
     }
     if (wide) for (const taken of takenFrom(mod, node, named)) lists.add(taken);
     node.forEachChild(visit);
@@ -570,9 +536,8 @@ export function syntacticPuts(mod: ModuleAnalysis, name: Ast.Identifier, member:
 
 /** The node a parenthesized or asserted expression is in, past the wrappers. */
 export function skipOuterUp(mod: ModuleAnalysis, node: Ast.Node | undefined): Ast.Node {
-  const k = mod.kind;
   let up = node;
-  while (up && (up.kind === k.ParenthesizedExpression || up.kind === k.AsExpression || up.kind === k.SatisfiesExpression)) up = up.parent;
+  while (up && isWrapper(mod, up)) up = up.parent;
   return up ?? mod.sourceFile;
 }
 

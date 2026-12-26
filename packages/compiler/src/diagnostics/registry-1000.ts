@@ -98,16 +98,6 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
-        id: 'one-list',
-        when: 'A reduce inside the callback of another reduce is seeded with what the outer one carries, and the outer callback returns more than that reduce (inner ?? all)',
-        title: 'Make one list of the items first, and reduce it once',
-        before: 'const authors = todos.reduce((all, todo) => todo.comments().reduce((all, comment) => [...all, comment.author], all) ?? all, [] as User[]);',
-        after: 'const authors = todos.flatMap((todo) => todo.comments()).reduce((all, comment) => [...all, comment.author], [] as User[]);',
-        setup: 'function Authors({ todos }: { todos: readonly Todo[] }) {\n  {{recipe}}\n  return <ul>{authors.map((user) => <li>{user.name}</li>)}</ul>;\n}\n' +
-          'export function Page() {\n  return <Authors todos={startQuery().todos({ limit: 5 })} />;\n}',
-        reads: ['User.name'],
-      },
-      {
         id: 'pass-by-itself',
         when: 'The compiler followed the value to data of a type it cannot be, with nothing in the code saying it is',
         title: 'Pass each value on by itself, as a property of its own',

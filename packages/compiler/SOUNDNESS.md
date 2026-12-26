@@ -1294,6 +1294,7 @@ analysis.
 | `mentions` | 1 | identity |  |
 | `refChanged` | 1 | identity |  |
 | `usesOfName` | 1 | identity |  |
+| `usesOfList` | 1 | nodes | a const's initializer, where it is another name of this module (`const same = rows`) |
 | `stateOfSetter` | 1 | own |  |
 | `heldReducer` | 1 | identity |  |
 | `reducerFunction` | 1 | own |  |

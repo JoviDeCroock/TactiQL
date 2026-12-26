@@ -22,5 +22,9 @@ export function IfRecord() { return <ul>{ifFirst(Object.values({ all: startQuery
 function ifAuthors(todos: readonly Todo[]) { return todos.flatMap((t) => t.comments()).reduce((all, c) => [...all, c.author], [] as User[]); }
 export function IfAuthors() { return <ul>{ifAuthors(startQuery().todos({ limit: 1 })).map((u) => <li>{u.name}</li>)}</ul>; }
 
+// A list carried through a reduce in a reduce, which was refused before.
+function ifNested(todos: readonly Todo[]) { return todos.reduce((all, t) => t.comments().reduce((all, c) => [...all, c.author], all) ?? all, [] as User[]); }
+export function IfNested() { return <ul>{ifNested(startQuery().todos({ limit: 1 })).map((u) => <li>{u.name}</li>)}</ul>; }
+
 const ifCells = { text: (todo: Todo) => todo.text, author: (todo: Todo) => todo.author?.name ?? '' };
 export function IfCells() { return <ul>{startQuery().todos({ limit: 2 }).map((todo) => <li>{Object.keys(ifCells).map((key) => ifCells[key as keyof typeof ifCells](todo)).join()}</li>)}</ul>; }

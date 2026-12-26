@@ -16,6 +16,7 @@ import type { FieldWriteCycles, FieldWrites } from '../field-writes.ts';
 import type { CopyHooks, LeafHooks } from '../builtins.ts';
 import type { Lazy } from '../../checker/text-reads.ts';
 import type { HandedCall } from '../bindings/container-puts.ts';
+import type { FillNames } from '../bindings/fill-names.ts';
 import type { BindingRound } from '../bindings/held-state.ts';
 import type { ReducerUse } from '../bindings/reducers.ts';
 import type { Called, Effects } from '../generic-effects.ts';
@@ -307,7 +308,7 @@ export class ModuleAnalysis {
   /** See `handedTo` and `filledElsewhere`. */
   callsHanding: Map<string, HandedCall[]> | undefined;
   readonly filledByOthers = new Map<string, boolean>();
-  fillerNames: Set<string> | undefined;
+  fillNames: FillNames | undefined;
   /** See `namesGiven`. */
   givenNames: Set<string> | undefined;
   fillSearches = new Map<string, 'none' | 'local' | 'references'>();

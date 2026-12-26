@@ -13,7 +13,7 @@ export function wholeProject(suite: Suite): void {
   });
   const { compile, exported, failures, runProgram } = suite;
 
-  it('says what to write instead where it refuses a closure, a function a hook writes, a record, a nested reduce, a picked function', async () => {
+  it('says what to write instead where it refuses a closure, a function a hook writes, a record, a picked function', async () => {
     // Was (Saleor): each said only that it cannot trace the data, or called a styles hook a store.
     const said = failures(compile('insteadErrors.tsx').diagnostics);
     expect(
@@ -24,11 +24,9 @@ export function wholeProject(suite: Suite): void {
       '9:136 TACTIQL1001[write-at-module-level]',
       '17:76 TACTIQL1001[write-at-module-level]',
       '20:80 TACTIQL1001[take-a-list]',
-      '23:119 TACTIQL1001[one-list]',
-      '24:103 TACTIQL1001[pass-as-parameter]',
       '21:57 TACTIQL1007[take-a-list]',
-      '27:141 TACTIQL1007[pick-by-own-key]',
-      '31:76 TACTIQL1352[hand-the-fields]',
+      '24:141 TACTIQL1007[pick-by-own-key]',
+      '28:76 TACTIQL1352[hand-the-fields]',
     ]);
     expect(said[3]!.message).toContain(
       '"handleSubmit" is the function of that name, a function written in "useIeSubmit" (insteadErrors.tsx:12:3)',
@@ -46,6 +44,7 @@ export function wholeProject(suite: Suite): void {
       IfForm: ['todo 1'],
       IfRecord: 'todo 1',
       IfAuthors: 'user 9user 9',
+      IfNested: 'user 9user 9',
       IfCells: 'todo 1,user 1todo 2,user 2',
     });
   });
