@@ -1285,6 +1285,7 @@ analysis.
 | `hiddenByAny` | 1 | identity |  |
 | `fillsFollowed` | 1 | own |  |
 | `madeMember` | 1 | own |  |
+| `givenAs` | 1 | own | the const, parameter or loop variable a name typed any refers to, for what it is given (one of another module is not followed) |
 | `ownLists` | 1 | own |  |
 | `heldInHook` | 1 | own |  |
 | `reportPutElsewhere` | 1 | path |  |

@@ -96,6 +96,14 @@ const REPORTED: Record<string, readonly [source: string, said: RegExp]> = {
       'a key in brackets, optional': "{tabs[0]?.['props']?.todo.author.name}",
       'a loop':
         '{(() => { const out: string[] = []; for (const { props } of tabs) out.push(props.todo.author.name); return out; })()}',
+      'a parameter typed any': '{tabs.map((tab: any) => tab.props.todo.author.name)}',
+      'a parameter typed any, taken apart': '{tabs.map(({ props }: any) => props.todo.author.name)}',
+      'a const typed any': '{(() => { const tab: any = tabs[0]; return tab.props.todo.author.name; })()}',
+      'a cast to any': '{(tabs[0] as any).props.todo.author.name}',
+      'a list cast to any': '{(tabs as any[]).map((tab) => tab.props.todo.author.name)}',
+      'a loop over a list cast to any':
+        '{(() => { const out: string[] = []; for (const tab of tabs as any[]) out.push(tab.props.todo.author.name); return out; })()}',
+      'the callback of a function given the list': '{Array.from(tabs, ({ props }: any) => props.todo.author.name)}',
       'an assignment': '{(() => { let props: any; ({ props } = tabs[0]!); return props.todo.author.name; })()}',
     }).map(([name, shown]): [string, readonly [string, RegExp]] => [
       `an element's props by ${name}`,
@@ -112,6 +120,10 @@ const CLEAN: Record<string, string> = {
     LABEL + page('const tabs = todos.map((todo) => <Tab label={todo.text} />);', 'tabs.map((tab) => tab.props.label)'),
   'an element given data, of which a plain prop is read': `function Tab({ todo, on }: { todo: Todo; on?: boolean }) { return <b>{todo.text}{on}</b>; }\n${page('const tabs = todos.map((todo) => <Tab todo={todo} on />);', 'tabs.filter((tab) => tab.props.on)')}`,
   'an element given data, whose props are tested and asked for a plain one': `function Tab({ todo, on }: { todo: Todo; on?: boolean }) { return <b>{todo.text}{on}</b>; }\n${page('const tab: ReactElement<any> = <Tab todo={first} on />;', "tab.props && typeof tab.props === 'object' && tab.props !== null && !!tab.props && 'on' in tab.props && String((tab.props as any).on)")}`,
+  'a value typed any that is no element': `${TAB}${page("const other: any = JSON.parse('{}');", '[other.props.todo.author, <Tab todo={first} />]')}`,
+  'elements typed any, for a plain prop':
+    LABEL +
+    page('const tabs = todos.map((todo) => <Tab label={todo.text} />);', 'tabs.map((tab: any) => tab.props.label)'),
   'an object with props of its own': `${TAB}${page('const { props } = { props: { wide: true } };', '[props.wide, <Tab todo={first} />]')}`,
   'elements taken apart for their key': `${TAB}${page('const tabs = todos.map((todo) => <Tab key={todo.id} todo={todo} />);', 'tabs.map(({ key }) => key)')}`,
   'elements taken apart for a plain prop':

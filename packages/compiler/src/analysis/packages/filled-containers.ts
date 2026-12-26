@@ -10,8 +10,9 @@ import { codes, type Diagnostic } from '../../diagnostics/diagnostics.ts';
 import { dataProps, elementPropReads, type ElementPropRead } from '../element-props.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
-import { constraintOf, withoutNullish } from '../callbacks/expected-types.ts';
+import { constraintOf } from '../callbacks/expected-types.ts';
 import { anyStands } from './any-places.ts';
+import { typeUnderAny } from './element-under-any.ts';
 import { usesOf } from '../argument-sites.ts';
 import { isAssignment, isConstName, writesOf } from '../bindings/assignments.ts';
 import { resultUnused } from '../places/defaults.ts';
@@ -322,7 +323,8 @@ export function checkPutsUnseen(mod: ModuleAnalysis): void {
 /** The reads of this module through the props of a JSX element, which React types `any` (see `element-props.ts`). */
 function readsOfElements(mod: ModuleAnalysis): readonly ElementPropRead[] {
   return mod.elementReads ??= elementPropReads(mod.sourceFile, mod.kind, (node) => {
-    const type = withoutNullish(mod, typeAt(mod, node));
+    // (`tabs.map((tab: any) => tab.props.todo)`: an element all the same.)
+    const type = typeUnderAny(mod, node);
     const props = mod.facts.propertyType(type, 'props');
     return !!props && !!(props.flags & mod.host.backend.sync.TypeFlags.Any) && !!mod.facts.propertySymbol(type, 'type') && !!mod.facts.propertySymbol(type, 'key');
   });
