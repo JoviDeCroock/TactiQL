@@ -105,6 +105,32 @@ declare module 'views' {
   );
 
   it(
+    'looks for schema data in the type arguments of every member of an object together',
+    async () => {
+      const members = Array.from({ length: 24 }, (_, i) => `box${i}: Map<string, Set<{ label${i}: string }>>;`).join(' ');
+      const { result, requests } = await check(
+        `import { startQuery } from './graphql';
+import { labels, show } from './labels';
+export function page() {
+  return show({ labels, todo: startQuery().todo({ id: 'x' })! });
+}`,
+        'Page.ts',
+        {
+          'labels.ts': `interface Labels { ${members} }
+export declare const labels: Labels;
+export function show(held: { labels: Labels; todo: { text: string } }) {
+  return held.todo.text;
+}`,
+        },
+      );
+      expect(result.diagnostics).toEqual([]);
+      expect(result.operations[0]!.document).toMatch(/\btext\b/);
+      expect(requests('isArrayType', 'getTypeArguments', 'getSymbolOfType', 'batchRequests')).toBeLessThan(40);
+    },
+    compileLimit(1),
+  );
+
+  it(
     'asks for the contextual types of arguments and annotations together',
     async () => {
       const uses = Array.from({ length: 32 }, (_, i) => `const row${i}: { id: string } = todo; show(todo);`);
