@@ -328,7 +328,7 @@ describe('a response requested before a mutation settled', () => {
   /** The first query is held until `release()`; the server answers it with the state it had when it arrived. */
   const setup = (cache: () => Exchange, slowBodies = false) => {
     const answer = (response: Response) => (slowBodies ? bodyLater(response) : response);
-    const server = { queries: 0, archived: false, release: () => {} };
+    const server = { queries: 0, archived: false, fails: false, release: () => {} };
     const first = new Promise<void>((resolve) => (server.release = resolve));
     const todo = (done: boolean) => ({ __typename: 'Todo', id: 't1', done });
     const api = connect({
@@ -342,6 +342,7 @@ describe('a response requested before a mutation settled', () => {
         }
         const snapshot = todo(server.archived);
         if (++server.queries === 1) await first;
+        if (server.fails) return Response.json({ data: null, errors: [{ message: 'Unavailable' }] });
         return answer(Response.json({ data: { todo: snapshot } }));
       },
     });
@@ -384,6 +385,30 @@ describe('a response requested before a mutation settled', () => {
         await until(() => expect(overlayCount(api.client)).toBe(0));
         await until(() => expect(done()).toBe(true));
         expect(seen).not.toContain(false);
+      } finally {
+        server.release();
+        stop();
+        live.dispose();
+      }
+    },
+  );
+
+  // A first load that failed is on its way no more: the live query that failed keeps no overlay for good.
+  it.each(caches)(
+    'a live query whose first load fails lets go of the overlay a mutation held over it meanwhile (%s)',
+    async (_name, cache) => {
+      const { server, api, mutate } = setup(cache);
+      server.fails = true;
+      const live = api.live(pending);
+      const stop = effect(() => void live.data.value);
+      try {
+        await until(() => expect(server.queries).toBe(1));
+        await mutate();
+        // The first load is on its way: its answer may be from before the mutation, the overlay holds over it.
+        expect(overlayCount(api.client)).toBe(1);
+        server.release();
+        await until(() => expect(live.error.value?.message).toContain('Unavailable'));
+        await until(() => expect(overlayCount(api.client)).toBe(0));
       } finally {
         server.release();
         stop();
