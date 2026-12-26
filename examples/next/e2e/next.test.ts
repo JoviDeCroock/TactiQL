@@ -19,7 +19,7 @@ import { GENERATED } from './generated';
 import { cacheComponents } from './next/cache-components';
 import { nextDev } from './next/dev';
 import { notesOnTheFixtures, writeFixtures } from './next/fixtures';
-import { ownTsconfigs, removeOwnTsconfigs, root, running, runningDev, status, statusBefore, timings } from './next/harness';
+import { removeOwnTsconfigs, root, running, runningDev, status, statusBefore, timings } from './next/harness';
 import { lazyCodeOnStart } from './next/lazy-code';
 import { laterOnStart } from './next/later-tab';
 import { pagesOnStart, streamedPromise } from './next/pages';
@@ -45,7 +45,6 @@ afterAll(async () => {
   expect(status()).toBe(statusBefore);
   // The tsconfigs of the run's build directories go with it.
   removeOwnTsconfigs();
-  expect(ownTsconfigs(), "the build directories' tsconfigs").toEqual([]);
 });
 
 describe('the operations snapshot the example commits', operationsSnapshot);

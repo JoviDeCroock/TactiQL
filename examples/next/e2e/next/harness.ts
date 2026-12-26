@@ -64,10 +64,10 @@ export async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
 
 /*
  * What a run owns, and how a run puts back what an earlier one left: a run killed before its
- * `afterAll` (a sleep, a timeout, kill -9) leaves routes, edited modules, tsconfig.json entries,
- * Next.js's types of routes gone, and servers running, which made the next run fail. A run
- * starts by healing: it restores what the journal holds (the files it edited, as they were),
- * stops the servers it lists, and removes what it generates.
+ * `afterAll` (a sleep, a timeout, kill -9) leaves routes, edited modules, Next.js's types of
+ * routes gone, and servers running, which made the next run fail. A run starts by healing: it
+ * restores what the journal holds (the files it edited, as they were), stops the servers it
+ * lists, and removes what it generates.
  */
 /** The originals of the committed files a run changes, and the servers it started (gitignored, as `.next-e2e-*`). */
 export const JOURNAL = join(root, '.next-e2e-journal');
@@ -132,10 +132,6 @@ function release(): void {
 
 function heal(): void {
   release();
-  // A run of before the journal: its entries in tsconfig.json.
-  const config = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8')) as { include: string[] };
-  const kept = config.include.filter((entry) => !entry.startsWith('.next-e2e-'));
-  if (kept.length !== config.include.length) writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ ...config, include: kept }, null, 2) + '\n');
   // Next.js's types of routes the last run generated and removed: a build type-checks them.
   for (const dir of readdirSync(root).filter((name) => name.startsWith('.next-e2e-') && name !== '.next-e2e-journal')) {
     rmSync(join(root, dir, 'types'), { recursive: true, force: true });
@@ -166,7 +162,7 @@ export const statusBefore = status();
 // as committed (TOUCHED).
 
 /** The tsconfigs next.config.ts wrote for build directories of their own; made again by the next build that needs one. */
-export function ownTsconfigs(): string[] {
+function ownTsconfigs(): string[] {
   return readdirSync(root).filter((name) => /^tsconfig\.dist-.*\.json$/.test(name));
 }
 export function removeOwnTsconfigs(): void {
