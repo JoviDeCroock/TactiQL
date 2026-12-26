@@ -57,11 +57,13 @@ CI runs `pnpm lint` and `pnpm fmt:check` on each pull request.
 
 [CI](.github/workflows/ci.yml) runs everything below for each pull request and each
 push to `main`, and for a commit when you run `pnpm test:ci`. It answers within five
-minutes: the suite and the Next.js tests are spread over sixteen runners by the
+minutes: the suite and the Next.js tests are spread over thirteen runners by the
 seconds each test took (`scripts/ci/plan.ts`), and a slow file is cut into parts. Each
 test runs on one of them. A new test needs nothing. When one shard takes much
 longer than the others, record the times of a green run and commit them:
 `node scripts/ci/timings.ts <run id>`.
+A runner of the Next.js tests takes two shards, the second in a copy of the repository
+(`scripts/ci/next-pair.ts`), because one leaves more than half of the machine idle.
 
 A push to `main` runs nothing again when `pnpm test:ci` or a pull request passed for the same commit in the
 last 24 hours (`scripts/ci/passed.ts`). A commit rebased after its run is another commit and

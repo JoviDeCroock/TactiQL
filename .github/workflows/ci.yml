@@ -71,10 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7]
-    env:
-      TACTIQL_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-      TACTIQL_CI_TIMINGS: ${{ github.workspace }}/.ci/next-${{ matrix.shard }}.json
+        shard: [1, 2, 3, 4]
     steps:
       - *checkout
       - &node
@@ -85,8 +82,10 @@ jobs:
       - *pnpm
       - *install
       - run: pnpm build
+      # The tests spend most of their time waiting for one server, and add routes to the example, so one shard
+      # leaves more than half of a runner idle. Each runner takes two shards, the second in a copy of the repository.
       - name: Exercise Next.js with Turbopack and webpack
-        run: pnpm --filter tactiql-example-next exec vitest run --config vitest.ci.config.ts
+        run: node scripts/ci/next-pair.ts ${{ matrix.shard }}/${{ strategy.job-total }}
       - *unchanged
       - *timings
 
