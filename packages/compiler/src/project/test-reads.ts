@@ -12,7 +12,7 @@
  * app module) is checked whole, at the place it renders it: with the arguments the test passes,
  * as a component gets what the app fetched under its key, whatever the app passed there.
  */
-import { Kind, parse, print, type DocumentNode, type FieldNode as DocumentField, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
+import { BREAK, Kind, parse, print, visit, type DocumentNode, type FieldNode as DocumentField, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
 import type { Argument, ArgValue, FieldNode, FragmentIR, OperationIR, RootIR, SelectionSet, SpreadNode } from '../ir.ts';
@@ -57,11 +57,17 @@ const constant = (args: readonly Argument[]): boolean => {
   return !used.size;
 };
 
+const hasVariable = (node: DocumentField): boolean => {
+  let found = false;
+  for (const arg of node.arguments ?? []) visit(arg, { Variable: () => { found = true; return BREAK; } });
+  return found;
+};
+
 /** Whether a field of the document has the arguments a read passes. Where a side has a variable, nobody knows: it may. */
 function sameArguments(host: TestReadsHost, node: DocumentField, read: NonNullable<Step['read']>): boolean {
   const written = (each: DocumentField) => new Map((each.arguments ?? []).map((arg) => [arg.name.value, print(arg.value)]));
   const fetched = written(node);
-  if (!constant(read.args) || [...fetched.values()].some((value) => value.includes('$'))) return true;
+  if (!constant(read.args) || hasVariable(node)) return true;
   const asked = parse(`{ field${printArguments(read.args)} }`, { noLocation: true }).definitions[0]!;
   const passed = written((asked as { selectionSet: SelectionSetNode }).selectionSet.selections[0] as DocumentField);
   const valueOf = (args: ReadonlyMap<string, string>, name: string) => args.get(name) ?? host.defaultOf(read.type, read.field, name);

@@ -151,7 +151,10 @@ it('reads the todo', async () => {
 
 /** Components with a field argument: the app shows author `one` at one size, and the author of `both` at two. */
 const SIZES = {
-  'Avatar.tsx': `import type { User } from './graphql';
+  'Avatar.tsx': `import type { Todo, User } from './graphql';
+export function Note({ todo, locale }: { todo: Todo; locale: string }) {
+  return <i>{todo.note({ locale })}</i>;
+}
 export function Avatar({ user, size }: { user: User; size: number }) {
   return <img src={user.avatar({ size }) ?? ''} />;
 }
@@ -160,7 +163,12 @@ export function Card({ user, size }: { user: User; size: number }) {
 }
 `,
   'Page.tsx': `import { startQuery, defineQuery } from './graphql';
-import { Card } from './Avatar';
+import { Card, Note } from './Avatar';
+export const noted = defineQuery((query) => query.todo({ id: '3' }));
+export function Noted() {
+  const todo = startQuery(noted);
+  return todo ? <Note todo={todo} locale="$en" /> : null;
+}
 export const one = defineQuery((query) => query.todo({ id: '1' }));
 export const both = defineQuery((query) => query.todo({ id: '2' }));
 export function One() {
@@ -173,8 +181,9 @@ export function Both() {
 }
 `,
   'Page.test.tsx': `import { startQuery, type User } from './graphql';
-import { Avatar, Card } from './Avatar';
-import { both, one } from './Page';
+import { Avatar, Card, Note } from './Avatar';
+import { both, noted, one } from './Page';
+export const Text = () => <Note todo={startQuery(noted)!} locale="$nl" />;
 const Own = ({ user, size }: { user: User; size: number }) => <i>{user.avatar({ size })}</i>;
 export const Same = () => <Card user={startQuery(one)!.author!} size={24} />;
 export const Unknown = ({ size }: { size: number }) => <Card user={startQuery(one)!.author!} size={size} />;
@@ -311,6 +320,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
       const renders = (component: string, query: string, size: number) =>
         `TACTIQL1320 ${component}, which this test renders with the data of Page_${query}Query, reads User.avatar(size: ${size}), ${gets}`;
       expect(found).toEqual([
+        // A string with a "$" in it is no variable.
+        'startQuery(noted)!: TACTIQL1320 Note, which this test renders with the data of Page_notedQuery, reads Todo.note(locale: "$nl"), ' +
+          'where it gets what the app fetches for its own components, Todo.note(locale: "$en")',
         `user.avatar: TACTIQL1320 user.avatar reads User.avatar(size: 50) from Page_oneQuery, ${gets}`,
         `startQuery(one)!.author!: ${renders('Card', 'one', 48)}`,
         `startQuery(one)!.author!: ${renders('Avatar', 'one', 49)}`,
