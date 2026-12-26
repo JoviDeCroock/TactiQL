@@ -93,16 +93,16 @@ export function walkUp(compiler: Compiler, start: Ast.Node): HandedOn | undefine
       // A member a later one of the same name may replace (`{ ...{ f: a }, f: b }`) is not known to run: not said.
       const member = parent.kind === k.ObjectLiteralExpression ? node : parent;
       const literal = (parent.kind === k.ObjectLiteralExpression ? parent : parent.parent!) as Ast.ObjectLiteralExpression;
-      memberName = propertyName(compiler, member, sourceFile);
+      memberName = propertyName(compiler, member);
       if (memberName) names.push(memberName);
-      if (replacedLater(compiler, literal, member, memberName, sourceFile)) return undefined;
+      if (replacedLater(compiler, literal, member, memberName)) return undefined;
       node = literal;
       via ??= 'an object';
       continue;
     }
     if (parent.kind === k.SpreadAssignment) {
       const literal = parent.parent as Ast.ObjectLiteralExpression;
-      if (replacedLater(compiler, literal, parent, memberName, sourceFile)) return undefined;
+      if (replacedLater(compiler, literal, parent, memberName)) return undefined;
       node = literal;
       continue;
     }
@@ -297,13 +297,13 @@ export function calledByName(compiler: Compiler, file: string, place: { start: n
 }
 
 /** Whether a member after `member` in the literal may replace the one named `name`: one of that name, a computed one, a spread. */
-function replacedLater(compiler: Compiler, literal: Ast.ObjectLiteralExpression, member: Ast.Node, name: string | null | undefined, sourceFile: Ast.SourceFile): boolean {
+function replacedLater(compiler: Compiler, literal: Ast.ObjectLiteralExpression, member: Ast.Node, name: string | null | undefined): boolean {
   const k = compiler.backend.ast.SyntaxKind;
   const index = literal.properties.findIndex((each) => each === member);
   if (index < 0) return false;
   return literal.properties.slice(index + 1).some((later) => {
     if (later.kind === k.SpreadAssignment) return true;
-    const laterName = propertyName(compiler, later, sourceFile);
+    const laterName = propertyName(compiler, later);
     return laterName === null || name === null || laterName === name;
   });
 }
