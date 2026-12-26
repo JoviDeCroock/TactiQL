@@ -24,6 +24,12 @@ export const keyed = (account: Known) => String(account['isPrivate' as keyof Kno
 export const viaReflect = (account: Known) => reflected(account);
 export const reflected = (account: Known) => String(Reflect.get(account, 'isPrivate'));
 export const anyObject = (account: object) => String(Reflect.get(account, 'isPrivate'));
+export const index = (account: Known, key: string) => String((account as Record<string, unknown>)[key]);
+export const viaIndex = (account: Known) => indexed(account);
+export const indexed = (account: Known) => String((account as Record<string, unknown>)['isPrivate']);
+export const viaRecord = (account: Known) => record(account);
+export const record = (account: Record<string, unknown>) => String(account['isPrivate']);
+export const viaObject = (account: Known) => String((account as object as { isPrivate: boolean }).isPrivate);
 export const viaHeld = (account: Known) => held(account);
 export const held = (account: Known) => { const loose: any = account; return String(loose.isPrivate); };
 export const viaConst = (account: Known) => { const other = account; return String((other as any).isPrivate); };
@@ -48,6 +54,10 @@ const READS: Record<string, string> = {
   Reflect: 'viaReflect(account)',
   Object: 'anyObject(account)',
   Held: 'viaHeld(account)',
+  Given: "index(account, 'isPrivate')",
+  Index: 'viaIndex(account)',
+  Record: 'viaRecord(account)',
+  AsObject: 'viaObject(account)',
   Const: 'viaConst(account)',
   Member: 'viaMember({ account })',
   Holder: 'viaHolder({ account })',
@@ -61,6 +71,7 @@ const READS: Record<string, string> = {
 const LOST: Record<string, string> = {
   Written: 'JSON.stringify(known as any)',
   Untyped: 'untyped(known)',
+  Again: "again(known, 'slug')",
 };
 
 describe.each<BackendName>(['typescript', 'tsrs'])('data let out of its type further on, on %s', (backend) => {
@@ -75,7 +86,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('data let out of its type fur
       {
         'helpers.tsx': HELPERS,
         'App.tsx': `import { startQuery } from './graphql';
-import { anyObject, Both, cast, other, viaCall, viaConst, ViaElement, viaHeld, viaHolder, viaItems, viaKey, viaList, viaMember, viaReflect, viaTest } from './helpers';
+import { anyObject, Both, cast, index, other, viaCall, viaConst, ViaElement, viaHeld, viaHolder, viaIndex, viaItems, viaKey, viaList, viaMember, viaObject, viaRecord, viaReflect, viaTest } from './helpers';
 ${reads.join('\n')}
 export function Direct_() { return <i>{cast(startQuery().account)}</i>; }
 export function DirectCall_() { return <i>{cast(startQuery().one({ id: '1' })!)}</i>; }
@@ -103,6 +114,9 @@ export function ${name}() { return <i>{via${name}(startQuery().account)}</i>; }`
         'App.tsx': `import { startQuery } from './graphql';
 type Known = { slug?: string | null; name?: string | null };
 const untyped = (value: any) => String(value.isPrivate);
+/** Runs itself with another key than the one its caller gives. */
+const again = (known: Known, key: string): string => (key === 'isPrivate' ? '' : again(known, 'isPrivate')) + String((known as Record<string, unknown>)[key]);
+export function Twice() { return <i>{again(startQuery().account, 'slug')}</i>; }
 ${loses.join('\n')}`,
       },
       backend,
@@ -127,8 +141,13 @@ ${loses.join('\n')}`,
   });
 
   it('is an error where the field cannot be told, naming the function that loses it', () => {
-    expect(lost!.diagnostics.map((each) => each.code)).toEqual(['TACTIQL1351', 'TACTIQL1007']);
-    expect(lost!.diagnostics[0]!.message).toContain('"loseWritten" hands it whole to JSON.stringify()');
-    expect(lost!.diagnostics[1]!.message).toContain('in "loseUntyped" it is handed to a function');
+    expect(lost!.diagnostics.map((each) => each.code)).toEqual([
+      'TACTIQL1013',
+      'TACTIQL1351',
+      'TACTIQL1007',
+      'TACTIQL1013',
+    ]);
+    expect(lost!.diagnostics[1]!.message).toContain('"loseWritten" hands it whole to JSON.stringify()');
+    expect(lost!.diagnostics[2]!.message).toContain('in "loseUntyped" it is handed to a function');
   });
 });

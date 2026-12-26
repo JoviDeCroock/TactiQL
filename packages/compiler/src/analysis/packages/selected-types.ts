@@ -8,13 +8,14 @@ import { readableWithout } from '../analyze-functions.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
 import type { SelectionSet } from '../../ir.ts';
-import { same } from '../../shared/node-keys.ts';
+import { keyOf, same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { constraintOf, withoutNullish } from '../callbacks/expected-types.ts';
+import { functionsCalled } from '../callbacks/function-values.ts';
 import { calleeMember, isFnNode, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { anyInside, anyQuietPlace, anyStands, dataArguments } from './any-places.ts';
 import { listItemTypes } from './row-types.ts';
-import { keptIn, widenedTypes, type LetOut } from '../positions/widened-types.ts';
+import { keptIn, widenedTypes, type Widened } from '../positions/widened-types.ts';
 import { sayLoose } from './loose-uses.ts';
 import { pickHint, shortText } from '../provenance.ts';
 import { unseenRecipe } from '../callbacks/unseen-code.ts';
@@ -72,17 +73,22 @@ export function selectExpected(mod: ModuleAnalysis, targets: readonly Target[], 
 }
 
 /** What functions read of the data where they let it out of its type (`(account as any).isPrivate`): selected, or said where it cannot be followed. */
-function sayLetOut(mod: ModuleAnalysis, found: readonly LetOut[], targets: readonly Target[], type: Sync.Type, site: Ast.Node, list: boolean): void {
+function sayLetOut(mod: ModuleAnalysis, { out, handed }: Widened, id: number, targets: readonly Target[], type: Sync.Type, site: Ast.Node, list: boolean): void {
+  const found = out.get(id) ?? [];
   if (!found.length) return;
   const typenames = [...new Set(targets.map((target) => target.set.type))];
   const typeText = mod.checker.typeToString(type);
   // The data itself is a read of its own (`f(query.todo)`): what is read of it is noted where it is handed on.
   const holder = skipOuterUp(mod, site.parent);
   const read = [mod.kind.CallExpression, mod.kind.NewExpression, mod.kind.VariableDeclaration, mod.kind.ReturnStatement, mod.kind.PropertyAssignment].includes(holder.kind) ? holder : undefined;
+  // (What the call of the function itself gives for a key, `index(query.todo, 'text')`, is the field read, where no other call runs it.)
+  const called = read?.kind === mod.kind.CallExpression ? (read as Ast.CallExpression) : undefined;
+  const runs = called && found.some(({ effects }) => effects.reads.some((each) => each.path.some((step) => !('names' in step)))) ? functionsCalled(mod, called.expression).fns : [];
   for (const { fn, effects } of found) {
     const name = functionName(mod, fn);
+    const call = !handed.has(keyOf(fn)) && runs.some((run) => same(run, fn)) ? called : undefined;
     sayLoose(mod, effects, { expression: site, typenames, targets, name: name ? `"${name}"` : 'a function',
-      lead: `"${shortText(mod, site)}" ${list ? 'holds' : 'is'} ${typenames.join(' | ')} data handed on typed ${typeText}`, typeText, list: false, fn, read });
+      lead: `"${shortText(mod, site)}" ${list ? 'holds' : 'is'} ${typenames.join(' | ')} data handed on typed ${typeText}`, typeText, list: false, fn, read, ...(call ? { call } : {}) });
   }
 }
 
@@ -121,7 +127,7 @@ function selectInto(mod: ModuleAnalysis, targets: readonly Target[], expected: S
   const memo = `${targets.map((target) => targetId(mod, target)).join(',')}:${type.id}${widening ? `:${mod.widenings.get(widening) ?? mod.widenings.set(widening, mod.widenings.size).get(widening)}` : ''}`;
   if (mod.selectedExpected.has(memo)) return;
   mod.selectedExpected.add(memo);
-  sayLetOut(mod, widening?.out.get(type.id) ?? [], targets, type, site, listDepth > 0);
+  if (widening) sayLetOut(mod, widening, type.id, targets, type, site, listDepth > 0);
   for (const wider of widening?.types.get(type.id) ?? []) {
     selectInto(mod, targets, wider, site, unseen ?? `it is handed on there to a place typed ${mod.checker.typeToString(wider)}`, depth, listDepth, via);
   }

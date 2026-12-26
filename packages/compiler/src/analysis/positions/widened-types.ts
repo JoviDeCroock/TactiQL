@@ -26,6 +26,7 @@ import { isExternalPath } from '../builtins.ts';
 import { isFnNode, skipOuter, textOf } from '../syntax-helpers.ts';
 import { declarationOf, prefetchTypes, rootOf, typeAt } from '../checker-access.ts';
 import { listItemTypes } from '../packages/row-types.ts';
+import { looselyTyped } from '../packages/loose-places.ts';
 import { tagComponent } from '../spreads/returned-items.ts';
 import type { Effects } from '../generic-effects.ts';
 import { looseUseOf } from '../packages/loose-uses.ts';
@@ -50,17 +51,17 @@ export interface HandedOn {
   kept(): Ast.Node | undefined;
   /** Whether it is what the function itself returns. */
   readonly returned: boolean;
-  /** Where the function gives the value the type any itself (`account as any`): what it does with the data at `path` in it. */
+  /** Where the function gives the value a type that says nothing of its fields (`account as any`, `as Record<string, unknown>`): what it does with the data at `path` in it. */
   readonly out: ((path: readonly string[], items: boolean) => LetOut) | undefined;
 }
 
-/** What a function does with a value of the data it types any. */
+/** What a function does with a value of the data it lets out of its type. */
 export interface LetOut {
   readonly fn: FnNode;
   readonly effects: Effects;
 }
 
-/** Where a value may be given the type any: in the function itself, or by a function of the project it is handed to; or read by a key that is cast. */
+/** Where a value may be let out of its type: in the function itself, or by a function of the project it is handed to; or read by a key that is cast. */
 type Untyped = 'here' | 'handed' | 'key';
 
 type Part = 'items' | { readonly member: string };
@@ -70,6 +71,8 @@ export interface Widened {
   readonly types: ReadonlyMap<number, readonly Sync.Type[]>;
   /** By the same ids, where their values are let out of their type. */
   readonly out: ReadonlyMap<number, readonly LetOut[]>;
+  /** The functions (`keyOf`) that others hand such a value on to: not only the call that hands the data over runs them. */
+  readonly handed: ReadonlySet<string>;
 }
 
 /** The language's functions that read a field of their first argument by the key they are given, whatever its type names. */
@@ -204,9 +207,12 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
   prefetchTypes(mod, found.map((each) => each.value));
   const kept = found.map(({ value, to: asked, into: runs, kept: keeps, returned, also, part, untyped }) => {
     const [to, into] = [once(asked), once(runs)];
-    const isAny = () => !!((to()?.flags ?? 0) & mod.host.backend.sync.TypeFlags.Any);
+    const letsOut = () => {
+      const place = to();
+      return !!place && (!!(place.flags & mod.host.backend.sync.TypeFlags.Any) || (untyped === 'here' && looselyTyped(mod, place)) || takesAnyKey(mod, place));
+    };
     // (Handed to a package, its reads are the type's it is given: `console.log(account)`.)
-    const out = untyped && !madeInPlace(mod, value) ? once(() => untyped === 'key' || (isAny() && (untyped === 'here' || into().some((each) => !isExternalPath(each.getSourceFile().fileName))))) : undefined;
+    const out = untyped && !madeInPlace(mod, value) ? once(() => untyped === 'key' || (letsOut() && (untyped === 'here' || into().some((each) => !isExternalPath(each.getSourceFile().fileName))))) : undefined;
     const walked = new Map<string, LetOut>();
     return {
       from: typeAt(mod, value), to, also: once(also), part, into, kept: once(keeps), returned,
@@ -224,6 +230,14 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
   mod.facts.prefetchInputs(kept.map((each) => each.from));
   mod.handedOnIn.set(id, kept);
   return kept;
+}
+
+/** Whether a type of an object is read by any key (`Record<string, unknown>`): the key says what is read, not the type. */
+function takesAnyKey(mod: ModuleAnalysis, type: Sync.Type): boolean {
+  const { TypeFlags } = mod.host.backend.sync;
+  const own = withoutNullish(mod, type);
+  return !!(own.flags & TypeFlags.Object) && !mod.facts.isList(own) && !mod.facts.callSignaturesOf(own).length &&
+    mod.checker.getIndexInfosOfType(own).some((info) => !!(info.keyType.flags & TypeFlags.String));
 }
 
 /** Whether a value is an object written there, or a const that is one: no data (what it spreads is a value of its own). */
@@ -386,6 +400,7 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
   });
   const wider = new Map<number, Sync.Type[]>();
   const out = new Map<number, LetOut[]>();
+  const handed = new Set<string>();
   /** Where in a value of a type the data may be: itself, an item of a list, or a member down to `DEPTH`. */
   const placesIn = (given: Sync.Type, path: readonly string[], items: boolean): { path: readonly string[]; items: boolean; id: number }[] => {
     if (loose.size && isLoose(given)) return [...loose.keys()].map((id) => ({ path, items, id }));
@@ -518,9 +533,12 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
         else if (!each.also().length) continue;
         if (functions && !(to ? mod.facts.callSignaturesOf(withoutNullish(mod, to)) : []).some((signature) =>
           signature.parameters.some((_, index) => holds(mod.facts.parameterType(signature, index), 0)))) continue;
-        for (const into of each.into()) reach(into);
+        for (const into of each.into()) {
+          handed.add(keyOf(into));
+          reach(into);
+        }
       }
     }
   }
-  return { widened: wider.size || out.size ? { types: wider, out } : undefined, returned: !origin && fns.some(returnsHeld) };
+  return { widened: wider.size || out.size ? { types: wider, out, handed } : undefined, returned: !origin && fns.some(returnsHeld) };
 }
