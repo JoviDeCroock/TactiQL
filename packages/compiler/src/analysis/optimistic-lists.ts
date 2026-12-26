@@ -49,6 +49,18 @@ function propertyOf(host: OptimisticHost, node: Ast.Node, wanted: string): Ast.N
   return found;
 }
 
+/** What a name rewritten as a value needs before it: in shorthand (`{ into, value }`), the property's name. */
+const written = (host: OptimisticHost, node: Ast.Node): string =>
+  (node.parent.kind === host.kind.ShorthandPropertyAssignment ? `${host.text(node)}: ` : '');
+
+/** The list an option names (`into`, `from`), which is rewritten where it is written, by edits around it or (a const that holds the read) whole. */
+function listNamed(host: ListOptionsHost, node: Ast.Node, wanted: 'into' | 'from'): Ast.Node | undefined {
+  const list = propertyOf(host, node, wanted);
+  const before = list && written(host, list);
+  if (before) host.edit(host.start(list), host.start(list), before);
+  return list;
+}
+
 /**
  * Reads `remove` and `insert` in the options of a mutation call: the types they name (for
  * their key fields, in `entities`), and the list `insert.into` names, which is rewritten
@@ -203,7 +215,7 @@ function eventRemove(host: ListOptionsHost, value: Ast.Node, field: GraphQLField
   const objects = eventObjectTypes(host, field.type);
   const returns = String(field.type);
   if (node.kind === k.TrueKeyword || (node.kind === k.ObjectLiteralExpression && propertyOf(host, node, 'from'))) {
-    const from = node.kind === k.ObjectLiteralExpression ? propertyOf(host, node, 'from') : undefined;
+    const from = node.kind === k.ObjectLiteralExpression ? listNamed(host, node, 'from') : undefined;
     if (!objects.length) {
       const keyless = keylessIn(host, field.type);
       host.report(codes.eventObject, value,
@@ -269,7 +281,7 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
   const k = host.kind;
   const node = host.skipOuter(value);
   // `remove: { from: feed, value }`: the objects leave that feed only.
-  const from = node.kind === k.ObjectLiteralExpression && !propertyOf(host, node, '__typename') ? propertyOf(host, node, 'from') : undefined;
+  const from = node.kind === k.ObjectLiteralExpression && !propertyOf(host, node, '__typename') ? listNamed(host, node, 'from') : undefined;
   if (from) {
     const objects = propertyOf(host, node, 'value');
     host.place(from);
@@ -407,7 +419,7 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
       `not "${host.text(insert)}": the compiler resolves the list it names when it compiles the call.`, 'literal');
     return;
   }
-  const into = propertyOf(host, node, 'into');
+  const into = listNamed(host, node, 'into');
   const value = event ? undefined : propertyOf(host, node, 'value');
   if (!into) return; // the type checker says it is missing
   // What the value gives the list is checked here (TACTIQL1129), whatever its option's type says (`object` for a list of objects with no key).
@@ -704,7 +716,7 @@ function readList(
     // arguments in each query's document.
     const where = paths ? `, paths: ${json(paths)}` : `, fields: ${json(argumentPaths)}`;
     // A const that holds the read: the name, whole, by the holder it was read on (a name, checked below).
-    if (held) host.edit(host.start(outer), outer.end, root ? `{ parent: null${fields} }` : `{ parent: ${host.text(receiver)}${fields} }`);
+    if (held) host.edit(host.start(outer), outer.end, `${written(host, outer)}{ parent: ${root ? 'null' : host.text(receiver)}${fields} }`);
     // Through the end of the read: `?.nodes` after the connection goes with it.
     else if (root) {
       if (!argument) host.edit(host.start(target), outer.end, `{ parent: null${fields} }`);
