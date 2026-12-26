@@ -8,7 +8,6 @@ import {
 } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { persistedExchange } from '@urql/exchange-persisted';
-import { Window } from 'happy-dom';
 import { useLayoutEffect } from 'react';
 import { beforeAll, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
@@ -18,15 +17,7 @@ import { mockClientOf, requestLog } from '../src/testing.ts';
 import { build, viewOf, type Framework } from './compiled-project.ts';
 import { CONFIG, LIVE_FILES, SDL, server, subscriptions, type Exports } from './operation-directives.ts';
 import { gate, until } from './scenarios.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import { window } from './dom.ts';
 
 const CANADA = { inContext: { country: 'CA' } };
 const US = { inContext: { country: 'US' } };

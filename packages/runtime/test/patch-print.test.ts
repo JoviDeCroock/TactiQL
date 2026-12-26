@@ -15,23 +15,14 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Compiler, mutationAsks, patchReaches, resolveConfig, type LinkedOperation } from '../../compiler/src/index.ts';
 import { requestLog, type RequestLog } from '../src/testing.ts';
 import { helpdeskSDL, helpdeskServer } from './helpdesk.ts';
 import { gate } from './optimistic.ts';
 import { until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-// react-dom decides whether it can use the DOM when it loads, so the window comes first.
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const { Component, Suspense, createElement: h } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { Provider } = await import('../src/react.ts');

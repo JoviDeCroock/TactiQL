@@ -11,7 +11,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cacheExchange, composeExchanges } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { connect } from '../src/client.ts';
@@ -20,15 +19,7 @@ import { requestLog } from '../src/testing.ts';
 import { createDeferServer, gate, sdl } from './incremental.ts';
 import { until } from './scenarios.ts';
 import { build as compileProject, scratch, viewOf as projectView } from './compiled-project.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import { window } from './dom.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));

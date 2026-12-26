@@ -1,18 +1,8 @@
 /** `startQuery(todo)`: the scenarios of again.ts in React. */
-import { Window } from 'happy-dom';
 import { describe } from 'vitest';
 import type { View } from './scenarios.ts';
 import { againScenarios } from './again.ts';
-
-// react-dom decides whether it can use the DOM when it loads, so the window comes first.
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import { window } from './dom.ts';
 
 const { Component, Suspense, StrictMode, startTransition, createElement, createContext, useContext, useState } =
   await import('react');

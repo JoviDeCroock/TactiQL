@@ -4,7 +4,6 @@
  */
 import { rmSync } from 'node:fs';
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
-import { Window } from 'happy-dom';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { installApiCalls } from '../src/api-calls.ts';
@@ -14,15 +13,8 @@ import { installLazyCode } from '../src/lazy-code.ts';
 import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
 import { gate } from './incremental.ts';
 import { until } from './scenarios.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const sdl = 'type Query { todo(id: ID!): Todo }\ntype Todo { id: ID! text: String! note: String! }';

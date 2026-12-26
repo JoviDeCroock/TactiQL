@@ -11,21 +11,13 @@ import { cacheExchange, fetchExchange, subscriptionExchange, type Client } from 
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { build, scratch } from './compiled-project.ts';
 import { CONFIG, createServer, SDL, type Sent } from './later-mount.ts';
 import { until } from './scenarios.ts';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
 const react = await import('react');
 const reactDOM = await import('react-dom/client');

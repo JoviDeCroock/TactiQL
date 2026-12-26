@@ -8,7 +8,6 @@
  */
 import { createRequest } from '@urql/core';
 import { computed, effect, signal } from '@preact/signals-core';
-import { Window } from 'happy-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { tabId, type HydrationPayload, type SentResult } from '../src/hydration.ts';
@@ -16,18 +15,11 @@ import { toDocument } from '../src/index.ts';
 import { connect as connectSignals } from '../src/signals.ts';
 import { resetHydration } from '../src/testing.ts';
 import { untilSteady } from '../../../vitest.shared.ts';
+import './dom.ts';
 
 // Each test is a new page for <Hydrate> (see resetHydration).
 afterEach(resetHydration);
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const React = await import('react');
 const ReactDOM = await import('react-dom/client');

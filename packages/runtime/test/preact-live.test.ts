@@ -3,21 +3,12 @@
  * no hook, no Suspense; it renders again when the signals change, optimistic values
  * of a mutation included.
  */
-import { Window } from 'happy-dom';
 import { expect, it } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';
 import type { OperationArtifact } from '../src/index.ts';
 import { createServer, query, show } from './optimistic.ts';
 import { until } from './scenarios.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import './dom.ts';
 
 const { h, render } = await import('preact');
 const { act } = await import('preact/test-utils');

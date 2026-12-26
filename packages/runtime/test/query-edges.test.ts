@@ -5,7 +5,6 @@
  * hydration of a `cache-and-network` definition without a second request. React and
  * Preact, urql's document cache and Graphcache.
  */
-import { Window } from 'happy-dom';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { Client, cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
 import { PassThrough } from 'node:stream';
@@ -13,15 +12,8 @@ import type { OperationArtifact, Pages } from '../src/index.ts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { createServer, quiet, until } from './scenarios.ts';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
 const preact = await import('preact');

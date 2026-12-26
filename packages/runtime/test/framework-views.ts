@@ -1,15 +1,7 @@
 /** React and Preact views: a tree under a `Provider` and a `QueryBoundary` that shows `Error: <message>`, in either framework. */
-import { Window } from 'happy-dom';
 import type { Client } from '@urql/core';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
 const preact = await import('preact');

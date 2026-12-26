@@ -3,20 +3,12 @@
  * installed here, so the component subscribes the way its `useSignals()` does: an
  * `effect` that reads the signals, behind `useSyncExternalStore`.
  */
-import { Window } from 'happy-dom';
 import { effect, signal, type ReadonlySignal } from '@preact/signals-core';
 import { expect, it } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';
 import { createServer, until } from './scenarios.ts';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const { StrictMode, act, createElement: h, useSyncExternalStore } = await import('react');

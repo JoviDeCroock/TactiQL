@@ -1,17 +1,8 @@
 /** A screen that left asks nothing: the scenarios of left-screen.ts in Preact (no window: Preact runs a removed component's cleanups as it unmounts it). */
-import { Window } from 'happy-dom';
 import { describe } from 'vitest';
 import type { View } from './scenarios.ts';
 import { leftScreenScenarios } from './left-screen.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import { window } from './dom.ts';
 
 const { Component, h, render } = await import('preact');
 const { Suspense, StrictMode } = await import('preact/compat');

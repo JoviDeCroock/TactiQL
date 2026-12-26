@@ -10,7 +10,6 @@
  * that request when the render's operation ends. tactiql then asks once more, for the reader
  * that subscribes next (never for its own `cache-only` read), and the log says the same.
  */
-import { Window } from 'happy-dom';
 import { effect } from '@preact/signals-core';
 import { Client, cacheExchange, fetchExchange, ssrExchange, type Exchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
@@ -19,15 +18,8 @@ import { connect } from '../src/signals.ts';
 import { lineOf, requestLog, type RequestLog } from '../src/testing.ts';
 import { createServer, until } from './scenarios.ts';
 import { texts, todos } from './session.ts';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
 const preact = await import('preact');

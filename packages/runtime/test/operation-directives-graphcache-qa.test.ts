@@ -10,7 +10,6 @@
 import { cacheExchange, fetchExchange, subscriptionExchange, type Client, type Exchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { connect } from '../src/signals.ts';
-import { Window } from 'happy-dom';
 import { onPush, pipe } from 'wonka';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -19,15 +18,7 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { build, viewOf, type Framework } from './compiled-project.ts';
 import { CONFIG, SDL, server, subscriptions } from './operation-directives.ts';
 import { gate, until } from './scenarios.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import { window } from './dom.ts';
 
 const FILES: Record<string, string> = {
   'writes.ts': `import { connect, defineQuery, type Api } from './graphql';

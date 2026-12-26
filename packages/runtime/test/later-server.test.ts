@@ -803,15 +803,7 @@ describe('in the browser', () => {
   beforeAll(async () => {
     // The server's renderer leaves the context values of its last render in place: a render without providers takes them back.
     await renderRequest(createElement('p'));
-    const { Window } = await import('happy-dom');
-    const window = new Window({ url: 'http://localhost/' });
-    for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-      Object.defineProperty(globalThis, key, {
-        value: key === 'window' ? window : window[key],
-        configurable: true,
-        writable: true,
-      });
-    }
+    await import('./dom.ts');
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     React = await import('react');
     ReactDOM = await import('react-dom/client');

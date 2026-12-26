@@ -6,22 +6,12 @@
  * The rule is the store's, the same under either binding: React only. The document cache: Graphcache asks the list
  * again after each insert, which lets the overlays go by the answers.
  */
-import { Window } from 'happy-dom';
 import { describe, expect, it } from 'vitest';
 import { aliasCount, overlayCount } from '../src/optimistic.ts';
 import { serverKeyCount } from '../src/list-overlays.ts';
 import { mount } from './held-app.ts';
 import { until } from './scenarios.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 
 describe('a row inserted, renamed and removed with refetch: false (document cache)', () => {
   it(

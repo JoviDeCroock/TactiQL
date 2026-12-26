@@ -17,21 +17,13 @@
  * - `before the first result`: in a layout effect of the render that changed the argument
  *   (`keepPrevious` shows the previous list, stale), before the new first page is in.
  */
-import { Window } from 'happy-dom';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { OperationArtifact, Pages, PreviousPages } from '../src/index.ts';
 import { createServer, mirror, quiet, until } from './scenarios.ts';
+import './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
 const preact = await import('preact');

@@ -1,15 +1,6 @@
-import { Window } from 'happy-dom';
 import { describe } from 'vitest';
 import { patchScenarios } from './patch.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import { window } from './dom.ts';
 
 const { Component, h, render } = await import('preact');
 const { Suspense, StrictMode } = await import('preact/compat');

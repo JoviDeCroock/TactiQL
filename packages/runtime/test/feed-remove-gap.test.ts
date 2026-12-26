@@ -8,19 +8,9 @@
  * The rule is pages.ts's, the same under either binding: React only. Both caches: Graphcache keeps its own copy of the
  * pages.
  */
-import { Window } from 'happy-dom';
 import { describe, expect, it } from 'vitest';
 import { CACHES, mount } from './held-app.ts';
 import { until } from './scenarios.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 
 /** The offsets of the feed's page requests since `from`. */
 const offsets = (run: Awaited<ReturnType<typeof mount>>, from: number) =>

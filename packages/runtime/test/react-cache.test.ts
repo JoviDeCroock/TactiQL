@@ -1,16 +1,6 @@
-import { Window } from 'happy-dom';
 import { describe } from 'vitest';
 import { cacheScenarios } from './cache/suite.ts';
-
-// react-dom decides whether it can use the DOM when it loads, so the window comes first.
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import { window } from './dom.ts';
 
 const { Component, Suspense, StrictMode, createElement } = await import('react');
 const { createRoot } = await import('react-dom/client');

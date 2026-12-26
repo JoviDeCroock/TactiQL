@@ -24,7 +24,6 @@ import { fileURLToPath } from 'node:url';
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { buildSchema, execute, parse } from 'graphql';
-import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import {
@@ -36,15 +35,8 @@ import {
   type MutationAsk,
   type MutationCache,
 } from '../../compiler/src/index.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 const React = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { act } = await import('react');

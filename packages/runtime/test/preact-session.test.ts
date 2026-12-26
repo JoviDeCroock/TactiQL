@@ -3,17 +3,8 @@
  * `session.ts`): no hook, it renders again when the signals it read change, and records
  * every value it renders.
  */
-import { Window } from 'happy-dom';
 import { sessionScenarios, type SessionReader } from './session.ts';
-
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
+import './dom.ts';
 
 const { h, render: renderInto } = await import('preact');
 const { act } = await import('preact/test-utils');
