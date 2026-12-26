@@ -217,6 +217,9 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     ]),
   ),
   'schema/schema.ts': { possible: 'the schema' },
+  'analysis/optimistic-shapes.ts': {
+    typesOf: 'type names, keyed by the shape of a literal: made and merged while its call is analyzed, in one frame',
+  },
   'analysis/packages/unnamed-members.ts': {
     heldMembers:
       'which members a type of the checker holds, by the list of members one check looks for, and gone with it',
