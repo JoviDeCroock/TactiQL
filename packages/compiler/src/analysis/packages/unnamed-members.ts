@@ -220,9 +220,10 @@ function hiddenInNamed(mod: ModuleAnalysis, own: Sync.Type, depth: number): bool
   if (own.flags & (TypeFlags.Union | TypeFlags.Intersection)) return (own as Sync.UnionOrIntersectionType).getTypes().every((member) => hidesInMembers(mod, member, depth + 1));
   if (!(own.flags & TypeFlags.Object) || mod.facts.isList(own) || mod.facts.callSignaturesOf(own).length || mod.checker.getIndexInfosOfType(own).length) return false;
   const properties = mod.checker.getPropertiesOfType(own);
+  // (Data put into a member typed any is said there, TACTIQL1160.)
   return properties.length <= MEMBERS && properties.every(({ name }) => {
     const member = mod.facts.propertyType(own, name);
-    return !!member && !(member.flags & TypeFlags.Any) && (hidesData(mod, member, 0) || hidesInMembers(mod, member, depth + 1));
+    return !!member && (!!(member.flags & TypeFlags.Any) || hidesData(mod, member, 0) || hidesInMembers(mod, member, depth + 1));
   });
 }
 

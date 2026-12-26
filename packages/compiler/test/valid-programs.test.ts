@@ -44,6 +44,10 @@ export function stubWithMocks() {
 declare function styled(tag: (props: { to: { pathname: string } }) => React.ReactNode): React.FC<{ to: any }>;
 const Link = styled(({ to }) => <a href={to.pathname} />);
 export const Copied = ({ to }: { to: { pathname: string } }) => <Link to={{ ...to }} />;
+// A router's location: a member typed unknown beside one typed any, which is an error where data is put into it.
+type Location = { pathname: string; held?: unknown; state?: any };
+export const Moved = ({ to }: { to: Location }) => <Link to={{ ...to, state: { moved: true } }} />;
+export const Kept = ({ to }: { to: Location }) => <Link to={{ ...to }} />;
 
 // Shared parts of an app: styles, handlers and a ref handed on to a component a library made.
 declare function made<P>(tag: React.ComponentType<P> | string, options: { shown(): boolean }): (parts: TemplateStringsArray) => React.FC<any>;
@@ -88,6 +92,7 @@ export function Inside() { const [first] = startQuery().todos({ limit: 1 }); con
 export function Cast() { const first: unknown = startQuery().todos({ limit: 1 })[0]; return <Box options={{ first: first as string }} />; }
 export function Reader() { const read = (todo: Todo) => todo.text; return <Box options={{ read }} />; }
 export function Hidden({ row }: { row: { held?: unknown; style?: React.CSSProperties } }) { return <Box options={{ ...row }} />; }
+export function InAny() { const first = startQuery().todos({ limit: 1 })[0]; const to: { held?: unknown; state?: any } = { state: first }; return <Box options={{ ...to }} />; }
 export function Whole({ rows }: { rows: { first?: Todo } }) { return <Box options={{ ...rows }} />; }
 export function Giver() { const first = startQuery().todos({ limit: 1 })[0]; return <i><Hidden row={{ held: first }} /><Whole rows={{ first }} /></i>; }
 // Plain, though the type it is a member of above may hide data.
@@ -165,9 +170,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('valid programs on %s', (back
       '19 TACTIQL1055',
       '20 TACTIQL1055',
       '22 TACTIQL1055',
+      '22 TACTIQL1160',
+      '23 TACTIQL1055',
       // (Data below a type that says nothing: where `Giver` puts it in, not at the component of `Hidden`.)
-      '23 TACTIQL1007',
-      '23 TACTIQL1007',
+      '24 TACTIQL1007',
+      '24 TACTIQL1007',
       '4 TACTIQL1160',
       '5 TACTIQL1160',
       '6 TACTIQL1160',
