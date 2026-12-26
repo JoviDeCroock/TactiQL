@@ -62,9 +62,10 @@ class Positions {
     return { start: this.at(file, start), end: this.at(file, end) };
   }
 
-  /** A file was written: its offsets are read again. */
-  forget(file: string): void {
-    this.texts.delete(file);
+  /** A file was written, or any may have been (none named): its text is read again. */
+  forget(file?: string): void {
+    if (file === undefined) this.texts.clear();
+    else this.texts.delete(file);
   }
 }
 

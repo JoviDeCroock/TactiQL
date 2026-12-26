@@ -126,6 +126,7 @@ export async function checkCommand(context: Context, args: string[], options: Co
     return checkWatch({
       json: context.json,
       color: context.color,
+      positions: context.positions,
       get config() {
         return watching.config;
       },

@@ -131,6 +131,15 @@ describe('tactiql check --watch', { timeout: compileLimit(3) }, () => {
       const broken = watch.lines()[at]!;
       expect(broken.changed).toEqual(['src/broken.ts']);
       expect(broken.diagnostics).toEqual([expect.objectContaining({ code: 'TACTIQL1001', file: 'src/broken.ts' })]);
+      // Lines added above it: its place is the one it has now.
+      replaceFile(join(watch.root, 'src', 'broken.ts'), `// One.\n// Two.\n${BROKEN}`);
+      const moved = await watch.until(() => watch.lines()[at + 1]);
+      const startOf = (line: Record<string, unknown>) =>
+        (line.diagnostics as { range: { start: { line: number; column: number } } }[])[0]!.range.start;
+      expect([startOf(broken), startOf(moved)]).toMatchObject([
+        { line: 6, column: 10 },
+        { line: 8, column: 10 },
+      ]);
 
       // A config that does not load: the last one stays, and the line says why.
       const config = join(watch.root, 'tactiql.config.json');

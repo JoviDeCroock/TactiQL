@@ -14,6 +14,8 @@ import { BuildSession, fileStamp, formatDiagnostic, type CheckResult, type Diagn
 export interface WatchContext {
   readonly json: boolean;
   readonly color: boolean;
+  /** Offsets as lines and columns, by the texts read so far. */
+  readonly positions: { forget(): void };
   config: ResolvedConfig;
   display(file: string): string;
   log(message: string): void;
@@ -50,6 +52,8 @@ export async function checkWatch(context: WatchContext, configFile: string, opti
     const started = performance.now();
     const compiler = session.compiler!;
     context.config = session.config;
+    // The offsets of this check are in the files as they are now, those of related places and fixes too.
+    context.positions.forget();
     const result = compiler.check();
     const byFile = new Map<string, Diagnostic[]>();
     for (const diagnostic of result.diagnostics) {
