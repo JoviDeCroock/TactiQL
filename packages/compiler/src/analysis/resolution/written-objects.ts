@@ -12,6 +12,7 @@ import { tactiqlPackageOf } from '../../shared/own-packages.ts';
 import { type Lazy } from '../../checker/text-reads.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { resolve, union } from './traced-values.ts';
+import { spreadOver } from './spread-members.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 import { computedNames } from '../places/passed-arguments.ts';
 import { returnedExpressions } from '../spreads/returned-items.ts';
@@ -52,11 +53,7 @@ export function resolveObjectLiteral(mod: ModuleAnalysis, literal: Ast.ObjectLit
       const spread = resolve(mod, (property as Ast.SpreadAssignment).expression);
       if (spread.targets.length) spreads.push({ targets: spread.targets, from: (property as Ast.SpreadAssignment).expression, over: new Set() });
       computed.push(...(spread.computed ?? []));
-      for (const [name, nodes] of spread.members ?? []) members.set(name, [...nodes]);
-      for (const [name, get] of spread.lazy ?? []) {
-        lazy.set(name, get);
-        members.delete(name);
-      }
+      spreadOver(mod, { members, lazy }, (property as Ast.SpreadAssignment).expression, spread);
       if (spread.param && !param) param = spread.param;
       else if (spread.param) open = true;
       // A spread of an object that can hold no schema data (`{ ...readFilters(url) }`) adds none.

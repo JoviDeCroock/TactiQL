@@ -113,7 +113,9 @@ export function propertyValues(mod: ModuleAnalysis, expression: Ast.Node, name: 
   if (node.kind === k.BinaryExpression) {
     // `(long && Long) || Short`: either side; of `&&`, the right one (the left one is empty where it is the value).
     const { left, right, operatorToken } = node as Ast.BinaryExpression;
-    if (operatorToken.kind === k.AmpersandAmpersandToken || operatorToken.kind === k.CommaToken) return propertyValues(mod, right, name, depth + 1);
+    if (operatorToken.kind === k.CommaToken) return propertyValues(mod, right, name, depth + 1);
+    // (Spread, `...(flag && { cell })`, it may write nothing.)
+    if (operatorToken.kind === k.AmpersandAmpersandToken) return { ...propertyValues(mod, right, name, depth + 1), definite: false };
     if (operatorToken.kind === k.BarBarToken || operatorToken.kind === k.QuestionQuestionToken) {
       const a = isNullish(mod, left) ? none : propertyValues(mod, left, name, depth + 1);
       const b = propertyValues(mod, right, name, depth + 1);

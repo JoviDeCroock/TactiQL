@@ -42,6 +42,20 @@ const PROGRAMS: Record<string, Program> = {
     'const more = list.map((todo) => ({ todo })); const rows = [first].flatMap((todo) => [{ todo }, ...more]); return <p>{rows.map((row) => row.todo.text)}</p>;',
   ),
 
+  'a spread of one of two objects': spread('{ todo: first, ...(flag ? { todo: list[0]! } : {}) }'),
+  'a spread behind `&&`': spread('{ todo: first, ...(flag && { todo: list[0]! }) }'),
+  'two such spreads': spread('{ ...{ todo: first }, ...(flag ? { todo: list[0]! } : {}) }'),
+  'a spread that always writes it': spread('{ todo: first, ...{ todo: list[0]! } }', 'list{text}'),
+  'a spread in the attributes of an element': body(
+    'return <Row todo={first} {...(flag ? { todo: list[0]! } : {})} />;',
+    BOTH,
+    'function Row({ todo }: { todo: Todo }) { return <p>{todo.text}</p>; }',
+  ),
+  'data spread after a field of its own': body(
+    'const it = { author: list[0]!.author, ...first }; return <p>{it.author?.name}</p>;',
+    'first{author{name}}',
+  ),
+
   'an item splice gives back': loose('bag.splice(0, 1)[0]'),
   'an item of a reversed list': loose('bag.reverse()[0]'),
   'an item of a flat list': loose('bag.flat()[0]'),

@@ -18,6 +18,7 @@ import { carriedAt } from '../owners/parameter-types.ts';
 import { resolve } from '../resolution/traced-values.ts';
 import { isMockValue, madeHere, signalHeld } from '../resolution/written-objects.ts';
 import { untraceable } from '../resolution/untraced-reasons.ts';
+import { alternatives } from '../resolution/spread-members.ts';
 import { addSpread, objectProperties, packageCode, tagComponent } from '../spreads/returned-items.ts';
 import { copyOf, typeHolds } from '../returns/summaries.ts';
 import { shortText } from '../provenance.ts';
@@ -177,13 +178,16 @@ export function spreadPassThrough(mod: ModuleAnalysis, input: Input, overridden:
   };
   // Only the properties its type has are passed; the type checker sees to the rest. For a library's, the lists of the data
   // first: one that cannot be seen is said once, by the name of its rows (`rowData`), not of its options (`gridOptions`).
-  const properties = mod.checker.getPropertiesOfType(given).filter(({ name }) => !overridden.has(name));
+  // (Of each alternative: `{...(flag ? { todo } : {})}` passes `todo`, which is no property of the union.)
+  const parts = alternatives(mod, given);
+  const typeUnder = (name: string) => mod.facts.propertyType(given, name) ?? parts.map((part) => mod.facts.propertyType(part, name)).find(Boolean);
+  const properties = [...new Map(parts.flatMap((part) => mod.checker.getPropertiesOfType(part)).map((property) => [property.name, property])).values()].filter(({ name }) => !overridden.has(name));
   const fromPackage = !context.fn && properties.length > 0 && packageCode(mod, node);
   mod.facts.prefetchPropertyTypes(properties, fromPackage ? given : undefined, wanted);
   // What the object holds is asked of the properties the callee takes, together: an element's props are about 280.
   if (!fromPackage && wanted) mod.facts.prefetchPropertyTypes(properties.filter(({ name }) => mod.facts.propertyType(wanted, name)), given);
   const rows = (property: Sync.Symbol) => {
-    const type = mod.facts.propertyType(given, property.name);
+    const type = typeUnder(property.name);
     const list = type && withoutNullish(mod, type);
     return !!list && mod.facts.isList(list) && listItemTypes(mod, list).some((item) => mod.facts.direct(withoutNullish(mod, item)).length > 0);
   };
@@ -194,7 +198,7 @@ export function spreadPassThrough(mod: ModuleAnalysis, input: Input, overridden:
     // a member `todo: any`): TACTIQL1160, as for the prop written out (see `anyParameter`).
     const placed = expected && (expected.flags & mod.host.backend.sync.TypeFlags.Any ? expected : wanted && mod.facts.propertyType(wanted, name));
     if (placed && placed.flags & mod.host.backend.sync.TypeFlags.Any) {
-      const type = mod.facts.propertyType(given, name);
+      const type = typeUnder(name);
       const held = objectProperties(mod, writtenAs())?.get(name);
       if (type && mod.facts.carried(type).length && anyParameter(mod, context, input.index, held ?? input.expression, { prop: name, carried: true })) continue;
     }
@@ -203,7 +207,7 @@ export function spreadPassThrough(mod: ModuleAnalysis, input: Input, overridden:
     const want = !slot && wanted ? mod.facts.propertyType(wanted, name) : undefined;
     // Nothing asked of a property neither a slot nor the parameter takes, unless a package's code is handed it.
     if (!slot && !want && !fromPackage) continue;
-    const type = mod.facts.propertyType(given, name);
+    const type = typeUnder(name);
     const carried = type ? mod.facts.carried(type) : [];
     // Schema data handed to code out of sight (a library's component or function), whatever type the checker gives the
     // spread's place (a class component's props have none here): see below.

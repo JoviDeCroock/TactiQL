@@ -188,7 +188,8 @@ function falsyOperands(mod: ModuleAnalysis, node: Ast.Node): Ast.Node[] {
   if (inner.kind === mod.kind.BinaryExpression && (inner as Ast.BinaryExpression).operatorToken.kind === mod.kind.AmpersandAmpersandToken) {
     return [...falsyOperands(mod, (inner as Ast.BinaryExpression).left), ...falsyOperands(mod, (inner as Ast.BinaryExpression).right)];
   }
-  return neverFalsy(mod, node) ? [] : [node];
+  // (A string, number or boolean that is falsy holds no data either: `on` of `on && { todo }`.)
+  return neverFalsy(mod, node) || primitiveType(mod, withoutNullish(mod, typeAt(mod, node))) ? [] : [node];
 }
 
 /** Whether a value is an object (or function) whenever it is not `null` or `undefined`: then it is never falsy. */
