@@ -686,7 +686,8 @@ export class BuildSession {
   private followBehind(): void {
     this.behindRun = undefined;
     const compiler = this.compiler;
-    if (!compiler || !this.followUp || !(this.behind.size || this.taken.size)) return;
+    // Nothing left to compile: the steps of a snapshot write waited for this run.
+    if (!compiler || !this.followUp || !(this.behind.size || this.taken.size)) return this.nextSlice();
     this.behindRun = { steps: this.behindSteps(compiler), compiler, generation: compiler.generation, changes: this.changes };
     this.nextSlice();
   }

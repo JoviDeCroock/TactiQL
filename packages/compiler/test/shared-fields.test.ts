@@ -38,7 +38,7 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
    * fragment reads of its types. With urql's document cache it carries only what spares a query
    * a request (a query that holds the object by its key and reads the field).
    */
-  const start = async (files: Record<string, string>, graphcache = false) => {
+  const start = async (files: Record<string, string>, graphcache = false, snapshot = false) => {
     root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-shared-fields-')));
     mkdirSync(path(''));
     for (const file of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(fixture, file), join(root, file));
@@ -49,7 +49,7 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
       "import { startMutation } from './graphql'; export function Write() { const m = startMutation(); const add = async () => { const todo = await m.addTodo({ text: 'new' }); return todo.id; }; return add; }",
     );
     session = new BuildSession({
-      config: { root, schema: 'schema.graphql', backend, graphcache, mutationResults: 'shared' },
+      config: { root, schema: 'schema.graphql', backend, graphcache, mutationResults: 'shared', snapshot },
     });
     await session.start(root, { serve: true, production: false });
   };
@@ -267,6 +267,35 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
     release();
     await settled();
     expect([...answered, ...sent.flat()].sort()).toEqual(feeds);
+  });
+
+  it('writes the snapshot where a request compiled again all a save left behind', async () => {
+    await start({ 'a.ts': reader('text') }, false, true);
+    session.followUp = () => {};
+    transform('a.ts');
+    transform('write.ts');
+    write('a.ts', reader('done'));
+    write('one.ts', reader('done'));
+    write('two.ts', reader('done'));
+    changed('a.ts');
+    changed('one.ts', 'create');
+    changed('two.ts', 'create');
+    expect(session.behindModules()).toEqual([path('write.ts')]);
+    let wrote: boolean | undefined;
+    expect(session.scheduleSnapshot(0, (answer) => (wrote = answer))).toBe(true);
+    const release = session.hold();
+    // The modules compile to what they were: nothing is left to follow up on. The write's time comes meanwhile.
+    transform('a.ts');
+    transform('write.ts');
+    expect(session.behindModules()).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    await lookUntil(
+      () => wrote,
+      (answer) => answer !== undefined,
+      { timeout: 30_000, every: 5 },
+    );
+    expect(wrote).toBe(true);
   });
 
   it("a mutation whose result carries what every query reads links the project's queries one a step, after a save and in a check in steps", async () => {
