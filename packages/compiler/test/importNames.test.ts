@@ -83,7 +83,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('who can name a variable of a
     'reports a list another module changes, imported by %s',
     async (_, files) => {
       const { errors } = await project({ ...LIST, ...files });
-      expect(errors()).not.toEqual([]);
+      expect(errors()).toEqual(['TACTIQL1055']);
     },
     compileLimit(1),
   );
@@ -98,14 +98,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('who can name a variable of a
       });
       expect(errors()).toEqual([]);
       edit('barrel.ts', `export { columns as cells } from './list';`);
-      expect(errors()).not.toEqual([]);
+      expect(errors()).toEqual(['TACTIQL1055']);
       edit(
         'barrel.ts',
         `export const cells: ((todo: never) => string)[] = [];\nexport { columns as other } from './list';`,
       );
       expect(errors()).toEqual([]);
       edit('writer.ts', `import { other } from './barrel';\nother.push(() => '');`);
-      expect(errors()).not.toEqual([]);
+      expect(errors()).toEqual(['TACTIQL1055']);
     },
     compileLimit(2),
   );
