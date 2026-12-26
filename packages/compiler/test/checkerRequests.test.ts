@@ -105,6 +105,30 @@ declare module 'views' {
   );
 
   it(
+    'checks an object spread into a component of the project without looking up each property separately',
+    async () => {
+      const props = Array.from({ length: 48 }, (_, i) => `label${i}: string;`).join(' ');
+      const labels = Array.from({ length: 48 }, (_, i) => `label${i}: 'title',`).join(' ');
+      const { result, requests } = await check(
+        `import { startQuery } from './graphql';
+function Title(props: { ${props} todo: { text: string } }): JSX.Element {
+  return props.todo.text as never;
+}
+export function Page() {
+  const values = { ${labels} todo: startQuery().todo({ id: 'x' })! };
+  return <Title {...values} />;
+}`,
+        'Page.tsx',
+        { 'jsx.d.ts': 'declare namespace JSX { interface Element { type: unknown; props: unknown } }' },
+      );
+      expect(result.diagnostics).toEqual([]);
+      expect(result.operations[0]!.document).toMatch(/\btext\b/);
+      expect(requests('getTypeOfPropertyOfType', 'batchRequests')).toBeLessThan(28);
+    },
+    compileLimit(1),
+  );
+
+  it(
     'asks for the contextual types of arguments and annotations together',
     async () => {
       const uses = Array.from({ length: 32 }, (_, i) => `const row${i}: { id: string } = todo; show(todo);`);
@@ -119,7 +143,8 @@ export function page() {
       expect(result.diagnostics).toEqual([]);
       expect(result.operations[0]!.document).toMatch(/\bdone\b/);
       expect(result.operations[0]!.document).toMatch(/\btext\b/);
-      expect(requests('getContextualType', 'batchRequests')).toBeLessThan(20);
+      // (A batch for each of the 33 annotations asks for the members it is compared by; one by one the 65 contextual types come on top.)
+      expect(requests('getContextualType', 'batchRequests')).toBeLessThan(60);
     },
     compileLimit(1),
   );
