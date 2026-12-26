@@ -576,13 +576,15 @@ function joinOperation(mod: ModuleAnalysis, leader: OperationIR, follower: Opera
 /**
  * An optimistic value that spreads the data (`{ optimistic: { ...todo, name } }`) is TACTIQL1070, whose fix is to write its
  * fields. The value is also checked against the generated optimistic type as data handed to a structural parameter, which
- * says what is not true of it (TACTIQL1016 for a field nothing reads, TACTIQL1017 for its nesting): those go.
+ * says what is not true of it (TACTIQL1016 for a field nothing reads, TACTIQL1017 for its nesting): those go, of the whole
+ * value and of the data spread in it.
  */
 function dropOptimisticShapes(mod: ModuleAnalysis): void {
   const spread = mod.diagnostics.filter((diagnostic) => diagnostic.code === codes.optimisticLiteral);
   if (!spread.length) return;
   const shape = (diagnostic: Diagnostic) => (diagnostic.code === codes.structuralArguments || diagnostic.code === codes.structuralDepth) &&
-    spread.some((each) => each.file === diagnostic.file && diagnostic.start <= each.start && each.end <= diagnostic.end);
+    spread.some((each) => each.file === diagnostic.file && ((diagnostic.start <= each.start && each.end <= diagnostic.end) ||
+      (each.start <= diagnostic.start && diagnostic.end <= each.end)));
   if (!mod.diagnostics.some(shape)) return;
   mod.diagnostics.splice(0, mod.diagnostics.length, ...mod.diagnostics.filter((diagnostic) => !shape(diagnostic)));
 }
