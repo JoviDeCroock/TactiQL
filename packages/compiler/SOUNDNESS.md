@@ -21,7 +21,7 @@ A **site** is a line of a file of `src/` that does one of these:
 - reads `signature.declaration`.
 
 `signatureOf`, `prefetchSignatures` and `calleeFunction` are the primitives the sites go through,
-so they are not rows (the first two are in `analysis/checker-access.ts`, the third in `analysis/fragment-spreads.ts`). The
+so they are not rows (the first two are in `analysis/checker-access.ts`, the third in `analysis/spreads/actions.ts`). The
 table has a heading for each file with a site; a site in a function (or a
 method) is a row under its file's heading.
 
@@ -364,16 +364,8 @@ The **Takes** column says which of three things a place uses:
 
 ## Open
 
-These places take the checker's one function and have no fixture for a value of several:
-
-- `guardContext`: tooling only.
-- `feedCalls`: probed, followed elsewhere.
-- `isMockValue`
-- `liveHandoff`
-- `valueBodies`
-- `unreadUse`
-- `registryHandedOut`, `nestedExpected`, `passCallbacks`: these read the checker's one declared type.
-- `libraryKeys`, `libraryReadsAnything`: the checker's one library function's declared types.
+The rows whose value column says "open" or "Not probed" take the checker's one function and have no fixture for a value
+of several.
 
 None is known to be wrong. A fixture that shows one wrong moves it into the table with its fix.
 
@@ -417,7 +409,7 @@ A parameter typed by the plain values it reads (`(t: { text: string }) => ...`, 
 of a function handed to a place that calls it with schema data through a type parameter of a function of the project, or
 a library's (a listener `(v: E[K]) => void` of a `Bus<{ pick: Todo }>`, a member of an object of callbacks `{ [key:
 string]: (value: V) => string }`, a callback written in place for a library's list method) is read as that data
-(`parameterDataType` in `analysis/fragment-owners.ts`): followed where the place gives it the data, or said here, as if it were
+(`parameterDataType` in `analysis/owners/parameter-types.ts`): followed where the place gives it the data, or said here, as if it were
 typed with the generated type. Its message offers the plain values only where they select: the function handed straight
 (or in an object or list) to a function of the project that takes it at a type parameter of its own no other parameter
 names (a wrapper, a debounce, a registry it makes of the functions), so that its type comes from the function. And data
@@ -440,7 +432,7 @@ following every path is 2^8 times.
 
 | Summary | Kept | A function still being worked on | Ring cost | Count test |
 | --- | --- | --- | --- | --- |
-| `fieldWrites` | Each module keeps its functions’ completed summaries. | A recursive call writes what the previous round found. It also assumes a write under each parameter and `this` (`assumed`, which the write rule ignores). [FieldWriteCycles](src/field-writes.ts) shares provisional summaries across modules in one compiler, only within the same round and while each function they depend on is still in progress. Rounds stop when a pass finds no new writes or callbacks. Deeper than `RING_DEPTH` (4), a write can change anything under that path. | Linear, also with every function of the ring as an entry, and with a deeper object handed each round (`fieldSitesIn` 78 → 110 from 4 to 12; ran out of memory at 12). | `writes`, `writesEach`, `deepWrites`, `deepRuns`; soundness `fieldWritesRing.ts`, `fieldWritesRingLeak.ts`, `fieldWritesRingDeep.ts` |
+| `fieldWrites` | Each module keeps its functions’ completed summaries. | A recursive call writes what the previous round found. It also assumes a write under each parameter and `this` (`assumed`, which the write rule ignores). [FieldWriteCycles](src/analysis/field-writes.ts) shares provisional summaries across modules in one compiler, only within the same round and while each function they depend on is still in progress. Rounds stop when a pass finds no new writes or callbacks. Deeper than `RING_DEPTH` (4), a write can change anything under that path. | Linear, also with every function of the ring as an entry, and with a deeper object handed each round (`fieldSitesIn` 78 → 110 from 4 to 12; ran out of memory at 12). | `writes`, `writesEach`, `deepWrites`, `deepRuns`; soundness `fieldWritesRing.ts`, `fieldWritesRingLeak.ts`, `fieldWritesRingDeep.ts` |
 | `callMayThrow` / `bodyMayThrow` | By body, and by call once final. | Taken not to throw; whatever was found with that waits until the walk that started the cycle ends, then gets its answer. Every function of a cycle reaches all the others, so they throw alike. | Linear. | `throws`; soundness `throwingRings.ts` |
 | `returnedFunctions` (`callbacksIn` through calls) | By call. | What the call returns cannot be told (`unknown`: TACTIQL1055 at the call), as a recursion followed to `CALLS_DEEP` was. | Linear. | `returned` |
 | `bindersOf` (`valueBodies`, `calleeBodies` of a parameter) | By function and parameter. | Each caller once in one search, `MAX_CALLBACK_HOPS` hops: past that, `overflow` (TACTIQL1055). | Linear for one search, quadratic over all the ring's parameters (`callSitesOf` 16 → 135 from 4 to 12). A ring of 12 handing a callback on is refused past 8 hops. Functions that hand each other the same object make fragments that spread each other on it: linked as one flat selection (`sameLevelCycle`), TACTIQL2002 only for a cycle through a field (QA12 #10, `sameObjectRing.ts`). | `callbacks` (counts `calleeBodies`) |
@@ -782,8 +774,8 @@ What may throw: `instanceof`, `delete`, `await`, `yield`, a class, a decorator, 
 by its constraint. In the code before the value, a `throw` and an `if` that exits are guards (`guardsOnPath`).
 
 **Assumed:**
-- **A proxy** is not handed where a type is declared: its traps would make any property read, and `in`, throw. QA12's
-  `in` on a proxy (`InOperator`) compiles by this.
+- **A proxy** is not handed where a type is declared: its traps would make any property read, and `in`, throw.
+  `throwingAccessorQuiet.ts` `ConstantIn` compiles by this.
 - **A binding read before its declaration** (`let`'s temporal dead zone) is TypeScript's to report.
 - **A library's iterator** (`Array`, `Set`, `Map`) is the language's, not patched.
 - **A library type the project adds to** (`declare global { interface Map<K, V> { ... } }`, a member or an overload in
@@ -794,8 +786,8 @@ by its constraint. In the code before the value, a `throw` and an `if` that exit
   has its code in a patched prototype the compiler does not see: read or called on schema data, a getter, a method,
   one handed a callback, it is TACTIQL1007 at the access (`reportAddedMember`, `libraryAugmentedErrors.ts`).
 - **An accessor added at runtime** (`Object.defineProperty(list, '0', { get })`, on an index or any property) is outside
-  the model, like a patched prototype: a property read runs what the value's type declares. QA13's `SpreadListGetter`
-  compiles by this.
+  the model, like a patched prototype: a property read runs what the value's type declares.
+  `throwingAccessorQuiet.ts` `DefinedIndexGetter` compiles by this.
 - **The language's globals are the language's** (`Number`, `Math`, `parseInt`, `String.prototype.trim`, ...): a conversion in an
   argument is computed where the query starts (`pureCall`) when no binding of the module has its name and the module assigns
   nothing to it or through it (`Math.max = f`, `globalThis.Number = f`, `String.prototype.trim = f`). Another module's
@@ -841,7 +833,7 @@ definition's parameter (destructured once in `variables`), a page's variables (c
 
 [`test/soundnessSites.test.ts`](test/soundnessSites.test.ts) checks three things:
 
-1. **The sites match the table.** It scans `src/*.ts` for the patterns above and counts sites per
+1. **The sites match the table.** It scans every `.ts` file under `src/` for the patterns above and counts sites per
    method (or function) in each file. That count must equal the table's `Sites`, row for row,
    under the file's heading. A new site in any file in a method without a row fails, and so does a
    site added to or removed from a row's method.
@@ -861,7 +853,7 @@ definition's parameter (destructured once in `variables`), a page's variables (c
   no longer reaches the site.
 - **A renamed method**: its row's name.
 - **Run time**: one copy of `src/` and the compilation of the pinned fixtures, in four projects
-  (app, soundness, live, optimistic), on one backend. About fifteen seconds alone on a quiet
+  (app, soundness, live, libraries), on one backend. About fifteen seconds alone on a quiet
   machine.
 - **What it does not check**: that the value column is true. That is what each row's fixture
   and the soundness tests it names are for. The test only keeps the list complete and each row
