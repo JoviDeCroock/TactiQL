@@ -7,24 +7,20 @@
  * a list of attachments, notifications are marked read all at once by a mutation that
  * returns a Boolean, and assigning a ticket may clear its assignee.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { buildSchema, graphql } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
-import { fixtureTsconfig } from './compiled-project.ts';
+import type { BackendName, Diagnostic } from '../../compiler/src/index.ts';
+import { build, scratch } from './compiled-project.ts';
 import { until } from './scenarios.ts';
 import { window } from './dom.ts';
 
 const { h, render } = await import('preact');
 const { act } = await import('preact/test-utils');
 const { Suspense } = await import('preact/compat');
-
-const here = dirname(fileURLToPath(import.meta.url));
-const sources = join(here, '..', 'src');
-const scratch = join(here, '.scratch', `values-${process.pid}`);
 
 const SDL = `
 type Query {
@@ -107,37 +103,22 @@ function serverState() {
   return state;
 }
 
-/** A project of `files` under `src/`, compiled module by module and loaded from a build directory. */
 /**
- * The project compiled once per backend, in the describe's hook: `files` compiled and transformed, `broken` (files that
- * must fail) compiled beside them for their diagnostics, never transformed. A case compiles nothing of its own, so a busy
- * machine slows the hook, whose limit is the compile's, and not a case.
+ * The project compiled once per backend, in the describe's hook, BROKEN beside it for its diagnostics. A case compiles
+ * nothing of its own, so a busy machine slows the hook, whose limit is the compile's, and not a case.
  */
-async function project(backend: BackendName, files: Record<string, string>, broken: Record<string, string> = {}) {
-  const root = join(scratch, backend);
-  rmSync(root, { recursive: true, force: true });
-  mkdirSync(join(root, 'src'), { recursive: true });
-  writeFileSync(join(root, 'schema.graphql'), SDL);
-  writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig('preact'));
-  for (const [file, text] of Object.entries({ ...files, ...broken })) writeFileSync(join(root, 'src', file), text);
-  const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@tactiql/runtime/preact' });
-  const compiler = await Compiler.create(config);
-  const diagnostics: Diagnostic[] = compiler.check().diagnostics;
-  const out = join(root, 'out', 'src');
-  mkdirSync(out, { recursive: true });
-  for (const file of ['graphql.ts', ...Object.keys(files)]) {
-    const path = join(root, 'src', file);
-    const code =
-      (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
-      readFileSync(path, 'utf8');
-    const resolved = code.replace(
-      /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-      (_match, quote: string, entry: string | undefined) =>
-        `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
-    );
-    writeFileSync(join(out, file), (file.endsWith('.tsx') ? '/** @jsxImportSource preact */\n' : '') + resolved);
-  }
-  compiler.close();
+async function project(backend: BackendName) {
+  let diagnostics: Diagnostic[] = [];
+  const { out } = await build(
+    `values-${backend}`,
+    'preact',
+    SDL,
+    { ...FILES, ...BROKEN },
+    'Bell.tsx',
+    { backend },
+    ['TACTIQL1032', 'TACTIQL1074'],
+    (compiler) => (diagnostics = compiler.check().diagnostics),
+  );
   return { diagnostics, load: async <T>(entry: string) => (await import(pathToFileURL(join(out, entry)).href)) as T };
 }
 
@@ -516,7 +497,7 @@ export function Steps({ id }: { id: string }) {
 const setups = new Map<BackendName, Promise<Awaited<ReturnType<typeof project>>>>();
 const setup = (backend: BackendName) => {
   let built = setups.get(backend);
-  if (!built) setups.set(backend, (built = project(backend, FILES, BROKEN)));
+  if (!built) setups.set(backend, (built = project(backend)));
   return built;
 };
 

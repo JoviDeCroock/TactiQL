@@ -20,6 +20,7 @@ import { buildSchema, graphql } from 'graphql';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
+import { writeModules } from './compiled-project.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
 import { requestLog } from '../src/testing.ts';
 import { until } from './scenarios.ts';
@@ -31,7 +32,6 @@ const { Provider } = await import('../src/react.ts');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, '../../compiler/test/fixtures/null-links');
-const sources = join(here, '..', 'src');
 const scratch = join(here, '.scratch', `null-links-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const sdl = readFileSync(join(fixture, 'schema.graphql'), 'utf8');
@@ -64,20 +64,8 @@ async function compile(cache: Cache) {
     compiler.update({ created: [config.output] });
     const result = compiler.check();
     const out = join(root, 'out', 'src');
-    mkdirSync(out, { recursive: true });
     const generated = ['graphql.ts', ...(cache === 'Graphcache' ? ['graphql.cache.ts'] : [])];
-    for (const file of [...generated, ...files.filter((file) => file.endsWith('.tsx'))]) {
-      const path = join(root, 'src', file);
-      const code =
-        (file.startsWith('graphql.') ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
-        readFileSync(path, 'utf8');
-      const resolved = code.replace(
-        /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-        (_match, quote: string, entry: string | undefined) =>
-          `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
-      );
-      writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
-    }
+    writeModules(compiler, root, [...generated, ...files.filter((file) => file.endsWith('.tsx'))], out);
     const load = async <T>(file: string) => (await import(pathToFileURL(join(out, file)).href)) as T;
     const components = {} as Record<Reader, Component>;
     for (const name of ['Header', 'Account', 'History', 'Placed', 'Last', 'ByCode', 'Team', 'Member'] as const)

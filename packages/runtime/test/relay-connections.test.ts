@@ -32,6 +32,7 @@ import {
   SchemaModel,
   type LinkedOperation,
 } from '../../compiler/src/index.ts';
+import { writeModules } from './compiled-project.ts';
 import { requestLog } from '../src/testing.ts';
 import { quiet, until } from './scenarios.ts';
 import { window } from './dom.ts';
@@ -43,7 +44,6 @@ const { Provider } = await import('../src/react.ts');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, '../../compiler/test/fixtures/connections');
-const sources = join(here, '..', 'src');
 const scratch = join(here, '.scratch', `relay-connections-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const sdl = readFileSync(join(fixture, 'schema.graphql'), 'utf8');
@@ -71,19 +71,7 @@ async function compile(out: string) {
     compiler.writeSchemaModule();
     compiler.update({ created: [config.output] });
     const result = compiler.check();
-    mkdirSync(out, { recursive: true });
-    for (const file of ['graphql.ts', ...PAGES.map((page) => `${page}.tsx`)]) {
-      const path = join(root, 'src', file);
-      const code =
-        (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
-        readFileSync(path, 'utf8');
-      const resolved = code.replace(
-        /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
-        (_match, quote: string, entry: string | undefined) =>
-          `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
-      );
-      writeFileSync(join(out, file), (file.endsWith('.tsx') ? '/** @jsxImportSource react */\n' : '') + resolved);
-    }
+    writeModules(compiler, root, ['graphql.ts', ...PAGES.map((page) => `${page}.tsx`)], out, 'react');
     writeFileSync(
       join(out, 'graphql.cache.ts'),
       generateGraphcacheModule(SchemaModel.fromSDL(sdl), { keyFields: ['id'], schema: false }),

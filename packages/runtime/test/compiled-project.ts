@@ -54,6 +54,35 @@ interface Compiled {
  */
 const compiles = new Map<string, Promise<Compiled>>();
 
+/** A module's code with the runtime's entries replaced by this package's sources. */
+export const pointAtSources = (code: string) =>
+  code.replace(
+    /(["'])@tactiql\/runtime(?:\/([\w-]+))?\1/g,
+    (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
+  );
+
+/** Writes modules of an open project into `out`, compiled and pointed at the runtime's sources, a `.tsx` as `.ts` or with the JSX pragma. */
+export function writeModules(
+  compiler: Compiler,
+  root: string,
+  files: readonly string[],
+  out: string,
+  jsxImportSource?: Framework,
+) {
+  mkdirSync(out, { recursive: true });
+  for (const file of files) {
+    const path = join(root, 'src', file);
+    const code =
+      (file.startsWith('graphql.') ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
+      readFileSync(path, 'utf8');
+    writeFileSync(
+      join(out, jsxImportSource ? file : file.replace(/\.tsx$/, '.ts')),
+      (jsxImportSource && file.endsWith('.tsx') ? `/** @jsxImportSource ${jsxImportSource} */\n` : '') +
+        pointAtSources(code),
+    );
+  }
+}
+
 const swapRuntime = (code: string, from: Framework, to: Framework) =>
   code.replace(new RegExp(`(["'])@tactiql/runtime/${from}\\1`, 'g'), `$1@tactiql/runtime/${to}$1`);
 
@@ -159,12 +188,7 @@ export async function build(
   for (const [file, written, transformed] of compiledFor.modules) {
     const code = swapRuntime(written, compiledFor.framework, framework);
     if (transformed) compiled[file] = code;
-    const pointed = code.replace(
-      /(["'])@tactiql\/runtime(?:\/([\w-]+))?\1/g,
-      (_match, quote: string, runtimeEntry: string | undefined) =>
-        `${quote}${join(sources, `${runtimeEntry ?? 'index'}.ts`)}${quote}`,
-    );
-    writeFileSync(join(out, 'src', file), pointed);
+    writeFileSync(join(out, 'src', file), pointAtSources(code));
   }
   const exports = (await import(pathToFileURL(join(out, 'src', entry)).href)) as Record<string, any>;
   // `out`: the compiled modules, for a test that imports another one than `entry`.
