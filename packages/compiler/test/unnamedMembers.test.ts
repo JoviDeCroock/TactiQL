@@ -148,6 +148,19 @@ const at = (q: Query) => (q.query?.of as { slug?: string } | undefined)?.slug;
 export function G() { GIVEN const q: Query = { query: { of: { artist } } }; return <b>{at(q)}</b>; }`,
 };
 
+/** What each of them says, where it is not of `artist` put in as it is, with the advice to type the member. */
+const SAID: Record<string, string[]> = {
+  assign: ["TACTIQL1007 type-the-member: Object.assign({ pathname: '/' }, { state: artist })"],
+  ctxUntyped: ['TACTIQL1007 type-the-member: loc'],
+  nested: ['TACTIQL1007 type-the-member: { of: artist }'],
+  nestedList: ['TACTIQL1007 type-the-member: [artist]'],
+  stateUntyped: ['TACTIQL1007 type-the-member: next'],
+  toAny: ['TACTIQL1160 type-parameter: loc', 'TACTIQL1007 type-the-member: artist'],
+  twoDeep: ['TACTIQL1007 type-with-fields: artist'],
+  untypedTwoDeep: ['TACTIQL1007 type-the-member: loc'],
+  valuesOf: ['TACTIQL1007 type-the-member: { of: { artist } }'],
+};
+
 /** Followed: the slug is in the query. */
 const ASKED: Record<string, string> = {
   propDirect: `function In({ state }: { state: unknown }) { return <b>{(state as { slug?: string }).slug}</b>; }
@@ -199,6 +212,8 @@ export function Gives() { ${GIVEN} const loc: Loc = { pathname: '/', state: arti
 `,
 };
 
+const sourceOf = (code: string) => HEAD + code.replaceAll('SLUG', SLUG).replaceAll('GIVEN', GIVEN) + '\n';
+
 describe.each<BackendName>(['typescript', 'tsrs'])('data in a member typed unknown on %s', (backend) => {
   let result: CheckResult;
   beforeAll(async () => {
@@ -207,12 +222,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('data in a member typed unkno
       SDL,
       {
         ...APART,
-        ...Object.fromEntries(
-          Object.entries(forms).map(([name, code]) => [
-            `${name}.tsx`,
-            HEAD + code.replaceAll('SLUG', SLUG).replaceAll('GIVEN', GIVEN) + '\n',
-          ]),
-        ),
+        ...Object.fromEntries(Object.entries(forms).map(([name, code]) => [`${name}.tsx`, sourceOf(code)])),
       },
       backend,
     );
@@ -223,7 +233,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('data in a member typed unkno
     result.operations.some((each) => each.name.startsWith(`${name}_`) && /\bslug\b/.test(each.document));
 
   it('is an error where the data is put in when something reads it where it comes out', () => {
-    expect(Object.keys(LOST).filter((name) => !errors(name).length)).toEqual([]);
+    /** The text an error is reported at, after the line that gets the artist. */
+    const textAt = (source: string, { start, end }: { start: number; end: number }) =>
+      source.slice(Math.max(start, source.indexOf(GIVEN) + GIVEN.length), end);
+    const said = Object.entries(LOST).map(([name, code]) => [
+      name,
+      errors(name).map((each) => `${each.code} ${each.recipe}: ${textAt(sourceOf(code), each)}`),
+    ]);
+    expect(Object.fromEntries(said)).toEqual(
+      Object.fromEntries(
+        Object.keys(LOST).map((name) => [name, SAID[name] ?? ['TACTIQL1007 type-the-member: artist']]),
+      ),
+    );
   });
 
   it('says which member forgets the data and what takes it out', () => {
