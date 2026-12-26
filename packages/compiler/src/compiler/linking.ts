@@ -22,7 +22,7 @@ import { asSent } from '../link/link-functions.ts';
 import { testReadProblems } from '../project/test-reads.ts';
 import { guardInfo, verifyInfo } from '../link/verify.ts';
 import { within } from '../checker/text-reads.ts';
-import { listFieldsOf, type LinkedOperation, newUses, frameOf, mergeEntities, laterDefersNothing } from './compiler-types.ts';
+import { listFieldsOf, type LinkedOperation, frameOf, mergeEntities, laterDefersNothing } from './compiler-types.ts';
 import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import { SiteKeys } from './site-keys.ts';
 
@@ -273,18 +273,10 @@ export abstract class Linking extends SiteKeys {
   private laterParts(operation: OperationIR, result: LinkResult, parts: ReturnType<typeof operationParts>, diagnostics: Diagnostic[]): { parts: ReturnType<typeof operationParts>; retries: PartRetryWay[] } {
     let retries: PartRetryWay[] = [];
     const files = [operation.file, ...result.fragments.map((fragment) => fragment.file)];
-    const siteOf = (label: string) => {
-      for (const file of new Set(files)) {
-        const analysis = this.analysisOf(file);
-        const site = analysis?.laterSites.find((candidate) => candidate.label === label);
-        if (analysis && site) return { analysis, site };
-      }
-      return undefined;
-    };
     // A mutation's or a subscription's result comes whole: no part of it can show earlier.
     if (operation.operation !== 'query') {
       for (const part of parts) {
-        const found = siteOf(part.label);
+        const found = this.laterSiteOf(files, part.label);
         if (!found) continue;
         const name = found.analysis.sourceText.slice(found.site.element.start + 1).match(/^[\w$.]+/)?.[0] ?? 'it';
         diagnostics.push(found.analysis.diagnostic('error', codes.laterNotBuilt, found.site.element.start, found.site.element.end,
@@ -319,20 +311,22 @@ export abstract class Linking extends SiteKeys {
     return { parts, retries };
   }
 
+  /** The first `<Later>` part of a label in these files. */
+  private laterSiteOf(files: readonly string[], label: string) {
+    for (const file of new Set(files)) {
+      const analysis = this.analysisOf(file);
+      const site = analysis?.laterSites.find((candidate) => candidate.label === label);
+      if (analysis && site) return { analysis, site };
+    }
+    return undefined;
+  }
+
   /** (A `<Later>` that defers nothing: see `linkOnce`.) */
   private emptyLaterParts(operation: OperationIR, result: LinkResult, empty: EmptyPart[], deferred: ReadonlySet<string>, diagnostics: Diagnostic[]): void {
     const files = [operation.file, ...result.fragments.map((fragment) => fragment.file)];
-    const sitesOf = (label: string) => {
-      for (const file of new Set(files)) {
-        const analysis = this.analysisOf(file);
-        const site = analysis?.laterSites.find((candidate) => candidate.label === label);
-        if (analysis && site) return { analysis, site };
-      }
-      return undefined;
-    };
     const emptyLabels = new Set(empty.map((part) => part.label));
     for (const part of empty) {
-      const found = sitesOf(part.label);
+      const found = this.laterSiteOf(files, part.label);
       if (!found) continue;
       const { analysis, site } = found;
       const others = analysis.laterSites.filter((other) => other.later.start === site.later.start && deferred.has(other.label));
@@ -381,16 +375,15 @@ export abstract class Linking extends SiteKeys {
     /** Whether the row is the server's once the mutation succeeds: query data as the value, or an object in the result with all it writes. */
     const replaced = (check: InsertCheck) => !!check.existing || (carries(check.type) && !uncarried(check).length && !choices(check).length);
     if (carriedByResult && operation.refetch?.kind === 'false') {
-      const analysis = this.analysisOf(operation.file);
       const definition = parse(result.document).definitions.find((each) => each.kind === Kind.OPERATION_DEFINITION);
       const first = definition?.selectionSet.selections.find((each) => each.kind === Kind.FIELD);
       const field = first?.kind === Kind.FIELD ? first.name.value : undefined;
       for (const check of operation.inserts ?? []) {
         // An object the server has already (query data as the value) needs none in the result.
-        if (check.existing || !check.at || !analysis || appended(check)) continue;
+        if (check.existing || !check.at || appended(check)) continue;
         const two = choices(check);
         if (two.length) {
-          diagnostics.push(analysis.diagnostic('warning', codes.insertAskedAnyway, check.at.start, check.at.end,
+          diagnostics.push(owner.diagnostic('warning', codes.insertAskedAnyway, check.at.start, check.at.end,
             `${check.where} inserts into ${check.into} with refetch: false, but ${field ?? 'the mutation'} returns ${two.length} objects of ${check.type} ` +
             `(${two.join(', ')}), and which takes the row's place cannot be told: the row would stay as the value wrote it, so the list is asked again ` +
             `once the mutation succeeds, whatever refetch says. Return the new ${check.type} in one field, or leave refetch: false out.`,
@@ -399,7 +392,7 @@ export abstract class Linking extends SiteKeys {
         }
         const missing = carries(check.type) ? uncarried(check) : [];
         if (missing.length) {
-          diagnostics.push(analysis.diagnostic('warning', codes.insertAskedAnyway, check.at.start, check.at.end,
+          diagnostics.push(owner.diagnostic('warning', codes.insertAskedAnyway, check.at.start, check.at.end,
             `${check.where} inserts into ${check.into} with refetch: false, but the value writes ${missing.map((name) => `${check.type}.${name}`).join(', ')}, ` +
             `which takes arguments: ${field ?? 'the mutation'} cannot return it for the row, which would keep the value's, so the list is asked again once ` +
             `the mutation succeeds, whatever refetch says. Leave refetch: false out, or leave ${missing.join(', ')} out of the value (the row shows ` +
@@ -417,7 +410,7 @@ export abstract class Linking extends SiteKeys {
           return isObjectType(named) && Object.values(named.getFields()).some((child) => !isListType(getNullableType(child.type)) && getNamedType(child.type).name === check.type);
         };
         const other = Object.values(this.schema.schema.getMutationType()?.getFields() ?? {}).find((each) => returnsType(each.type));
-        diagnostics.push(analysis.diagnostic('warning', codes.insertAskedAnyway, check.at.start, check.at.end,
+        diagnostics.push(owner.diagnostic('warning', codes.insertAskedAnyway, check.at.start, check.at.end,
           `${check.where} inserts into ${check.into} with refetch: false, but ${field ?? 'the mutation'} returns ${returns ? String(returns) : 'nothing'}, ` +
           `no ${check.type} to take the row's place: the row would stay as the value wrote it, so the list is asked again once the mutation succeeds, ` +
           `whatever refetch says. ` +
@@ -434,11 +427,10 @@ export abstract class Linking extends SiteKeys {
       return read && `${read.reader} reads ${read.what}, which the ${check.removes ? 'removed' : 'inserted'} row changes and the client cannot write`;
     };
     if (operation.refetch?.kind === 'false' && inserted?.counted.size && !result.problems.length) {
-      const analysis = this.analysisOf(operation.file);
       for (const [check, read] of inserted.counted) {
-        if (!check.at || !analysis) continue;
+        if (!check.at) continue;
         const what = read.what.split('.')[1]!;
-        diagnostics.push(analysis.diagnostic('warning', codes.insertCounted, check.at.start, check.at.end,
+        diagnostics.push(owner.diagnostic('warning', codes.insertCounted, check.at.start, check.at.end,
           `${check.where} ${check.removes ? `removes ${check.removes.join(', ') || 'an object'} from` : 'inserts into'} ${check.into} with refetch: false, but ` +
           `${read.reader} reads ${read.what} beside its rows, which the ${check.removes ? 'removed' : 'inserted'} row changes and the client cannot write ` +
           (what === 'cursor' ? '(an inserted edge has its neighbour\'s cursor until the server answers)' : read.given ? `(an inserted edge has the ${what} insert.edge gives until the server answers)` : `(it shows the server's ${what} until the server answers)`) +
@@ -452,14 +444,13 @@ export abstract class Linking extends SiteKeys {
     // the page shows the count from before them, unless its refetch asks the page's query on each event (TACTIQL1364).
     if (operation.operation === 'subscription' && inserted?.counted.size && !result.problems.length) {
       const refetch = operation.eventRefetch;
-      const analysis = this.analysisOf(operation.file);
       for (const [check, read] of inserted.counted) {
-        if (!check.at || !analysis) continue;
+        if (!check.at) continue;
         // `refetch: ['Label']` naming the rows' type or the object that holds the list asks the queries that hold it, on each event.
         if (refetch?.kind === 'unknown' || (refetch?.kind === 'types' && [check.type, ...check.parents, ...(check.removes ?? [])].some((type) => refetch.types.includes(type)))) continue;
         const what = read.what.split('.')[1]!;
         const verb = check.removes ? 'takes each event\'s object out of' : 'puts each event\'s object into';
-        diagnostics.push(analysis.diagnostic('warning', codes.eventCounted, check.at.start, check.at.end,
+        diagnostics.push(owner.diagnostic('warning', codes.eventCounted, check.at.start, check.at.end,
           `${check.where} ${verb} ${check.into}, but ${read.reader} reads ${read.what} beside its rows, which each event changes and the client ` +
           'cannot write: an event asks nothing again, so the page shows ' +
           (what === 'cursor' ? 'the neighbour\'s cursor for an inserted edge' : `the ${what} from before the events`) +
@@ -471,8 +462,7 @@ export abstract class Linking extends SiteKeys {
     // The lists' readers it compared with were found among every query of the project: any
     // change can change them (see `dependencyOf`).
     if (operation.inserts?.length || operation.removeLists?.length || operation.values?.length) {
-      let uses = this.linkUses.get(owner.file);
-      if (!uses) this.linkUses.set(owner.file, (uses = newUses()));
+      const uses = this.usesOf(owner.file);
       uses.anything = true;
       for (const reader of inserted?.readers ?? []) uses.analyses.add(reader);
     }
