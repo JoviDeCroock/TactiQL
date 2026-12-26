@@ -849,7 +849,6 @@ export function reportUnresolved(mod: ModuleAnalysis, call: Ast.CallExpression |
       `(\`{ ...${name}, key: other }\` makes another object instead).`, { recipe: 'write-holder-out' });
     return;
   }
-  // A factory that calls itself (`deep(n - 1)` in `deep`): followed so many calls deep, then this.
   // A const of this module written out under a type of its own that lets it hold any function (`const columns:
   // Record<string, (todo: Todo) => string> = { ... }`): what is written there is not all it may hold, so its functions are
   // not taken from there. Iterating it as the advice below says is what the code does already: the type is the cause.

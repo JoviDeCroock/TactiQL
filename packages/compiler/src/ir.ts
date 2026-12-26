@@ -108,7 +108,7 @@ export interface SpreadNode {
   elements?: readonly number[] | undefined;
   /**
    * Spread at a JSX site inside `<Later>`: the label of the part of the response it is
-   * (`@defer(label:)`, see `LaterSite` in analyze.ts). Each such site is a spread of its own.
+   * (`@defer(label:)`, see `LaterSite` in analysis-results.ts). Each such site is a spread of its own.
    */
   defer?: string | undefined;
   /** Fragment arguments, set on linked selection sets printed with the RFC syntax. */
@@ -141,7 +141,7 @@ export interface SpreadNode {
   writes?: readonly AmbientWrite[] | undefined;
 }
 
-/** The hidden prop compiled code hands `<Later>`: the objects its parts arrive on (see `laterEdits` in analyze.ts). */
+/** The hidden prop compiled code hands `<Later>`: the objects its parts arrive on (see `laterEdits` in compiled-calls.ts). */
 export const LATER_PROP = '$parts';
 
 /** The name of the hidden prop a JSX site passes its own response keys in (see `KeyPlan` in link.ts). */

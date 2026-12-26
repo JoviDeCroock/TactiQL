@@ -329,7 +329,7 @@ function callbackAt(mod: ModuleAnalysis, fn: CallbackFn, found: NonNullable<Retu
       ? [site.receiver]
       : [];
     // A parameter the library types as what it is given (`(item: T) => K` with `items: Iterable<T>`) gets that, typed
-    // where it is written too (`Object.groupBy(todos, (todo: Todo) => ...)`; was: no source, and what it read not fetched).
+    // where it is written too (`Object.groupBy(todos, (todo: Todo) => ...)`): else what it reads is not fetched.
     const declared = () => {
       if (site.name !== undefined || site.path.length) return false;
       const callable = expectedAt(mod, { node: site.node, fn: undefined, entry: undefined }, site.index, undefined, fn);
@@ -440,7 +440,7 @@ function callbackAt(mod: ModuleAnalysis, fn: CallbackFn, found: NonNullable<Retu
 
 /**
  * A call given only functions that returns a function (`compose(f, g)`, lodash's `flow`), with where what it returns is
- * handed on (`todos.map(...)`), for `callbackSources`' message.
+ * handed on (`todos.map(...)`), for `callbackAt`'s message.
  */
 function composedCall(mod: ModuleAnalysis, node: Ast.Node): { at: string | undefined } | undefined {
   const k = mod.kind;

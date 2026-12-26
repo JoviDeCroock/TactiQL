@@ -1,7 +1,6 @@
 /**
  * The analysis's own types: what it asks of the compiler (`AnalysisHost`), the values and targets
- * it follows data through, and what it keeps per operation, place, write and guard. Moved from
- * analyze.ts unchanged; analyze.ts imports them back and re-exports those it exported.
+ * it follows data through, and what it keeps per operation, place, write and guard.
  */
 import type { GraphQLField } from 'graphql';
 import type { Binders, ClonedProps, Consumer, Entry, LiveQuery, Lost, Member, OpaqueRun, Passed, Returned } from './analysis-results.ts';

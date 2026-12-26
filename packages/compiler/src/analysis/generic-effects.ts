@@ -7,7 +7,7 @@
  *
  * The analyzer supplies what needs the checker (`Relations`): references, which built-in a call runs (only on
  * evidence from the standard library's declarations), and the summaries of the project functions the body calls.
- * Nothing here asks the checker, so the checker sites stay in analyze.ts (see SOUNDNESS.md).
+ * Nothing here asks the checker.
  */
 import type { Ast } from '../checker/backend.ts';
 import { GenericWalk } from './generic-walk.ts';

@@ -1,7 +1,6 @@
 /**
  * The analysis's pure helpers: response paths of a checked read, consumer fragment names, node
- * containment, argument defaults, edit and target lists, guard simplification. Moved from
- * analyze.ts unchanged; analyze.ts imports them back.
+ * containment, argument defaults, edit and target lists, guard simplification.
  */
 import { createHash } from 'node:crypto';
 import { isNonNullType, print, valueToLiteral, type GraphQLArgument, type GraphQLField } from 'graphql';

@@ -378,7 +378,7 @@ export function mismatchedUse(mod: ModuleAnalysis, use: DefinitionUse): boolean 
   return use.feed !== (use.kind === 'pages' || use.kind === 'iterate');
 }
 
-/** Whether a function is the callback of a `defineQuery()` call, in any module. */
+/** Whether a function is the callback of a `defineQuery()` or `definePages()` call, in any module. */
 export function isDefinitionCallback(mod: ModuleAnalysis, fn: FnNode): boolean {
   if (!isFunctionLiteral(mod, fn)) return false;
   let node: Ast.Node = fn;

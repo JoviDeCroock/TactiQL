@@ -68,7 +68,7 @@ export interface AfterMutation {
   /**
    * Asked: types the result returns only where an interface or union can be one, of which the
    * query reads only fields the result could carry for it, as it does where the mutation's
-   * code narrows to that type (see `forTheCache` in operation-link.ts): narrowed, it would be updated.
+   * code narrows to that type (see `forTheCache` in added-fields.ts): narrowed, it would be updated.
    */
   readonly narrow?: readonly string[];
 }
@@ -254,7 +254,7 @@ export function afterMutationGraphcache(
       out.push({ query: query.name, outcome: 'patched', why });
       continue;
     }
-    // Narrowed in the code, the result would carry the fields it can for these types (see `forTheCache` in operation-link.ts).
+    // Narrowed in the code, the result would carry the fields it can for these types (see `forTheCache` in added-fields.ts).
     // A null link or an empty list is asked whatever the result carries: narrowing changes the reads alone.
     const reads = (type: string) => why.filter((each) => each.type === type && !each.rule.startsWith('list of ') && !each.rule.startsWith('link to '));
     const narrow = sorted(new Set(why.map((each) => each.type))).filter((type) => abstractTypes.includes(type) && reads(type).length > 0 &&

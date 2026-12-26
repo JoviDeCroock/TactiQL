@@ -1,8 +1,7 @@
 /**
  * `remove:` and `insert:`, next to `optimistic`: the types a mutation call's `remove` names
  * and the list its `insert.into` names, with the object `insert` shows checked against what
- * that list's items read. Moved from optimistic.ts unchanged; it uses optimistic.ts's
- * readers of the literal (`OptimisticHost`, `keyFieldsOf`, `listItems`, `alternatives`).
+ * that list's items read.
  */
 import {
   getNamedType,
@@ -343,7 +342,6 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
   }
 }
 
-/** The connection type a list type is the `edges` of: `{ edges: [Edge] }` whose edges have a `node`. */
 /** A connection: its `edges { node }` (the edge's typename too), or only its `nodes`; the type of the nodes. */
 function connectionOf(host: OptimisticHost, type: string): { edge: string | undefined; node: string } | undefined {
   const object = host.schema.schema.getType(type);
