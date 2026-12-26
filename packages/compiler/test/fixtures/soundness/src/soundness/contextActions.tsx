@@ -3,8 +3,8 @@ import { startMutation, startQuery, useAction, type Todo } from '../graphql';
 import { Remove, TodoActions } from './contextActionsProvider';
 
 // An action run through a context (AP-f 4): the provider holds `run` of useAction(fn), a reader
-// calls it with a todo, and what `fn` reads of it is selected where it is called. Each reader
-// is run with the guard on: without `done` or `text` selected it throws at the read.
+// calls it with a todo, and what `fn` reads of it is selected where it is called: the query
+// of each reader has `done` or `text`.
 
 // Provider and reader in one module.
 const Local = createContext<(todo: Todo) => Promise<boolean | undefined>>(async () => undefined);

@@ -684,7 +684,7 @@ export function tablesAndCharts(suite: Suite): void {
     expect(found.filter((each) => each.startsWith('32:'))).toEqual([]);
   });
 
-  it('a const of columns the walk does not open, or one a call makes, is said where it is handed (TACTIQL1352, its functions and strings in one)', () => {
+  it('columns a call makes are said where they are handed (TACTIQL1352, their functions and strings in one)', () => {
     // A const of this module the grid may write (see the host's listWriter) or of another module, and a call's result:
     // their strings and functions are not seen. A const of columns written in this module or another (AntdConst,
     // MuiConst, AntdImported) is opened as written and selects the field it names (were TACTIQL1352, and TACTIQL1001 for

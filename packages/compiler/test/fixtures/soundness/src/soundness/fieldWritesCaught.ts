@@ -3,7 +3,8 @@ import { startQuery } from '../graphql';
 // Compiles; the development check catches it. Each function makes another name for `p`
 // (or its first element) in a way the compiler does not follow with certainty, writes
 // `n` through it after the query starts, then reads `p.n` (or `p[0]!.n`): the value
-// at the read is not the one the query was started with, and the check throws there.
+// at the read is not the one the query was started with, and the check throws there
+// (not in PromiseThen, whose callback runs after the read).
 
 type Box = { n: number };
 

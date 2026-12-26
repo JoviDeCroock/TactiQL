@@ -168,7 +168,7 @@ export function mutationResults(suite: Suite): void {
     expect(errors('mutationPromiseAugmented.ts')).toEqual(['7:10 TACTIQL1350']);
   });
 
-  it("refuses what an iterator hands out, a Set's items, a generator's, an iterable class's, a parameter typed after a function (QA9)", () => {
+  it("refuses what an iterator hands out, a Set's items, an iterable class's, a parameter typed after a function (QA9)", () => {
     // Generated (36:35) is followed: a generator's items are what it yields.
     expect(errors('qa9Refused.ts')).toEqual([
       '28:10 TACTIQL1055',

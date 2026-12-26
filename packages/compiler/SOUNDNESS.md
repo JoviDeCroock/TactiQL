@@ -426,8 +426,8 @@ type names (`instantiatedAt`), as one the function declares does. `orphanReadsSt
 hold both.
 
 A module compiled alone (a dev server, the editor) does not see every operation, and says nothing: right on a whole
-check and silent in dev, never a false alarm. `orphanReadsErrors.tsx` holds a case of each hand-over of review 7's
-findings 1, 3 and 4, used once and also called by name elsewhere; `orphanReadsQuiet.tsx` holds what stays quiet; `soundness.test.ts` holds the whole check of the
+check and silent in dev, never a false alarm. `orphanReadsErrors.tsx` holds a case of each hand-over,
+used once and also called by name elsewhere; `orphanReadsQuiet.tsx` holds what stays quiet; `soundness.test.ts` holds the whole check of the
 soundness project to exactly the first file's list, so a new fixture anywhere that gets TACTIQL1020 fails it.
 
 ## Summaries that follow calls through rings

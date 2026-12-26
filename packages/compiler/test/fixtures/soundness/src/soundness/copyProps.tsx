@@ -146,7 +146,7 @@ export function TwoSpreads() {
   return <ShowAuthor todo={{ ...todo!, ...other! }} />;
 }
 
-// The same copies handed to functions: one rule for both.
+// The same copies handed to functions.
 function authorName(t: Todo & { extra?: number }) {
   return t.author?.name;
 }

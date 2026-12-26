@@ -1,5 +1,5 @@
 // A function a getter returns, one reassigned after an await, and .bind() or .apply() of a value of several are followed;
-// an index into a tuple of functions is TACTIQL1055, named (QA12, which passed: kept as a test).
+// so is an index into a tuple of functions.
 import { startQuery, type Todo } from '../graphql';
 
 const textOf = (todo: Todo) => todo.text;
