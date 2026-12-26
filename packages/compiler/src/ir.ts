@@ -780,6 +780,21 @@ export function walkSelectionSets(set: SelectionSet, visit: (set: SelectionSet) 
   for (const inline of set.inline.values()) walkSelectionSets(inline, visit);
 }
 
+/** Response keys from a selection set down to a nested one; undefined when it is not inside. */
+export function pathTo(from: SelectionSet, to: SelectionSet): string[] | undefined {
+  if (from === to) return [];
+  for (const [key, field] of from.fields) {
+    if (!field.set) continue;
+    const rest = pathTo(field.set, to);
+    if (rest) return [key, ...rest];
+  }
+  for (const inline of from.inline.values()) {
+    const rest = pathTo(inline, to);
+    if (rest) return rest;
+  }
+  return undefined;
+}
+
 /**
  * An ambient value as the module starting the query computes it, with each binding by the
  * name its module exports it under (`useContext(Locale).locale`, whatever the reader

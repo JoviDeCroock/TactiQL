@@ -18,13 +18,14 @@ import type { ReadProvenance, StructuralSelection } from '../analysis/analysis-r
 import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import type { Compiler } from '../compiler/compiler.ts';
 import type { Diagnostic } from '../diagnostics/diagnostics.ts';
-import type { RootIR, SelectionSet } from '../ir.ts';
+import type { SelectionSet } from '../ir.ts';
 import { within } from '../checker/text-reads.ts';
 import { boundLine, type ListBound } from './list-bounds.ts';
 import { didYouMean, nearestNames, nearestTypeNames } from '../shared/nearest-names.ts';
 import { compareNames } from '../shared/compare-names.ts';
 import { formatConditions } from './why-conditions.ts';
 import { plainSchemaReadAt, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
+import { rootPath } from './why-module.ts';
 
 /** A field as a read selects it: the type it is selected on, its name, the names of the arguments it is read with. */
 export interface FieldCoordinate {
@@ -508,24 +509,6 @@ function spreadsAround(analysis: ModuleAnalysis, start: number, end: number): No
   };
   for (const root of [...analysis.operations, ...analysis.fragments.values()]) visit(root.set, 0);
   return out.sort((a, b) => b.start - a.start || a.end - b.end);
-}
-
-/** Response keys from a root to a set in it; for a feed's pages operation, from the entity each route's path leads to (as why.ts has it). */
-function rootPath(root: RootIR, set: SelectionSet): string[] | undefined {
-  const within = (from: SelectionSet, depth: number): string[] | undefined => {
-    if (from === set) return [];
-    if (depth > 64) return undefined;
-    for (const [key, field] of from.fields) {
-      const rest = field.set && within(field.set, depth + 1);
-      if (rest) return [key, ...rest];
-    }
-    for (const inline of from.inline.values()) {
-      const rest = within(inline, depth + 1);
-      if (rest) return rest;
-    }
-    return undefined;
-  };
-  return within(root.set, 0) ?? (root.kind === 'operation' && root.derived ? within(root.derived.entity, 0) : undefined);
 }
 
 /** A read of a field in the project (`fieldReads`): where, the type it is read on, and the operations it is fetched in. */
