@@ -173,7 +173,7 @@ export async function checkCommand(context: Context, args: string[], options: Co
     // Key fields that are enums or Booleans only: how few objects such a key tells apart.
     const finite = compiler.finiteKeysNotes();
     const note = stale && `${context.display(stale.file)} holds the tactiql section of ${stale.version ? `version ${stale.version}` : 'an earlier version'}; ` +
-      `this is ${CLI_VERSION}. Run "tactiql init" to write this version's, and its skills.`;
+      `this is ${CLI_VERSION}. Run "tactiql init" to write this version's.`;
     // What graphql-js says of the server's schema, once: documents are validated against it as it is.
     const problems = compiler.schema.problems;
     const invalid = problems.length ? `the server's schema has ${problems.length} problem${problems.length === 1 ? '' : 's'} graphql-js reports; ` +

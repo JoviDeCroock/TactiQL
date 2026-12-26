@@ -163,8 +163,8 @@ New to TactiQL? [Build a small app](docs/guide/tutorial.md), or add it to yours 
 
 ### For coding agents
 
-`tactiql init` adds a short section to your app's `AGENTS.md` and [skills](skills/), so an agent there knows
-when to use TactiQL and how to check its work ([details](docs/guide/cli.md#working-with-coding-agents)).
+`tactiql init` adds a short section to your app's `AGENTS.md`, so an agent there knows when to use TactiQL and
+how to check its work. `--skills` adds [skills](skills/) ([details](docs/guide/cli.md#working-with-coding-agents)).
 `tactiql agents` prints the full guide for the installed version. Working on this repository: read [AGENTS.md](AGENTS.md).
 
 ## Not built yet

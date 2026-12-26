@@ -92,7 +92,7 @@ npx --no -- tsc -p tsconfig.json --noEmit && npx --no -- esbuild build/src/main.
 
 2. Save your API's `schema.graphql` next to `package.json` and run `npx --no -- tactiql init`. It writes
    `tactiql.config.ts`, `src/graphql.ts`, `src/graphql.testing.ts`, `src/QueryRoot.tsx`, a first component
-   and the files for [coding agents](cli.md#working-with-coding-agents).
+   and a section in `AGENTS.md` for [coding agents](cli.md#working-with-coding-agents).
 
 3. Add `serverComponents: true` to `tactiql.config.ts` if you use the app router.
 

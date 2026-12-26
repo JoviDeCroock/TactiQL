@@ -284,7 +284,12 @@ describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 
       /^5\.9\./,
     );
 
-    const init = run(process.execPath, [join(app, 'node_modules/@tactiql/cli/bin/tactiql.js'), 'init', '--json']);
+    const init = run(process.execPath, [
+      join(app, 'node_modules/@tactiql/cli/bin/tactiql.js'),
+      'init',
+      '--skills',
+      '--json',
+    ]);
     expect(init.status, init.stderr).toBe(0);
     const json = JSON.parse(init.stdout);
     expect(json.decisions).toContain(

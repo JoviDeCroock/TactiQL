@@ -148,7 +148,7 @@ async function run(
     case 'agents':
       return agents(args, options, runner(context.cwd));
     case 'init':
-      return initProject(context, { agents: !options.noAgents, dryRun: options.dryRun ?? false, schema: options.schema, headers: options.header ?? [] });
+      return initProject(context, { agents: !options.noAgents, skills: options.skills ?? false, dryRun: options.dryRun ?? false, config: options.config, schema: options.schema, headers: options.header ?? [] });
     case 'codegen':
       return codegenCommand(context, options);
     case 'check':

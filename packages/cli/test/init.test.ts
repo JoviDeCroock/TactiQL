@@ -19,7 +19,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { importsGraphcache, singular } from '../src/init.ts';
+import { SchemaModel } from '@tactiql/compiler';
+import { firstComponent, importsGraphcache, singular } from '../src/init.ts';
 import { runCli } from './in-process.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -247,6 +248,44 @@ describe('tactiql init in an app that uses urql', () => {
     expect(importsGraphcache(text)).toBe(found),
   );
 
+  it('names and reads in the first component only what TypeScript takes, whatever the schema calls it', () => {
+    const code = (query: string, types = '') =>
+      firstComponent(SchemaModel.fromSDL(`type Query { ${query} } ${types}`), 'graphql')?.code;
+    expect(code('query: String!')).toContain('const queryValue = query.query;');
+    expect(code('class: String!')).toContain('const classValue = query.class;');
+    expect(code('string: String!')).toContain('export function StringView()');
+    expect(code('book(book: ID!, default: Int!): String')).toContain(
+      '({ book, bookDefault }: { book: string; bookDefault: number }) {\n  const query = startQuery();\n' +
+        '  const bookValue = query.book({ book, default: bookDefault });',
+    );
+    expect(code('book(key: ID!, bookKey: ID!): String')).toContain(
+      'query.book({ key: bookKey, bookKey: bookBookKey })',
+    );
+    expect(code('indexs: [String!]!')).toContain('indexs.map((indexItem, index) =>');
+    // What does not render as text, or tells no rows apart.
+    expect(code('books: [Book!]!', 'scalar Time type Book { id: ID title: Time! note: String }')).toContain(
+      '<li key={book.id ?? index}>{book.note}</li>',
+    );
+    expect(code('books: [Book!]!', 'type Book { id: Boolean! note: String }')).toContain('<li key={index}>');
+    // A list of lists is no list to show, nor a prop to take.
+    expect(code('grid: [[Int!]!]! a(cells: [[Int!]!]!): Int b: Int')).toContain('query.b;');
+    // A list without its limit may be all there is.
+    expect(code('books(first: Int, after: ID): [Book!]!', 'type Book { id: ID! }')).toContain('books({ first: 10 })');
+  });
+
+  it('takes --config, and a schema file with a quote in its name', async () => {
+    const dir = urqlApp('named-config', {
+      "it's.graphql": SCHEMA,
+      'config/dev.json': '{ "schema": "../it\'s.graphql", "output": "../generated/api.ts" }',
+    });
+    expect((await init(dir, '--config', 'config/dev.json')).status).toBe(0);
+    expect(Object.keys(snapshot(dir))).toEqual(expect.arrayContaining(['generated/api.ts', 'generated/QueryRoot.tsx']));
+    expect(Object.keys(snapshot(dir))).not.toContain('tactiql.config.ts');
+    const quoted = urqlApp('quoted', { "it's.graphql": SCHEMA });
+    expect((await init(quoted, '--schema', "it's.graphql")).status).toBe(0);
+    expect(readFileSync(join(quoted, 'tactiql.config.ts'), 'utf8')).toContain("schema: 'it\\'s.graphql'");
+  });
+
   it("a Next.js app: the next steps show one api per request naming the visitor's session", async () => {
     const dir = urqlApp('next-app');
     const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
@@ -256,7 +295,12 @@ describe('tactiql init in an app that uses urql', () => {
     expect(status).toBe(0);
     expect(stdout).toContain("connect({ url, fetchOptions, session: (await cookies()).get('session-id')?.value })");
     expect(stdout).toContain("connect({ url: '/graphql', session })");
-    // A component is a server one there unless it says otherwise, and startQuery() is an error in it.
+    // A component is a server one there unless it says otherwise: startQuery() is an error in it, and it
+    // cannot hand the boundary its fallback function.
+    await init(dir);
+    expect(readFileSync(join(dir, 'src/QueryRoot.tsx'), 'utf8')).toMatch(/^'use client';\n\nimport /);
+    rmSync(join(dir, 'tactiql.config.ts'));
+    for (const file of ['src/QueryRoot.tsx', 'src/Books.tsx']) rmSync(join(dir, file));
     expect((await init(dir, '--dry-run', '--json')).json.component.code).toMatch(/^'use client';\n\nimport /);
     expect((await init(urqlApp('not-next'), '--dry-run')).stdout).not.toContain('session-id');
     // No Graphcache: nothing about keys.
@@ -297,7 +341,7 @@ describe('tactiql init in an app that uses urql', () => {
     expect(again.stdout).toContain('- Config: tactiql.config.ts exists; using it as it is.');
     expect(again.stdout).toContain('- Vite: vite.config.ts already has @tactiql/vite-plugin.');
     expect(again.stdout).toContain('- QueryRoot: src/QueryRoot.tsx exists; left as it is.');
-    expect(again.stdout).toContain('Nothing to write: the project already has everything init writes.');
+    expect(again.stdout).toContain('Nothing to write.');
     expect(snapshot(dir)).toEqual(before);
   });
 

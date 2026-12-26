@@ -30,9 +30,8 @@ files you do not have yet:
 - `src/graphql.ts` and `src/graphql.testing.ts`, generated from the schema
 - `src/QueryRoot.tsx`, which shows loading and errors
 - `src/graphql.cache.ts`, if your client uses Graphcache
-- a first component on your schema's first query field, which nothing renders yet
-- a section in `AGENTS.md` and skills for [coding agents](cli.md#working-with-coding-agents), unless you add
-  `--no-agents`
+- a first component that reads a field of your schema, which nothing renders yet
+- a section in `AGENTS.md` for [coding agents](cli.md#working-with-coding-agents), unless you add `--no-agents`
 
 If you have no schema file, introspect your endpoint with `tactiql init --schema <url>`. Add
 `--header "Authorization: Bearer $TOKEN"` if it needs one. The header is not saved.

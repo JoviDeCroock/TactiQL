@@ -16,7 +16,7 @@ interface Command {
 
 export const COMMANDS: Record<string, Command> = {
   init: {
-    usage: 'tactiql init [--schema <file-or-url> [--header "Name: value"]...] [--dry-run] [--no-agents]',
+    usage: 'tactiql init [--schema <file-or-url> [--header "Name: value"]...] [--dry-run] [--no-agents | --skills]',
     summary: 'Set TactiQL up in a project, an existing urql app included: config, schema module, Vite plugin',
     details:
       'Finds the schema (schema.graphql or another *.graphql file, here or in src/, graphql/, schema/); --schema <file>\n' +
@@ -24,13 +24,13 @@ export const COMMANDS: Record<string, Command> = {
       'schema.graphql, sending each --header (write "Authorization: Bearer $TOKEN": the shell reads it from your\n' +
       'environment; tactiql writes it nowhere). Writes tactiql.config.ts (pointing at the tsconfig\n' +
       'that includes the generated module: a tsconfig.json that only references tsconfig.app.json is followed), the\n' +
-      'generated module, src/QueryRoot.tsx and, with the config, a first component on the schema\'s first query field;\n' +
+      'generated module, src/QueryRoot.tsx and, with the config, a first component on a query field of the schema;\n' +
       'adds tactiql() to the Vite config when the edit is unambiguous and prints the two lines otherwise; finds the\n' +
-      'app\'s urql Provider and client and adds no second one. Prints every decision.\n' +
-      'Leaves your files alone: running it again updates only what it generated. --dry-run prints the same and writes\n' +
-      'nothing. For coding agents it adds a section to AGENTS.md (and to a CLAUDE.md here that does not import it),\n' +
-      'between markers, and the skills in .claude/skills and .agents/skills; a section or skill you changed is left\n' +
-      'alone. --no-agents writes neither (--agents, once needed for the section, is the default).',
+      'app\'s urql Provider and client and adds no second one. Prints every decision. --dry-run prints the same and\n' +
+      'writes nothing. For coding agents it adds a section of at most 15 lines to AGENTS.md, between markers, and to a\n' +
+      'CLAUDE.md here that does not import it; --no-agents leaves it out. --skills adds skills for them too, in\n' +
+      '.claude/skills and .agents/skills. Running it again updates what it wrote (the generated module, the section, the\n' +
+      'skills that are there) and leaves what you changed.',
     example: 'tactiql init --schema https://api.example.com/graphql --header "Authorization: Bearer $API_TOKEN"',
   },
   codegen: {
@@ -265,6 +265,7 @@ export const PARSED = {
   json: { type: 'boolean' },
   agents: { type: 'boolean' },
   'no-agents': { type: 'boolean' },
+  skills: { type: 'boolean' },
   'dry-run': { type: 'boolean' },
   schema: { type: 'string' },
   header: { type: 'string', multiple: true },
@@ -336,6 +337,7 @@ export interface CommandOptions {
   config?: string | undefined;
   agents?: boolean | undefined;
   noAgents?: boolean | undefined;
+  skills?: boolean | undefined;
   dryRun?: boolean | undefined;
   schema?: string | undefined;
   header?: string[] | undefined;

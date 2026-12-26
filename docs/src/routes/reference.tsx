@@ -27,7 +27,7 @@ export function Component() {
     <h2>Configure the schema</h2>
     <p>In <code>tactiql.config.ts</code>, <code>schema</code> locates the SDL, <code>output</code> names the generated module, and <code>tsconfig</code> selects the project to analyze. Paths resolve from the config directory. Use <code>scalars</code> to map custom scalars to TypeScript types. Set <code>keyFields</code> when your API identifies objects by a field other than <code>id</code>.</p>
     <h2>Use TactiQL with a coding agent</h2>
-    <p><code>tactiql init</code> adds a short section to <code>AGENTS.md</code> and skills in <code>.claude/skills</code> and <code>.agents/skills</code>. They tell an agent when to use TactiQL and how to check its work. In an app that already has TactiQL, run it again to add them.</p>
+    <p><code>tactiql init</code> adds a short section to <code>AGENTS.md</code> that tells an agent when to use TactiQL and how to check its work. In an app that already has TactiQL, run it again to add it. With <code>--skills</code> it also writes skills to <code>.claude/skills</code> and <code>.agents/skills</code>.</p>
     <Code file="Terminal">{'npx --no -- tactiql init'}</Code>
     <p>For example, ask the agent to “add a Load more button to my reading list” or “find why this screen requests the author’s avatar.” To see the guidance shipped with your installed TactiQL CLI, run <code>npx --no -- tactiql agents --topics</code>.</p>
   </Guide>;

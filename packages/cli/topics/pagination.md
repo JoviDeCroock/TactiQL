@@ -61,9 +61,9 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   The next function returns the next page's parameter, or `null`/`undefined` when there is none. Neither
   starts another operation (TACTIQL1061). Values the page function captures are variables, known when a page is
   requested (TACTIQL1004).
-- It returns `{ pages, hasMore, loading, error, loadMore }`. The first page suspends like a first load;
-  `loadMore()` does not: it sets `loading`, then `error` when the page fails (the pages stay; call it again to
-  retry). Calls while a page loads share it.
+- It returns `{ pages, hasMore, loading, error, loadMore, retry }`. The first page suspends like a first load;
+  `loadMore()` does not: it sets `loading`, then `error` when the page fails (the pages stay; `retry()` does
+  again what failed). Calls while a page loads share it.
 - A feed can be returned by a hook or handed to a component as a prop typed `Pages<TodoConnection>` (from the
   generated module) or `ReturnType<typeof useFeed>`: what the receiver reads of each page is selected.
 - The list is kept one list: an object shows once; when page one changes its members, or a page's next

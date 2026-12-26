@@ -15,14 +15,14 @@ This project fetches GraphQL data with tactiql: a compiler writes the queries fr
    data to it (a call or JSX) spreads its fields into the caller's query. What a callback prop reads
    (`onSelect={(t) => go(t.id)}`) is selected where the callee calls it.
 4. A parameter typed structurally (`{ author }: { author: { name: string } }`) takes schema data and plain objects: it selects what its type names.
-5. A function (a hook) may start a query and return its data: one operation, named after the hook. What
-   each caller reads from the result is merged into it (`tactiql print` and `tactiql why` name the caller).
+5. A function (a hook) may start a query and return its data: one operation, named after the hook, with what each caller reads (`tactiql why` names it).
 6. `startMutation()` / `startSubscription()` return executors: each `mutation.addTodo({ ... })` call is an
    operation selecting what is read from its result (also when a hook returns it).
 7. Arguments that are not literals become variables, computed where the query starts. Conditional reads
    (`show && todo.comments(...)`) become `@include`. Name a value to name its variable.
 8. Data is read-only server data. Keep local state next to it: `{ ...todo, editing }`.
-9. Never write GraphQL strings, `fetch` data, cast schema data to `any`, or edit `src/graphql.ts` (`tactiql codegen`).
+9. Never write GraphQL strings, `fetch` the schema's data, cast schema data to `any`, or edit `src/graphql.ts` (`tactiql codegen`).
+10. Screens render under urql's `<Provider value={client}>`, inside a `<QueryBoundary>` (the `QueryRoot` that `tactiql init` wrote). The app's own client will do; a new one is `new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange] })` from `@urql/core`.
 
 ## What a query argument may be
 
@@ -379,7 +379,7 @@ impact <next schema>       what a schema change breaks, read by read; exit 1 at 
 explain [code]             a code's explanation, and a recipe for each cause
 agents [topic]             this guide, or one topic (--topics, --all)
 transform [files...]       the compiled modules (--out-dir <dir> | --stdout)
-codegen | persist | init   the generated module; the persisted operations; a config to start from
+codegen | persist | init   the generated module; the persisted operations; what an app needs to start
 ```
 
 A diagnostic: `{ code, severity, title, message, help, recipe?, topic?, file, range, related, fix? }`; ranges are 1-based, UTF-16 offsets.

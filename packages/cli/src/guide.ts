@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { registry, TOPIC_NAMES, TOPICS, type CodeInfo, type Topic } from '@tactiql/compiler';
@@ -9,14 +10,45 @@ const TOPIC_DIR = new URL('../topics/', import.meta.url);
 /** The version of the CLI: the guide it prints is this version's. */
 export const VERSION: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
-/** The markers of the section `init` writes into AGENTS.md (`agent-files.ts`). */
+/** The end marker of the section `init` writes into AGENTS.md (`agent-files.ts`). */
 export const END = '<!-- tactiql:end -->';
 /**
  * A whole section: a start marker (with the version that wrote it and a hash of its text; earlier ones had the
  * version alone, or neither) and the first end marker after it, with no other start between. Each is a line of its
  * own: a sentence that names one is not one, and what follows a start whose end was deleted is the user's.
  */
-export const SECTION = /^<!-- tactiql:start(?: (\S+))?(?: ([0-9a-f]{16}))? -->[ \t]*\r?\n((?:(?!^<!-- tactiql:start)[^])*?)^<!-- tactiql:end -->[ \t]*(?=\r?$)/m;
+const SECTION = /^<!-- tactiql:start(?: (\S+))?(?: ([0-9a-f]{16}))? -->[ \t]*\r?\n((?:(?!^<!-- tactiql:start)[^])*?)^<!-- tactiql:end -->[ \t]*(?=\r?$)/m;
+
+export interface Section {
+  index: number;
+  length: number;
+  version: string | undefined;
+  body: string;
+  /** Someone changed it since `init` wrote it. Undefined for an earlier version's, which had no hash to tell by. */
+  changed: boolean | undefined;
+}
+
+/** `text` with what its fenced blocks hold blanked, line ends and length kept: a marker or an import in an example is none. */
+export const withoutFences = (text: string): string =>
+  text.replace(/^ {0,3}(`{3,}(?![^\n]*`)|~{3,})[^\n]*\n(?:[^]*?^ {0,3}\1[`~]*[ \t]*\r?$|[^]*)/gm, (block) => block.replace(/[^\r\n]/g, ' '));
+
+/** The section in a file of instructions, if it has a whole one. */
+export function findSection(text: string): Section | undefined {
+  // A byte order mark is part of the first line, not of a marker on it.
+  const from = text.startsWith('\uFEFF') ? 1 : 0;
+  const match = SECTION.exec(withoutFences(text.slice(from)));
+  if (!match) return undefined;
+  const index = from + match.index;
+  const start = index + match[0].indexOf('\n') + 1;
+  const body = text.slice(start, start + match[3]!.length);
+  return { index, length: match[0].length, version: match[1], body, changed: match[2] ? hashOf(body) !== match[2] : undefined };
+}
+
+/**
+ * A hash of a text whatever its line ends and wrapping, which a formatter changes: with it, what `init` wrote says
+ * whether someone has changed it since. Then it is theirs, and `init` leaves it alone.
+ */
+export const hashOf = (text: string): string => createHash('sha256').update(text.replace(/\s+/g, ' ').trim()).digest('hex').slice(0, 16);
 
 /** A table cell: one line, no pipes. */
 const cell = (text: string) => text.replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim();
@@ -75,12 +107,12 @@ export function fullGuide(form = NPM_FORM): string {
 }
 
 /** The files an agent reads its instructions from. */
-const GUIDE_FILES = ['AGENTS.md', 'CLAUDE.md'];
+const GUIDE_FILES = ['AGENTS.md', 'CLAUDE.md', join('.claude', 'CLAUDE.md')];
 
 /**
  * The first AGENTS.md (or CLAUDE.md) from `from` up to the repository's root whose tactiql
  * section another version wrote (or one before sections carried their version), with that
- * version: what `tactiql check` notes.
+ * version: what `tactiql check` notes. Not one the user changed since: it is theirs, and `init` would leave it.
  */
 export function staleGuide(from: string): { file: string; version: string | undefined } | undefined {
   for (let directory = from; ; directory = dirname(directory)) {
@@ -94,9 +126,9 @@ export function staleGuide(from: string): { file: string; version: string | unde
       } catch {
         continue;
       }
-      const match = SECTION.exec(text);
-      if (!match) continue;
-      if (match[1] !== VERSION) return { file, version: match[1] };
+      const section = findSection(text);
+      if (!section || section.changed) continue;
+      if (section.version !== VERSION) return { file, version: section.version };
       current = true;
     }
     if (current) return undefined;

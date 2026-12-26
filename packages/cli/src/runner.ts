@@ -26,6 +26,9 @@ export function installer(directory: string, name: string): string {
   }
 }
 
+/** The command that runs a script of the package in `directory`: `npm run typecheck`. */
+export const scriptRun = (directory: string, name: string): string => `${packageManager(directory)} run ${name}`;
+
 function packageManager(directory: string): string {
   for (let dir = directory; ; dir = dirname(dir)) {
     const manager = packageManagerField(join(dir, 'package.json'));

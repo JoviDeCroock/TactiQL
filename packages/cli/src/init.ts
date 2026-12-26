@@ -15,8 +15,8 @@ import {
   type ResolvedConfig,
 } from '@tactiql/compiler';
 import { UsageError } from './errors.ts';
-import { writeAgentFiles } from './agent-files.ts';
-import { installer, runner } from './runner.ts';
+import { copiedModule, writeAgentFiles } from './agent-files.ts';
+import { installer, runner, scriptRun } from './runner.ts';
 import type { Context } from './index.ts';
 
 const CONFIG_FILES = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config.mjs', 'tactiql.config.js', 'tactiql.config.json'];
@@ -27,9 +27,12 @@ const SOURCE_DIRS = ['src', 'app'];
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
 
 export interface InitOptions {
-  /** Write the files for coding agents (`agent-files.ts`): unless `--no-agents`. */
+  /** Write the section for coding agents (`agent-files.ts`): unless `--no-agents`. */
   agents: boolean;
+  /** `--skills`: the skills for them too. */
+  skills: boolean;
   dryRun: boolean;
+  config: string | undefined;
   /** `--schema`: a file (SDL, or an introspection result in .json), or an endpoint (http, https) to introspect into schema.graphql. */
   schema: string | undefined;
   /** `--header "Name: value"`, sent to the endpoint when introspecting; written nowhere. */
@@ -48,12 +51,11 @@ function findSchema(dir: string): string | undefined {
   return undefined;
 }
 
-function dependencies(dir: string): Record<string, string> {
+function manifest(dir: string): Record<'dependencies' | 'devDependencies' | 'scripts', Record<string, string> | undefined> {
   try {
-    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
-    return { ...manifest.dependencies, ...manifest.devDependencies };
+    return JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
   } catch {
-    return {};
+    return { dependencies: undefined, devDependencies: undefined, scripts: undefined };
   }
 }
 
@@ -81,14 +83,17 @@ function keylessStep(names: readonly string[], run: string): string {
 /** Packages that bring `@preact/signals-core`, which `signals: true` builds on. */
 const SIGNALS_PACKAGES = ['@preact/signals', '@preact/signals-react', '@preact/signals-core'];
 
+/** A string literal of JavaScript. */
+const quoted = (text: string) => `'${text.replace(/[\\']/g, '\\$&')}'`;
+
 function configSource(schema: string, tsconfig: string | undefined, deps: Record<string, string>, graphcache: boolean): string {
   const runtime = deps.preact && !deps.react ? "  runtime: '@tactiql/runtime/preact',\n" : '';
   // A signals package in the project: queries as signals, `api.live()`.
   const signals = SIGNALS_PACKAGES.some((name) => deps[name]) ? '  signals: true,\n' : '';
-  const project = tsconfig ? `  tsconfig: '${tsconfig}',\n` : '';
+  const project = tsconfig ? `  tsconfig: ${quoted(tsconfig)},\n` : '';
   // The app's own client runs on Graphcache: the normalized cache is opted in to here, never taken from package.json.
   const cache = graphcache ? '  graphcache: true,\n' : '';
-  const body = `{\n  schema: '${schema}',\n  output: 'src/graphql.ts',\n${project}${runtime}${signals}${cache}}`;
+  const body = `{\n  schema: ${quoted(schema)},\n  output: 'src/graphql.ts',\n${project}${runtime}${signals}${cache}}`;
   // `defineConfig` only adds types; without the compiler installed a plain object works.
   return deps['@tactiql/compiler']
     ? `import { defineConfig } from '@tactiql/compiler';\n\nexport default defineConfig(${body});\n`
@@ -99,9 +104,10 @@ function configSource(schema: string, tsconfig: string | undefined, deps: Record
  * `QueryRoot`: Suspense and an error boundary in one, above the components that start
  * queries, with a retry button. Imports `QueryBoundary` from the generated module.
  */
-function queryRootSource(generated: string, preact: boolean): string {
+function queryRootSource(generated: string, preact: boolean, next: boolean): string {
   const children = preact ? "import type { ComponentChildren } from 'preact';" : "import type { ReactNode } from 'react';";
-  return `${children}
+  // A server component cannot hand the boundary its fallback function.
+  return `${next ? "'use client';\n\n" : ''}${children}
 import { QueryBoundary } from './${generated}';
 
 /**
@@ -249,20 +255,32 @@ function sourceFiles(root: string): string[] {
       if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) walk(path, depth + 1);
-      else if (SOURCE_FILE.test(entry.name)) files.push(path);
+      // `existsSync`: a link may lead nowhere.
+      else if (SOURCE_FILE.test(entry.name) && existsSync(path)) files.push(path);
     }
   };
   for (const dir of SOURCE_DIRS) walk(join(root, dir), 0);
   return files;
 }
 
-/** The first module of the app that starts a query, to copy from: not a test, nor a generated file. */
+/** A module of the app that starts a query, to copy from: the one the section for agents names already, else the first. Not a test. */
 function moduleWithQuery(root: string, config: ResolvedConfig): string | undefined {
-  const generated = [config.output, companionPath(config.output, 'testing'), companionPath(config.output, 'cache')];
-  return sourceFiles(root)
-    .filter((file) => !generated.includes(file) && !/\.(test|spec|stories)\.[cm]?[jt]sx?$|[\\/](?:__tests__|tests?)[\\/]/.test(relative(root, file)))
-    .sort()
-    .find((file) => /^import\s[^;]*\bstartQuery\b/m.test(readFileSync(file, 'utf8')));
+  const generated = basename(config.output, extname(config.output)).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const starts = new RegExp(`^import\\s[^;]*\\bstartQuery\\b[^;]*from\\s*['"](?:[^'"]*/)?${generated}(?:\\.[cm]?[jt]sx?)?['"][^]*\\bstartQuery\\(`, 'm');
+  const files = sourceFiles(root)
+    .filter((file) => !/\.(test|spec|stories)\.[cm]?[jt]sx?$|[\\/](?:__tests__|tests?)[\\/]/.test(relative(root, file)))
+    .sort();
+  const named = copiedModule(root);
+  return [...files.filter((file) => file === named), ...files].find((file) => starts.test(readFileSync(file, 'utf8')));
+}
+
+/** The command that type-checks the app: its own script, else `tsc` on the project the config names. A tsconfig.json that only references others checks nothing. */
+function typecheckCommand(root: string, config: ResolvedConfig, run: string): string {
+  const { scripts } = manifest(root);
+  const script = ['typecheck', 'type-check', 'check-types', 'types', 'tsc'].find((name) => scripts?.[name]);
+  if (script) return scriptRun(root, script);
+  const project = relative(root, config.tsconfig).split(sep).join('/');
+  return `${run.replace(/tactiql$/, 'tsc')}${project === 'tsconfig.json' ? '' : ` -p ${project}`} --noEmit`;
 }
 
 interface UrqlSetup {
@@ -403,23 +421,40 @@ interface SchemaArg extends Defaulted {
 /** An argument the call must pass: non-null, without a default. */
 const needed = (arg: SchemaArg): boolean => arg.type.toString().endsWith('!') && !hasDefault(arg);
 
-/** `[Book!]!` → { list: true, item nullable: false, nullable: false, name: 'Book' }. */
-function shape(type: SchemaType): { list: boolean; itemNullable: boolean; nullable: boolean; name: string } {
+/** `[Book!]!` → { list: true, item nullable: false, nullable: false, name: 'Book' }. `nested`: a list of lists. */
+function shape(type: SchemaType): { list: boolean; nested: boolean; itemNullable: boolean; nullable: boolean; name: string } {
   const text = type.toString();
   const nullable = !text.endsWith('!');
   const inner = text.replace(/!$/, '');
   const list = inner.startsWith('[');
   const item = list ? inner.slice(1, -1) : inner;
-  return { list, itemNullable: !item.endsWith('!'), nullable, name: item.replace(/[[\]!]/g, '') };
+  return { list, nested: item.startsWith('['), itemNullable: !item.endsWith('!'), nullable, name: item.replace(/[[\]!]/g, '') };
 }
 
 const SCALAR_TYPES: Record<string, string> = { ID: 'string', String: 'string', Int: 'number', Float: 'number', Boolean: 'boolean' };
 /** Props a component never receives as passed: `key` and `ref` are React's, `children` is what it nests. */
-const RESERVED_PROPS = new Set(['key', 'ref', 'children']);
+const RESERVED_PROPS = ['key', 'ref', 'children'];
+/** Names a module cannot bind, or that the component binds itself. */
+const TAKEN = [
+  ...['await', 'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete', 'do', 'else', 'enum', 'export', 'extends', 'false'],
+  ...['finally', 'for', 'function', 'if', 'import', 'in', 'instanceof', 'new', 'null', 'return', 'super', 'switch', 'this', 'throw', 'true', 'try', 'typeof'],
+  ...['var', 'void', 'while', 'with', 'yield', 'let', 'static', 'implements', 'interface', 'package', 'private', 'protected', 'public', 'eval', 'arguments'],
+  ...['undefined', 'String', 'QueryRoot', 'startQuery', 'query', 'index'],
+];
+/** The scalars that render as text. */
+const TEXT = ['ID', 'String', 'Int', 'Float'];
 const LABELS = ['name', 'title', 'text', 'label', 'displayName', 'login', 'username', 'email', 'code', 'slug'];
 
 function pascal(name: string): string {
   return name.replace(/(^|_)([a-z])/g, (_match, _sep: string, char: string) => char.toUpperCase()).replace(/^[a-z]/, (char) => char.toUpperCase());
+}
+
+/** `name`, or the first of its names with a suffix that nothing in the component has yet. It has it from then on. */
+function unused(name: string, suffix: string, taken: Set<string>): string {
+  let free = name;
+  while (taken.has(free)) free += suffix;
+  taken.add(free);
+  return free;
 }
 
 /** One of a list's items: `books` → `book`, `entities` → `entity`, `addresses` → `address`; `item` for a name not in -s. */
@@ -430,16 +465,17 @@ export function singular(name: string): string {
 }
 
 /**
- * The first component to write: the schema's first query field an app reads, its required arguments
- * as props, a list rendered with its key and a field to show. A field whose name starts with `_`
- * is the server's own (federation's `_entities`, `_service`), and one with a required argument the
- * component cannot take as a plain prop (an input object, a custom scalar) is skipped.
+ * The first component to write: a query field an app reads, its required arguments as props, a list
+ * rendered with its key and a field to show, of its first ten where the field takes a limit. A field
+ * whose name starts with `_` is the server's own (federation's `_entities`, `_service`). One with a
+ * required argument the component cannot take as a plain prop (an input object, a custom scalar) is
+ * skipped, and one with a list of lists.
  */
 export function firstComponent(model: SchemaModel, generated: string, client = false): { name: string; code: string } | undefined {
   const query = model.queryType ? (model.schema.getType(model.queryType) as SchemaType | undefined) : undefined;
   const plain = (type: SchemaField['type']) => {
     const named = model.schema.getType(shape(type).name) as SchemaType | undefined;
-    return shape(type).name in SCALAR_TYPES || !!named?.getValues;
+    return !shape(type).nested && (shape(type).name in SCALAR_TYPES || !!named?.getValues);
   };
   const required = (candidate: SchemaField) => candidate.args.filter(needed);
   const objects = (candidate: SchemaField) => {
@@ -448,7 +484,7 @@ export function firstComponent(model: SchemaModel, generated: string, client = f
   };
   // The first field, in the schema's order, the user renders without inventing a value: no required argument,
   // and an object or a list of them. Only where there is none, one whose required arguments are plain props.
-  const candidates = Object.values(query?.getFields?.() ?? {}).filter((candidate) => !candidate.name.startsWith('_') && required(candidate).every((arg) => plain(arg.type)));
+  const candidates = Object.values(query?.getFields?.() ?? {}).filter((candidate) => !candidate.name.startsWith('_') && !shape(candidate.type).nested && required(candidate).every((arg) => plain(arg.type)));
   const field =
     candidates.find((candidate) => objects(candidate) && !required(candidate).length) ??
     candidates.find(objects) ??
@@ -457,9 +493,10 @@ export function firstComponent(model: SchemaModel, generated: string, client = f
   const result = shape(field.type);
   const target = model.schema.getType(result.name) as SchemaType | undefined;
   const types = new Set(Object.keys(model.schema.getTypeMap()));
-  let name = pascal(field.name);
+  const taken = new Set(TAKEN);
   // Not the name of a type, nor of the boundary next to it.
-  if (types.has(name) || name === 'QueryRoot') name = `${name}View`;
+  const name = unused(pascal(field.name), 'View', new Set([...types, ...TAKEN]));
+  taken.add(name);
 
   const args: Arg[] = field.args
     .filter(needed)
@@ -469,12 +506,13 @@ export function firstComponent(model: SchemaModel, generated: string, client = f
       const imports = SCALAR_TYPES[argShape.name] ? [] : [argShape.name];
       // React gives a component no `key`, `ref` (before 19) or `children` it was not passed as such:
       // such an argument is a prop named after the field (`codeOfConductKey`).
-      const prop = RESERVED_PROPS.has(arg.name) ? `${field.name}${pascal(arg.name)}` : arg.name;
+      const prop = unused(RESERVED_PROPS.includes(arg.name) || taken.has(arg.name) ? `${field.name}${pascal(arg.name)}` : arg.name, 'Value', taken);
       return { name: arg.name, prop, type: argShape.list ? `readonly ${base}[]` : base, imports };
     });
-  const call = field.args.length
-    ? `query.${field.name}(${args.length ? `{ ${args.map((arg) => (arg.prop === arg.name ? arg.name : `${arg.name}: ${arg.prop}`)).join(', ')} }` : ''})`
-    : `query.${field.name}`;
+  // Without its limit a list may be all the server has, or an error.
+  const limit = field.args.find((arg) => ['first', 'limit'].includes(arg.name) && arg.type.toString() === 'Int');
+  const passed = [...args.map((arg) => (arg.prop === arg.name ? arg.name : `${arg.name}: ${arg.prop}`)), ...(limit ? [`${limit.name}: 10`] : [])];
+  const call = field.args.length ? `query.${field.name}(${passed.length ? `{ ${passed.join(', ')} }` : ''})` : `query.${field.name}`;
 
   const fields = target?.getFields?.() ?? {};
   // A field to show: a scalar or an enum, not a list, without arguments.
@@ -483,19 +521,19 @@ export function firstComponent(model: SchemaModel, generated: string, client = f
     if (!candidate || candidate.args.length) return false;
     const of = shape(candidate.type);
     const type = model.schema.getType(of.name) as SchemaType | undefined;
-    return !of.list && !type?.getFields && !type?.getTypes;
+    return !of.list && (TEXT.includes(of.name) || !!type?.getValues);
   };
   const label = LABELS.find(scalar) ?? Object.keys(fields).find((key) => key !== 'id' && scalar(key)) ?? (scalar('id') ? 'id' : undefined);
-  const hasId = scalar('id');
-  const variable = result.list ? (field.name.endsWith('s') ? field.name : `${field.name}List`) : field.name;
-  const item = result.list ? singular(field.name) : variable;
+  const id = scalar('id') ? shape(fields.id!.type) : undefined;
+  const variable = unused(result.list && !field.name.endsWith('s') ? `${field.name}List` : field.name, 'Value', taken);
+  const item = result.list ? unused(singular(field.name), 'Item', taken) : variable;
   const object = !!target?.getFields || !!target?.getTypes;
   const show = (value: string, nullable: boolean) =>
     object ? (target?.getTypes && !label ? `${value}${nullable ? '?' : ''}.__typename` : `${value}${nullable ? '?' : ''}.${label ?? '__typename'}`) : `String(${value})`;
 
   let body: string;
   if (result.list) {
-    const key = hasId ? (result.itemNullable ? `${item}?.id ?? index` : `${item}.id`) : 'index';
+    const key = id ? (result.itemNullable || id.nullable ? `${item}${result.itemNullable ? '?' : ''}.id ?? index` : `${item}.id`) : 'index';
     const list = result.nullable ? `(${variable} ?? [])` : variable;
     const index = key.includes('index') ? ', index' : '';
     body =
@@ -525,8 +563,9 @@ export async function initProject(context: Context, options: InitOptions): Promi
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, text);
   };
-  const deps = dependencies(cwd);
-  const existing = CONFIG_FILES.find((name) => existsSync(join(cwd, name)));
+  const { dependencies, devDependencies } = manifest(cwd);
+  const deps: Record<string, string> = { ...dependencies, ...devDependencies };
+  const existing = options.config ?? CONFIG_FILES.find((name) => existsSync(join(cwd, name)));
 
   // The schema: --schema (a file, or an endpoint to introspect), else the config's, else a file found.
   let schemaFile: string | undefined;
@@ -567,7 +606,7 @@ export async function initProject(context: Context, options: InitOptions): Promi
   if (existing) {
     decisions.push(`Config: ${existing} exists; using it as it is.`);
     if (schemaFile && options.schema) decisions.push(`Config: make sure its "schema" is '${schemaFile}'.`);
-    config = await loadConfig(cwd);
+    config = await loadConfig(cwd, options.config);
     const tsconfig = readTsconfig(config.tsconfig);
     if (tsconfig && !includes(config.tsconfig, tsconfig, config.output)) {
       decisions.push(`tsconfig: ${relative(cwd, config.tsconfig)} does not include ${relative(cwd, config.output)}: add it to "include", or point "tsconfig" in ${existing} at one that does.`);
@@ -628,7 +667,7 @@ export async function initProject(context: Context, options: InitOptions): Promi
   const generated = basename(config.output, extname(config.output));
   const root = join(dirname(config.output), 'QueryRoot.tsx');
   if (views && !existsSync(root)) {
-    write(root, queryRootSource(generated, preact));
+    write(root, queryRootSource(generated, preact, !!deps.next));
     decisions.push(
       `QueryRoot: ${dryRun ? 'would write' : 'wrote'} ${relative(cwd, root)}: ${preact ? '<Suspense> (from preact/compat)' : 'Suspense'} and an error boundary ` +
         'in one, with a retry button; put it around the TactiQL screens.',
@@ -717,11 +756,13 @@ export async function initProject(context: Context, options: InitOptions): Promi
   if (scaffolded) {
     write(componentPath!, component.code);
     example = componentPath;
-    decisions.push(`Example: ${dryRun ? 'would write' : 'wrote'} ${componentFile}, a component that reads the schema's first query field. Nothing renders it yet.`);
+    decisions.push(`Example: ${dryRun ? 'would write' : 'wrote'} ${componentFile}, a component that reads a query field of your schema. Nothing renders it yet.`);
   }
 
   if (options.agents) {
-    const agents = writeAgentFiles(cwd, { form: run, schema: config.schema, generated: config.output, example }, dryRun);
+    const typecheck = typecheckCommand(cwd, config, run);
+    const app = { form: run, typecheck, schema: config.schema, generated: config.output, root: views ? root : undefined, example, next: !!deps.next };
+    const agents = writeAgentFiles(cwd, app, options.skills, dryRun);
     created.push(...agents.created);
     edited.push(...agents.edited);
     decisions.push(...agents.decisions);
@@ -743,8 +784,7 @@ export async function initProject(context: Context, options: InitOptions): Promi
     ...(deps.next ? [NEXT_SESSION_STEP] : []),
     ...(keyless.length ? [keylessStep(keyless, run)] : []),
     `Run "${run} check" after every change, in this package (the one that depends on @tactiql/cli).`,
-    'To go back: delete the files listed above; nothing else of the app was changed' +
-      (edited.length ? ` but ${edited.join(', ')}` : '') + '.',
+    ...(created.length ? [`To go back: delete the files written${edited.length ? `, and take back the edits in ${edited.join(', ')}` : ''}. Nothing else of the app was changed.`] : []),
   ];
   if (context.json) {
     context.emit({ ok: true, diagnostics: [], dryRun, created, edited, config: existing ?? 'tactiql.config.ts', decisions, component: component && { file: componentFile, code: component.code }, next });
@@ -755,7 +795,7 @@ export async function initProject(context: Context, options: InitOptions): Promi
     if (created.length || edited.length) console.log('');
     for (const file of created) console.log(`${verb} ${file}`);
     for (const file of edited) console.log(`${dryRun ? 'Would edit' : 'Edited'} ${file}`);
-    if (!created.length && !edited.length) console.log('\nNothing to write: the project already has everything init writes.');
+    if (!created.length && !edited.length) console.log('\nNothing to write.');
     console.log(`\nNext:\n${next.map((step) => `  - ${step}`).join('\n')}`);
   }
   return 0;

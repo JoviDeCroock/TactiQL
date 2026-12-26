@@ -1,6 +1,10 @@
 // Verify what pnpm put in the archive, including its rewrite of workspace dependencies.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+const skills = join(import.meta.dirname, '../skills');
 
 export function verifyPackage(archive, { name, version, packages }) {
   const tar = (...args) => execFileSync('tar', args, { encoding: 'utf8' });
@@ -19,8 +23,8 @@ export function verifyPackage(archive, { name, version, packages }) {
   if (pkg.bin) exported(pkg.bin);
   requireFile('README.md');
   requireFile('LICENSE');
-  // What `tactiql init` writes into an app: without it, init fails there.
-  if (name === '@tactiql/cli') requireFile('skills/tactiql-query/SKILL.md');
+  // What `tactiql init --skills` writes into an app.
+  if (name === '@tactiql/cli') for (const skill of readdirSync(skills)) requireFile(`skills/${skill}/SKILL.md`);
   for (const [dependency, range] of Object.entries({ ...pkg.dependencies, ...pkg.optionalDependencies })) {
     assert(!/^(workspace|link|file):/.test(range), `${name} has a local dependency on ${dependency}`);
     if (dependency.startsWith('@tactiql/')) {

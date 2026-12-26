@@ -39,10 +39,11 @@ The exit code is 0 without errors, 1 with errors, and 2 for a usage or config pr
 
 | Command | What it does |
 | --- | --- |
-| `tactiql init` | Writes the config, `src/graphql.ts`, `src/graphql.testing.ts` and `src/QueryRoot.tsx`, adds the Vite plugin and writes a first component. Also sets the app up [for coding agents](#working-with-coding-agents). Leaves files you already have alone |
+| `tactiql init` | Writes the config, `src/graphql.ts`, `src/graphql.testing.ts` and `src/QueryRoot.tsx`, adds the Vite plugin, writes a first component in a new setup, and adds a section [for coding agents](#working-with-coding-agents) to `AGENTS.md`. Leaves your own files and text alone |
 | `init --schema <file or url>` | Reads the schema from a file, or introspects an endpoint. `--header "Name: value"` sends a header |
 | `init --dry-run` | Shows the same and writes nothing |
-| `init --no-agents` | The same without the files for coding agents |
+| `init --no-agents` | The same without the section for coding agents |
+| `init --skills` | Also writes [skills](#working-with-coding-agents) for them |
 | `tactiql codegen` | Writes the schema module, `graphql.cache.ts` with Graphcache, and the [operations snapshot](costs.md#keep-the-snapshot-current) if you keep one |
 | `codegen --snapshot` | Writes the snapshot for the first time |
 | `codegen --check` | Writes nothing. Exits 1 when a generated file is out of date |
@@ -268,24 +269,29 @@ Without the source, it reports only the requests that fail and the fields they f
 
 An agent can use TactiQL the way you do: edit, run a command, fix what it says.
 
-`tactiql init` tells the agents in your app that TactiQL is there. Commit what it writes:
+`tactiql init` tells the agents in your app that TactiQL is there. It adds a section of at most 15 lines to
+`AGENTS.md`: when to use TactiQL and when not to, the file to copy, and the commands that check the work.
+Your own text in the file stays as it is. Commit it with the rest.
 
-- **A section in `AGENTS.md`** of at most 15 lines: when to use TactiQL and when not to, the file to
-  copy, and the command that checks the work. Your own text in the file stays as it is. If the app has a
-  `CLAUDE.md` that does not import `AGENTS.md`, the section goes there too, because Claude Code then
-  skips `AGENTS.md`.
-- **Skills** in `.claude/skills` and `.agents/skills`, one each for
-  [queries](../../skills/tactiql-query/SKILL.md),
-  [mutations](../../skills/tactiql-mutation/SKILL.md),
-  [pagination](../../skills/tactiql-pagination/SKILL.md),
-  [server rendering](../../skills/tactiql-server/SKILL.md),
-  [testing](../../skills/tactiql-test/SKILL.md) and
-  [diagnostics](../../skills/tactiql-diagnose/SKILL.md).
+Claude Code skips `AGENTS.md` where it finds a `CLAUDE.md` that does not import it. So the section also goes
+into your package's `CLAUDE.md`. If the only `CLAUDE.md` is in a directory above, as in a monorepo, `init` writes
+one next to your `AGENTS.md` with the line `@AGENTS.md`.
 
-In an app that already has TactiQL, run `npx --no -- tactiql init` again to add them. Do the same after an
-update: `tactiql check` notes when the section is from another version. `init` replaces its own
-section and skills, and leaves one you changed alone and says so: keep your rules outside the section's
-markers. `--no-agents` writes none of this.
+Agents that load skills can have those too. `npx --no -- tactiql init --skills` writes them to `.claude/skills`
+and `.agents/skills`, one each for
+[queries](../../skills/tactiql-query/SKILL.md),
+[mutations](../../skills/tactiql-mutation/SKILL.md),
+[pagination](../../skills/tactiql-pagination/SKILL.md),
+[testing](../../skills/tactiql-test/SKILL.md),
+[diagnostics](../../skills/tactiql-diagnose/SKILL.md) and, with Next.js,
+[server rendering](../../skills/tactiql-server/SKILL.md).
+
+- **In an app that already has TactiQL**, run `npx --no -- tactiql init` again to add the section.
+- **After an update**, `tactiql check` notes when the section is from another version. Run `init` again: it
+  updates the section and the skills you have.
+- **Your own rules** go outside the section's markers. `init` leaves a section or a skill you changed as it is,
+  and says so.
+- **To go without**, delete the section or the skills, and give `init` the option `--no-agents`.
 
 For an agent that sets TactiQL up in the first place, install the
 [setup skill](../../skills/tactiql-setup/SKILL.md) with `npx skills add JoviDeCroock/TactiQL`.

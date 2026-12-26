@@ -22,9 +22,9 @@ npx --no -- tactiql init
   to it, `src/graphql.testing.ts` has a mock client for tests.
 - `src/QueryRoot.tsx`, a [`QueryBoundary`](loading.md#loading-and-errors) that shows a loading message
   while a query loads, and an error with a Retry button when it fails.
-- A first component on your schema's first query field, such as `src/Todos.tsx`.
-- A section in `AGENTS.md` and skills that tell [coding agents](cli.md#working-with-coding-agents) how to
-  use TactiQL. Add `--no-agents` to leave them out.
+- A first component that reads a field of your schema, such as `src/Todos.tsx`.
+- A short section in `AGENTS.md` that tells [coding agents](cli.md#working-with-coding-agents) how to
+  use TactiQL. Add `--no-agents` to leave it out.
 
 It also adds `tactiql()` to your Vite plugins, before React's plugin. If it can't edit the config, it
 prints the change to make.
