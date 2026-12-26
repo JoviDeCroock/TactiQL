@@ -308,7 +308,21 @@ export function print(context: Context, compiler: Compiler, args: readonly strin
   // an app or module without operations answers with empty lists, as without --fields.
   const errors = result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
   const answered = withFields ? !errors.some((diagnostic) => built.includes(diagnostic.file) || canonical.has(diagnostic.file)) : ok;
-  const opportunities = withOpportunities && answered ? queryOpportunities(compiler, selected, reads!) : undefined;
+  const advice = withOpportunities && answered ? queryOpportunities(compiler, selected, reads!) : undefined;
+  // Join on the response path, including aliases. A child read can belong to a different
+  // function from the one that selects the list. Show the list itself and how it got here.
+  const opportunities = advice && {
+    ...advice,
+    readerLists: advice.readerLists.map(list => {
+      const reasons = reads!.get(list.operation)?.get(list.path) ?? [];
+      const sites = reasons.flatMap(reason => {
+        if (!('via' in reason) || !reason.via[0] || !list.readBy.includes(reason.via[0])) return [];
+        const { file, line, column, via, kind } = reason;
+        return [{ file: context.display(file), line, column, via, kind, function: reason.function }];
+      });
+      return { ...list, sites };
+    }),
+  };
   if (context.json) {
     context.emit({
       ok: answered,
@@ -425,8 +439,11 @@ export function print(context: Context, compiler: Compiler, args: readonly strin
     for (const { field, operations } of opportunities.sharedRoots) {
       console.log(`# ${operations.join(', ')} ask for ${field}. Consider sharing a definition if the values, timing, cache policy and error boundaries agree.`);
     }
-    for (const { operation, field, readBy, otherReaders } of opportunities.readerLists) {
+    for (const { operation, field, readBy, otherReaders, sites } of opportunities.readerLists) {
       console.log(`# ${operation} fetches ${field} for ${otherReaders.join(', ')} because ${readBy.join(', ')} ${readBy.length === 1 ? 'reads' : 'read'} it. Consider separate definitions if the list is expensive.`);
+      for (const { file, line, column, via, kind } of sites) {
+        console.log(`#   ${file}:${line}:${column}  ${kind} via ${via.join(' -> ')}`);
+      }
     }
     if (!opportunities.sharedRoots.length && !opportunities.readerLists.length) console.log('# No matching roots or lists specific to some readers among the selected queries.');
   }
