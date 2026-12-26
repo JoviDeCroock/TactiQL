@@ -386,12 +386,8 @@ describe.each((['react', 'preact'] as const).flatMap((framework) => ROWS.map((ro
           expect(await renamed).toBe('Later CA 10');
           await view.until(([canada, us]) => expect([canada, us]).toEqual(['Later CA 10', 'Later US 10']));
           await settled(wire.sent);
-          // Under Graphcache the Canadian reader is asked once more once the second mutation settled: the
-          // ask between them was sent before it, and the ledger still takes it for on its way then (the
-          // same request was sent while the mutation ran before the ask waited for it).
-          const canada = row === 'document option' ? ['productQuery CA'] : ['productQuery CA', 'productQuery CA'];
           expect(named(wire.sent).sort()).toEqual(
-            [...canada, 'productQuery US', 'renameMutation CA', 'renameMutation US'].sort(),
+            ['productQuery CA', 'productQuery US', 'renameMutation CA', 'renameMutation US'].sort(),
           );
         } finally {
           wire.mutation.release();

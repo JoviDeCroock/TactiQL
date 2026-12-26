@@ -216,6 +216,42 @@ describe('api.live(): kept data shows the overlays pending now', () => {
   );
 
   it.each(caches)(
+    'api.watch: an optimistic value brings back no data from before an argument that sends nothing (%s)',
+    async (_name, cache) => {
+      const server = createOptimisticServer();
+      const answer = gate();
+      server.hold = ({ operation, variables }) =>
+        operation !== toggle.name && variables.limit === 2 ? answer.promise : undefined;
+      const api = connect(server.client(cache()));
+      // `defineQuery((query, limit: number | null) => (limit ? query.todos({ limit }) : null))`.
+      const maybe = {
+        ...rows,
+        artifact: { ...rows.artifact, skip: { root: 'Query', unless: [['on']] } },
+        variables: (limit: unknown) => [{ ...rows.variables(limit)[0], on: !!limit }, limit] as const,
+        read: (data: unknown, limit: unknown) => (limit ? rows.read(data, limit) : null),
+      };
+      const seen: (string | null | undefined)[] = [];
+      const watching = api.watch(maybe as never, 1 as never, (state: { data?: unknown }) =>
+        seen.push(state.data ? showTodos(state.data as Row[]) : (state.data as null | undefined)),
+      );
+      try {
+        await until(() => expect(seen.at(-1)).toBe('t1:o'));
+        watching.update(null as never);
+        expect(seen.at(-1)).toBeNull();
+        seen.length = 0;
+        watching.update(2 as never);
+        await api.mutation(toggle, 'toggleTodo', { id: 't1' }, { optimistic: { id: 't1', done: true } });
+        expect(new Set(seen)).toEqual(new Set([null]));
+        answer.release();
+        await until(() => expect(seen.at(-1)).toMatch(/^t1:. t2:o$/));
+      } finally {
+        answer.release();
+        watching();
+      }
+    },
+  );
+
+  it.each(caches)(
     'unwatched: the data kept for a new argument takes back a failed optimistic value (%s)',
     async (_name, cache) => {
       const server = createOptimisticServer();

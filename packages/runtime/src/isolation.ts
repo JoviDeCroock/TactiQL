@@ -138,7 +138,8 @@ export function isolate(cache: Exchange): Exchange {
               if (!matches) continue;
               // Torn down too: urql drops the ask, and it is owed to the key's next reader (reasons.ts).
               reasked.add(key);
-              client.reexecuteOperation(makeOperation('query', reader.operation, { requestPolicy: 'network-only' }));
+              // Without what the cache noted on the answer (a hit): this one is the network's.
+              client.reexecuteOperation(makeOperation('query', reader.operation, { requestPolicy: 'network-only', meta: undefined }));
             }
           }
           results.next(result);

@@ -218,6 +218,27 @@ describe('mockClient', () => {
     }
   });
 
+  it('keeps what the first part has of a list a later part reads too, item by item', async () => {
+    const client = mockClientOf(table, fixture);
+    const later = gql`query LaterDraftsQuery($id: ID!) { viewer { __typename id project(id: $id) { __typename id
+      actors { __typename ... on User { id name } }
+      ... @defer(label: "rest") { actors { __typename ... on User { id email } ... on Bot { id model } } } } } }`;
+    const results: OperationResult[] = [];
+    const { unsubscribe } = pipe(
+      client.query(later, { id: 'p1' }),
+      subscribe((result: OperationResult) => void results.push(result)),
+    );
+    try {
+      await until(() => expect(results.at(-1)?.hasNext).toBe(false));
+      expect(results.at(-1)!.data.viewer.project.actors).toEqual([
+        { __typename: 'User', id: 'u2', name: 'Ada', email: 'ada@example.com' },
+        { __typename: 'Bot', id: 'b1', model: 'x' },
+      ]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it('writes __typename from the schema, and needs it where the type can be several', async () => {
     // The fixture's mistakes, said here rather than failing the run (the default).
     const said = { onFixtureError: () => {} };

@@ -197,15 +197,18 @@ function deferOf(node: Selection, variables: Record<string, unknown>): { label: 
   return { label: label ? String(valueOf(label.value, variables)) : undefined };
 }
 
+/** A part's value over the one there: objects field by field, lists item by item, anything else replaced. */
+function mergeValue(before: unknown, value: unknown): unknown {
+  if (Array.isArray(value)) return Array.isArray(before) ? value.map((item, index) => mergeValue(before[index], item)) : value;
+  return before && value && typeof before === 'object' && typeof value === 'object' && !Array.isArray(before) ? mergeAt(before, [], value as Record<string, unknown>) : value;
+}
+
 /** `data` with `part` merged at `path`: new objects on the path only, as urql merges a part. */
 function mergeAt(data: unknown, path: readonly (string | number)[], part: Record<string, unknown>): unknown {
   if (data === null || typeof data !== 'object') return data;
   if (!path.length) {
     const out: Record<string, unknown> = { ...(data as Record<string, unknown>) };
-    for (const [key, value] of Object.entries(part)) {
-      const before = out[key];
-      out[key] = before && value && typeof before === 'object' && typeof value === 'object' && !Array.isArray(value) ? mergeAt(before, [], value as Record<string, unknown>) : value;
-    }
+    for (const [key, value] of Object.entries(part)) out[key] = mergeValue(out[key], value);
     return out;
   }
   const [step, ...rest] = path;
