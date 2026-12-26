@@ -5,7 +5,7 @@
  */
 import { createServer as createHttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BuildSession } from '@tactiql/compiler';
@@ -13,6 +13,7 @@ import { build, createServer, type ViteDevServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiql from '../src/index.ts';
+import { edit, fixtureProject } from './fixture-project.ts';
 import { viteWatch } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -23,25 +24,14 @@ const SNAPSHOT = 'tactiql.operations.graphql';
 
 /** The Vitest fixture, with the snapshot asked for in its config. */
 function project(name: string): string {
-  const root = join(scratch, name);
-  mkdirSync(scratch, { recursive: true });
-  cpSync(join(here, 'vitest-fixture'), root, { recursive: true });
-  const config = join(root, 'tactiql.config.ts');
-  writeFileSync(
-    config,
-    readFileSync(config, 'utf8').replace(
-      "runtime: '@tactiql/runtime',",
-      "runtime: '@tactiql/runtime',\n  snapshot: true,",
-    ),
+  const root = fixtureProject(join(scratch, name));
+  edit(
+    root,
+    'tactiql.config.ts',
+    "runtime: '@tactiql/runtime',",
+    "runtime: '@tactiql/runtime',\n  snapshot: true,",
   );
   return root;
-}
-
-function edit(root: string, file: string, from: string, to: string): void {
-  const path = join(root, 'src', file);
-  const text = readFileSync(path, 'utf8');
-  expect(text).toContain(from);
-  writeFileSync(path, text.replace(from, to));
 }
 
 /** Waits for the snapshot file to hold a text (written after changes settle). */
@@ -107,7 +97,7 @@ describe('the operations snapshot in development', { timeout: compileLimit(1) },
       const first = await until(root, '# queries_viewerQuery');
       expect(first).toContain('# queries_viewerQuery · query · src/queries.ts');
       expect(first).not.toContain('email');
-      edit(root, 'contact.ts', 'return user?.name;', 'return user?.email;');
+      edit(root, 'src/contact.ts', 'return user?.name;', 'return user?.email;');
       // What the server's watcher reports, now rather than when the file system gets to it.
       server.watcher.emit('change', join(root, 'src', 'contact.ts'));
       const second = await until(root, 'email');
@@ -161,7 +151,7 @@ describe('the operations snapshot in development', { timeout: compileLimit(1) },
       expect(session.writeSnapshot()).toBe(false);
       expect(statSync(file).mtimeMs).toBe(written);
       // A module with an error: the snapshot stays as it is until it compiles.
-      edit(root, 'contact.ts', 'return user?.name;', 'return (user as any).name;');
+      edit(root, 'src/contact.ts', 'return user?.name;', 'return (user as any).name;');
       session.changed([{ file: contact, event: 'update' }]);
       expect(session.writeSnapshot()).toBe(false);
     } finally {

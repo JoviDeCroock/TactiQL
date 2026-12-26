@@ -6,12 +6,13 @@
  * a change. Runs the built plugin (`dist`), like Vitest users do.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
+import { edit, fixtureProject } from './fixture-project.ts';
 import { pollingEnv } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -20,13 +21,7 @@ const scratch = join(here, '.scratch', `vitest-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const vitest = join(dirname(createRequire(import.meta.url).resolve('vitest/package.json')), 'vitest.mjs');
 
-/** A copy of the project. */
-function project(name: string): string {
-  const root = join(scratch, name);
-  mkdirSync(scratch, { recursive: true });
-  cpSync(join(here, 'vitest-fixture'), root, { recursive: true });
-  return root;
-}
+const project = (name: string) => fixtureProject(join(scratch, name));
 
 /** The environment of a Vitest of its own, not a worker of this one. */
 function environment(): NodeJS.ProcessEnv {
@@ -45,13 +40,6 @@ function log(root: string, name: 'reads' | 'name'): unknown[] {
         .slice(0, -1)
         .map((line) => JSON.parse(line))
     : [];
-}
-
-function edit(root: string, file: string, from: string, to: string): void {
-  const path = join(root, 'src', file);
-  const text = readFileSync(path, 'utf8');
-  expect(text).toContain(from);
-  writeFileSync(path, text.replace(from, to));
 }
 
 /** `vitest run` in a process of its own: what the cache on disk carries over is all it shares with the last one. */
@@ -87,11 +75,11 @@ describe('vitest with the module cache on disk', () => {
       expect(existsSync(join(root, '.vitest-cache'))).toBe(true);
 
       // A reader reads another field: the definition's document has it, its source is the same.
-      edit(root, 'contact.ts', 'return user?.name;', 'return user?.email;');
+      edit(root, 'src/contact.ts', 'return user?.name;', 'return user?.email;');
       const second = run(root);
       expect(second.status, second.output).toBe(0);
       // The child reads another field: the query of its parent spreads it.
-      edit(root, 'badge.ts', '${user.name}', '${user.email}');
+      edit(root, 'src/badge.ts', '${user.name}', '${user.email}');
       const third = run(root);
       expect(third.status, third.output).toBe(0);
       // Nothing changed: the run is the same, from the cache.
@@ -128,10 +116,10 @@ describe('vitest with the module cache on disk', () => {
         `${step}: ${JSON.stringify({ reads: log(root, 'reads'), name: log(root, 'name') })}\n${output}`;
       try {
         await until(shows(ada, { name: 'Ada', email: false }), what('the first run'));
-        edit(root, 'contact.ts', 'return user?.name;', 'return user?.email;');
+        edit(root, 'src/contact.ts', 'return user?.name;', 'return user?.email;');
         // `name.spec.ts` imports the definition and another reader, not the edited one.
         await until(shows(contactEmail, { name: 'Ada', email: true }), what('the run after contact.ts'));
-        edit(root, 'badge.ts', '${user.name}', '${user.email}');
+        edit(root, 'src/badge.ts', '${user.name}', '${user.email}');
         await until(shows(allEmail), what('the run after badge.ts'));
       } finally {
         child.kill();

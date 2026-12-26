@@ -6,46 +6,22 @@
  * context after its first (a rebuild, watch or serve). The Vite dev server
  * (vite-plugin/test/dev.test.ts) and `next dev` (next/test/loader-notes.test.ts) print them too.
  */
-import { cpSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import * as esbuild from 'esbuild';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
+import { fixtureProject, guarded, second } from '../../vite-plugin/test/fixture-project.ts';
 
-const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-notes-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** A module whose guard the query cannot keep: `user.handle === 'ada'` is query data. */
-const guarded = (marker: string, extra = '') =>
-  [
-    "import type { Client } from '@urql/core';",
-    "import { badge } from './badge';",
-    "import { connect } from './graphql';",
-    `export const marker = '${marker}';`,
-    'export async function guarded(client: Client) {',
-    '  const user = await connect(client).query((query) => query.viewer);',
-    "  return user && user.handle === 'ada' ? badge(user) : '';",
-    '}',
-    extra,
-  ].join('\n');
-
-const second = [
-  'export async function other(client: Client) {',
-  '  const user = await connect(client).query((query) => query.viewer);',
-  "  return user && user.handle === 'bob' ? badge(user) : '';",
-  '}',
-  '',
-].join('\n');
-
 describe('notes in an incremental build', { timeout: compileLimit(1) }, () => {
   it('esbuild.build(): a one-off build makes no note', async () => {
-    const root = join(scratch, 'esbuild-once');
-    cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+    const root = fixtureProject(join(scratch, 'esbuild-once'));
     linkRuntime(root);
     writeFileSync(join(root, 'src', 'guarded.ts'), guarded('once', second));
     const result = await esbuild.build({
@@ -64,8 +40,7 @@ describe('notes in an incremental build', { timeout: compileLimit(1) }, () => {
   });
 
   it('esbuild context().rebuild(): no note on the first build; a rebuild is watched, and says each note once', async () => {
-    const root = join(scratch, 'esbuild');
-    cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+    const root = fixtureProject(join(scratch, 'esbuild'));
     linkRuntime(root);
     const file = join(root, 'src', 'guarded.ts');
     writeFileSync(file, guarded('one'));

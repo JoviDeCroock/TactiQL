@@ -20,6 +20,7 @@ import tactiqlEsbuild from '../src/esbuild.ts';
 import { tactiql } from '../src/index.ts';
 import tactiqlRolldown from '../src/rolldown.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
+import { fixtureProject } from '../../vite-plugin/test/fixture-project.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-unplugin-')));
@@ -314,8 +315,7 @@ describe('webpack and Rspack', () => {
   // model runs as webpack only.
   for (const framework of ['webpack'] as const) {
     it(`${framework}: a module depends on the modules and schema its output does; one with operations, or that a module it does not know of can change, is not cached`, async () => {
-      const root = join(scratch, `${framework}-cache`);
-      cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+      const root = fixtureProject(join(scratch, `${framework}-cache`));
       linkRuntime(root);
       const plugin = tactiql.raw({ config: { schema: 'schema.graphql' } }, { framework }) as unknown as {
         buildStart(this: object): Promise<void>;
@@ -418,8 +418,7 @@ describe('webpack and Rspack', () => {
     // `buildStart`, which compares the project's files with those the session knows, and
     // the definition's module is not cacheable, so webpack and Rspack transform it again.
     it(`${framework}: a module the watcher never reported is in the next compilation`, async () => {
-      const root = join(scratch, `${framework}-unreported`);
-      cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+      const root = fixtureProject(join(scratch, `${framework}-unreported`));
       linkRuntime(root);
       const plugin = tactiql.raw({ config: { schema: 'schema.graphql' } }, { framework }) as unknown as {
         buildStart(this: object): Promise<void>;

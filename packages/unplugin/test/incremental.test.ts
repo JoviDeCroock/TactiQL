@@ -5,10 +5,9 @@
  * starts to depend on it. A definition's document holds what its readers read, a
  * component's the fragments of its children, and every compiled module the schema's facts.
  */
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { watch as rolldownWatch } from 'rolldown';
 import { rollup, watch as rollupWatch, type Plugin as RollupPlugin, type RollupCache } from 'rollup';
@@ -17,17 +16,15 @@ import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
 import tactiqlRolldown from '../src/rolldown.ts';
 import tactiqlRollup from '../src/rollup.ts';
+import { edit as change, fixtureProject } from '../../vite-plugin/test/fixture-project.ts';
 import { rolldownWatch as rolldownPolling, rollupWatch as rollupPolling } from '../../vite-plugin/test/watching.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
-const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-incremental-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** The project of the Vitest test of the Vite plugin: a definition, its readers, a parent and child. */
 function project(name: string): string {
-  const root = join(scratch, name);
-  cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+  const root = fixtureProject(join(scratch, name));
   linkRuntime(root);
   return root;
 }
@@ -39,11 +36,8 @@ const config = { schema: 'schema.graphql' };
 let edited = 0;
 
 function edit(root: string, file: string, from: string, to: string): void {
-  const path = join(root, file);
-  const text = readFileSync(path, 'utf8');
-  expect(text).toContain(from);
   edited = Date.now();
-  writeFileSync(path, text.replace(from, to));
+  change(root, file, from, to);
 }
 
 /** The documents in a build's output: the definition's and the parent's. */
