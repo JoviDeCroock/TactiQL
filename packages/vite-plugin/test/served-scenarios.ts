@@ -58,8 +58,8 @@ export function toolsOf(scenario: Scenario): readonly Tool[] {
 }
 
 /**
- * The type checker a scenario runs on with a tool: every scenario runs once on each tool, and
- * on both backends across the tools. The Vite dev server takes one backend, the unplugin tools
+ * The type checker a scenario runs on with a tool: a scenario runs once on each of its tools
+ * (`toolsOf`), and on both backends across them. The Vite dev server takes one backend, the unplugin tools
  * (Rollup, esbuild, the webpack model) the other, alternating by scenario, so each tool meets
  * both. What a tool serves depends on the backend only through the session, which hands every
  * change to the checker the same way whichever tool reported it (`BuildSession.changed`,

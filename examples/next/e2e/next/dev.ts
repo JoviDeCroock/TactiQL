@@ -63,8 +63,8 @@ export function nextDev(bundler: Bundler): void {
     }
   });
 
-  // The tests that only read pages share one next dev (a start of webpack's takes half a minute
-  // and more, and compiles each page again): each leaves the example server as it found it, which
+  // The tests that only read pages share one next dev (a start takes long, and compiles each page
+  // again): each leaves the example server as it found it, which
   // the afterEach below checks of the test that just ran. A test that needs a cold start or edits
   // files has a server of its own (below).
   // Turbopack, Next.js's default: these read pages, whose HTML and payloads come from the runtime, not the bundler. What
@@ -162,8 +162,8 @@ export function nextDev(bundler: Bundler): void {
       expect(server.output().slice(from)).toContain('add clientComponentsAsVisitor: true');
     });
 
-    // Last in the group: most of its pages are compiled by then. A test per page: a page webpack
-    // has not compiled yet takes it half a minute at a load of 20 (the HTML's compile, then the
+    // Last in the group: most of its pages are compiled by then. A test per page: a page
+    // not compiled yet can take half a minute at a load of 20 (the HTML's compile, then the
     // client's, which the Flight request waits for), twelve of them longer than one test's limit.
     // Each page is compiled (a step that ends when it answered, or when the server printed nothing
     // for a minute), then read.
