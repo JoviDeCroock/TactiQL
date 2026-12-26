@@ -9,13 +9,13 @@
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { Client, fetchExchange, gql } from '@urql/core';
 import { buildSchema, graphql } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, generateGraphcacheModule, resolveConfig, SchemaModel } from '../../compiler/src/index.ts';
+import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
+import { graphcacheModule } from './graphcache-module.ts';
 
 const SDL = `
 interface Node { id: ID! }
@@ -74,16 +74,12 @@ const before = () => document.replace(/\n( *)\.\.\. on Node \{\n\1 {2}__typename
 async function run(source: string) {
   vi.resetModules();
   const { normalizedCache: cacheExchange } = await import('../src/graphcache.ts');
-  const code = generateGraphcacheModule(SchemaModel.fromSDL(SDL), { keyFields: ['id'], schema: false });
-  const { graphcache } = await import(
-    `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`
-  );
   const client = new Client({
     url: 'http://localhost/graphql',
     preferGetMethod: false,
     exchanges: [
       cacheExchange({
-        ...graphcache,
+        ...(await graphcacheModule(SDL)),
         resolvers: { Query: { node: (_: unknown, args: { id: string }) => ({ __typename: 'Bot', id: args.id }) } },
       }),
       fetchExchange,

@@ -16,13 +16,13 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import {
   type Compiler,
   fixturesOf,
-  generateGraphcacheModule,
   SchemaModel,
   schemaTable,
   screenFixtureOf,
   type BackendName,
 } from '../../compiler/src/index.ts';
 import { app, cleanCompiled, fixtureCompiler, compileFixtures } from './compiled.ts';
+import { graphcacheModule } from './graphcache-module.ts';
 import { until } from './scenarios.ts';
 import { mock, mockClientOf, type SchemaTable } from '../src/testing.ts';
 
@@ -135,13 +135,9 @@ function fixture(hold = gate()) {
 }
 
 async function graphcacheExchange() {
-  const code = generateGraphcacheModule(SchemaModel.fromSDL(sdl), { keyFields: ['id'], schema: false });
-  const { graphcache } = (await import(
-    `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`
-  )) as { graphcache: object };
   const { normalizedCache: cacheExchange } = await import('../src/graphcache.ts');
   // The test app compiles without keyFields: its users are embedded.
-  return cacheExchange({ ...graphcache, keys: { User: () => null } });
+  return cacheExchange({ ...(await graphcacheModule(sdl)), keys: { User: () => null } });
 }
 
 describe.each<BackendName>(['typescript', 'tsrs'])('sites with keys of their own, rendered (%s)', (backend) => {

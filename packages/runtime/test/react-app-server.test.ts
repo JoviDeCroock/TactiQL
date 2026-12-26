@@ -10,6 +10,7 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Client } from '@urql/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   type Compiler,
@@ -38,13 +39,13 @@ Object.assign(globalThis, {
 });
 
 /** Renders a compiled component to HTML; what went wrong while rendering, and what was sent. */
-async function render(module: string, name = 'App', props: Record<string, unknown> = {}) {
+async function render(module: string, name = 'App', props: Record<string, unknown> = {}, client?: Client) {
   const exports = (await import(/* @vite-ignore */ module)) as Record<string, (props: unknown) => unknown>;
   const sent: Sent[] = [];
   const errors: string[] = [];
   const tree = React.createElement(
     Provider,
-    { value: executorClient(sent) },
+    { value: client ?? executorClient(sent) },
     React.createElement(React.Suspense, { fallback: 'loading' }, React.createElement(exports[name] as never, props)),
   );
   const { prelude } = await prerender(tree, {
@@ -297,27 +298,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the test app, rendered on th
           (each) => each.dir === dir && !failed.some((error) => error.file === each.file),
         )) {
           const module = join(out, screen.file.slice(join(app, 'src', dir).length));
-          const errors: string[] = [];
-          let html = '';
+          let result: { errors: string[]; html: string };
           try {
-            const exports = (await import(/* @vite-ignore */ module)) as Record<string, () => unknown>;
-            const tree = React.createElement(
-              Provider,
-              { value: evaluate(screen.code) },
-              React.createElement(
-                React.Suspense,
-                { fallback: 'pending' },
-                React.createElement(exports[screen.name] as never),
-              ),
-            );
-            const { prelude } = await prerender(tree, {
-              onError: (error: unknown) => void errors.push(String((error as Error)?.message ?? error)),
-            });
-            html = (await new Response(prelude).text()).replace(/<!--.*?-->/g, '');
+            result = await render(module, screen.name, {}, evaluate(screen.code));
           } catch (error) {
-            errors.push(String((error as Error)?.message ?? error));
+            result = { errors: [String((error as Error)?.message ?? error)], html: '' };
           }
-          results.push({ screen: `${screen.file.split('/src/')[1]}#${screen.name}`, errors, html });
+          results.push({ screen: `${screen.file.split('/src/')[1]}#${screen.name}`, ...result });
         }
       }
       // Each directory listed has screens to render.
@@ -350,7 +337,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the test app, rendered on th
         ]
       `);
       expect(
-        results.filter((result) => result.errors.length || result.html === '' || result.html.includes('pending')),
+        results.filter((result) => result.errors.length || result.html === '' || result.html.includes('loading')),
       ).toEqual([]);
     });
   });
