@@ -14,8 +14,7 @@ import { copyExample } from '../../../packages/compiler/test/example-copy.ts';
  * gets the one of `packages`, which is above it in the repository and which it reads there: its
  * `"type": "module"` (without it Vite names an SSR build's entry `entry.mjs`) and its dependencies.
  */
-export function copyProject(from: string, root: string, packages = from): string {
+export function copyProject(from: string, root: string, packages = from): void {
   copyExample(from, root, packages);
   if (!existsSync(join(root, 'package.json'))) copyFileSync(join(packages, 'package.json'), join(root, 'package.json'));
-  return root;
 }

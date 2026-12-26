@@ -43,6 +43,8 @@ it("shows the printed fixture's rows", async () => {
   const container = document.createElement('div');
   const root = createRoot(container);
   await act(async () => root.render(<Provider value={mockClient(fixture)}><Suspense fallback="loading"><App /></Suspense></Provider>));
-  await until(() => container.querySelectorAll('li').length > 0);
+  const rows = () => [...container.querySelectorAll('li')].map((row) => row.textContent);
+  await until(() => rows().length > 0);
+  expect(rows()).toEqual(['emoji name']);
   await act(async () => root.unmount());
 });

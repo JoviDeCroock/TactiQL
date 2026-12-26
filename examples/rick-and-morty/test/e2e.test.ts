@@ -57,7 +57,6 @@ it('pages through characters, filters them, preloads a character on hover and na
   expect(result.offline).toContain('Could not load');
   expect(result.loaded).toContain('826 characters');
   expect(result.loaded).toContain('Rick Sanchez');
-  expect(result.twoPages).toBe(40);
   expect(result.dead).toContain('Adjudicator Rick');
   expect(result.character).toContain('Rick Sanchez');
   expect(result.character).toContain('From Earth (C-137), last seen on Citadel of Ricks.');

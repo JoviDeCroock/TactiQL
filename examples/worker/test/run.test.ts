@@ -5,7 +5,7 @@
  * compiler did not select throws.
  */
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +28,7 @@ it('pages, fetches, watches, mutates and subscribes outside any component', asyn
       const file = join(root, 'src', name);
       const result = compiler.transform(file);
       expect(result?.diagnostics ?? []).toEqual([]);
-      const code = result?.code ?? (await import('node:fs')).readFileSync(file, 'utf8');
+      const code = result?.code ?? readFileSync(file, 'utf8');
       const js = stripTypeScriptTypes(code, { mode: 'strip' }).replace(/(from '\.\/[\w.]+)\.ts'/g, "$1.js'");
       writeFileSync(join(outDir, 'src', name.replace(/\.ts$/, '.js')), js);
     }

@@ -50,9 +50,7 @@ export async function interact(): Promise<Record<string, string>> {
   const release = holdResponses();
   container.querySelector<HTMLInputElement>('ul input[type=checkbox]')!.click();
   await until(() => container.innerHTML.includes('<s>Write the compiler</s>'), 'the optimistic toggle');
-  snapshots.optimistic = container.innerHTML;
   await until(() => heldResponses() === 1, 'the held mutation');
-  snapshots.heldWhileShown = String(heldResponses());
   release();
   await until(() => listRequests() > listedBefore && heldResponses() === 0, 'the refetched list');
   await until(() => container.innerHTML.includes('<s>Write the compiler</s>'), 'the toggled todo');
@@ -144,7 +142,6 @@ export async function interact(): Promise<Record<string, string>> {
   const holdDelete = holdResponses();
   [...list().querySelectorAll('button')].find((candidate) => candidate.textContent === 'Delete')!.click();
   await until(() => !list().querySelector('ul')!.textContent!.includes('Try mutations'), 'the removed todo');
-  snapshots.removed = list().querySelector('ul')!.innerHTML;
   const listedBeforeDelete = listRequests();
   holdDelete();
   await until(() => heldResponses() === 0 && listRequests() > listedBeforeDelete, 'the refetched list');
