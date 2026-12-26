@@ -1,6 +1,6 @@
 {
   "name": "@tactiql/next",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "tactiql for Next.js: the compiler in webpack and Turbopack, for server and client components",
   "keywords": [
     "graphql",
