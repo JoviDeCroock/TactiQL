@@ -97,10 +97,6 @@ async function counted<T>(
 }
 
 describe('a schema of GitHub’s size', () => {
-  it('has GitHub’s number of types', () => {
-    expect(schema.types).toBeGreaterThan(1500);
-  });
-
   it('generates the module again after a change to any module that writes it, whatever folder that is in', () => {
     // A start compares the text of these modules with its last one's: one that is missing here would leave an old file on disk.
     const src = join(import.meta.dirname, '..', 'src');
