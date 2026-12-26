@@ -218,41 +218,41 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
     }
   });
 
-  for (const framework of ['webpack', 'rspack'] as const) {
-    it(`${framework}: written after each emit in watch mode, never in a one-off build`, async () => {
-      for (const watchMode of [false, true]) {
-        const root = project(`${framework}-${watchMode}`);
-        const plugin = tactiql.raw({ config }, { framework }) as unknown as {
-          buildStart(this: object): Promise<void>;
-        } & Record<typeof framework, (compiler: object) => void>;
-        const taps = new Map<string, () => void>();
-        const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
-        plugin[framework]({
-          context: root,
-          watchMode,
-          options: { mode: 'development' },
-          hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') },
-        });
-        await plugin.buildStart.call({ addWatchFile() {} });
-        try {
-          taps.get('afterEmit')!();
-          expect(scheduled > 0, `watchMode: ${watchMode}`).toBe(watchMode);
-          if (!watchMode) {
-            expect(snapshot(root)).toBeUndefined();
-            continue;
-          }
-          expect(await wrote(1)).toBe(true);
-          expect(snapshot(root)).toContain('# queries_viewerQuery · query');
-          const first = written(root);
-          taps.get('afterEmit')!();
-          expect(await wrote(2)).toBe(false);
-          expect(written(root)).toBe(first);
-        } finally {
-          taps.get(watchMode ? 'watchClose' : 'done')!();
+  // The plugin treats Rspack alike (one `webpack` hook): webpack.test.ts runs both compilers.
+  it('webpack: written after each emit in watch mode, never in a one-off build', async () => {
+    for (const watchMode of [false, true]) {
+      const root = project(`webpack-${watchMode}`);
+      const plugin = tactiql.raw({ config }, { framework: 'webpack' }) as unknown as {
+        buildStart(this: object): Promise<void>;
+        webpack(compiler: object): void;
+      };
+      const taps = new Map<string, () => void>();
+      const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
+      plugin.webpack({
+        context: root,
+        watchMode,
+        options: { mode: 'development' },
+        hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') },
+      });
+      await plugin.buildStart.call({ addWatchFile() {} });
+      try {
+        taps.get('afterEmit')!();
+        expect(scheduled > 0, `watchMode: ${watchMode}`).toBe(watchMode);
+        if (!watchMode) {
+          expect(snapshot(root)).toBeUndefined();
+          continue;
         }
+        expect(await wrote(1)).toBe(true);
+        expect(snapshot(root)).toContain('# queries_viewerQuery · query');
+        const first = written(root);
+        taps.get('afterEmit')!();
+        expect(await wrote(2)).toBe(false);
+        expect(written(root)).toBe(first);
+      } finally {
+        taps.get(watchMode ? 'watchClose' : 'done')!();
       }
-    });
-  }
+    }
+  });
 
   it('a Rollup build writes none', async () => {
     const root = project('rollup-build');
