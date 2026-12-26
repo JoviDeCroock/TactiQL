@@ -186,17 +186,6 @@ describe('a server that streams', () => {
         await done;
         return flushes;
       });
-      if (process.env.QA13_TRACE)
-        console.log(
-          'TWO',
-          nested,
-          JSON.stringify({
-            scripts: scriptsOf(flushes),
-            html: flushes.map((flush) => text(flush.html)),
-            payloads: upstream.payloads[0]?.length,
-            requests: upstream.requests.length,
-          }),
-        );
       expect(upstream.requests).toHaveLength(1);
       for (const [name, exchanges] of caches) {
         const browser = await hydrateWhole(flushes, tree, exchanges());
@@ -247,21 +236,6 @@ describe('a server that streams', () => {
       });
       const sizes = scriptsOf(flushes).flat();
       const data = JSON.stringify(upstream.payloads[0]).length;
-      if (process.env.QA13_TRACE)
-        console.log(
-          'ROWS',
-          how,
-          JSON.stringify({
-            flushes: flushes.length,
-            scripts: sizes.length,
-            scriptBytes: sizes.reduce((sum, size) => sum + size, 0),
-            largest: Math.max(...sizes),
-            payloads: upstream.payloads[0]?.length,
-            payloadBytes: data,
-            htmlBytes: flushes.reduce((sum, flush) => sum + flush.html.length, 0),
-            requests: upstream.requests.length,
-          }),
-        );
       expect(upstream.requests).toHaveLength(1);
       const browser = await hydrateWhole(flushes, tree);
       expect({ ...browser, text: browser.text?.slice(0, 34) }).toEqual({
@@ -297,16 +271,6 @@ describe('a server that streams', () => {
         await done;
         return flushes;
       });
-      if (process.env.QA13_TRACE)
-        console.log(
-          'FORMAT',
-          format,
-          JSON.stringify({
-            scripts: scriptsOf(flushes),
-            html: flushes.map((flush) => text(flush.html)),
-            requests: upstream.requests.length,
-          }),
-        );
       expect(upstream.requests).toHaveLength(1);
       for (const [name, exchanges] of caches) {
         const browser = await hydrateWhole(flushes, tree, exchanges());
@@ -348,16 +312,6 @@ describe('a server that streams', () => {
         await done;
         return flushes;
       });
-      if (process.env.QA13_TRACE)
-        console.log(
-          'TWO-HYDRATE',
-          second,
-          JSON.stringify({
-            scripts: scriptsOf(flushes),
-            html: flushes.map((flush) => text(flush.html)),
-            requests: upstream.requests.length,
-          }),
-        );
       expect(upstream.requests).toHaveLength(requests);
       const browser = await hydrateWhole(flushes, tree);
       expect(browser).toEqual({

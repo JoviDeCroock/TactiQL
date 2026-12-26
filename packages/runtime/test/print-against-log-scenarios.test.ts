@@ -20,7 +20,7 @@
  * type of the result at a link or in a list of it, `link to User from Todo`: in the log's words too),
  * the call's own (its `refetch`, `remove`, `insert`) and Graphcache's own asks (see `verdicts`).
  */
-import { appendFileSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { effect } from '@preact/signals-core';
@@ -72,7 +72,6 @@ async function compile(backend: Backend, out?: string, graphcache = false) {
   cpSync(fixture, root, { recursive: true });
   // Said either way: the copy is under a package that depends on Graphcache, which the compiler would take as the app's.
   const config = resolveConfig({ root, schema: 'schema.graphql', backend, signals: true, graphcache });
-  const started = performance.now();
   const compiler = await Compiler.create(config);
   try {
     const result = compiler.check();
@@ -84,7 +83,7 @@ async function compile(backend: Backend, out?: string, graphcache = false) {
         .filter((each) => each.kind === 'mutation')
         .map((each) => [each.name, compiler.afterMutation(each, queries)] as const),
     );
-    return { diagnostics: result.diagnostics, operations: result.operations, rules, ms: performance.now() - started };
+    return { diagnostics: result.diagnostics, operations: result.operations, rules };
   } finally {
     compiler.close();
   }
@@ -199,12 +198,6 @@ const apps = {
 };
 const operations = tsrs.operations;
 
-/** With `TACTIQL_PRINT_TABLE=<file>`, the tables and the compile times go to that file. */
-const report = (text: string) => {
-  const file = process.env.TACTIQL_PRINT_TABLE;
-  if (file) appendFileSync(file, `${text}\n\n`);
-};
-
 const wait = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
 /**
@@ -247,7 +240,6 @@ describe('tactiql print <mutation> against the request log: optimistic values, i
         mutationAsks(operationOf(linked, scenario.call), queriesOf(linked));
       expect(of(typescript.operations), scenario.name).toEqual(of(operations));
     }
-    report(`compiled in ${Math.round(tsrs.ms)} ms (tsrs), ${Math.round(typescript.ms)} ms (typescript)`);
   });
 
   it('says an insert with refetch: false asks no query again, its list included', () => {
@@ -268,10 +260,6 @@ describe('tactiql print <mutation> against the request log: optimistic values, i
     it(
       `[${cache}] every scenario: print's yes is asked, no is not, may is either; each ask says why`,
       async () => {
-        const table: string[] = [
-          '| scenario | query | print says | request log says | agree |',
-          '| --- | --- | --- | --- | --- |',
-        ];
         const disagreements: string[] = [];
         const { operations, queries, rules, Todos, Detail, Feed, Calls, liveFor } = apps[cache];
         for (const scenario of scenarios) {
@@ -359,9 +347,6 @@ describe('tactiql print <mutation> against the request log: optimistic values, i
                   ? `left alone: ${skipped.get(verdict.query)!.join('; ')}`
                   : 'not asked';
               const agree = says === 'may' || (says === 'yes') === was;
-              table.push(
-                `| ${scenario.name} | ${verdict.query} | ${printed} | ${ran} | ${agree ? (says === 'may' ? 'conditional' : 'yes') : '**NO**'} |`,
-              );
               if (!agree)
                 disagreements.push(`${scenario.name} › ${verdict.query}: print "${printed}", runtime "${ran}"`);
               // A feed asked again is asked for both pages it has.
@@ -403,7 +388,6 @@ describe('tactiql print <mutation> against the request log: optimistic values, i
             await act(async () => screen.unmount());
           }
         }
-        report(`[${cache}]\n${table.join('\n')}`);
         expect(disagreements).toEqual([]);
       },
       compileLimit(7),
