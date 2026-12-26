@@ -4,8 +4,8 @@ import { createColumnHelper, tableFeatures, useTable } from '@tanstack/react-tab
 import { startQuery, type Todo } from '../graphql';
 export { __React, __ReactDOM } from './_rt';
 
-// A column helper's function reading the row by lodash's get with a path (QA20a): said at the row. Was: silent, and the
-// cell rendered empty.
+// A column helper's function reading the row by lodash's get with a path: said at the row (silent, the
+// cell would render empty).
 const helperV8 = createColumnHelperV8<Todo>();
 const getColumnsV8 = [helperV8.accessor((row) => get(row, 'author.name'), { id: 'author', cell: (info) => <i>{info.getValue()}</i> })];
 export function V8HelperGet() {
