@@ -6,11 +6,6 @@
 import type { CodeInfo } from './diagnostics.ts';
 import { FEED, NEXT } from './registry-setups.ts';
 
-/**
- * The registry's entries for TACTIQL1135 to TACTIQL1265, in the registry's order (34 codes): what
- * each code means and how to fix it. `entries` in diagnostics.ts joins this file with the other
- * registry-*.ts files.
- */
 export const registry1135 = {
   TACTIQL1135: {
     title: 'A value every query computes for itself is not exported',
