@@ -5,22 +5,14 @@
  */
 import { rmSync } from 'node:fs';
 import { cacheExchange, Client, fetchExchange } from '@urql/core';
-import { Window } from 'happy-dom';
 import { buildSchema, graphql } from 'graphql';
 import { afterAll, describe, expect, it } from 'vitest';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterCacheExchange } from '../src/index.ts';
 import { heldTimers, quiet, until } from './scenarios.ts';
 import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
+import { window } from './dom.ts';
 
-const window = new Window({ url: 'http://localhost/' });
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, {
-    value: key === 'window' ? window : window[key],
-    configurable: true,
-    writable: true,
-  });
-}
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const sdl = `

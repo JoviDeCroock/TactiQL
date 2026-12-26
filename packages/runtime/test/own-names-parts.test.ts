@@ -4,7 +4,6 @@
  */
 import { rmSync } from 'node:fs';
 import { buildSchema, experimentalExecuteIncrementally, getOperationAST, parse, validate } from 'graphql';
-import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { connect } from '../src/client.ts';
 import { Hydrate } from '../src/hydrate.ts';
@@ -96,14 +95,8 @@ it('a server sends what it fetched, and the browser reads it by the names withou
 
 describe.each<Framework>(['react', 'preact'])('a part that comes later (%s)', (framework) => {
   it.each([false, true])('is read by the names (its first try fails: %s)', async (fails) => {
-    const window = new Window({ url: 'http://localhost/' });
-    for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-      Object.defineProperty(globalThis, key, {
-        value: key === 'window' ? window : window[key],
-        configurable: true,
-        writable: true,
-      });
-    }
+    // (Not for the whole file: the test above renders on a server, without a window.)
+    const { window } = await import('./dom.ts');
     const { exports } = await build('own-names-parts', framework, sdl, files, 'Page.tsx', config);
     const { state, fetch } = server();
     state.fails = fails;
