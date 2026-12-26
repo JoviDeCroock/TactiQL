@@ -46,6 +46,18 @@ export function parentRefreshes(
     consistentRenders,
     strictApp,
   } = suite;
+  /** A component that hands out an optimistic edit; made in each test, so `edit` is never another test's. */
+  const makeEditor = () => {
+    const editor = {
+      edit: undefined as unknown as (id: string, body: string) => Promise<unknown>,
+      Editor() {
+        const mutation = startMutation();
+        editor.edit = (id, body) => mutation(editComment, 'editComment', { id, body }, { optimistic: { id, body } });
+        return null;
+      },
+    };
+    return editor;
+  };
   it(`${cacheName}: page one comes with the parent's request; loadMore asks for one page through node(id:)`, async () => {
     const server = createServer();
     const client = server.client(exchange());
@@ -118,8 +130,7 @@ export function parentRefreshes(
         server.release('IssueQuery');
         await refreshed;
       }
-      server.hold = () => false;
-      for (const entry of server.held.splice(0)) entry.go();
+      server.releaseAll();
       await more;
       await until(() => expect(view.text()).toBe('1c0,1c1,1c2,1c3 +'));
       consistentRenders(['1c1', '1c2', '1c3', '1c4'], ['1c0', '1c1', '1c2', '1c3']);
@@ -197,18 +208,13 @@ export function parentRefreshes(
   it(`${cacheName}: a feed mounted after an optimistic edit of its types does not ask for page one again`, async () => {
     const server = createServer();
     const client = server.client(exchange());
-    let edit!: (id: string, body: string) => Promise<unknown>;
-    function Editor() {
-      const mutation = startMutation();
-      edit = (id, body) => mutation(editComment, 'editComment', { id, body }, { optimistic: { id, body } });
-      return null;
-    }
-    view.render(app(client, h(Editor, null)));
-    await until(() => expect(edit).toBeTypeOf('function'));
-    await edit('2c1', 'edited');
+    const editor = makeEditor();
+    view.render(app(client, h(editor.Editor, null)));
+    await until(() => expect(editor.edit).toBeTypeOf('function'));
+    await editor.edit('2c1', 'edited');
     const sent = server.requests.length;
     // Page one is the parent's: its staleness is the parent query's to deal with.
-    view.render(app(client, [h(Issue, { id: '1', key: 'issue' }), h(Editor, { key: 'editor' })]));
+    view.render(app(client, [h(Issue, { id: '1', key: 'issue' }), h(editor.Editor, { key: 'editor' })]));
     await until(() => expect(view.text()).toBe('1c1,1c2 +'));
     await sleep(30);
     expect(server.requests.slice(sent).filter((request) => request.operation !== 'IssueQuery')).toEqual([]);
@@ -248,11 +254,9 @@ export function parentRefreshes(
       { remove: { __typename: 'Comment', id: '1c3' } },
     );
     await until(() => expect(view.text()).toBe('new,1c1,1c2,1c4 +'));
-    server.hold = () => false;
-    for (const entry of server.held.splice(0)) entry.go();
+    server.releaseAll();
     await Promise.all([added, removed]);
     await sleep(50);
-    // What the server says now: the new comment first, 1c3 gone; no item twice.
     // The server's comment took the temporary one's place (page one came with the parent's
     // refetch, which let the insert go); 1c3 is gone; no render showed an item twice.
     // The text reads the same before and after that, so it is the ids that are waited for.
@@ -316,8 +320,7 @@ export function parentRefreshes(
           );
       await sleep(40);
       expect(asked()).toEqual(['AddMutation', 'IssueQuery', ...(at === 'end' ? pages : [])]);
-      server.hold = () => false;
-      for (const entry of server.held.splice(0)) entry.go();
+      server.releaseAll();
       await until(() => expect(view.text()).toBe(shown));
       await until(() => expect(overlayCount(client)).toBe(0), 1500);
       await sleep(40);
@@ -364,8 +367,7 @@ export function parentRefreshes(
         );
         const rest = ['1c1', '1c2', '1c3', '1c4', '1c5', '1c6'].filter((other) => other !== id);
         await until(() => expect(view.text()).toBe(rest.join(',')));
-        server.hold = () => false;
-        for (const entry of server.held.splice(0)) entry.go();
+        server.releaseAll();
         await removed;
         // Kept until the lists have data from after it: with refetch: false nothing asks for that.
         if (refetchOption === false) await quiet();
@@ -419,8 +421,7 @@ export function parentRefreshes(
             ).toBe(true),
           1500,
         ).then(() => {
-          server.hold = () => false;
-          for (const entry of server.held.splice(0)) entry.go();
+          server.releaseAll();
         });
       }
       if (action === 'edit')
@@ -554,19 +555,14 @@ export function parentRefreshes(
     it(`${cacheName}: a mutation that patches a field of an item on page one asks for no page`, async () => {
       const server = createServer();
       const client = server.client(exchange());
-      let edit!: (id: string, body: string) => Promise<unknown>;
-      function Editor() {
-        const mutation = startMutation();
-        edit = (id, body) => mutation(editComment, 'editComment', { id, body }, { optimistic: { id, body } });
-        return null;
-      }
-      view.render(app(client, [h(Issue, { id: '1', key: 'issue' }), h(Editor, { key: 'editor' })]));
+      const editor = makeEditor();
+      view.render(app(client, [h(Issue, { id: '1', key: 'issue' }), h(editor.Editor, { key: 'editor' })]));
       await until(() => expect(view.text()).toBe('1c1,1c2 +'));
       await seen.feed!.loadMore();
       await seen.feed!.loadMore();
       await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4,1c5,1c6'));
       const requests = server.requests.length;
-      await edit('1c1', 'edited');
+      await editor.edit('1c1', 'edited');
       await until(() => expect(view.text()).toBe('edited,1c2,1c3,1c4,1c5,1c6'));
       await sleep(40);
       // The mutation alone: Graphcache patches the comment where the parent shows it.
@@ -576,23 +572,17 @@ export function parentRefreshes(
   it(`${cacheName}: an optimistic edit of an item on page two shows during a parent refresh`, async () => {
     const server = createServer();
     const client = server.client(exchange());
-    let edit!: (id: string, body: string) => Promise<unknown>;
-    function Editor() {
-      const mutation = startMutation();
-      edit = (id, body) => mutation(editComment, 'editComment', { id, body }, { optimistic: { id, body } });
-      return null;
-    }
+    const editor = makeEditor();
     seen.renders = [];
-    view.render(app(client, [h(Issue, { id: '1', key: 'issue' }), h(Editor, { key: 'editor' })]));
+    view.render(app(client, [h(Issue, { id: '1', key: 'issue' }), h(editor.Editor, { key: 'editor' })]));
     await until(() => expect(view.text()).toBe('1c1,1c2 +'));
     await seen.feed!.loadMore();
     await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4 +'));
     server.hold = (operation) => operation === 'EditMutation' || operation === 'IssueQuery';
-    const edited = edit('1c3', 'edited');
+    const edited = editor.edit('1c3', 'edited');
     const refreshed = refetch(seen.parent);
     await until(() => expect(view.text()).toBe('1c1,1c2,edited,1c4 +'));
-    server.hold = () => false;
-    for (const entry of server.held.splice(0)) entry.go();
+    server.releaseAll();
     await Promise.all([edited, refreshed]);
     await until(() => expect(view.text()).toBe('1c1,1c2,edited,1c4 +'));
     await sleep(30);

@@ -26,6 +26,13 @@ import {
 } from './server.ts';
 import type { NestedSuite } from './suite.ts';
 
+const allComments = query('AllComments', 'query AllComments($id: ID!) { allComments(id: $id) { __typename id body } }');
+const rootCommentsPages = query(
+  'RootCommentsPages',
+  `query RootCommentsPages($id: ID!, $after: String) { rootComments(id: $id, first: 2, after: $after) ${CONNECTION} }`,
+);
+const next = (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined);
+
 export function listsAndReaders(
   suite: NestedSuite,
   cacheName: NestedSuite['caches'][number][0],
@@ -42,6 +49,7 @@ export function listsAndReaders(
     refetch,
     app,
     seen,
+    commentsFeed,
     Issue,
     ListIssue,
     consistentRenders,
@@ -101,8 +109,7 @@ export function listsAndReaders(
       await until(() => expect(server.held).toHaveLength(1));
       await until(() => expect(view.text()).toBe('draft,1c1,1c2,1c3,1c4'), 350);
     } finally {
-      server.hold = () => false;
-      for (const entry of server.held.splice(0)) entry.go();
+      server.releaseAll();
       await added;
     }
   });
@@ -112,7 +119,6 @@ export function listsAndReaders(
       'MergedCommentsPages',
       `query MergedCommentsPages($id: ID!, $after: String) { rootComments(id: $id, first: 2, after: $after) ${CONNECTION} }`,
     );
-    const next = (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined);
     for (const merging of cacheName === 'Graphcache' ? [true, false] : [false]) {
       const server = createServer();
       const client = server.client(
@@ -168,26 +174,20 @@ export function listsAndReaders(
   it(`an edit shows in a query, a stand-alone feed and a nested feed at once, and stays through their refreshes (${cacheName})`, async () => {
     const server = createServer();
     const client = server.client(exchange());
-    const list = query('AllComments', 'query AllComments($id: ID!) { allComments(id: $id) { __typename id body } }');
-    const rootPages = query(
-      'RootCommentsPages',
-      `query RootCommentsPages($id: ID!, $after: String) { rootComments(id: $id, first: 2, after: $after) ${CONNECTION} }`,
-    );
-    const next = (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined);
     let rootFeed!: Pages<Connection>;
     let edit!: ReturnType<typeof startMutation>;
     let plainTarget: unknown;
     const plainIdentities: unknown[] = [];
     const rootRenders: string[] = [];
     function Plain() {
-      const data = startQuery(list, { id: '1' }) as unknown as { allComments: Comment[] };
+      const data = startQuery(allComments, { id: '1' }) as unknown as { allComments: Comment[] };
       plainIdentities.push(data.allComments);
       plainTarget = data;
       return h('p', null, `[${data.allComments.map(({ body }) => body).join(',')}]`);
     }
     function Root() {
       rootFeed = startPages(
-        rootPages,
+        rootCommentsPages,
         (after: string | null = null) => [{ after, id: '1' }, after],
         (data: { rootComments: Connection }) => data.rootComments,
         next,
@@ -246,8 +246,7 @@ export function listsAndReaders(
       );
       rootRenders.length = 0;
     } finally {
-      server.hold = () => false;
-      for (const entry of server.held.splice(0)) entry.go();
+      server.releaseAll();
       await changed;
     }
     await refetch(plainTarget);
@@ -263,21 +262,15 @@ export function listsAndReaders(
     it(`remove from a ${target} feed hides the objects there only, pending, and a failure takes it back (${cacheName})`, async () => {
       const server = createServer();
       const client = server.client(exchange());
-      const list = query('AllComments', 'query AllComments($id: ID!) { allComments(id: $id) { __typename id body } }');
-      const rootPages = query(
-        'RootCommentsPages',
-        `query RootCommentsPages($id: ID!, $after: String) { rootComments(id: $id, first: 2, after: $after) ${CONNECTION} }`,
-      );
-      const next = (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined);
       let rootFeed!: Pages<Connection>;
       let mutate!: ReturnType<typeof startMutation>;
       function Plain() {
-        const data = startQuery(list, { id: '1' }) as unknown as { allComments: Comment[] };
+        const data = startQuery(allComments, { id: '1' }) as unknown as { allComments: Comment[] };
         return h('p', null, `[${data.allComments.map(({ body }) => body).join(',')}]`);
       }
       function Root() {
         rootFeed = startPages(
-          rootPages,
+          rootCommentsPages,
           (after: string | null = null) => [{ after, id: '1' }, after],
           (data: { rootComments: Connection }) => data.rootComments,
           next,
@@ -402,13 +395,7 @@ export function listsAndReaders(
     const feeds = new Map<string, Pages<Connection>>();
     let edit!: ReturnType<typeof startMutation>;
     function Reader({ issue, label }: { issue: Record<string, unknown>; label: string }) {
-      const feed = startPages(
-        pagesQuery,
-        (after: string | null = null) => [{ after, id: issue.id }, after],
-        issue,
-        (source: Record<string, unknown>) => source.comments_k,
-        (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
-      ) as Pages<Connection>;
+      const feed = commentsFeed(issue);
       feeds.set(label, feed);
       return h('p', null, `[${feed.pages.flatMap(({ edges }) => edges.map(({ node }) => node.body)).join(',')}]`);
     }
@@ -439,8 +426,7 @@ export function listsAndReaders(
     try {
       await until(() => expect(view.text()).toBe('[1c1,1c2,new body,1c4]'));
     } finally {
-      server.hold = () => false;
-      for (const entry of server.held.splice(0)) entry.go();
+      server.releaseAll();
       await edited;
     }
     await until(() => expect(view.text()).toBe('[1c1,1c2,new body,1c4]'));
@@ -482,8 +468,7 @@ export function listsAndReaders(
       view.render(strictApp(client, h(Screen, { id: '1' })));
       await until(() => expect(view.text()).toBe('draft for issue one,1c1,1c2 +'));
     } finally {
-      server.hold = () => false;
-      for (const entry of server.held.splice(0)) entry.go();
+      server.releaseAll();
       await added;
     }
   });
