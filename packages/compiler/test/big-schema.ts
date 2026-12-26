@@ -89,12 +89,10 @@ export interface BigSchema {
   sdl: string;
   /** The first mutation field, which returns a payload with the `Node` it acted on. */
   mutation: string;
-  /** How many named types the schema has. */
-  types: number;
 }
 
-export function bigSchema(seed = 1): BigSchema {
-  const next = generator(seed);
+export function bigSchema(): BigSchema {
+  const next = generator(1);
   const pick = <T>(list: readonly T[]) => list[Math.floor(next() * list.length)]!;
   const names = new Set<string>();
   const unique = (make: () => string) => {
@@ -142,11 +140,9 @@ export function bigSchema(seed = 1): BigSchema {
     'type Query {\n  node(id: ID!): Node\n  issue(number: Int!): Issue\n  board(name: String!): Board\n  viewer: User!\n}',
   );
   parts.push(`type Mutation {\n${mutations.join('\n')}\n}`);
-  const sdl = `${parts.join('\n\n')}\n`;
   return {
-    sdl,
+    sdl: `${parts.join('\n\n')}\n`,
     mutation: mutations[0]!.trim().split('(')[0]!,
-    types: (sdl.match(/^(type|interface|union|enum|input|scalar) /gm) ?? []).length,
   };
 }
 
