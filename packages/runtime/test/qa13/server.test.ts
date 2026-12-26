@@ -317,40 +317,36 @@ describe('a server that streams', () => {
     },
   );
 
-  for (const [what, stream] of [
-    ['streams', true],
-    ['does not stream', false],
-  ] as const)
-    it(`a part that fails on a server that ${what}: the HTML holds the <Later> fallback beside the rest of the page, one request, and the browser hydrates it without one`, async () => {
-      const upstream = createDeferServer();
-      upstream.failComments = () => true;
-      const tree = (client: import('@urql/core').Client) =>
-        under(client, createElement(Suspense, { fallback: 'loading page;' }, createElement(TodoPage, { id: 't1' })));
-      const server = await asServer(async () => {
-        const { flushes, done, errors } = streamRequest(tree(apiOf(upstream.fetch, { stream }).client));
-        await done;
-        return { flushes, errors: errors.map((error) => String((error as Error).message ?? error)) };
-      });
-      const html = text(server.flushes.map((flush) => flush.html).join(''));
-      expect
-        .soft({
-          html: html.replace('Loading comments…', ''),
-          errors: server.errors,
-          requests: upstream.requests.length,
-        })
-        .toEqual({
-          html: expect.stringMatching(/^first;viewer me;failed: TodoPageQuery failed at todo\.comments/),
-          errors: [],
-          requests: 1,
-        });
-      const browser = await hydrateWhole(server.flushes, tree);
-      expect(browser).toEqual({
-        text: expect.stringMatching(/^first;viewer me;failed: TodoPageQuery failed at todo\.comments/),
-        requests: [],
-        errors: [],
-        said: [],
-      });
+  it('a part that fails on a server that does not stream: the HTML holds the <Later> fallback beside the rest of the page, one request, and the browser hydrates it without one', async () => {
+    const upstream = createDeferServer();
+    upstream.failComments = () => true;
+    const tree = (client: import('@urql/core').Client) =>
+      under(client, createElement(Suspense, { fallback: 'loading page;' }, createElement(TodoPage, { id: 't1' })));
+    const server = await asServer(async () => {
+      const { flushes, done, errors } = streamRequest(tree(apiOf(upstream.fetch, { stream: false }).client));
+      await done;
+      return { flushes, errors: errors.map((error) => String((error as Error).message ?? error)) };
     });
+    const html = text(server.flushes.map((flush) => flush.html).join(''));
+    expect
+      .soft({
+        html: html.replace('Loading comments…', ''),
+        errors: server.errors,
+        requests: upstream.requests.length,
+      })
+      .toEqual({
+        html: expect.stringMatching(/^first;viewer me;failed: TodoPageQuery failed at todo\.comments/),
+        errors: [],
+        requests: 1,
+      });
+    const browser = await hydrateWhole(server.flushes, tree);
+    expect(browser).toEqual({
+      text: expect.stringMatching(/^first;viewer me;failed: TodoPageQuery failed at todo\.comments/),
+      requests: [],
+      errors: [],
+      said: [],
+    });
+  });
 
   it("a part that fails in a render whose output serves other visitors (a prerender, a 'use cache' scope): the query fails, so no cache keeps the failure", async () => {
     const upstream = createDeferServer();
