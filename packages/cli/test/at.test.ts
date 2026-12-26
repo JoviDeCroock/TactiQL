@@ -224,8 +224,7 @@ describe('tactiql at', () => {
     { timeout: compileLimit(3) },
     async () => {
       const generated = readFileSync(join(root, 'src', 'graphql.ts'), 'utf8').split('\n');
-      const todo = generated.findIndex((line) => line.startsWith('export interface Todo '));
-      const member = generated.findIndex((line, index) => index > todo && /^ {2}(readonly )?text\b/.test(line)) + 1;
+      const member = generated.findIndex((line) => /^ {2}readonly text\b/.test(line)) + 1;
       const field = await at(`src/graphql.ts:${member}`);
       expect(field.status).toBe(0);
       expect(field.stdout).toMatch(
