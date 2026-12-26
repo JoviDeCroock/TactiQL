@@ -170,7 +170,7 @@ function childInstancesOf(mod: ModuleAnalysis, child: Ast.JsxOpeningLikeElement)
 }
 
 /** A string written as one (`"x"`, `'x'`, `` `x` ``), through parentheses and casts. */
-function quotedText(mod: ModuleAnalysis, value: Ast.Node): string | undefined {
+export function quotedText(mod: ModuleAnalysis, value: Ast.Node): string | undefined {
   const literal = skipOuter(mod, value);
   return literal.kind === mod.kind.StringLiteral || literal.kind === mod.kind.NoSubstitutionTemplateLiteral ? (literal as Ast.StringLiteral).text : undefined;
 }

@@ -999,7 +999,8 @@ analysis.
 | `keysSaid` | 1 | nodes | whether a value holding functions the library calls with the data is another module's list, which `registryHandedOut` says instead (`importedLiteral`) |
 | `childInstancesOf` | 2 | nodes | the declaration of a library component a child element renders (its generic signature, and that it has no body) |
 | `childProp` | 1 | nodes | a const's initializer, for a function a child element's prop names (one in another module is not followed: TACTIQL1352 stays) |
-| `functionReadsRow` | 1 | path | whether the callee a value that may be a row is handed to is declared in the language's library (`lib.*.d.ts`), for a built-in that converts it to a primitive (`new Date(v)`) |
+| `functionReadsRow` | 2 | mixed | whether the callee a value that may be a row is handed to is declared in the language's library (`lib.*.d.ts`), for a built-in that converts it to a primitive (`new Date(v)`) (path); whether the variable a row is assigned to is declared in the function (identity) |
+| `membersOf` | 1 | path | whether a member of a library's type past the first ones is declared by the language's library or React's types, which hold no row |
 | `domAttribute` | 3 | mixed | the declarations of a library prop: whether one is a member of an interface named `…Attributes` in React's types (its file's path, or a `react` module around it), and the interfaces its props interface extends (nodes) |
 | `mappedItems` | 2 | mixed | whether a prop reads the parameter of a `.map` callback (identity), and the initializer of a const of this module the `.map` runs on, when nothing writes it (own) |
 | `itemMember` | 1 | identity |  |

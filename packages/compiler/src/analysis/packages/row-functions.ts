@@ -3,10 +3,14 @@
  * a list handed on.
  */
 import type { Ast, Sync } from '../../checker/backend.ts';
+import { same } from '../../shared/node-keys.ts';
 import { isLanguageLibPath, ROW_MEMBERS, takesAsValue } from '../builtins.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { heldTypenames } from '../resolution/loose-values.ts';
-import { isFunctionLiteral, isWrapper, skipOuter } from '../syntax-helpers.ts';
+import { isIntrinsicTag } from '../positions/untyped-calls.ts';
+import { isFunctionBoundary, isFunctionLiteral, isWrapper, skipOuter } from '../syntax-helpers.ts';
+import { quotedText } from './child-elements.ts';
+import { packageAt } from '../../project/package-clones.ts';
 import { listItemTypes, unionMembers } from './row-types.ts';
 import { declarationOf, typeAt } from '../checker-access.ts';
 import { calleeTarget } from '../returns/settled-bindings.ts';
@@ -20,8 +24,10 @@ import { isConstName } from '../bindings/assignments.ts';
  * For `childProp`: whether a function handed to a library reads into a row: a parameter typed so it may hold one (any,
  * unknown, a type parameter, schema data, or an object with such a member) whose row it reads anything of (`row.x`,
  * `row[key]`, spread, handed to a function other than `String`, `Number` or `Boolean`, destructured). Formatted,
- * compared, returned or put in a template, a row is not read; a member of an object that holds one (`event.index` of
- * `{ data: any; index: number }`) is read only where that member may itself be a row (`event.data.text`).
+ * compared, returned, rendered in an element of the DOM or put in a template, a row is not read; a member of an object
+ * that holds one (`event.index` of `{ data: any; index: number }`) is read only where that member may itself be a row
+ * (`event.data.text`). A value that gives the row on (`row ?? {}`, `ok ? row : undefined`, `last = row`, `const x = row`)
+ * is followed to what is done with that, a variable to each use of it.
  *
  * Never read into, either: a value that may be a row used only by a member no field of the schema is named by
  * (`v.toFixed(1)`, `v.toLocaleDateString()`), called with nothing but plain values, whose result is not read into in
@@ -60,10 +66,64 @@ export function functionReadsRow(mod: ModuleAnalysis, fn: Ast.ArrowFunction | As
     if (target.receiver && receiver?.kind !== k.Identifier) return false;
     return takesAsValue(receiver ? (receiver as Ast.Identifier).text : undefined, target.text);
   };
+  // Whether what is bound to a name that may reach a row is read into anywhere in the function.
+  const followed = new Set<number>();
+  const readsNamed = (name: Ast.Node, type: Sync.Type): boolean => {
+    if (name.kind !== k.Identifier) return true;
+    const declared = declarationOf(mod, name);
+    // (Of a variable declared outside the function, the uses elsewhere are not seen.)
+    if (!declared || declared.getSourceFile() !== mod.sourceFile || declared.pos < fn.pos || declared.end > fn.end) return true;
+    if (followed.has(declared.pos)) return false;
+    followed.add(declared.pos);
+    const symbol = mod.checker.getSymbolAtLocation(name);
+    let found = false;
+    const visit = (node: Ast.Node): void => {
+      if (found) return;
+      if (node.kind === k.ShorthandPropertyAssignment) {
+        if (((node as Ast.ShorthandPropertyAssignment).name as Ast.Identifier).text === (name as Ast.Identifier).text) found = true;
+        return;
+      }
+      if (node.kind === k.Identifier && (node as Ast.Identifier).text === (name as Ast.Identifier).text && !(node.parent.kind === k.Parameter ||
+          node.parent.kind === k.VariableDeclaration && same((node.parent as Ast.VariableDeclaration).name, node)) && mod.checker.getSymbolAtLocation(node) === symbol) {
+        if (reads(node, type)) found = true;
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    if (fn.body) visit(fn.body);
+    return found;
+  };
   // Whether a use of a value that may reach a row reads into one.
   const reads = (value: Ast.Node, type: Sync.Type): boolean => {
     const use = outerOf(value);
     const parent = use.parent;
+    if (parent.kind === k.BinaryExpression) {
+      const { left, right, operatorToken: { kind: operator } } = parent as Ast.BinaryExpression;
+      const last = same(right, use);
+      if (operator === k.QuestionQuestionToken || operator === k.BarBarToken) return reads(parent, type);
+      // (`row && row.text`: left there, it is what comes of it only where it is no row.)
+      if (operator === k.AmpersandAmpersandToken || operator === k.CommaToken) return last && reads(parent, type);
+      if (operator === k.EqualsToken || operator === k.QuestionQuestionEqualsToken || operator === k.BarBarEqualsToken || operator === k.AmpersandAmpersandEqualsToken) {
+        return last && (readsNamed(skipOuter(mod, left), type) || reads(parent, type));
+      }
+      // (`'text' in row`: a field it lacks is not there.)
+      if (operator === k.InKeyword && last) {
+        const key = quotedText(mod, skipOuter(mod, left));
+        return key === undefined || mod.schema.isFieldName(key);
+      }
+      return false;
+    }
+    if (parent.kind === k.ConditionalExpression) return !same((parent as Ast.ConditionalExpression).condition, use) && reads(parent, type);
+    if (parent.kind === k.VariableDeclaration) return readsNamed((parent as Ast.VariableDeclaration).name, type);
+    if (parent.kind === k.ExpressionStatement) return false;
+    if (parent.kind === k.ReturnStatement) {
+      let around: Ast.Node = parent;
+      while (!isFunctionBoundary(mod, around)) around = around.parent;
+      return around !== fn;
+    }
+    // (Rendered by React: a row there is an error of React's.)
+    if (parent.kind === k.JsxExpression && (parent.parent.kind === k.JsxFragment ||
+        parent.parent.kind === k.JsxElement && isIntrinsicTag(mod, (parent.parent as Ast.JsxElement).openingElement.tagName))) return false;
     if ((parent.kind === k.PropertyAccessExpression || parent.kind === k.ElementAccessExpression) &&
       (parent as Ast.PropertyAccessExpression).expression === use) {
       if (isRow(withoutNullish(mod, type))) {
@@ -84,30 +144,13 @@ export function functionReadsRow(mod: ModuleAnalysis, fn: Ast.ArrowFunction | As
     }
     if ((parent.kind === k.CallExpression || parent.kind === k.NewExpression) && (parent as Ast.CallExpression).expression !== use &&
       valueBuiltin((parent as Ast.CallExpression).expression)) return false;
-    return !(parent.kind === k.TemplateSpan || parent.kind === k.BinaryExpression || parent.kind === k.PrefixUnaryExpression ||
-      parent.kind === k.PostfixUnaryExpression || parent.kind === k.TypeOfExpression || parent.kind === k.ReturnStatement ||
-      parent.kind === k.ConditionalExpression || parent === fn ||
-      (parent.kind === k.CallExpression && (parent as Ast.CallExpression).expression !== use &&
-        (parent as Ast.CallExpression).expression.kind === k.Identifier &&
-        ['String', 'Number', 'Boolean'].includes(((parent as Ast.CallExpression).expression as Ast.Identifier).text)));
+    return !(parent.kind === k.TemplateSpan || parent.kind === k.PrefixUnaryExpression || parent.kind === k.PostfixUnaryExpression ||
+      parent.kind === k.TypeOfExpression || parent === fn);
   };
   for (const parameter of fn.parameters) {
     const type = typeAt(mod, parameter.name);
     if (!reachesRow(mod, type, 0)) continue;
-    if (parameter.name.kind !== k.Identifier) return true;
-    const symbol = mod.checker.getSymbolAtLocation(parameter.name);
-    let found = false;
-    const visit = (node: Ast.Node): void => {
-      if (found) return;
-      if (node.kind === k.Identifier && node !== parameter.name && (node as Ast.Identifier).text === (parameter.name as Ast.Identifier).text &&
-        mod.checker.getSymbolAtLocation(node) === symbol) {
-        if (reads(node, type)) found = true;
-        return;
-      }
-      node.forEachChild(visit);
-    };
-    if (fn.body) visit(fn.body);
-    if (found) return true;
+    if (readsNamed(parameter.name, type)) return true;
   }
   return false;
 }
@@ -153,7 +196,16 @@ export function reachesRow(mod: ModuleAnalysis, type: Sync.Type, depth: number):
   if (!(type.flags & TypeFlags.Object) || mod.facts.callSignaturesOf(type).length) return false;
   if (mod.facts.isList(type)) return listItemTypes(mod, type).some((item) => reachesRow(mod, item, depth + 1));
   if (mod.checker.getIndexInfosOfType(type).some((info) => reachesRow(mod, info.valueType, depth + 1))) return true;
-  return mod.checker.getPropertiesOfType(type).slice(0, 40).some((property) => reachesRow(mod, mod.checker.getTypeOfSymbol(property), depth + 1));
+  return membersOf(mod, type).some((property) => reachesRow(mod, mod.checker.getTypeOfSymbol(property), depth + 1));
+}
+
+/**
+ * The members of a type that may hold a row: all of them (recharts' `DotItemDotProps` has its `payload` after hundreds of
+ * the DOM's attributes), those the DOM's and React's own types declare aside past the first few, which hold none.
+ */
+function membersOf(mod: ModuleAnalysis, type: Sync.Type): Sync.Symbol[] {
+  return mod.checker.getPropertiesOfType(type).filter((property, index) => index < 40 ||
+    !property.declarations.length || property.declarations.some((declaration) => !isLanguageLibPath(declaration.path) && packageAt(declaration.path)?.name !== 'react'));
 }
 
 /** For `childProp`: whether a value of this type may hold a string (one that could name a field). */
@@ -165,7 +217,7 @@ export function carriesString(mod: ModuleAnalysis, type: Sync.Type, depth: numbe
   if (!(type.flags & TypeFlags.Object) || mod.facts.callSignaturesOf(type).length) return false;
   if (mod.facts.isList(type)) return listItemTypes(mod, type).some((item) => carriesString(mod, item, depth + 1));
   if (mod.checker.getIndexInfosOfType(type).some((info) => carriesString(mod, info.valueType, depth + 1))) return true;
-  return mod.checker.getPropertiesOfType(type).slice(0, 40).some((property) => carriesString(mod, mod.checker.getTypeOfSymbol(property), depth + 1));
+  return membersOf(mod, type).some((property) => carriesString(mod, mod.checker.getTypeOfSymbol(property), depth + 1));
 }
 
 /**
