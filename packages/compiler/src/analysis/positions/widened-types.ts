@@ -51,6 +51,8 @@ export interface HandedOn {
   kept(): Ast.Node | undefined;
   /** Whether it is what the function itself returns. */
   readonly returned: boolean;
+  /** The names written after it where it is spread (`{ ...plain(todo), author }`): the place has those from there. */
+  readonly over: ReadonlySet<string>;
   /** Where the function gives the value a type that says nothing of its fields (`account as any`, `as Record<string, unknown>`): what it does with the data at `path` in it. */
   readonly out: ((path: readonly string[], items: boolean) => LetOut) | undefined;
 }
@@ -66,9 +68,15 @@ type Untyped = 'here' | 'handed' | 'key';
 
 type Part = 'items' | { readonly member: string };
 
+/** A type values are handed on to, and the names of it that are written there over what they hold (see `HandedOn.over`). */
+export interface WiderType {
+  readonly type: Sync.Type;
+  readonly over: ReadonlySet<string>;
+}
+
 /** By the id of a type, the types its values are handed on to that name more fields of the schema (see `widenedTypes`). */
 export interface Widened {
-  readonly types: ReadonlyMap<number, readonly Sync.Type[]>;
+  readonly types: ReadonlyMap<number, readonly WiderType[]>;
   /** By the same ids, where their values are let out of their type. */
   readonly out: ReadonlyMap<number, readonly LetOut[]>;
   /** The functions (`keyOf`) that others hand such a value on to: not only the call that hands the data over runs them. */
@@ -77,6 +85,8 @@ export interface Widened {
 
 /** The language's functions that read a field of their first argument by the key they are given, whatever its type names. */
 const READ_BY_KEY = new Set(['Reflect.get', 'Object.hasOwn']);
+
+const NONE_OVER: ReadonlySet<string> = new Set();
 
 /** How far below a value its members are compared with those of the place (`{ page: { account } }`). */
 const DEPTH = 4;
@@ -87,11 +97,11 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
   const known = mod.handedOnIn.get(id);
   if (known) return known;
   const k = mod.kind;
-  const found: { value: Ast.Node; to: () => Sync.Type | undefined; into: () => readonly FnNode[]; kept: () => Ast.Node | undefined; returned: boolean; also: () => readonly Sync.Type[]; part: Part | undefined; untyped?: Untyped | undefined }[] = [];
+  const found: { value: Ast.Node; to: () => Sync.Type | undefined; into: () => readonly FnNode[]; kept: () => Ast.Node | undefined; returned: boolean; also: () => readonly Sync.Type[]; part: Part | undefined; untyped?: Untyped | undefined; over?: ReadonlySet<string> }[] = [];
   const none = (): readonly FnNode[] => [];
   const nothing = (): readonly Sync.Type[] => [];
   const contextual = (node: Ast.Node) => () => mod.checker.getContextualType(node as Ast.Expression);
-  const add = (value: Ast.Node | undefined, to?: () => Sync.Type | undefined, into = none, returned = false, also = nothing, part?: Part, untyped?: Untyped) => {
+  const add = (value: Ast.Node | undefined, to?: () => Sync.Type | undefined, into = none, returned = false, also = nothing, part?: Part, untyped?: Untyped, over = NONE_OVER) => {
     if (!value) return;
     const plain = skipOuter(mod, value);
     if (NOTHING_HELD.some((kind) => plain.kind === k[kind])) return;
@@ -106,14 +116,23 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
       also,
       part,
       untyped,
+      over,
     });
     // `{ ...account }` made for the place: the spread hands its members on.
     if (plain.kind === k.ObjectLiteralExpression) {
-      for (const property of (plain as Ast.ObjectLiteralExpression).properties) {
-        if (property.kind === k.SpreadAssignment) add((property as Ast.SpreadAssignment).expression, to ?? contextual(value), into, false, also);
-      }
+      const { properties } = plain as Ast.ObjectLiteralExpression;
+      properties.forEach((property, index) => {
+        if (property.kind !== k.SpreadAssignment) return;
+        const after = new Set([...over, ...namesAfter(properties, index)]);
+        add((property as Ast.SpreadAssignment).expression, to ?? contextual(value), into, false, also, undefined, undefined, after);
+      });
     }
   };
+  /** The names given by name after a spread. */
+  const namesAfter = (properties: readonly Ast.Node[], index: number): string[] => properties.slice(index + 1).flatMap((property) => {
+    const { name } = property as Ast.PropertyAssignment;
+    return name && (name.kind === k.Identifier || name.kind === k.StringLiteral) ? [(name as Ast.Identifier).text] : [];
+  });
   /** What a function declares for an argument (all its parameters, without an index), by its own type: a type parameter where it has one. */
   const declared = (callee: Ast.Node, index?: number): Sync.Type[] =>
     mod.facts.callSignaturesOf(withoutNullish(mod, typeAt(mod, callee))).flatMap((signature) =>
@@ -155,9 +174,11 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
           const component = tagComponent(mod, element);
           return component.fn && !component.packaged ? [component.fn] : functionsCalled(mod, tag).fns;
         };
-        for (const attribute of element.attributes.properties) {
+        const { properties } = element.attributes;
+        for (const [index, attribute] of properties.entries()) {
           if (attribute.kind === k.JsxSpreadAttribute) {
-            add((attribute as Ast.JsxSpreadAttribute).expression, contextual(element.attributes), into, false, () => declared(tag, 0));
+            const after = new Set(namesAfter(properties, index));
+            add((attribute as Ast.JsxSpreadAttribute).expression, contextual(element.attributes), into, false, () => declared(tag, 0), undefined, undefined, after);
           } else {
             const { initializer, name } = attribute as Ast.JsxAttribute;
             const value = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : undefined;
@@ -205,7 +226,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
   for (const [name, declaration] of names) if (receivers.has(name)) narrowed(declaration, receivers.get(name)!);
   for (const reads of members.values()) narrowed(reads[0]!.expression, reads, { member: reads[0]!.name.text });
   prefetchTypes(mod, found.map((each) => each.value));
-  const kept = found.map(({ value, to: asked, into: runs, kept: keeps, returned, also, part, untyped }) => {
+  const kept = found.map(({ value, to: asked, into: runs, kept: keeps, returned, also, part, untyped, over = NONE_OVER }) => {
     const [to, into] = [once(asked), once(runs)];
     const letsOut = () => {
       const place = to();
@@ -215,7 +236,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
     const out = untyped && !madeInPlace(mod, value) ? once(() => untyped === 'key' || (letsOut() && (untyped === 'here' || into().some((each) => !isExternalPath(each.getSourceFile().fileName))))) : undefined;
     const walked = new Map<string, LetOut>();
     return {
-      from: typeAt(mod, value), to, also: once(also), part, into, kept: once(keeps), returned,
+      from: typeAt(mod, value), to, also: once(also), part, into, kept: once(keeps), returned, over,
       get out() {
         return out?.() ? (path: readonly string[], items: boolean) => {
           const id = `${path.join('.')}:${items}`;
@@ -355,8 +376,10 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
   const namesOf = (member: Sync.Type) => new Set(mod.checker.getPropertiesOfType(member).map((property) => property.name));
 
   // The types whose values may be the data, or a part of it, each with those its values come from: itself, and what was
-  // handed to a place typed so (`{ slug, name }` to `{ slug }`, handed on to `{ slug, imageUrl }`).
-  const held = new Map<number, Set<number>>();
+  // handed to a place typed so (`{ slug, name }` to `{ slug }`, handed on to `{ slug, imageUrl }`), and what was written
+  // over the data on every way there.
+  const held = new Map<number, Map<number, ReadonlySet<string>>>();
+  const types = new Map<number, Sync.Type>();
   const names = new Map<number, ReadonlySet<string>>();
   const hold = (given: Sync.Type, depth: number): void => {
     for (const member of membersOf(given)) {
@@ -367,7 +390,8 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
       if (!plain(member) || held.has(member.id)) continue;
       const properties = mod.checker.getPropertiesOfType(member).filter((property) => mod.schema.isFieldName(property.name));
       if (!properties.length) continue;
-      held.set(member.id, new Set([member.id]));
+      held.set(member.id, new Map([[member.id, NONE_OVER]]));
+      types.set(member.id, member);
       names.set(member.id, namesOf(member));
       if (depth >= DEPTH) continue;
       for (const each of mod.facts.typesOfSymbols(properties)) hold(each, depth + 1);
@@ -398,7 +422,6 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
     if (types.length > 1) mod.facts.prefetchInputs(types);
     return types.some((each) => holds(each, depth + 1));
   });
-  const wider = new Map<number, Sync.Type[]>();
   const out = new Map<number, LetOut[]>();
   const handed = new Set<string>();
   /** Where in a value of a type the data may be: itself, an item of a list, or a member down to `DEPTH`. */
@@ -420,12 +443,12 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
     if (!walk) return;
     for (const { path, items, id } of placesIn(each.from, [], false)) {
       const found = walk(path, items);
-      for (const root of held.get(id) ?? []) if (!out.get(root)?.includes(found)) out.set(root, [...(out.get(root) ?? []), found]);
+      for (const root of held.get(id)?.keys() ?? []) if (!out.get(root)?.includes(found)) out.set(root, [...(out.get(root) ?? []), found]);
     }
   };
   let grown = false;
-  /** Compares a value's type with its place's, member by member: where the place names a field the value's type does not, it is kept. */
-  const compare = (from: Sync.Type, to: Sync.Type, depth: number): void => {
+  /** Compares a value's type with its place's, member by member: the place holds what the value does, but for what is written over it. */
+  const compare = (from: Sync.Type, to: Sync.Type, depth: number, over = NONE_OVER): void => {
     const values = loose.size && isLoose(from) ? [...loose.values()] : membersOf(from);
     if (isLoose(to)) {
       for (const given of values) {
@@ -459,17 +482,18 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
         if (from) {
           hold(place, 0);
           const into = held.get(place.id);
-          for (const root of into ? from : []) {
-            if (into!.has(root)) continue;
-            into!.add(root);
+          for (const [root, before] of into ? from : []) {
+            const known = into!.get(root);
+            const written = new Set([...before, ...over].filter((name) => !known || known.has(name)));
+            if (known?.size === written.size) continue;
+            into!.set(root, written);
             grown = true;
-            if (at.some((property) => !names.get(root)!.has(property.name) && mod.schema.isFieldName(property.name))) wider.set(root, [...(wider.get(root) ?? []), place]);
           }
         }
         if (depth >= DEPTH || at.length > 60) continue;
         const own = names.get(given.id) ?? namesOf(given);
         for (const property of at) {
-          if (!own.has(property.name)) continue;
+          if (!own.has(property.name) || over.has(property.name)) continue;
           const has = mod.facts.propertyType(given, property.name);
           const wants = mod.facts.propertyType(place, property.name);
           if (has && wants && has.id !== wants.id) compare(has, wants, depth + 1);
@@ -528,8 +552,8 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
           letOut(each);
         }
         const to = each.to();
-        for (const from of partOf(each)) for (const more of each.also()) compare(from, more, 0);
-        if (to) compare(each.from, to, 0);
+        for (const from of partOf(each)) for (const more of each.also()) compare(from, more, 0, each.over);
+        if (to) compare(each.from, to, 0, each.over);
         else if (!each.also().length) continue;
         if (functions && !(to ? mod.facts.callSignaturesOf(withoutNullish(mod, to)) : []).some((signature) =>
           signature.parameters.some((_, index) => holds(mod.facts.parameterType(signature, index), 0)))) continue;
@@ -538,6 +562,13 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
           reach(into);
         }
       }
+    }
+  }
+  const wider = new Map<number, WiderType[]>();
+  for (const [id, roots] of held) {
+    for (const [root, over] of roots) {
+      const more = [...names.get(id)!].some((name) => !names.get(root)!.has(name) && !over.has(name) && mod.schema.isFieldName(name));
+      if (more) wider.set(root, [...(wider.get(root) ?? []), { type: types.get(id)!, over }]);
     }
   }
   return { widened: wider.size || out.size ? { types: wider, out, handed } : undefined, returned: !origin && fns.some(returnsHeld) };

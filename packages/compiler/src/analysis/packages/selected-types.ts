@@ -125,8 +125,9 @@ function selectInto(mod: ModuleAnalysis, targets: readonly Target[], expected: S
   if (mod.selectedExpected.has(memo)) return;
   mod.selectedExpected.add(memo);
   if (widening) sayLetOut(mod, widening, type.id, targets, type, site, listDepth > 0);
-  for (const wider of widening?.types.get(type.id) ?? []) {
-    selectInto(mod, targets, wider, site, unseen ?? `it is handed on there to a place typed ${mod.checker.typeToString(wider)}`, depth, listDepth, via, given);
+  for (const { type: wider, over } of widening?.types.get(type.id) ?? []) {
+    const left = over.size ? targets.map((target) => ({ ...target, over: new Set([...target.over ?? [], ...over]) })) : targets;
+    selectInto(mod, left, wider, site, unseen ?? `it is handed on there to a place typed ${mod.checker.typeToString(wider)}`, depth, listDepth, via, given);
   }
 
   // Lists select on their items: TypeScript only lets lists go where arrays are expected.
