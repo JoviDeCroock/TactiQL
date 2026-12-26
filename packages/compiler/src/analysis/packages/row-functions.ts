@@ -9,7 +9,6 @@ import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { heldTypenames } from '../resolution/loose-values.ts';
 import { isIntrinsicTag } from '../positions/untyped-calls.ts';
 import { isFunctionBoundary, isFunctionLiteral, isWrapper, skipOuter } from '../syntax-helpers.ts';
-import { quotedText } from './child-elements.ts';
 import { packageAt } from '../../project/package-clones.ts';
 import { listItemTypes, unionMembers } from './row-types.ts';
 import { declarationOf, typeAt } from '../checker-access.ts';
@@ -17,7 +16,7 @@ import { calleeTarget } from '../returns/settled-bindings.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
 import { spreadObject, tagComponent } from '../spreads/returned-items.ts';
 import { nameOfProperty } from '../module-syntax.ts';
-import { shortText } from '../provenance.ts';
+import { shortText, stringKey } from '../provenance.ts';
 import { isConstName } from '../bindings/assignments.ts';
 
 /**
@@ -108,7 +107,7 @@ export function functionReadsRow(mod: ModuleAnalysis, fn: Ast.ArrowFunction | As
       }
       // (`'text' in row`: a field it lacks is not there.)
       if (operator === k.InKeyword && last) {
-        const key = quotedText(mod, skipOuter(mod, left));
+        const key = stringKey(mod, left);
         return key === undefined || mod.schema.isFieldName(key);
       }
       return false;

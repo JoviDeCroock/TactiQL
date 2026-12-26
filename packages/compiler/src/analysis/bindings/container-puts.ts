@@ -379,8 +379,8 @@ function fillerOf(mod: ModuleAnalysis, fn: FnNode, index: number, member: string
   return { puts, handed, from };
 }
 
-/** Whether a value carries schema data, or holds some. */
-function holdsSchema(mod: ModuleAnalysis, value: Ast.Node): boolean {
+/** Whether a value carries schema data, or is an object the code makes that holds some (`{ todo, open: false }`). */
+export function holdsSchema(mod: ModuleAnalysis, value: Ast.Node): boolean {
   return carriedAt(mod, value).length > 0 || heldTypenames(mod, typeAt(mod, value)).length > 0;
 }
 

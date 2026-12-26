@@ -10,7 +10,7 @@ import { declarationOf, signatureOf, typeAt } from '../checker-access.ts';
 import { genericMember, typeMentions, unionMembers } from './row-types.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
 import { carriesString, componentReachesRow, domAttribute, functionReadsRow, itemMember, mappedItems, reachesRow } from './row-functions.ts';
-import { shortText } from '../provenance.ts';
+import { shortText, stringKey } from '../provenance.ts';
 import { spreadObject, tagComponent } from '../spreads/returned-items.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 import { isFunctionLiteral, skipOuter } from '../syntax-helpers.ts';
@@ -136,7 +136,7 @@ function childInstancesOf(mod: ModuleAnalysis, child: Ast.JsxOpeningLikeElement)
   const component = shortText(mod, child.tagName);
   const written = writtenProps(mod, child);
   // (Given data of its own at a position of its type parameter, `<Bar data={rows} dataKey="x" />`: its keys are that data's.)
-  if (own.size && written.some(({ name, value, spread }) => !spread && quotedText(mod, value) === undefined && !isFunctionLiteral(mod, skipOuter(mod, value)) &&
+  if (own.size && written.some(({ name, value, spread }) => !spread && stringKey(mod, value) === undefined && !isFunctionLiteral(mod, skipOuter(mod, value)) &&
     genericMember(mod, [props], name).some((type) => [...own].some((parameter) => typeMentions(mod, type, parameter, 0)) && !keyPosition(mod, type, own, 0)))) {
     return undefined;
   }
@@ -169,12 +169,6 @@ function childInstancesOf(mod: ModuleAnalysis, child: Ast.JsxOpeningLikeElement)
   return items?.list ? items.list.map((item) => instance(item)) : [instance(undefined)];
 }
 
-/** A string written as one (`"x"`, `'x'`, `` `x` ``), through parentheses and casts. */
-export function quotedText(mod: ModuleAnalysis, value: Ast.Node): string | undefined {
-  const literal = skipOuter(mod, value);
-  return literal.kind === mod.kind.StringLiteral || literal.kind === mod.kind.NoSubstitutionTemplateLiteral ? (literal as Ast.StringLiteral).text : undefined;
-}
-
 /**
  * For `childInstances`: what one prop of the element or a child hands the library, by its type and its value (see
  * `childColumns`). Also for `libraryKeys`: a member of an object written in a call or a prop typed by the rows' type
@@ -187,7 +181,7 @@ export function childProp(mod: ModuleAnalysis, element: Ast.JsxOpeningLikeElemen
   const node = skipOuter(mod, value);
   const containers = 'flags' in props ? [props as Sync.Type] : props as readonly Sync.Type[];
   const types = genericMember(mod, containers, name);
-  const literal = quotedText(mod, value);
+  const literal = stringKey(mod, value);
   const text = `<${component} ${shown ?? (literal !== undefined && value.kind === k.StringLiteral ? `${name}=${shortText(mod, value)}` : `${name}={${shortText(mod, value)}}`)}>`;
   const typedKey = own.size > 0 && types.some((type) => keyPosition(mod, type, own, 0));
   const plainString = types.some((type) => plainKeyType(mod, type));
@@ -232,7 +226,7 @@ export function childProp(mod: ModuleAnalysis, element: Ast.JsxOpeningLikeElemen
   // signature (`filters={{ title: ... }}`), a union of string literals (`sortKey: 'title' | 'number'`).
   let literals: string[] | undefined;
   if (node.kind === k.ArrayLiteralExpression) {
-    const strings = (node as Ast.ArrayLiteralExpression).elements.map((each) => quotedText(mod, each));
+    const strings = (node as Ast.ArrayLiteralExpression).elements.map((each) => stringKey(mod, each));
     if (strings.every((each) => each !== undefined)) literals = strings as string[];
   } else if (node.kind === k.ObjectLiteralExpression) {
     // Its keys where the prop is typed with a string index signature (`filters={{ title: ... }}`), and the strings
@@ -263,7 +257,7 @@ function writtenStrings(mod: ModuleAnalysis, node: Ast.ObjectLiteralExpression, 
   const out: string[] = [];
   const value = (expression: Ast.Node): boolean => {
     const inner = skipOuter(mod, expression);
-    const quoted = quotedText(mod, inner);
+    const quoted = stringKey(mod, inner);
     if (quoted !== undefined) return out.push(quoted), true;
     if (inner.kind === k.ObjectLiteralExpression) {
       const nested = writtenStrings(mod, inner as Ast.ObjectLiteralExpression, false, depth + 1);

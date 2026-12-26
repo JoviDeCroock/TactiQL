@@ -16,7 +16,7 @@ import { graphqlName } from '../../project/module-names.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import { printArguments } from '../../shared/print.ts';
 import { refetchProblem } from '../../schema/schema.ts';
-import { isFunctionLiteral, isWrapper, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
+import { isFunctionLiteral, isWrapper, propertyPath, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { nullishPart } from '../places/passed-arguments.ts';
 import { declarationOf, typeAt } from '../checker-access.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
@@ -514,12 +514,7 @@ function refetchFromPath(mod: ModuleAnalysis,
  */
 export function pageDefault(mod: ModuleAnalysis, expression: Ast.Node, root: RootIR): { value: JsLiteral } | null | undefined {
   const k = mod.kind;
-  const names: string[] = [];
-  let node = skipOuter(mod, expression);
-  while (node.kind === k.PropertyAccessExpression) {
-    names.unshift((node as Ast.PropertyAccessExpression).name.text);
-    node = skipOuter(mod, (node as Ast.PropertyAccessExpression).expression);
-  }
+  const { root: node, names } = propertyPath(mod, expression);
   if (node.kind !== k.Identifier) return undefined;
   const declaration = declarationOf(mod, node);
   if (!declaration || (declaration.kind !== k.Parameter && declaration.kind !== k.BindingElement)) return undefined;

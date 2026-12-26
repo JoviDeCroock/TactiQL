@@ -654,7 +654,7 @@ export function checkApiMethods(mod: ModuleAnalysis, accesses: readonly Ast.Node
   }
 }
 
-/** The text of a string literal key (`'fetch'`, `` `fetch` ``), else undefined. */
+/** The text of a string literal (`'fetch'`, `` `fetch` ``), a key or any other value, else undefined. */
 export function stringKey(mod: ModuleAnalysis, key: Ast.Node): string | undefined {
   const node = skipOuter(mod, key);
   return node.kind === mod.kind.StringLiteral || node.kind === mod.kind.NoSubstitutionTemplateLiteral ? (node as Ast.StringLiteral).text : undefined;

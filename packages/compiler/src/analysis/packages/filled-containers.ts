@@ -20,11 +20,11 @@ import { importNote } from '../spreads/handed-functions.ts';
 import { assignOnto, isLoose, isReduceAccumulator, lodashCall, mergesOnto } from './selected-types.ts';
 import { declarationOf, symbolReferences, typeAt, withoutNullishType } from '../checker-access.ts';
 import { shortText } from '../provenance.ts';
-import { calleeMember, diagnosticAt, isFnNode, isFunctionLiteral, isWrapper, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
+import { calleeMember, diagnosticAt, isFnNode, isFunctionLiteral, isWrapper, propertyPath, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
 import { mayHoldSchema } from '../callbacks/passed-through.ts';
 import { sink } from './sinks.ts';
-import { isContainer, isContainerType, isRecordType, putsOf, skipOuterUp } from '../bindings/container-puts.ts';
+import { holdsSchema, isContainer, isContainerType, isRecordType, putsOf, skipOuterUp } from '../bindings/container-puts.ts';
 import { functionsRun } from '../callbacks/bound-callbacks.ts';
 import { heldTypenames } from '../resolution/loose-values.ts';
 import { functionName, nameOfProperty } from '../module-syntax.ts';
@@ -81,7 +81,7 @@ export function putIntoContainer(mod: ModuleAnalysis, call: Ast.CallExpression |
   // lodash's `fill(rows, todo)` puts it into a list that is there already, as `rows.fill(todo)` does. (Into one made in
   // the call, `fill(Array(3), todo)`: read of what it gives back.)
   if (call.kind === mod.kind.CallExpression && call.arguments && call.arguments.length > 1 && chainStart(mod, call.arguments[0]!).kind === mod.kind.Identifier &&
-    lodashCall(mod, call as Ast.CallExpression) === 'fill' && holdsData(mod, call.arguments[1]!)) {
+    lodashCall(mod, call as Ast.CallExpression) === 'fill' && holdsSchema(mod, call.arguments[1]!)) {
     reportPutElsewhere(mod, call.arguments[1]!, call.arguments[0]!, shortText(mod, call));
     return;
   }
@@ -112,13 +112,13 @@ export function putIntoContainer(mod: ModuleAnalysis, call: Ast.CallExpression |
     if (isReflect(mod, member.receiver)) {
       // `Reflect.apply(Array.prototype.push, rows, [todo])`
       const [run, into, ...given] = call.arguments;
-      const put = run && into && mayFill(mod, run) && !heldFiller(mod, run) && isContainerType(mod, typeAt(mod, into)) ? given.find((each) => holdsData(mod, each)) : undefined;
+      const put = run && into && mayFill(mod, run) && !heldFiller(mod, run) && isContainerType(mod, typeAt(mod, into)) ? given.find((each) => holdsSchema(mod, each)) : undefined;
       if (put) reportPutElsewhere(mod, put, into!, shortText(mod, call));
       return;
     }
     // `Array.prototype.push.call(rows, todo)`, `push.call(rows, todo)` of `const { push } = Array.prototype`.
     const [into, ...given] = call.arguments;
-    const held = () => given.find((each) => holdsData(mod, spreadOperand(mod, each)));
+    const held = () => given.find((each) => holdsSchema(mod, spreadOperand(mod, each)));
     if (into && mayFill(mod, member.receiver) && isContainerType(mod, typeAt(mod, into))) {
       const put = held();
       if (put) reportPutElsewhere(mod, spreadOperand(mod, put), into, shortText(mod, call));
@@ -127,7 +127,7 @@ export function putIntoContainer(mod: ModuleAnalysis, call: Ast.CallExpression |
     // `add.call(undefined, rows, todo)` of a function that puts what it is given into a list it is given.
     if (method === 'call' && given.length > 1) {
       const list = given.find((each, index) => isContainerType(mod, typeAt(mod, each)) && functionsRun(mod, member.receiver).fns.some((fn) => putsOf(mod, fn, index).length > 0));
-      const put = list && given.find((each) => !same(each, list) && holdsData(mod, spreadOperand(mod, each)));
+      const put = list && given.find((each) => !same(each, list) && holdsSchema(mod, spreadOperand(mod, each)));
       if (put) reportPutElsewhere(mod, spreadOperand(mod, put), list!, shortText(mod, call));
     }
     return;
@@ -135,7 +135,7 @@ export function putIntoContainer(mod: ModuleAnalysis, call: Ast.CallExpression |
   if (member && (method === 'set' || method === 'defineProperty') && isReflect(mod, member.receiver)) {
     // `Reflect.set(rows, 1, todo)`
     const [into, , put] = call.arguments;
-    if (into && put && isContainerType(mod, typeAt(mod, into)) && holdsData(mod, put)) reportPutElsewhere(mod, put, into, shortText(mod, call));
+    if (into && put && isContainerType(mod, typeAt(mod, into)) && holdsSchema(mod, put)) reportPutElsewhere(mod, put, into, shortText(mod, call));
     return;
   }
   if (!member || !method || !FILLERS.has(method) || !call.arguments.length) return;
@@ -145,8 +145,8 @@ export function putIntoContainer(mod: ModuleAnalysis, call: Ast.CallExpression |
   // (Only data that the query has: asked first, before the checker is asked anything.)
   const puts = method === 'set' ? call.arguments.slice(1, 2) : method === 'splice' ? call.arguments.slice(2) : method === 'fill' ? call.arguments.slice(0, 1) : call.arguments;
   const carried = puts.some((put) => carriedAt(mod, spreadOperand(mod, put)).length);
-  if (!carried && !puts.some((put) => holdsData(mod, spreadOperand(mod, put)))) return;
-  if (carried && putIntoParameter(mod, call as Ast.CallExpression, member, method)) return;
+  if (!carried && !puts.some((put) => holdsSchema(mod, spreadOperand(mod, put)))) return;
+  if (carried && putIntoParameter(mod, call as Ast.CallExpression, member, puts)) return;
   const receiver = withoutNull(mod, typeAt(mod, member.receiver));
   const name = receiver.getSymbol()?.name ?? '';
   const held = mod.facts.typeArguments(receiver);
@@ -180,7 +180,7 @@ export function putIntoContainer(mod: ModuleAnalysis, call: Ast.CallExpression |
 function putAsAny(mod: ModuleAnalysis, receiver: Ast.Node, slot: Sync.Type, puts: readonly Ast.Node[], typed: (own: string) => string, keys = false): boolean {
   const own = (put: Ast.Node) => mod.facts.isList(withoutNull(mod, typeAt(mod, put))) && put.parent?.kind === mod.kind.SpreadElement
     ? mod.checker.getIndexTypeOfType(withoutNull(mod, typeAt(mod, put)), mod.host.backend.sync.IndexKind.Number) ?? typeAt(mod, put) : typeAt(mod, put);
-  const held = puts.filter((put) => holdsData(mod, put) && anyStands(mod, slot, own(put)));
+  const held = puts.filter((put) => holdsSchema(mod, put) && anyStands(mod, slot, own(put)));
   if (!held.length) return false;
   if (onlyFilledHere(mod, receiver, keys)) return true;
   const { TypeFlags } = mod.host.backend.sync;
@@ -235,8 +235,7 @@ export function valuesMadeWith(mod: ModuleAnalysis, made: Ast.NewExpression, at 
  * made it is followed by the fills, see `withFills`; a generic function's puts are said at its call, `reportEscape`;
  * a reducer's state by the walk of `changeFrom`.)
  */
-function putIntoParameter(mod: ModuleAnalysis, call: Ast.CallExpression, member: { receiver: Ast.Node; name?: string }, method: string): boolean {
-  const puts = method === 'set' ? call.arguments.slice(1, 2) : method === 'splice' ? call.arguments.slice(2) : method === 'fill' ? call.arguments.slice(0, 1) : call.arguments;
+function putIntoParameter(mod: ModuleAnalysis, call: Ast.CallExpression, member: { receiver: Ast.Node; name?: string }, puts: readonly Ast.Expression[]): boolean {
   const put = puts.find((candidate) => carriedAt(mod, candidate).length);
   const owner = put && namesProp(mod, member.receiver) && isContainerType(mod, typeAt(mod, member.receiver)) ? propRooted(mod, member.receiver) : undefined;
   if (!put || !owner) return false;
@@ -272,7 +271,7 @@ function heldFiller(mod: ModuleAnalysis, node: Ast.Node): Ast.Node | undefined {
   const inner = skipOuter(mod, node);
   if (inner.kind !== mod.kind.PropertyAccessExpression || !FILLERS.has((inner as Ast.PropertyAccessExpression).name.text)) return undefined;
   const receiver = (inner as Ast.PropertyAccessExpression).expression;
-  return isFillableType(mod, typeAt(mod, receiver)) && holdsData(mod, receiver) ? receiver : undefined;
+  return isFillableType(mod, typeAt(mod, receiver)) && holdsSchema(mod, receiver) ? receiver : undefined;
 }
 
 /**
@@ -293,7 +292,7 @@ export function checkPutsUnseen(mod: ModuleAnalysis): void {
       const { expression, argumentExpression } = by as Ast.ElementAccessExpression;
       const key = (typeAt(mod, argumentExpression) as Sync.StringLiteralType).value;
       const put = typeof key === 'string' && FILLERS.has(key) && isFillableType(mod, typeAt(mod, expression))
-        ? (node as Ast.CallExpression).arguments.find((each) => holdsData(mod, spreadOperand(mod, each))) : undefined;
+        ? (node as Ast.CallExpression).arguments.find((each) => holdsSchema(mod, spreadOperand(mod, each))) : undefined;
       if (put) reportPutElsewhere(mod, spreadOperand(mod, put), expression, shortText(mod, node));
     }
     if (node.kind === k.PropertyAccessExpression && methods) {
@@ -313,7 +312,7 @@ export function checkPutsUnseen(mod: ModuleAnalysis): void {
     } else if (node.kind === k.ForOfStatement && (node as Ast.ForOfStatement).initializer.kind !== k.VariableDeclarationList) {
       const { initializer, expression } = node as Ast.ForOfStatement;
       const place = placeIn(mod, initializer);
-      if (place && holdsData(mod, expression)) reportPutElsewhere(mod, expression, (place as Ast.PropertyAccessExpression).expression, `for (${shortText(mod, initializer)} of ${shortText(mod, expression)})`);
+      if (place && holdsSchema(mod, expression)) reportPutElsewhere(mod, expression, (place as Ast.PropertyAccessExpression).expression, `for (${shortText(mod, initializer)} of ${shortText(mod, expression)})`);
     }
     node.forEachChild(visit);
   };
@@ -336,7 +335,7 @@ export function readsElementProps(mod: ModuleAnalysis): boolean {
 
 /** The names of the props an element written in this module is given schema data as. */
 export function dataPropsOf(mod: ModuleAnalysis): ReadonlySet<string> {
-  return mod.propsOfData ??= dataProps(mod.sourceFile, mod.kind, (value) => holdsData(mod, value));
+  return mod.propsOfData ??= dataProps(mod.sourceFile, mod.kind, (value) => holdsSchema(mod, value));
 }
 
 /**
@@ -377,14 +376,9 @@ function placeIn(mod: ModuleAnalysis, target: Ast.Node): Ast.Node | undefined {
  * (see `fillsFollowed`): TACTIQL1007 at the data.
  */
 function putElsewhere(mod: ModuleAnalysis, call: Ast.CallExpression, receiver: Ast.Node, puts: readonly Ast.Node[]): void {
-  const put = puts.map((each) => spreadOperand(mod, each)).find((each) => holdsData(mod, each));
+  const put = puts.map((each) => spreadOperand(mod, each)).find((each) => holdsSchema(mod, each));
   if (!put || !isContainerType(mod, typeAt(mod, receiver)) || fillsFollowed(mod, receiver)) return;
   reportPutElsewhere(mod, put, receiver, shortText(mod, call));
-}
-
-/** Whether a value is schema data, or an object the code makes that holds some (`{ todo, open: false }`). */
-function holdsData(mod: ModuleAnalysis, value: Ast.Node): boolean {
-  return carriedAt(mod, value).length > 0 || heldTypenames(mod, typeAt(mod, value)).length > 0;
 }
 
 function reportPutElsewhere(mod: ModuleAnalysis, put: Ast.Node, receiver: Ast.Node, how: string): void {
@@ -612,7 +606,7 @@ export function handedPropList(mod: ModuleAnalysis, call: Ast.CallExpression): v
   // (Another module's function: only where it is handed a list of data that can be filled and is not made here.)
   if (!own && !importedFrom(mod, name)) return;
   const loose = own ? call.arguments : call.arguments.filter((argument) => listLike(mod, argument) && isFillableType(mod, typeAt(mod, argument)) &&
-    carriedAt(mod, argument).length > 0 && (!fillsFollowed(mod, argument) || (isContainer(mod, argument) && holdsData(mod, call))));
+    carriedAt(mod, argument).length > 0 && (!fillsFollowed(mod, argument) || (isContainer(mod, argument) && holdsSchema(mod, call))));
   if (!loose.length) return;
   const fn = own ? ownFunction(mod, call.expression) : calleeBodies(mod, call)[0];
   if (!fn?.body || fn.typeParameters?.length) return;
@@ -621,9 +615,9 @@ export function handedPropList(mod: ModuleAnalysis, call: Ast.CallExpression): v
     if (!loose.includes(argument) || !parameter || parameter.name.kind !== k.Identifier || parameter.dotDotDotToken || !isContainerType(mod, typeAt(mod, argument))) continue;
     const prop = own && namesProp(mod, argument) && !!propRooted(mod, argument);
     // (A list made in the call itself and given back, `const all = add([...todos], extra)`: no name holds it to follow.)
-    const unnamed = isContainer(mod, argument) && holdsData(mod, call);
+    const unnamed = isContainer(mod, argument) && holdsSchema(mod, call);
     if (!prop && own && !unnamed && fillsFollowed(mod, argument)) continue;
-    const found = putsInto(mod, fn, parameter).find((put) => own ? put.arguments.some((value) => holdsData(mod, spreadOperand(mod, value))) : put.arguments.length);
+    const found = putsInto(mod, fn, parameter).find((put) => own ? put.arguments.some((value) => holdsSchema(mod, spreadOperand(mod, value))) : put.arguments.length);
     if (!found) continue;
     if (prop) reportPutIntoProp(mod, argument, fn, textOf(mod, argument), shortText(mod, found));
     else reportPutElsewhere(mod, argument, argument, `${shortText(mod, found)}\` in \`${name}`);
@@ -754,18 +748,14 @@ function spreadOperand(mod: ModuleAnalysis, node: Ast.Node): Ast.Node {
  */
 function onlyFilledHere(mod: ModuleAnalysis, receiver: Ast.Node, keys = false): boolean {
   const k = mod.kind;
-  const path: string[] = [];
-  let root = skipOuter(mod, receiver);
+  let filled = skipOuter(mod, receiver);
   // (`seen.add(a).add(b)`: the same container.)
   for (;;) {
-    const callee: Ast.Node | undefined = root.kind === k.CallExpression ? (root as Ast.CallExpression).expression : undefined;
+    const callee: Ast.Node | undefined = filled.kind === k.CallExpression ? (filled as Ast.CallExpression).expression : undefined;
     if (callee?.kind !== k.PropertyAccessExpression || !['set', 'add', 'fill'].includes((callee as Ast.PropertyAccessExpression).name.text)) break;
-    root = skipOuter(mod, (callee as Ast.PropertyAccessExpression).expression);
+    filled = skipOuter(mod, (callee as Ast.PropertyAccessExpression).expression);
   }
-  while (root.kind === k.PropertyAccessExpression) {
-    path.unshift((root as Ast.PropertyAccessExpression).name.text);
-    root = skipOuter(mod, (root as Ast.PropertyAccessExpression).expression);
-  }
+  const { root, names: path } = propertyPath(mod, filled);
   if (root.kind !== k.Identifier) return false;
   const declaration = declarationOf(mod, root);
   if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile() !== mod.sourceFile) return false;
