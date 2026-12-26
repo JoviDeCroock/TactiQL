@@ -180,6 +180,8 @@ export function spreadPassThrough(mod: ModuleAnalysis, input: Input, overridden:
   const properties = mod.checker.getPropertiesOfType(given).filter(({ name }) => !overridden.has(name));
   const fromPackage = !context.fn && properties.length > 0 && packageCode(mod, node);
   mod.facts.prefetchPropertyTypes(properties, fromPackage ? given : undefined, wanted);
+  // What the object holds is asked of the properties the callee takes, together: an element's props are about 280.
+  if (!fromPackage && wanted) mod.facts.prefetchPropertyTypes(properties.filter(({ name }) => mod.facts.propertyType(wanted, name)), given);
   const rows = (property: Sync.Symbol) => {
     const type = mod.facts.propertyType(given, property.name);
     const list = type && withoutNullish(mod, type);
