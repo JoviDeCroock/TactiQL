@@ -300,9 +300,8 @@ function writeProject({ files }: Pick<Snippets, 'files'>, options: { serverCompo
   // Next.js and the libraries are not installed next to the example: the types of what the samples import from them.
   mkdirSync(join(dir, 'root'), { recursive: true });
   writeFileSync(join(dir, 'root', 'next.d.ts'), NEXT_TYPES);
-  // Nor are zustand and TanStack Table: the part of their types the samples use.
+  // Nor is zustand: the part of its types the samples use.
   writeFileSync(join(dir, 'root', 'zustand.d.ts'), ZUSTAND_TYPES);
-  writeFileSync(join(dir, 'root', 'tanstack-table.d.ts'), TANSTACK_TABLE_TYPES);
   writeFileSync(join(dir, 'root', 'libraries.d.ts'), LIBRARY_TYPES);
   // Samples that wrap a screen in the QueryRoot "tactiql init" writes.
   const queryRoot =
@@ -329,6 +328,14 @@ function writeProject({ files }: Pick<Snippets, 'files'>, options: { serverCompo
     symlinkSync(
       realpathSync(join(repo, 'packages', 'runtime', 'node_modules', '@urql', 'exchange-graphcache')),
       join(dir, 'node_modules', '@urql', 'exchange-graphcache'),
+    );
+  }
+  // Samples of TanStack Table: the package, as the compiler's tests have it.
+  if ([...files.values()].some((text) => text.includes("from '@tanstack/react-table'"))) {
+    mkdirSync(join(dir, 'node_modules', '@tanstack'), { recursive: true });
+    symlinkSync(
+      realpathSync(join(repo, 'packages', 'compiler', 'node_modules', '@tanstack', 'react-table')),
+      join(dir, 'node_modules', '@tanstack', 'react-table'),
     );
   }
   // Samples of Preact's signals in a component (useSignal): the package, as the runtime has it.
@@ -421,29 +428,6 @@ const ZUSTAND_TYPES = `declare module 'zustand' {
   export type UseBoundStore<S extends StoreApi<unknown>> = { (): ExtractState<S>; <U>(selector: (state: ExtractState<S>) => U): U } & S;
   export function create<T>(): (initializer: StateCreator<T>) => UseBoundStore<StoreApi<T>>;
   export function create<T>(initializer: StateCreator<T>): UseBoundStore<StoreApi<T>>;
-}
-`;
-
-/**
- * What the samples use of TanStack Table 8, trimmed from its published types: a column definition's
- * `accessorKey: (string & {}) | keyof TData`, and the column helper's `accessor`.
- */
-const TANSTACK_TABLE_TYPES = `declare module '@tanstack/react-table' {
-  interface IdentifiedColumnDef<TData> { id?: string; header?: string; cell?: unknown }
-  type AccessorKeyColumnDef<TData> = IdentifiedColumnDef<TData> & { accessorKey: (string & {}) | keyof TData };
-  type AccessorFnColumnDef<TData> = IdentifiedColumnDef<TData> & { accessorFn: (row: TData, index: number) => unknown };
-  export type ColumnDef<TData> = AccessorKeyColumnDef<TData> | AccessorFnColumnDef<TData>;
-  export interface ColumnHelper<T> {
-    accessor<K extends keyof T>(key: K, column?: { header?: string }): ColumnDef<T>;
-    accessor<V>(read: (row: T) => V, column: { id: string; header?: string }): ColumnDef<T>;
-  }
-  export function createColumnHelper<T>(): ColumnHelper<T>;
-  export interface Cell<T> { id: string; column: { columnDef: ColumnDef<T> }; getContext(): unknown }
-  export interface Row<T> { id: string; original: T; getVisibleCells(): Cell<T>[] }
-  export interface Table<T> { getRowModel(): { rows: Row<T>[] } }
-  export function getCoreRowModel<T>(): (table: Table<T>) => unknown;
-  export function useReactTable<T>(options: { data: readonly T[]; columns: ColumnDef<T>[]; getCoreRowModel: (table: Table<T>) => unknown; getRowId?: (row: T) => string }): Table<T>;
-  export function flexRender(render: unknown, context: unknown): string;
 }
 `;
 

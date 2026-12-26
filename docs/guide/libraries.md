@@ -18,16 +18,17 @@ todos.map((todo) => ({ id: todo.id, text: todo.text }))
 
 ## Tables
 
-Install `@tanstack/react-table`. It takes the query's data as it is when every column has an `accessorKey`. A dotted name
-is a path:
+Install `@tanstack/react-table`. The samples are for version 9; [version 8](#tanstack-table-8) is below. A table takes the
+query's data as it is, and each column selects what its `accessorKey` names or its functions read. A dotted name is a path:
 
 ```tsx
 // src/TodoTable.tsx
-import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table';
+import { tableFeatures, useTable, type ColumnDef } from '@tanstack/react-table';
 import { useMemo } from 'react';
 import { startQuery, type Todo } from './graphql';
 
-const columns: ColumnDef<Todo>[] = [
+const features = tableFeatures({});
+const columns: ColumnDef<typeof features, Todo>[] = [
   { accessorKey: 'text', header: 'Text' },
   { accessorKey: 'author.name', header: 'Author' },
 ];
@@ -35,13 +36,13 @@ const columns: ColumnDef<Todo>[] = [
 export function TodoTable() {
   const todos = startQuery().todos({ limit: 20 });
   const data = useMemo(() => [...todos], [todos]);
-  const table = useReactTable({ data, columns, getCoreRowModel: getCoreRowModel() });
+  const table = useTable({ features, data, columns });
   return (
     <table>
       <tbody>
         {table.getRowModel().rows.map((row) => (
           <tr key={row.id}>
-            {row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}
+            {row.getAllCells().map((cell) => <td key={cell.id}><table.FlexRender cell={cell} /></td>)}
           </tr>
         ))}
       </tbody>
@@ -53,34 +54,38 @@ export function TodoTable() {
 Keep `data` in `useMemo`. TanStack Table resets its state when it gets a new array, so with pagination a
 new one on every render can loop.
 
-With `createColumnHelper()` or an `accessorFn`, `Todo` rows are refused (TACTIQL1001), because the
-compiler can't tell which query the rows came from. Make plain rows from the query's data, and type
-the columns by that row:
+### Tables with a column helper
+
+Type `createColumnHelper` with a row of the fields you show, not with `Todo`. The helper's types work out every dotted path
+of the row type, and schema types that name each other (`author.todos.author…`) have no last path: on a large schema the
+type check of your editor and `tsc` may never finish. TactiQL also refuses a function given to `helper.accessor()` on `Todo`
+rows (TACTIQL1001). Make the rows from the query's data:
 
 ```tsx
 // src/TodoRowsTable.tsx
-import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table';
+import { createColumnHelper, tableFeatures, useTable } from '@tanstack/react-table';
 import { useMemo } from 'react';
 import { startQuery } from './graphql';
 
 interface Row { id: string; text: string; author: string }
 
-const helper = createColumnHelper<Row>();
-const columns = [
+const features = tableFeatures({});
+const helper = createColumnHelper<typeof features, Row>();
+const columns = helper.columns([
   helper.accessor('text', { header: 'Text' }),
   helper.accessor('author', { header: 'Author' }),
-];
+]);
 
 export function TodoRowsTable() {
   const todos = startQuery().todos({ limit: 20 });
   const data = useMemo(() => todos.map((todo): Row => ({ id: todo.id, text: todo.text, author: todo.author.name })), [todos]);
-  const table = useReactTable({ data, columns, getCoreRowModel: getCoreRowModel(), getRowId: (row) => row.id });
+  const table = useTable({ features, data, columns, getRowId: (row) => row.id });
   return (
     <table>
       <tbody>
         {table.getRowModel().rows.map((row) => (
           <tr key={row.id}>
-            {row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}
+            {row.getAllCells().map((cell) => <td key={cell.id}><table.FlexRender cell={cell} /></td>)}
           </tr>
         ))}
       </tbody>
@@ -96,6 +101,17 @@ query TodoRowsTableQuery { todos_eae30699: todos(limit: 20) { author { id name }
 
 Every field a row takes is fetched. Do the same for a virtual list's item renderer, or any library
 that calls you back with data it was given.
+
+### TanStack Table 8
+
+Version 8 takes the same data and columns under other names, and fetches the same fields:
+
+| Version 9 | Version 8 |
+| --- | --- |
+| `useTable({ features, data, columns })` | `useReactTable({ data, columns, getCoreRowModel: getCoreRowModel() })` |
+| `ColumnDef<typeof features, Todo>` | `ColumnDef<Todo>` |
+| `createColumnHelper<typeof features, Row>()` | `createColumnHelper<Row>()` |
+| `<table.FlexRender cell={cell} />` | `flexRender(cell.column.columnDef.cell, cell.getContext())` |
 
 ## Grids
 

@@ -40,6 +40,37 @@ of the error and `retry`. Calling `retry` renders the children again and asks th
 for the queries that failed. Nothing is sent while the error shows. Nest a boundary around a part of
 the page to keep its failures there.
 
+Like any React error boundary, one that has failed stays failed when its parent renders again. A filter
+or search changed above it would leave the error on screen until the user presses Try again. Give
+the boundary a `key` of what the user can change, and keep the controls outside it:
+
+```tsx
+// src/StatusScreen.tsx
+import { useState } from 'react';
+import { QueryBoundary, startQuery, type Status } from './graphql';
+
+function Results({ status }: { status: Status }) {
+  const todos = startQuery().todos({ status, limit: 5 });
+  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+
+export function StatusScreen() {
+  const [status, setStatus] = useState<Status>('OPEN');
+  return (
+    <>
+      <button onClick={() => setStatus('OPEN')}>Open</button>
+      <button onClick={() => setStatus('DONE')}>Done</button>
+      <QueryBoundary key={status} pending={<p>Loading…</p>} fallback={(_error, retry) => <button onClick={retry}>Try again</button>}>
+        <Results status={status} />
+      </QueryBoundary>
+    </>
+  );
+}
+```
+
+A new `key` also starts the part below from scratch: its state is gone, and `pending` shows while the
+new data loads. Leave the `key` out where a query uses [`keepPrevious`](#keeping-data-on-screen).
+
 Changed arguments and a feed's first page count as a first load too. A first load throws on a
 network error and on any GraphQL error, even when some data came along. To show that data, see [Partial
 data](#partial-data).

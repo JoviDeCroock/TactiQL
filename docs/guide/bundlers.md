@@ -47,6 +47,21 @@ await build({ entryPoints: ['src/main.tsx'], bundle: true, outdir: 'dist', plugi
 `@tactiql/unplugin/rollup`, `@tactiql/unplugin/rolldown` and `@tactiql/unplugin/rspack` work the same
 way.
 
+For Rsbuild, add the Rspack plugin under `tools`:
+
+```ts fragment
+// rsbuild.config.mjs
+import { defineConfig } from '@rsbuild/core';
+import tactiql from '@tactiql/unplugin/rspack';
+
+export default defineConfig({
+  tools: { rspack: { plugins: [tactiql()] } },
+});
+```
+
+Rsbuild 1.2 loads a `rsbuild.config.ts` as CommonJS, which cannot load the plugin ("Cannot use
+'import.meta' outside a module"). Name the file `rsbuild.config.mjs`.
+
 Then [render your first query](setup.md#render-your-first-query). Start the app with your own command,
 such as `npx webpack serve`, where that page runs Vite.
 

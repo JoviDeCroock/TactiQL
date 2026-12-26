@@ -224,6 +224,69 @@ loading message, and an error with a Retry button:
 Give each screen you move its own. One around the whole app would hide the Apollo screens while a
 TactiQL screen loads.
 
+### Shared components that keep their codegen types
+
+A screen you move often renders components that other, unmoved screens use too: an avatar, a card. Leave
+their props typed by the fragment your code generator wrote, and make those props in the moved screen. **A
+function whose return type is the fragment type fetches exactly the fields of that type:**
+
+```tsx
+// src/codegen.ts
+// What GraphQL Code Generator writes for the fragment of TodoCard
+export type TodoCardFragment = {
+  __typename?: 'Todo';
+  id: string;
+  text: string;
+  author: { __typename?: 'User'; id: string; name: string; avatar: string };
+};
+```
+
+```tsx
+// src/TodoCard.tsx
+// Shared with the Apollo screens, unchanged
+import type { TodoCardFragment } from './codegen';
+
+export function TodoCard({ todo }: { todo: TodoCardFragment }) {
+  return <p><img src={todo.author.avatar} alt="" /> {todo.author.name}: {todo.text}</p>;
+}
+```
+
+```tsx
+// src/OpenTodos.tsx
+import type { TodoCardFragment } from './codegen';
+import { startQuery, type Todo, type User } from './graphql';
+import { TodoCard } from './TodoCard';
+
+// Each asks for every field of its return type.
+const plainTodo = (todo: Todo): Omit<TodoCardFragment, 'author'> => todo;
+const plainAuthor = (author: User): Omit<TodoCardFragment['author'], 'avatar'> => author;
+
+// A field with arguments is a call in TactiQL, so it is written after the spread.
+const card = (todo: Todo): TodoCardFragment => ({
+  ...plainTodo(todo),
+  author: { ...plainAuthor(todo.author), avatar: todo.author.avatar({ size: 32 }) },
+});
+
+export function OpenTodos() {
+  const todos = startQuery().todos({ status: 'OPEN' });
+  return <>{todos.map((todo) => <TodoCard key={todo.id} todo={card(todo)} />)}</>;
+}
+```
+
+`npx --no -- tactiql print OpenTodosQuery` shows what is asked for. When the fragment gains a field, so
+does the query. Once no unmoved screen renders the component, type its prop `Todo` and delete the
+functions.
+
+Two things differ between the types of the two tools:
+
+- **Enums.** A code generator may write `enum Status { Open = 'OPEN' }`, where TactiQL writes the union
+  `'OPEN' | 'DONE'`, and `tsc` refuses one for the other. `` `${Status}` `` is the union of an enum: use it in
+  the return type, `Omit<TodoCardFragment, 'status'> & { status: `${Status}` }`, and in the shared prop.
+- **Fragments on an interface or a union** are unions in codegen's types, and `Omit` of a union keeps only
+  the fields every member has. The others would not be fetched, and `tsc` says so only where the shared
+  component requires them. Leave a field out of each member instead:
+  `type Without<T, Key extends PropertyKey> = T extends unknown ? Omit<T, Key> : never`.
+
 ### Keep both caches in step
 
 The two clients do not see each other's requests or mutations. The first load of a TactiQL screen
@@ -322,6 +385,22 @@ writes it.
 | Persisted queries | `persisted: true` ([Persisted operations](persisted.md)) |
 | An operation directive of the schema | `operationDirectives` in the config ([Operation directives](definitions.md#operation-directives)) |
 | `MockPayloadGenerator` | `mock()` and `mockClient()` ([Testing](testing.md#testing)) |
+
+**A helper for the nodes of any connection**, such as `extractNodes(connection)` typed with a `<Node>` of its
+own, is refused (TACTIQL1007): its type names no field, so the compiler cannot tell which nodes come back.
+Write the `map` where you read the nodes, or a helper for each connection type:
+
+```tsx
+// src/RecentTodos.tsx
+import { startQuery, type TodoConnection } from './graphql';
+
+const todosOf = (connection: TodoConnection) => connection.edges.map((edge) => edge.node);
+
+export function RecentTodos() {
+  const todos = todosOf(startQuery().todoPages({ first: 10 }));
+  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+```
 
 ## Starting with one feature in a large app
 
