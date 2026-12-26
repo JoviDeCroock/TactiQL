@@ -15,6 +15,7 @@ import { Compiler, resolveConfig, type LinkedOperation } from '@tactiql/compiler
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { useCompilerPool } from '../dist/index.js';
+import { git } from './git.ts';
 import { runCli } from './in-process.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -125,16 +126,6 @@ function tactiql(cwd: string, ...args: string[]) {
     stderr: result.stderr,
     json: args.includes('--json') ? JSON.parse(result.stdout) : undefined,
   };
-}
-
-function git(cwd: string, ...args: string[]) {
-  const result = spawnSync(
-    'git',
-    ['-c', 'user.name=tactiql', '-c', 'user.email=tactiql@example.invalid', '-c', 'commit.gpgsign=false', ...args],
-    { cwd, encoding: 'utf8' },
-  );
-  if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
-  return result.stdout;
 }
 
 const PAGES = 'AccountPage_OrderHistory_feedPagesQuery';
