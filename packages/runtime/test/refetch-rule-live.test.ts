@@ -10,10 +10,9 @@ import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import type { Client } from '@urql/core';
 import { describe, expect, it } from 'vitest';
 import { mutationExecutor, type CompiledDefinition } from '../src/client.ts';
-import type { OperationArtifact } from '../src/index.ts';
 import { connect } from '../src/signals.ts';
 import { requestLog, type RequestLog } from '../src/testing.ts';
-import { helpdeskServer, noteQuery, setStatus, ticketQuery, ticketsQuery } from './helpdesk.ts';
+import { byId, helpdeskServer, noteQuery, setStatus, ticketQuery, ticketsQuery } from './helpdesk.ts';
 import { until } from './scenarios.ts';
 
 interface Shown {
@@ -22,13 +21,6 @@ interface Shown {
   internalNote?: string;
 }
 
-/** `defineQuery((query, id: string) => query.ticket({ id }))`, over one of the help desk's ticket queries. */
-const byId = (artifact: OperationArtifact): CompiledDefinition => ({
-  artifact,
-  arity: 1,
-  variables: (id) => [{ id }, id],
-  read: (data) => (data as { ticket: Shown }).ticket,
-});
 const tickets: CompiledDefinition = {
   artifact: ticketsQuery,
   arity: 0,

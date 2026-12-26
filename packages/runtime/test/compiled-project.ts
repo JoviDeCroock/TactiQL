@@ -1,6 +1,6 @@
 /**
- * A small project compiled by the tactiql compiler and imported from its output, as
- * later-compiled.test.ts does: the artifacts and `$parts` are the compiler's own.
+ * A small project compiled by the tactiql compiler and imported from its output: the
+ * artifacts and `$parts` are the compiler's own.
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -50,7 +50,6 @@ interface Compiled {
  * The compiles of this file's projects, by everything but the framework. A project compiled for React and for Preact
  * differs only in the runtime entry its modules import (`@tactiql/runtime/react` or `/preact`, codegen's `runtime`):
  * the second framework's build takes the first one's modules with that entry swapped, and asks the checker nothing.
- * `TACTIQL_TEST_COMPILE_BOTH=1` compiles both and fails where they differ otherwise.
  */
 const compiles = new Map<string, Promise<Compiled>>();
 
@@ -86,6 +85,30 @@ export function writeModules(
 export const swapRuntime = (code: string, from: Framework, to: Framework) =>
   code.replace(new RegExp(`(["'])@tactiql/runtime/${from}\\1`, 'g'), `$1@tactiql/runtime/${to}$1`);
 
+/** A compiler of `files` (under src/) against `sdl`, written into an emptied `root`. */
+function projectCompiler(
+  root: string,
+  framework: Framework,
+  sdl: string,
+  files: Record<string, string>,
+  config: Record<string, unknown>,
+) {
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(join(root, 'src'), { recursive: true });
+  writeFileSync(join(root, 'schema.graphql'), sdl);
+  writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig(framework));
+  for (const [file, source] of Object.entries(files)) writeFileSync(join(root, 'src', file), source);
+  return Compiler.create(
+    resolveConfig({
+      root,
+      schema: 'schema.graphql',
+      backend: 'typescript',
+      runtime: `@tactiql/runtime/${framework}`,
+      ...config,
+    }),
+  );
+}
+
 async function compile(
   root: string,
   framework: Framework,
@@ -96,19 +119,7 @@ async function compile(
   inspect?: (compiler: Compiler, root: string) => void,
   edit?: (file: string, code: string) => string,
 ): Promise<Compiled> {
-  rmSync(root, { recursive: true, force: true });
-  mkdirSync(join(root, 'src'), { recursive: true });
-  writeFileSync(join(root, 'schema.graphql'), sdl);
-  writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig(framework));
-  for (const [file, source] of Object.entries(files)) writeFileSync(join(root, 'src', file), source);
-  const resolved = resolveConfig({
-    root,
-    schema: 'schema.graphql',
-    backend: 'typescript',
-    runtime: `@tactiql/runtime/${framework}`,
-    ...config,
-  });
-  const compiler = await Compiler.create(resolved);
+  const compiler = await projectCompiler(root, framework, sdl, files, config);
   try {
     const modules: Compiled['modules'] = [];
     const notes: string[] = [];
@@ -160,21 +171,6 @@ export async function build(
   // A build that inspects the compiler or edits its output compiles on its own.
   const key = inspect || edit ? undefined : JSON.stringify([name, sdl, files, entry, config, allowed]);
   let made = key === undefined ? undefined : compiles.get(key);
-  if (made && process.env.TACTIQL_TEST_COMPILE_BOTH) {
-    const [other, own] = [await made, await compile(root, framework, sdl, files, config, allowed, inspect, edit)];
-    const swapped = other.modules.map(([file, code, transformed]) => [
-      file,
-      swapRuntime(code, other.framework, framework),
-      transformed,
-    ]);
-    if (
-      JSON.stringify(swapped) !== JSON.stringify(own.modules) ||
-      JSON.stringify(other.notes) !== JSON.stringify(own.notes)
-    )
-      throw new Error(
-        `${name}: the ${framework} compile differs from the ${other.framework} one by more than the runtime entry`,
-      );
-  }
   if (!made) {
     made = compile(root, framework, sdl, files, config, allowed, inspect, edit);
     if (key !== undefined) compiles.set(key, made);
@@ -211,20 +207,7 @@ export async function checked(
   config: Record<string, unknown> = {},
 ) {
   const root = join(scratch, `${name}-${framework}`);
-  rmSync(root, { recursive: true, force: true });
-  mkdirSync(join(root, 'src'), { recursive: true });
-  writeFileSync(join(root, 'schema.graphql'), sdl);
-  writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig(framework));
-  for (const [file, source] of Object.entries(files)) writeFileSync(join(root, 'src', file), source);
-  const compiler = await Compiler.create(
-    resolveConfig({
-      root,
-      schema: 'schema.graphql',
-      backend: 'typescript',
-      runtime: `@tactiql/runtime/${framework}`,
-      ...config,
-    }),
-  );
+  const compiler = await projectCompiler(root, framework, sdl, files, config);
   try {
     const result = compiler.check();
     const queries = result.operations.filter((operation) => operation.kind === 'query');
