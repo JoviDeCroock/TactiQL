@@ -535,7 +535,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     // Of this fixture: comments(first:) and note({ locale }) with a variable, links (objects with keys), avatar(size:), owner.size and owner.email on Named's members.
     expect(eventLines('todoAdded', added)).toEqual([
       "# each todoAdded event inserts into Query.todos at its end: asked again: nothing (an event's row: it is at the end until the list is next asked)",
-      '# a todoAdded event cannot bring what queries read of: Todo.comments, Todo.links, Todo.note, User.avatar, what queries read on the members of Named (Team, User); ' +
+      '# a todoAdded event cannot bring what queries read of: Todo.comments, Todo.links, Todo.note, Todo.related, User.avatar, what queries read on the members of Named (Team, User); ' +
         "a screen that shows it keeps the former value where an event changes it (development warns where an event moves a link): refetch: ['Todo', 'User', 'Team'] asks the queries that hold one",
     ]);
     expect(eventLines('todoDeleted', linked('Events_todoDeletedSubscription'))).toEqual([
