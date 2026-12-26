@@ -15,11 +15,7 @@ import { createDeferServer, gate } from '../incremental.ts';
 import { until } from '../scenarios.ts';
 import { untilSteady } from '../../../../vitest.shared.ts';
 
-vi.mock('@tactiql/runtime/insert-html', async () => {
-  const { createContext, useContext } = await import('react');
-  const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
-  return { Inserting, useInsertHTML: () => useContext(Inserting) };
-});
+vi.mock('@tactiql/runtime/insert-html', () => import('../insert-html-mock.ts'));
 const {
   Mutator,
   TodoPage,

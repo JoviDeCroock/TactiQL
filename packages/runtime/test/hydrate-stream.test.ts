@@ -7,11 +7,9 @@
  * reads it. Two renders on one server never send each other's results. The server half
  * runs first, without a DOM, as a server does.
  */
-import { PassThrough } from 'node:stream';
 import { cacheExchange, fetchExchange, type Client } from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { createElement, Suspense, type ReactNode } from 'react';
-import { renderToPipeableStream } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { HydrateClient } from '../src/hydrate-client.ts';
@@ -20,20 +18,12 @@ import { Provider, startQuery } from '../src/react.ts';
 import { gate } from './optimistic.ts';
 import { createServer } from './scenarios.ts';
 import { resetHydration } from '../src/testing.ts';
+import { browser, renderRequest } from './html-pass.ts';
 
 // Each test is a new page for <Hydrate> (see resetHydration).
 afterEach(resetHydration);
 
-/** The framework's way to insert HTML: one per request, in a context, as Next.js gives it (`ServerInsertedHTMLContext`). */
-vi.mock('@tactiql/runtime/insert-html', async () => {
-  const { createContext, useContext } = await import('react');
-  const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
-  return { Inserting, useInsertHTML: () => useContext(Inserting) };
-});
-// @ts-expect-error: only the mock above has it.
-const { Inserting } = (await import('@tactiql/runtime/insert-html')) as {
-  Inserting: import('react').Context<((render: () => unknown) => void) | undefined>;
-};
+vi.mock('@tactiql/runtime/insert-html', () => import('./insert-html-mock.ts'));
 
 const definition: CompiledDefinition = {
   arity: 1,
@@ -59,34 +49,6 @@ const caches = [
   ['document cache', () => cacheExchange],
   ['Graphcache', () => graphcache()],
 ] as const;
-
-/** Renders a tree as one request of a server: its HTML, and the scripts its inserted HTML sent. */
-function renderRequest(tree: ReactNode): Promise<{ html: string; scripts: string[] }> {
-  const renders: (() => unknown)[] = [];
-  const insert = (render: () => unknown) => void renders.push(render);
-  const scripts = () =>
-    renders
-      .map((render) => render() as { type: string; props: { dangerouslySetInnerHTML: { __html: string } } } | null)
-      .filter((element) => element !== null)
-      .map((element) => element!.props.dangerouslySetInnerHTML.__html);
-  const sent: string[] = [];
-  return new Promise((resolve, reject) => {
-    const sink = new PassThrough();
-    let html = '';
-    sink.setEncoding('utf8');
-    sink.on('data', (text: string) => (html += text));
-    sink.on('end', () => resolve({ html, scripts: sent }));
-    sink.on('error', reject);
-    const stream = renderToPipeableStream(createElement(Inserting.Provider, { value: insert }, tree), {
-      onAllReady: () => {
-        // What a framework does as it flushes: the scripts go ahead of the HTML.
-        sent.push(...scripts());
-        stream.pipe(sink);
-      },
-      onError: reject,
-    });
-  });
-}
 
 const boundary = (client: Client | undefined, limit: number) => {
   const below = createElement(
@@ -207,14 +169,7 @@ describe('in the browser', () => {
   let ReactDOM: typeof import('react-dom/client');
 
   beforeAll(async () => {
-    // One process plays server and browser here: the server's renderer leaves the context
-    // values of its last render in place (a server never runs the browser's), and a render
-    // without providers takes them back.
-    await renderRequest(createElement('p'));
-    await import('./dom.ts');
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    React = await import('react');
-    ReactDOM = await import('react-dom/client');
+    ({ React, ReactDOM } = await browser());
   });
 
   const render = async (tree: ReactNode) => {

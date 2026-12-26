@@ -19,11 +19,7 @@ import { createDeferServer, gate, type Format } from '../incremental.ts';
 import { todoPage, todosPage, twoParts } from '../later.ts';
 import { until } from '../scenarios.ts';
 
-vi.mock('@tactiql/runtime/insert-html', async () => {
-  const { createContext, useContext } = await import('react');
-  const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
-  return { Inserting, useInsertHTML: () => useContext(Inserting) };
-});
+vi.mock('@tactiql/runtime/insert-html', () => import('../insert-html-mock.ts'));
 /** The render the framework says this is (`@tactiql/next` reads Next.js's): a visitor's request unless a test says otherwise. */
 const framework = vi.hoisted(() => ({
   scope: undefined as { kind: 'request' | 'private' | 'prerender' | 'cache'; name?: string } | undefined,
