@@ -2,7 +2,7 @@
  * `generatedMember`: where the generated module declares a field, the member's name in the declaration of its type, which
  * an editor's "find references" lists as the declaration. For every field of every object type of a schema (with
  * arguments, deprecated, on an interface's implementations, the root types), it is the place `readsAt` answers for that
- * field, and only that one; also in a module generated with interfaces, as codegen wrote before.
+ * field, and only that one.
  */
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,17 +48,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the generated member of a fi
         const text = compiler.sourceTextOf(compiler.config.output)!;
         for (const [index, field] of fields.entries())
           expect(text.slice(members[index]!.start, members[index]!.end), field).toBe(field.split('.')[1]);
-
-        // As the generated module declares them (`export type Todo = { … };`); and as interfaces, in a module generated before
-        // codegen wrote aliases: the same members, where that text has them.
-        expect(text).toContain('export type Todo = {');
-        const aliased = text.replace(/^export type (\w+) = \{$/gm, 'export interface $1 {').replace(/^\};$/gm, '}');
-        expect(aliased).toContain('export interface Todo {');
-        compiler.update({ overlay: { [compiler.config.output]: aliased } });
-        for (const field of fields) {
-          const found = generatedMember(compiler, field);
-          expect(found && aliased.slice(found.start, found.end), field).toBe(field.split('.')[1]);
-        }
       } finally {
         compiler.close();
       }

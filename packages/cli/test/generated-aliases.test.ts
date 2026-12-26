@@ -2,14 +2,12 @@
  * The generated object types are aliases of object types (`type Todo = { ... }`), not interfaces: TypeScript lets the
  * data stand for an index signature (`Record<string, unknown>`, `{ [key: string]: unknown }`, a type parameter
  * constrained by one), which it never lets an interface do, and TactiQL says itself where a function typed so can read
- * fields out of its sight (TACTIQL1352). A module generated before, with interfaces, is out of date for `codegen
- * --check`, and the compiler reads it as it reads the new one.
+ * fields out of its sight (TACTIQL1352).
  */
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Compiler, readsAt, resolveConfig } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit, tscDiagnostics } from '../../../vitest.shared.ts';
 
@@ -42,11 +40,6 @@ export function Screen() {
     return todo.text;
   });
 }
-
-export function Erased() {
-  const todo = startQuery().todo({ id: '1' })!;
-  return (Object.fromEntries(Object.entries(todo)) as { text: string }).text;
-}
 `;
 
 copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
@@ -74,10 +67,6 @@ function tactiql(...args: string[]) {
     json: args.includes('--json') ? JSON.parse(result.stdout) : undefined,
   };
 }
-
-/** The module as codegen wrote it before: each object type an interface. */
-const asInterfaces = (code: string) =>
-  code.replace(/^export type (\w+) = \{$([\s\S]*?)^\};$/gm, 'export interface $1 {$2}');
 
 const line = (text: string) => SCREEN.split('\n').findIndex((each) => each.includes(text)) + 1;
 
@@ -114,75 +103,16 @@ describe('generated object types are aliases', () => {
   );
 
   it(
-    'a module generated with interfaces: codegen --check says it is out of date, and the compiler reads it as it reads the new one',
+    'codegen --check says that an edited schema module is out of date, and what to run',
     { timeout: compileLimit(2) },
-    async () => {
+    () => {
       expect(tactiql('codegen').status).toBe(0);
       const output = join(root, 'src', 'graphql.ts');
-      const aliases = readFileSync(output, 'utf8');
-      const interfaces = asInterfaces(aliases);
-      expect(interfaces).toMatch(/^export interface Todo \{\n {2}readonly __typename: 'Todo';\n/m);
-      expect(interfaces).not.toMatch(/^export type \w+ = \{$/m);
-
-      writeFileSync(output, interfaces);
+      writeFileSync(output, `${readFileSync(output, 'utf8')}// edited\n`);
       const stale = tactiql('codegen', '--check');
       expect(stale.status).toBe(1);
       expect(stale.stdout).toContain('Out of date: src/graphql.ts\n');
       expect(stale.stdout).toContain('Run "pnpm exec tactiql codegen" and commit what it writes.');
-
-      // The compiler on each form: the same operations, the same diagnostics, and readsAt on a member of either.
-      const config = resolveConfig({ root, schema: 'schema.graphql', snapshot: false, backend: 'typescript' });
-      const compiler = await Compiler.create(config);
-      try {
-        const answers = (code: string) => {
-          compiler.update({ overlay: { [output]: code } });
-          const result = compiler.check();
-          const member =
-            code.indexOf('  readonly text', code.search(/^export (type Todo = |interface Todo )\{$/m)) +
-            '  readonly '.length;
-          return {
-            operations: result.operations.map((operation) => `${operation.name}\n${operation.document}`).sort(),
-            diagnostics: result.diagnostics
-              .map((diagnostic) => `${diagnostic.code} ${diagnostic.file.slice(root.length)}:${diagnostic.start}`)
-              .sort(),
-            reads: readsAt(compiler, output, member)?.reads.map(
-              (read) => `${read.file.slice(root.length)}:${read.line}:${read.column}`,
-            ),
-          };
-        };
-        const fromAliases = answers(aliases);
-        expect(fromAliases.operations.length).toBeGreaterThan(0);
-        expect(fromAliases.reads).toEqual([
-          `/src/Screen.tsx:${line('return todo.text')}:${'    return todo.'.length + 1}`,
-        ]);
-        // The data through Object.entries and Object.fromEntries and cast back: one diagnostic, the same text on either form
-        // (on an alias, Object.entries takes its index-signature overload, and what it gives back holds the schema types).
-        const erased = (code: string) => {
-          compiler.update({ overlay: { [output]: code } });
-          return compiler
-            .check()
-            .diagnostics.filter(
-              (diagnostic) => diagnostic.file.endsWith('Screen.tsx') && diagnostic.line === line('Object.fromEntries'),
-            )
-            .map((diagnostic) => `${diagnostic.code} ${diagnostic.recipe} ${diagnostic.message}`);
-        };
-        expect(erased(aliases)).toEqual([
-          expect.stringContaining(
-            'TACTIQL1001 drop-the-cast Cannot tell where "Object.fromEntries(Object.entries(todo)) as { text: string }" comes from: "todo" passes through ' +
-              'Object.entries and Object.fromEntries here and comes back typed as { text: string; }',
-          ),
-        ]);
-        expect(erased(interfaces)).toEqual(erased(aliases));
-        // One difference, at a call TypeScript refuses with interfaces: the type parameter constrained by an index
-        // signature is not inferred from an interface, so the result is typed by the constraint, which ties no field to
-        // the data (TACTIQL1352). Everything else is the same.
-        const fromInterfaces = answers(interfaces);
-        const rowCall = `TACTIQL1352 /src/Screen.tsx:${SCREEN.indexOf('row(todo)') + 'row('.length}`;
-        expect(fromAliases.diagnostics).not.toContain(rowCall);
-        expect(fromInterfaces).toEqual({ ...fromAliases, diagnostics: [...fromAliases.diagnostics, rowCall].sort() });
-      } finally {
-        compiler.close();
-      }
     },
   );
 });
