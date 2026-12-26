@@ -122,7 +122,7 @@ function wholePart(mod: ModuleAnalysis, value: Ast.Node): string[] | undefined {
 }
 
 /**
- * Schema data handed whole to a library function that reads every field the object has (QA13 #10): `JSON.stringify`,
+ * Schema data handed whole to a library function that reads every field the object has: `JSON.stringify`,
  * `Response.json`, `Object.keys`, `values`, `entries`, `getOwnPropertyNames`, `Reflect.ownKeys`, a `for...in`,
  * `Object.assign` into an object that is not a literal made there. Not `structuredClone` or `Object.assign({}, todo)`:
  * copies the compiler follows to where they are read (`copyOf`). A selection cannot answer "every field" (fields with arguments, objects that refer back): it gets what other

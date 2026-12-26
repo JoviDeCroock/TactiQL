@@ -19,7 +19,7 @@
  * - `siteKey`: its response key is one a JSX site has of its own, because another site (or the
  *   component itself) reads the same field on that object with other arguments.
  *
- * Everything but `read`, `structural`, `key` and `typename` is what linking and analysis
+ * Everything but `read`, `structural`, `call`, `key` and `typename` is what linking and analysis
  * note on the field (`FieldNode.note`): `BECAUSE_NOTES` maps each note to its kind, and a
  * note it does not know is an error, so a new way of adding a field gets a kind.
  */

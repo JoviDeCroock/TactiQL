@@ -148,7 +148,7 @@ export function libraryKeys(mod: ModuleAnalysis, input: Input, context: SinkCont
   if (!typenames.length) return unroutedHolder(mod, node, input);
   // Schema data the compiler cannot trace (a parameter of a function nothing gives a query's data, `helper.accessor((row) =>
   // get(row, 'author.name'))`): walked all the same, and where the call names fields of it, said where it is lost
-  // (below). Was: left to the place it is handed to, which a type parameter makes loose, so nothing was said (QA20a).
+  // (below). Left to the place it is handed to, which a type parameter makes loose, nothing would be said.
   let untracedRows = false;
   let untracedWhy: string | undefined;
   if (!targets.length) {
@@ -344,7 +344,7 @@ function keysOfCall(mod: ModuleAnalysis, c: KeyCall): void {
       !mod.facts.callSignaturesOf(type).length && !!symbol?.declarations.length &&
       symbol.declarations.every((handle) => isExternalPath(handle.path) && !isLanguageLibPath(handle.path)) && heldTypenames(mod, type).length > 0;
   };
-  // Where the walk stops following a wrapper it was on (QA20a): the wrapper, and why. A method it does not follow reads
+  // Where the walk stops following a wrapper it was on: the wrapper, and why. A method it does not follow reads
   // what it names of data no document selects for it, so the data is said below, never left out.
   let outer: Ast.Node = node;
   let stopped: { at: Ast.Node; why: string; method?: Ast.CallExpression } | undefined;

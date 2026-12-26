@@ -226,7 +226,7 @@ export function checkUntypedCalls(mod: ModuleAnalysis, calls: readonly CallLike[
   const candidates = calls.filter((node) => (node.kind === k.CallExpression || node.kind === k.NewExpression) &&
     !!(node as Ast.CallExpression).arguments?.length && skipOuter(mod, (node as Ast.CallExpression).expression).kind !== k.SuperKeyword &&
     skipOuter(mod, (node as Ast.CallExpression).expression).kind !== k.ImportKeyword) as Ast.CallExpression[];
-  // A tag typed any is a callee typed any: its substitutions are its arguments (QA13 #8).
+  // A tag typed any is a callee typed any: its substitutions are its arguments.
   const tagged = tags.filter((tag) => tag.template.kind === k.TemplateExpression);
   prefetchTypes(mod, [...candidates.map((call) => skipOuter(mod, call.expression)), ...tagged.map((tag) => skipOuter(mod, tag.tag))]);
   const untyped = [

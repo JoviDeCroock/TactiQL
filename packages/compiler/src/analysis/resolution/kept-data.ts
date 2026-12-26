@@ -676,10 +676,6 @@ function holderOfDeclaration(mod: ModuleAnalysis, declaration: Ast.Node, depth: 
   return undefined;
 }
 
-/**
- * A call of a state hook whose code is out of sight (`useState`, `useReducer`), or of a
- * store (`useStore(selector)`): what it keeps. A hook of the project is followed instead.
- */
 /** The name of a store's hook called (`useStore` of `const useStore = create(...)`), else undefined. */
 export function storeHookName(mod: ModuleAnalysis, callee: Ast.Node): string | undefined {
   const k = mod.kind;
@@ -689,6 +685,10 @@ export function storeHookName(mod: ModuleAnalysis, callee: Ast.Node): string | u
   return target?.kind === k.VariableDeclaration && storeDeclaration(mod, target) ? (node as Ast.Identifier).text : undefined;
 }
 
+/**
+ * A call of a state hook whose code is out of sight (`useState`, `useReducer`), or of a
+ * store (`useStore(selector)`): what it keeps. A hook of the project is followed instead.
+ */
 function holderOfHookCall(mod: ModuleAnalysis, call: Ast.CallExpression): KeptHolder | undefined {
   const k = mod.kind;
   const hook = stateHook(mod, call.expression);

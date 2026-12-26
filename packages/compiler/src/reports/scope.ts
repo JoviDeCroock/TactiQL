@@ -74,7 +74,7 @@ function stateOf(compiler: Compiler): State {
   return state;
 }
 
-/** Answer every question of this compiler from the whole project, as before these walks (to compare the two). */
+/** Answer every question of this compiler from the whole project: what the walks are compared with. */
 export function answerFromProject(compiler: Compiler, project = true): void {
   const state = stateOf(compiler);
   state.project = project;
