@@ -5,7 +5,7 @@
 import { basename } from 'node:path';
 import { getNamedType, getNullableType, isCompositeType, isListType, isObjectType, Kind, parse, print, type DirectiveNode, type SelectionSetNode } from 'graphql';
 import '../analysis/analysis-frames.ts';
-import { printArguments, printValue } from '../shared/print.ts';
+import { printArguments, codeValue } from '../shared/print.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
 import { createSelectionSet, type ArgValue, type DataSource, type InsertCheck, type ValueCheck, type OperationIR, type SelectionSet, type WrittenObject } from '../ir.ts';
@@ -595,7 +595,7 @@ export abstract class InsertPlans extends Edits {
 
   private argumentsOf(reader: Source, key: string): string {
     return (reader.set.fields.get(key)?.args ?? [])
-      .map((arg) => `${arg.name}: ${printValue(arg.value, (name) => this.writtenAs(reader.root, name))}`).join(', ');
+      .map((arg) => `${arg.name}: ${codeValue(arg.value, (name) => this.writtenAs(reader.root, name))}`).join(', ');
   }
 
   /**
@@ -690,7 +690,7 @@ export abstract class InsertPlans extends Edits {
       value.kind === 'variable' || (value.kind === 'list' && value.items.some(variable)) || (value.kind === 'object' && value.fields.some((field) => variable(field.value)));
     /** The arguments of a read as code: a variable as its reader wrote it. */
     const written = (read: ListRead) =>
-      read.field.args.map((arg) => `${arg.name}: ${printValue(arg.value, (name) => this.writtenAs(read.root, name))}`).join(', ');
+      read.field.args.map((arg) => `${arg.name}: ${codeValue(arg.value, (name) => this.writtenAs(read.root, name))}`).join(', ');
     const sorted = (reads: readonly ListRead[]) => [...reads].sort((a, b) => compareText(a.root.file, b.root.file) || a.root.start - b.root.start || compareText(a.path.join('.'), b.path.join('.')));
     for (const plain of check.plain) {
       const sets = new Map<string, ListRead>();

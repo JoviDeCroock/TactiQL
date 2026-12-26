@@ -34,17 +34,31 @@ export function printInline(node: ValueNode | ArgumentNode | DirectiveNode | Var
   }
 }
 
-/** An argument's value. `variable` writes a variable in a message as the code that gives it, not as a document does. */
-export function printValue(value: ArgValue, variable = (name: string) => `$${name}`): string {
+/** An argument's value, as a document writes it. */
+export function printValue(value: ArgValue): string {
   switch (value.kind) {
     case 'constant':
       return value.text;
     case 'variable':
+      return `$${value.name}`;
+    case 'list':
+      return `[${value.items.map(printValue).join(', ')}]`;
+    case 'object':
+      return `{${value.fields.map((field) => `${field.name}: ${printValue(field.value)}`).join(', ')}}`;
+  }
+}
+
+/** An argument's value in a message, as the code writes it: an enum value is a string there, and `variable` gives the code of a variable. */
+export function codeValue(value: ArgValue, variable: (name: string) => string): string {
+  switch (value.kind) {
+    case 'constant':
+      return /^[A-Za-z_]\w*$/.test(value.text) && !['true', 'false', 'null'].includes(value.text) ? `'${value.text}'` : value.text;
+    case 'variable':
       return variable(value.name);
     case 'list':
-      return `[${value.items.map((item) => printValue(item, variable)).join(', ')}]`;
+      return `[${value.items.map((item) => codeValue(item, variable)).join(', ')}]`;
     case 'object':
-      return `{${value.fields.map((field) => `${field.name}: ${printValue(field.value, variable)}`).join(', ')}}`;
+      return `{ ${value.fields.map((field) => `${field.name}: ${codeValue(field.value, variable)}`).join(', ')} }`;
   }
 }
 

@@ -192,17 +192,24 @@ function idsKept(mod: ModuleAnalysis, holder: KeptHolder, ids: string, kept = 't
   }
 }
 
+/** The field an object of the type is found by, as the config says: `id` where that is none, or several. */
+function keyField(mod: ModuleAnalysis, type: string): string {
+  const keys = type === 'schema' ? [] : mod.host.identityOf(type);
+  return keys.length === 1 ? keys[0]! : 'id';
+}
+
 function keptMessage(mod: ModuleAnalysis, holder: KeptHolder, type: string): string {
   if (holder.kind === 'class') return classComponentMessage(mod, holder);
   if (holder.kind === 'callback') return libraryCallbackMessage(mod, holder, type);
   const one = type === 'schema' ? 'row' : type.charAt(0).toLowerCase() + type.slice(1);
   const many = pluralOf(one);
+  const key = keyField(mod, type);
   const data = type === 'schema' ? 'schema data' : `${type} data`;
   if (holder.kind === 'store') {
     return `The store "${holder.name}" keeps ${data} outside the component, and the compiler cannot see who reads a store, ` +
       'so it cannot tell which fields to fetch for it. ' +
-      `Put ids in the store (${many}.map((${one}) => ${one}.id)) and look the ${many} up in the query's data where they are read, ` +
-      `or put plain objects with the fields that are read: set({ ${many}: ${many}.map((${one}) => ({ id: ${one}.id, ... })) }).`;
+      `Put ids in the store (${many}.map((${one}) => ${one}.${key})) and look the ${many} up in the query's data where they are read, ` +
+      `or put plain objects with the fields that are read: set({ ${many}: ${many}.map((${one}) => ({ ${key}: ${one}.${key}, ... })) }).`;
   }
   const hook = holder.hook;
   const refused = mod.stateRefusals.get(holder.key);
@@ -215,7 +222,7 @@ function keptMessage(mod: ModuleAnalysis, holder: KeptHolder, type: string): str
   if (handed) {
     return `"${holder.name}" holds ${data} that ${hook} gives back from what it was handed ("${shortText(mod, handed)}"), and the compiler cannot see into ${hook}, ` +
       `so where "${holder.name}" is read it cannot tell which query's data that is. Hand ${hook} plain rows made from the query's data, ` +
-      `const rows = ${many}.map((${one}) => ({ id: ${one}.id, ... })), and read the fields of those rows instead.`;
+      `const rows = ${many}.map((${one}) => ({ ${key}: ${one}.${key}, ... })), and read the fields of those rows instead.`;
   }
   const ref = hook === 'useRef';
   const reduced = hook === 'useReducer';
@@ -232,22 +239,22 @@ function keptMessage(mod: ModuleAnalysis, holder: KeptHolder, type: string): str
       (refused ? `and ${refused}. ${followed}${ref ? `Type it as a list that cannot be changed in place and assign it whole only here: useRef<readonly ${type}[]>([]), ` +
         `with ${holder.name}.current = [...${holder.name}.current, ${one}]` : setHere}, or keep` : 'so where it is read the compiler cannot tell which query\'s data it holds, or whether that query has changed since. Keep') +
       ' ' +
-      `the order as ids: ${idsKept(mod, holder, `${many}.map((${one}) => ${one}.id)`)}, and look each ${one} up in the query's current data ` +
-      `(${many}.find((${one}) => ${one}.id === id)). A ${one} the query brings later is not in the order until its id is added.`;
+      `the order as ids: ${idsKept(mod, holder, `${many}.map((${one}) => ${one}.${key})`)}, and look each ${one} up in the query's current data ` +
+      `(${many}.find((${one}) => ${one}.${key} === id)). A ${one} the query brings later is not in the order until its id is added.`;
   }
   const id = `${holder.name}Id`;
   if (refused) {
     return `"${holder.name}" keeps ${type === 'schema' ? 'a schema object' : withArticle(type)} across renders (${hook}), and ${refused}. ${followed}` +
-      `${setHere}, or keep the id instead (${reduced ? `${holder.setter ?? 'dispatch'}({ type: 'pick', id: ${one}.id })` : holder.setter ? `${holder.setter}(${one}.id)` : `${hook}(${one}.id)`}) and look the ${one} up in the query's current data: ` +
-      `${many}.find((${one}) => ${one}.id === ${id}).`;
+      `${setHere}, or keep the id instead (${reduced ? `${holder.setter ?? 'dispatch'}({ type: 'pick', id: ${one}.${key} })` : holder.setter ? `${holder.setter}(${one}.${key})` : `${hook}(${one}.${key})`}) and look the ${one} up in the query's current data: ` +
+      `${many}.find((${one}) => ${one}.${key} === ${id}).`;
   }
   // What these give back is what the action or update returns, not what their second value is called with (a form's data).
   const from = hook === 'useActionState' ? holder.call?.arguments[1] : hook === 'useOptimistic' ? holder.call?.arguments[0] : undefined;
-  const first = from && mod.facts.direct(withoutNullish(mod, typeAt(mod, from))).length && !shortText(mod, from).includes('...') ? `${shortText(mod, from)}.id` : `${one}.id`;
+  const first = from && mod.facts.direct(withoutNullish(mod, typeAt(mod, from))).length && !shortText(mod, from).includes('...') ? `${shortText(mod, from)}.${key}` : `${one}.${key}`;
   return `"${holder.name}" keeps ${type === 'schema' ? 'a schema object' : withArticle(type)} across renders (${hook}), so where it is read the compiler cannot tell which query's data it holds, ` +
     'or whether that query has changed since. ' +
-    `Keep the id instead (${hook === 'useActionState' || hook === 'useOptimistic' ? idsKept(mod, holder, first, 'the id') : holder.setter ? `${holder.setter}(${one}.id)` : hook === 'useRef' || hook === 'useState' ? `${hook}(${one}.id)` : `${one}.id, in what ${hook} keeps`}), and look the ${one} up in the query's current data: ` +
-    `${many}.find((${one}) => ${one}.id === ${id}).`;
+    `Keep the id instead (${hook === 'useActionState' || hook === 'useOptimistic' ? idsKept(mod, holder, first, 'the id') : holder.setter ? `${holder.setter}(${one}.${key})` : hook === 'useRef' || hook === 'useState' ? `${hook}(${one}.${key})` : `${one}.${key}, in what ${hook} keeps`}), and look the ${one} up in the query's current data: ` +
+    `${many}.find((${one}) => ${one}.${key} === ${id}).`;
 }
 
 /** `dataHandedToHook`, except for a ref or a reducer's state the compiler would follow but for the refusal it says: that is the cause. */
@@ -301,12 +308,13 @@ function libraryCallbackMessage(mod: ModuleAnalysis, holder: KeptHolder, type: s
   }
   const one = parameter.text;
   const many = pluralOf(`${type.charAt(0).toLowerCase()}${type.slice(1)}`);
+  const key = keyField(mod, type);
   // The plain row keeps each path where it was (see `plainFields`).
-  const fields = plainFields(mod, [type], one, paths.filter((path) => path !== 'id'));
+  const fields = plainFields(mod, [type], one, paths.filter((path) => path !== key));
   const reads = paths.length ? paths.map((path) => `"${path}"`).join(', ') : 'fields';
   return `The function handed to "${holder.name}" reads ${reads} of ${withArticle(type)}, but the compiler cannot see which query's ${many} the library gives it, ` +
     'so it cannot add those fields to the query. ' +
-    `Give the library plain rows made from the query's data, const rows = ${many}.map((${one}) => ({ id: ${one}.id${fields.length ? `, ${fields.join(', ')}` : ''} })), ` +
+    `Give the library plain rows made from the query's data, const rows = ${many}.map((${one}) => ({ ${key}: ${one}.${key}${fields.length ? `, ${fields.join(', ')}` : ''} })), ` +
     `and type what reads them by that row instead of ${type}.`;
 }
 

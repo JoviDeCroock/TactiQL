@@ -39,7 +39,7 @@ import {
   type AmbientWrite,
 } from '../ir.ts';
 import { codes, formatRecipe, infoOf, type RecipeId } from '../diagnostics/diagnostics.ts';
-import { printValue } from '../shared/print.ts';
+import { codeValue, printValue } from '../shared/print.ts';
 import type { DocumentOrigin, KeyRefusalCause } from './link.ts';
 
 /** The TACTIQL2005 recipe for each cause a site cannot have keys of its own, which its help shows. */
@@ -521,7 +521,7 @@ export function collectVariables(value: ArgValue, used: Set<string>): void {
  */
 export function readsWith(set: SelectionSet, args: readonly FragmentArgument[], path: readonly string[] = []): string[] {
   const byName = new Map(args.map((arg) => [arg.name, arg]));
-  const shown = (value: ArgValue): string => printValue(value, (name) => (byName.has(name) ? propOf(byName.get(name)!) : `$${name}`));
+  const shown = (value: ArgValue): string => codeValue(value, (name) => (byName.has(name) ? propOf(byName.get(name)!) : `$${name}`));
   const found: string[] = [];
   for (const field of set.fields.values()) {
     const used = new Set<string>();

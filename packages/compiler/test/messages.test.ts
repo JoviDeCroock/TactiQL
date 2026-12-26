@@ -14,7 +14,7 @@ type Query { todos: [Todo!]! repositories: [Repository!]! issues: [Issue!]! home
 type Todo { id: ID! text: String! done: Boolean! country: Country! person: Person! price: Money }
 type Money { id: ID! amount: Int! }
 type Person { id: ID! name: String! friends(filter: Filter, by: String): [String!]! }
-input Filter { by: String names: [String!] }
+input Filter { by: String names: [String!] state: State }
 type Country { code: ID! name: String! }
 type Repository { id: ID! name: String! }
 type Issue { id: ID! title: String! }
@@ -31,12 +31,15 @@ const MODULES: Record<string, string> = {
   '../node_modules/track/index.d.ts': 'export function track(value: any): void;\n',
   '../node_modules/track/package.json': '{ "name": "track", "version": "1.0.0", "types": "index.d.ts" }',
   'State.tsx': `import { useState } from 'react';
-import { startQuery, type Repository, type Issue } from './graphql';
+import { startQuery, type Country, type Repository, type Issue } from './graphql';
 declare function Picker(props: { onPick: (value: any) => void }): null;
 export function Repositories() {
   const [picked, setPicked] = useState<Repository | null>(null);
   return <><p>{startQuery().repositories.length}{picked?.name}</p><Picker onPick={setPicked} /></>;
 }
+export function Countries() { const [country, setCountry] = useState<Country | null>(null);
+  return <><p>{startQuery().home.name}{country?.name}</p><Picker onPick={setCountry} /></>; }
+
 export function Issues() {
   const [issue, setIssue] = useState<Issue | null>(null);
   return <><p>{startQuery().issues.length}{issue?.title}</p><Picker onPick={setIssue} /></>;
@@ -57,7 +60,7 @@ export function Clear() { const user = startQuery().user; const mutation = start
 `,
   'Home.tsx': `import { startMutation, startQuery, temporaryId } from './graphql';
 export function List({ who }: { who: string }) {
-  return <ul>{startQuery().todos.map((todo) => <li key={todo.id}>{todo.text}{todo.country.name}{todo.person.friends({ filter: { by: who, names: [who, 'x'] } }).length}</li>)}</ul>;
+  return <ul>{startQuery().todos.map((todo) => <li key={todo.id}>{todo.text}{todo.country.name}{todo.person.friends({ filter: { by: who, names: [who, 'x'], state: 'OPEN' } }).length}</li>)}</ul>;
 }
 export function AddCountry() { const query = startQuery(); const it = query.home; const person = query.person; const mutation = startMutation();
   return <button onClick={() => mutation.addTodo({ text: 'n' }, { insert: { into: query.todos, value: { id: temporaryId(), text: 'n', country: it, person } } })}>{it.code}{person.id}</button>; }
@@ -147,7 +150,12 @@ const at = (place: string) => {
 
 it.each([
   ['a plural', 'State.tsx:6', 'repositories.find((repository) => repository.id === pickedId)'],
-  ['an article before a vowel', 'State.tsx:10', '"issue" keeps an Issue across renders'],
+  [
+    'the key the config gives a type',
+    'State.tsx:9',
+    "setCountry(country.code)) and look the country up in the query's current data: countries.find((country) => country.code === countryId)",
+  ],
+  ['an article before a vowel', 'State.tsx:13', '"issue" keeps an Issue across renders'],
   [
     'an article before a User',
     'Lists.tsx:3',
@@ -166,7 +174,7 @@ it.each([
 it('names the key fields of a type in an object written out, and the variables of an argument as the code does', () => {
   const said = checked.diagnostics.filter((each) => each.file.endsWith('Home.tsx')).map((each) => each.message);
   expect(said.join('\n')).toContain('{ code: it.code, name: it.name }');
-  expect(said.join('\n')).toContain('person.friends({ filter: {by: who, names: [who, "x"]} })');
+  expect(said.join('\n')).toContain('person.friends({ filter: { by: who, names: [who, "x"], state: \'OPEN\' } })');
 });
 
 it('gives no advice that would not compile or that is said already', () => {

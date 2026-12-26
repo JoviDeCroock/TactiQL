@@ -4,7 +4,7 @@
 import { isInterfaceType, parse, TypeInfo, validate, visit, visitWithTypeInfo, GraphQLError, type DocumentNode } from 'graphql';
 import { codes, type Code, type ExtraArgs } from '../../diagnostics/diagnostics.ts';
 import { type Argument, type ArgValue, type FragmentIR, type RootIR, type SpreadNode } from '../../ir.ts';
-import { printValue } from '../../shared/print.ts';
+import { codeValue } from '../../shared/print.ts';
 import { collectVariables, FIELD_STEP, lackingFields, originsOf, variable } from '../link-functions.ts';
 import type { LinkProblem } from '../link.ts';
 import { ownNames, type OwnNames } from '../own-names.ts';
@@ -88,10 +88,11 @@ export abstract class LinkProblems extends AddedFields {
    */
   protected sourceOf(value: ArgValue | undefined): string {
     if (!value) return '(not passed)';
-    if (value.kind !== 'variable') return printValue(value);
-    const expr = this.variables.find((each) => each.name === value.name)?.expr;
-    if (expr === undefined) return `$${value.name}`;
-    return expr.length > 60 ? `${expr.slice(0, 59)}…` : expr;
+    return codeValue(value, (name) => {
+      const expr = this.variables.find((each) => each.name === name)?.expr;
+      if (expr === undefined) return `$${name}`;
+      return expr.length > 60 ? `${expr.slice(0, 59)}…` : expr;
+    });
   }
 
   /** `$size is props.big ? 64 : 24`, for each operation variable some arguments use. */
