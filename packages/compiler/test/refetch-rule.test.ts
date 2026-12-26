@@ -1093,18 +1093,19 @@ describe('a null link or an empty list, with Graphcache', () => {
   });
 
   it('leaves a link alone where the result carries the object it hangs from, with the link', () => {
-    const places = queryPlacesOf({
-      open: {
-        Order: {
-          list: false,
-          lists: [],
-          from: ['Customer'],
-          sites: { 'Customer.activeOrder': 'Customer.activeOrder' },
-          filtered: [],
-        },
-      },
-      links: { Customer: { activeOrder: ['Order'] } },
-    });
+    const order = {
+      list: false,
+      lists: new Set<string>(),
+      held: new Set<string>(),
+      from: new Set(['Customer']),
+      sites: new Map([['Customer.activeOrder', 'Customer.activeOrder']]),
+      filtered: new Set<string>(),
+    };
+    const places = {
+      open: new Map([['Order', order]]),
+      reads: new Map<string, Set<string>>(),
+      links: new Map([['Customer', new Map([['activeOrder', ['Order']]])]]),
+    };
     const entities = {
       Order: { keys: ['id'], fields: ['code', 'id'] },
       Customer: { keys: ['id'], fields: ['activeOrder', 'id'] },
@@ -1122,33 +1123,6 @@ describe('a null link or an empty list, with Graphcache', () => {
     ).toEqual([['AccountQuery', 'asked', ['link to Order from Customer']]]);
   });
 });
-
-/** Places as `queryPlaces` gives them, from plain lists. */
-function queryPlacesOf(lists: {
-  open: Record<
-    string,
-    { list: boolean; lists: string[]; from: string[]; sites?: Record<string, string>; filtered: string[] }
-  >;
-  links: Record<string, Record<string, string[]>>;
-}) {
-  return {
-    open: new Map(
-      Object.entries(lists.open).map(([type, place]) => [
-        type,
-        {
-          list: place.list,
-          lists: new Set(place.lists),
-          held: new Set<string>(),
-          from: new Set(place.from),
-          sites: new Map(Object.entries(place.sites ?? {})),
-          filtered: new Set(place.filtered),
-        },
-      ]),
-    ),
-    reads: new Map<string, Set<string>>(),
-    links: new Map(Object.entries(lists.links).map(([type, fields]) => [type, new Map(Object.entries(fields))])),
-  };
-}
 
 // GitHub's `addComment { subject { id } }`: `subject` is a Node, which hundreds of types can be.
 describe('the line for a query mounted later', () => {
