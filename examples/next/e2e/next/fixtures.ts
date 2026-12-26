@@ -82,11 +82,6 @@ export default async function Added() {
 }
 export const AVATAR_48 = 'avatar(size: 48)';
 
-/**
- * Routes whose client components read a field through code the compiler cannot follow (a
- * JavaScript module outside the TypeScript project): the development check must name it,
- * however the data reached the component.
- */
 /** A module with a hook that only a client component imports; then a server component imports it too. */
 const ISLAND = 'src/app/island';
 export function addIsland(): { serverImports(): void; remove(): void } {
@@ -174,6 +169,11 @@ export default function ShelledPage() {
 const UNCHECKED = 'src/app/unchecked';
 for (const path of [ADDED, ISLAND, UNCHECKED]) if (!GENERATED.includes(path)) throw new Error(`${path} is not in GENERATED`);
 export const UNCHECKED_WAYS = ['props', 'list', 'context', 'promise'] as const;
+/**
+ * Routes whose client components read a field through code the compiler cannot follow (a
+ * JavaScript module outside the TypeScript project): the development check must name it,
+ * however the data reached the component.
+ */
 export function addUnchecked(): { remove(): void } {
   const dir = join(root, UNCHECKED);
   mkdirSync(dir, { recursive: true });

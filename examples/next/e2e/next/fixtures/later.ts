@@ -125,7 +125,7 @@ export default function LaterSuspended() {
   return <main><p id="shell">Shell</p><Suspense fallback={<p id="slow-loading">Loading</p>}><Slow /></Suspense></main>;
 }
 `,
-  // QA13: the reader of a streamed <Later> gone and back, and router.refresh(), before its part came.
+  // The reader of a streamed <Later> gone and back, and router.refresh(), before its part came.
   'later/Window.tsx': `'use client';
 import { Suspense, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -167,7 +167,6 @@ export default function LaterWindowBrowserPage() {
   return <main><p id="shell">Shell</p><Hydrate api={getApi()} url="/graphql"><Window /></Hydrate></main>;
 }
 `,
-  // The start of the <Later> pages' navigations: links without a prefetch, and full prefetches on click.
   // A server component that throws once the first part was sent; redirect() and notFound(); the edge runtime.
   'later/throws/page.tsx': `import { Suspense } from 'react';
 import { getApi } from '../../../../api';
@@ -269,6 +268,7 @@ export default async function LaterEdgePage() {
   );
 }
 `,
+  // The start of the <Later> pages' navigations: links without a prefetch, and full prefetches on click.
   'later/start/page.tsx': `import Link from 'next/link';
 import { Prefetch } from '../Prefetch';
 

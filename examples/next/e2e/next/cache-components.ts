@@ -46,12 +46,6 @@ async function sharedApiCached(server: Server): Promise<void> {
   expect(await log(server)).toEqual([]);
 }
 
-/**
- * Cache Components around a fetch in parts. A shared `'use cache'` stores the complete result:
- * the part held, the entry waits for it, and another visitor's request is answered from the
- * entry, part and all, asking nothing. A runtime prefetch (`next-router-prefetch: 2`) of a
- * `'use cache: private'` waits for the part and holds it.
- */
 /** The ids of a `<Later>` page under 'use cache' that a response's HTML has, outside React's hidden streamed content. */
 const CACHED_IDS = ['hole', 'title', 'pending', 'comments', 'failed', 'cached-error'];
 function cachedIdsIn(html: string): string {
@@ -104,6 +98,12 @@ async function cachedLaterFails(server: Server, browser: Browser): Promise<Recor
   return seen;
 }
 
+/**
+ * Cache Components around a fetch in parts. A shared `'use cache'` stores the complete result:
+ * the part held, the entry waits for it, and another visitor's request is answered from the
+ * entry, part and all, asking nothing. A runtime prefetch (`next-router-prefetch: 2`) of a
+ * `'use cache: private'` waits for the part and holds it.
+ */
 async function cachesLater(server: Server): Promise<void> {
   const html = (path: string, member: string) => fetch(server.url + path, { headers: { cookie: `member=${member}` } }).then((response) => response.text());
   // The shared cache: filled while the part is held, then a request it answers.
