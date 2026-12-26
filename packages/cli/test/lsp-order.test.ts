@@ -288,14 +288,13 @@ describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiq
         await client.request('tactiql/release', null);
         expect((await second.reply).error).toBeUndefined();
         // Find references waits for the whole check of the texts (asked for now), held, which runs in place of the file stage.
-        const answered = references.reply.then((reply) => reply);
         let replied = false;
-        void answered.then(() => (replied = true));
+        void references.reply.then(() => (replied = true));
         expect((await held(client, mark)).stage).toBe('full');
         expect(replied).toBe(false);
         mark = client.mark;
         await client.request('tactiql/release', null);
-        expect((await answered).error).toBeUndefined();
+        expect((await references.reply).error).toBeUndefined();
         expect(await asked(client)).toBe(before + 2);
         // The whole check covered the file stage: none waits, and the next job is the module stage of what is typed next.
         client.change(item, 3, `${ITEM}\n// typed again\n`);

@@ -2,7 +2,7 @@
  * A nested feed read again by the path each parent took (no `node()`, no key lookup): its own
  * pages operation is never sent and has no document, so it is in no list of operations that
  * commands parse documents from; `check().unsent` names it with the operations that send its
- * pages. Every command runs on such an app, with Graphcache listed in package.json and
+ * pages. Every command runs on such an app, with `graphcache: true` in the config and
  * without: check, codegen --snapshot, print of a mutation with a patch, print --json, persist,
  * diff. And the command boundary: a throw in tactiql itself is said by what it was doing, as a
  * bug to report, with the stack only under TACTIQL_DEBUG=1.

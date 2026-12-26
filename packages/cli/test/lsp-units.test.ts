@@ -176,12 +176,12 @@ describe('the publisher', () => {
         column: at + 1,
         message: 'A read',
         related: [{ file: caller, start, end, line: 1, column: start + 1, message: 'Caller' }],
-      } as Diagnostic,
+      },
       range: new LineIndex(item).range(at, at + 6),
       related: [{ file: caller, range: new LineIndex(text).range(start, end), message: 'Caller' }],
       edits: [],
       texts: {},
-    } as unknown as WireDiagnostic;
+    };
     const documents = new Map<string, Document>([
       [owner, { uri: pathToFileURL(owner).href, path: owner, version: 1, text: item, overlaid: false }],
       [caller, { uri: pathToFileURL(caller).href, path: caller, version: 1, text, overlaid: false }],

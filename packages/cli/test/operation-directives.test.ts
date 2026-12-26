@@ -33,10 +33,9 @@ function project(name: string, operationDirectives: Record<string, string[]>): s
   copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
   copyFileSync(join(app, 'tsconfig.json'), join(root, 'tsconfig.json'));
   for (const file of ['jsx.d.ts', 'modules.d.ts']) copyFileSync(join(app, 'src', file), join(root, 'src', file));
-  copyFileSync(join(fixture, 'src', 'directives', 'writes.tsx'), join(root, 'src', 'writes.tsx'));
   writeFileSync(
     join(root, 'src', 'writes.tsx'),
-    readFileSync(join(root, 'src', 'writes.tsx'), 'utf8').replace("'../graphql'", "'./graphql'"),
+    readFileSync(join(fixture, 'src', 'directives', 'writes.tsx'), 'utf8').replace("'../graphql'", "'./graphql'"),
   );
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name, private: true }));
   // The runtime, which the generated module imports its types from (without it: TACTIQL1353).

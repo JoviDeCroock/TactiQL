@@ -98,10 +98,8 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
         ]);
 
         mark = client.mark;
-        const sent = performance.now();
         client.change(item, 2, UNCALLED);
         const module = await client.checked('module', mark);
-        const latency = performance.now() - sent;
         expect(module.uris).toEqual([uri]);
         const first = client.last(uri, mark);
         expect(first.version).toBe(2);
@@ -115,9 +113,6 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
         expect(linked.uris).toEqual([uri]);
         expect(codes(client.last(uri, mark).diagnostics)).toEqual(['TACTIQL1002']);
         expect(readFileSync(item, 'utf8')).toBe(ITEM);
-        console.log(
-          `[lsp ${backend}] change to the module stage's publication: ${Math.round(latency)} ms (module job ${module.ms} ms, linked job ${linked.ms} ms)`,
-        );
 
         mark = client.mark;
         client.change(item, 3, ITEM);
