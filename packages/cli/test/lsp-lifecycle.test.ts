@@ -48,24 +48,12 @@ const live = (pid: number) =>
     .filter((child) => !child.stat.startsWith('Z'))
     .map((child) => child.pid);
 
-describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (backend) => {
-  const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
+describe('the checkers of tactiql lsp', () => {
   /**
-   * The backend each test runs on: one, alternating. Starting, restarting and stopping checkers is the
+   * A project on one backend, alternating. Starting, restarting and stopping checkers is the
    * server's, the same for either backend's checker process.
    */
-  const backendOf = {
-    malformed: 'tsrs',
-    restartsTogether: 'typescript',
-    openedWhileShuttingDown: 'tsrs',
-    endsCheck: 'typescript',
-    schemaWarning: 'tsrs',
-    jobFails: 'tsrs',
-    failsAgain: 'typescript',
-    closedWhileStarting: 'tsrs',
-  } as const satisfies Record<string, BackendName>;
-  /** Whether the test runs on this backend (`backendOf`). */
-  const on = (test: keyof typeof backendOf) => backendOf[test] === backend;
+  const project = (name: string, backend: BackendName) => copyTodos(join(scratch, name), backend);
 
   const held = (client: LspClient, stage: string, from: number) =>
     client.next(
@@ -101,11 +89,11 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
     }
   }
 
-  it.runIf(on('malformed'))(
+  it(
     'answers a question without its parameters, and a message that is no object, with an error, and goes on',
     { timeout: compileLimit(2) },
     async () => {
-      const client = new LspClient(project('single'));
+      const client = new LspClient(project('malformed', 'tsrs'));
       try {
         await client.initialize();
         for (const method of ['hover', 'references', 'codeLens', 'definition', 'inlayHint', 'codeAction']) {
@@ -134,11 +122,11 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
     },
   );
 
-  it.runIf(on('restartsTogether'))(
+  it(
     'starts one checker for restarts that come together: two watched files in one notification, two documents opened in one read after a crash',
     { timeout: compileLimit(8) },
     async () => {
-      const root = project('single');
+      const root = project('single', 'typescript');
       // A config that ends the worker it is loaded in once a file named crash is there.
       rmSync(join(root, 'tactiql.config.json'));
       writeFileSync(
@@ -147,7 +135,7 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
           "import { existsSync } from 'node:fs';",
           "const crash = new URL('./crash', import.meta.url);",
           'setInterval(() => { if (existsSync(crash)) process.exit(3); }, 10).unref();',
-          `export default { schema: 'schema.graphql', output: 'src/graphql.ts', persisted: true, backend: '${backend}' };`,
+          `export default { schema: 'schema.graphql', output: 'src/graphql.ts', persisted: true, backend: 'typescript' };`,
           '',
         ].join('\n'),
       );
@@ -198,11 +186,11 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
     },
   );
 
-  it.runIf(on('openedWhileShuttingDown'))(
+  it(
     'gives a document opened while its project shuts down a new project, whose diagnostics the old one does not clear',
     { timeout: compileLimit(8) },
     async () => {
-      const root = project('reopen');
+      const root = project('reopen', 'tsrs');
       const item = join(root, 'src', 'TodoItem.tsx');
       const uri = uriOf(item);
       const client = new LspClient(root);
@@ -239,11 +227,11 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
     },
   );
 
-  it.runIf(on('endsCheck'))(
+  it(
     'ends a check that runs when the project restarts or shuts down: nothing of it is published, no checker is left',
     { timeout: compileLimit(4) },
     async () => {
-      const root = project('cut');
+      const root = project('cut', 'typescript');
       const item = join(root, 'src', 'TodoItem.tsx');
       const uri = uriOf(item);
       const client = new LspClient(root);
@@ -289,11 +277,11 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
     },
   );
 
-  it.runIf(on('jobFails'))(
+  it(
     "gives a job that fails (its update refused) again on the same worker: after no change and after an edit under another spelling of the file, what is published is a fresh compiler's",
     { timeout: compileLimit(8) },
     async () => {
-      const root = project('fails');
+      const root = project('fails', 'tsrs');
       const item = join(root, 'src', 'TodoItem.tsx');
       // The file under another spelling: in another case where the volume ignores case (one file, two URIs).
       const spelled = join(root, 'src', 'todoitem.tsx');
@@ -344,11 +332,11 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
     },
   );
 
-  it.runIf(on('failsAgain'))(
+  it(
     'says once when the job fails again, answers a hover with nothing, and gives the jobs again at the next change, on the same worker',
     { timeout: compileLimit(8) },
     async () => {
-      const root = project('fails-again');
+      const root = project('fails-again', 'typescript');
       const item = join(root, 'src', 'TodoItem.tsx');
       const uri = uriOf(item);
       const client = new LspClient(root);
@@ -399,11 +387,11 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
     },
   );
 
-  it.runIf(on('closedWhileStarting'))(
+  it(
     'leaves no checker when its project restarts or shuts down while it starts',
     { timeout: compileLimit(6) },
     async () => {
-      const root = project('starting');
+      const root = project('starting', 'tsrs');
       const item = join(root, 'src', 'TodoItem.tsx');
       const uri = uriOf(item);
       const configChanged = {
@@ -438,11 +426,11 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
     },
   );
 
-  it.runIf(on('schemaWarning'))(
+  it(
     'warns once per start when the schema module on disk is not what codegen writes, and says nothing once it is',
     { timeout: compileLimit(8) },
     async () => {
-      const root = project('stale');
+      const root = project('stale', 'tsrs');
       const output = join(root, 'src', 'graphql.ts');
       const generated = generatedFiles(await loadConfig(root)).find((file) => file.path === output)!.code;
       writeFileSync(output, generated.replace('export', '// export'));

@@ -24,30 +24,23 @@ const read = (text: string) => text.indexOf('user.name') + 'user.'.length;
 
 type Location = { uri: string; range: Range };
 
-describe.each(['typescript', 'tsrs'])('go to definition in tactiql lsp on %s', (backend) => {
+describe('go to definition in tactiql lsp', () => {
   /**
-   * The backend each test runs on: one, alternating. The compiler's schemaAt, which finds the field, is tested on both;
+   * A project on one backend, alternating. The compiler's schemaAt, which finds the field, is tested on both;
    * here the server places it in the texts, the same whatever checker answers.
    */
-  const backendOf = {
-    moves: 'typescript',
-    marks: 'tsrs',
-    introspection: 'typescript',
-    otherCase: 'tsrs',
-  } as const satisfies Record<string, BackendName>;
-  const on = (test: keyof typeof backendOf) => backendOf[test] === backend;
-  const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
+  const project = (name: string, backend: BackendName) => copyTodos(join(scratch, name), backend);
   const definition = (client: LspClient, file: string, text: string, offset: number) =>
     client.request<Location[] | null>('textDocument/definition', {
       textDocument: { uri: uriOf(file) },
       position: positionAt(text, offset),
     });
 
-  it.runIf(on('moves'))(
+  it(
     'goes from a read and from its generated member to the field in the schema file, also after an edit that moves the read',
     { timeout: compileLimit(12) },
     async () => {
-      const root = project('moves');
+      const root = project('moves', 'typescript');
       const item = join(root, 'src', 'TodoItem.tsx');
       const generated = join(root, 'src', 'graphql.ts');
       const types = readFileSync(generated, 'utf8');
@@ -81,11 +74,11 @@ describe.each(['typescript', 'tsrs'])('go to definition in tactiql lsp on %s', (
     },
   );
 
-  it.runIf(on('otherCase'))(
+  it(
     'names the schema file the config spells in another case as it is on disk, the file the editor opens',
     { timeout: compileLimit(10) },
     async () => {
-      const root = project('other-case');
+      const root = project('other-case', 'tsrs');
       const schemaFile = join(root, 'schema.graphql');
       // Only where the volume ignores case: elsewhere the config names no file.
       if (!existsSync(join(root, 'Schema.GraphQL'))) return;
@@ -117,11 +110,11 @@ describe.each(['typescript', 'tsrs'])('go to definition in tactiql lsp on %s', (
     },
   );
 
-  it.runIf(on('marks'))(
+  it(
     'places the field in a schema file and reads a module that start with a byte order mark (CR LF line ends)',
     { timeout: compileLimit(10) },
     async () => {
-      const root = project('marks');
+      const root = project('marks', 'tsrs');
       const item = join(root, 'src', 'TodoItem.tsx');
       const file = join(root, 'schema.graphql');
       const schema = MARK + readFileSync(file, 'utf8').replace(/\r?\n/g, '\r\n');
@@ -148,11 +141,11 @@ describe.each(['typescript', 'tsrs'])('go to definition in tactiql lsp on %s', (
     },
   );
 
-  it.runIf(on('introspection'))(
+  it(
     'answers nothing for a schema read from an introspection result, which has no line of the field',
     { timeout: compileLimit(10) },
     async () => {
-      const root = project('introspection');
+      const root = project('introspection', 'typescript');
       const item = join(root, 'src', 'TodoItem.tsx');
       const graphql = createRequire(join(todos, 'package.json'))('graphql') as {
         buildSchema(sdl: string): unknown;
