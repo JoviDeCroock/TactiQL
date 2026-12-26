@@ -72,7 +72,7 @@ function argumentsKey(args: unknown, defaults: ListAt['defaults']): string {
 }
 
 const filled = (value: unknown, steps: readonly string[], fallback: unknown): unknown => {
-  if (!isObject(value) || Array.isArray(value)) return value;
+  if (!isObject(value)) return value;
   const [step, ...rest] = steps as [string, ...string[]];
   if (!rest.length) return value[step] === undefined ? { ...value, [step]: fallback } : value;
   const inner = value[step];

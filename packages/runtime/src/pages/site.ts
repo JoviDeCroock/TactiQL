@@ -12,7 +12,7 @@ import { feedError } from '../errors.ts';
 import { lastWrite } from '../ledger.ts';
 import { every } from '../bindings/polling.ts';
 import type { PagesSource, RequestPolicy } from '../pages.ts';
-import { type Callbacks, deferred, type Deferred, type Feed, NO_ERROR, type Page, type Pager, type Refresh, type Site } from './feed.ts';
+import { type Callbacks, deferred, type Deferred, type Feed, type Page, type Pager, type Refresh, type Site } from './feed.ts';
 import { sameParam } from './lists.ts';
 import { chainOf, shownData } from './values.ts';
 import { close, consistency, open, pageFor, pageWhy, request, RETRY, type Why } from './requests.ts';
@@ -44,7 +44,7 @@ export const startFeed = (pager: Pager, client: Client, artifact: OperationArtif
     pages: [],
     shown: undefined,
     wanted: undefined,
-    error: NO_ERROR,
+    error: undefined,
     refresh: undefined,
     failedKeys: new Set(),
     active: false,
@@ -179,7 +179,7 @@ export const loadMore = (site: Site): Promise<void> => {
     // Pages that failed to refresh are asked again first; the list stays until they are in.
   } else {
     if (!feed.shown?.hasMore) return Promise.resolve();
-    feed.error = NO_ERROR;
+    feed.error = undefined;
     feed.wanted = wanted;
     askRemoved(feed);
   }
@@ -210,7 +210,7 @@ const askRemoved = (feed: Feed) => {
 const askFailed = (feed: Feed, wanted: Deferred, why: (page: Page) => Why): boolean => {
   const failed = feed.pages.filter((page) => page.failed);
   if (!failed.length) return false;
-  feed.error = NO_ERROR;
+  feed.error = undefined;
   for (const page of failed) {
     page.failed = undefined;
     if (feed.active) request(feed, page, 'network-only', why(page));
@@ -244,7 +244,7 @@ export const retry = (site: Site): Promise<void> => {
   const wanted = deferred();
   if (!askFailed(feed, wanted, () => RETRY)) {
     // The page that failed was never on screen and was dropped: the feed ends before it.
-    feed.error = NO_ERROR;
+    feed.error = undefined;
     wanted.resolve();
   }
   settleOutside(feed);
@@ -281,7 +281,7 @@ export const refetchPages = (site: Site, policy: RequestPolicy): Promise<void> =
   // write. This one replaces it, and its callers wait for this one (as `refetch(query)`).
   if (replaced) refresh.promise.then(replaced.resolve, replaced.reject);
   feed.refresh = refresh;
-  feed.error = NO_ERROR;
+  feed.error = undefined;
   feed.strayed = false;
   for (const page of feed.pages) {
     page.failed = undefined;
@@ -317,8 +317,8 @@ export const poll = (site: Site, feed: Feed, interval: number | undefined): (() 
     because({ reason: 'refetch', cause: { name: 'poll' } }, () => settleOutside(feed));
     return refresh.promise.then(() => {
       // In again: what failed before does not any more.
-      if (feed.error !== NO_ERROR && !feed.pages.some((page) => page.failed)) {
-        feed.error = NO_ERROR;
+      if (feed.error !== undefined && !feed.pages.some((page) => page.failed)) {
+        feed.error = undefined;
         site.update();
       }
     });

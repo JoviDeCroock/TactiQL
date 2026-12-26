@@ -129,8 +129,7 @@ export function whenRead(client: Client, key: number, callback: () => void): voi
   if (!state || (state.reading.get(key) ?? 0) > 1) return callback();
   let waiters = state.readWaiters.get(key);
   if (!waiters) state.readWaiters.set(key, (waiters = new Set()));
-  const waiter = () => ((state.reading.get(key) ?? 0) > 1 ? callback() : whenRead(client, key, callback));
-  waiters.add(waiter);
+  waiters.add(() => whenRead(client, key, callback));
 }
 
 /** A reader left: with none left, a refresh of restored data on its way is let go of by urql, and owed to the next reader. */

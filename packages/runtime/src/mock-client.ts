@@ -239,7 +239,7 @@ const named = (type: string) => type.replace(/[[\]!]/g, '');
 class Executor {
   private readonly table: SchemaTable;
   private readonly report: (error: FixtureError) => void;
-  constructor(table: SchemaTable, report: (error: FixtureError) => void = () => {}) {
+  constructor(table: SchemaTable, report: (error: FixtureError) => void) {
     this.table = table;
     this.report = report;
   }

@@ -155,11 +155,11 @@ function reexecute(store: Store, key: number): void {
   // Asked again for one mutation: that is why. For several (the mutations of a contest, asked
   // once after the last answered), the latest call's. A key that shows a field of its `patch`
   // the result does not carry says which (`cause.rule`).
-  const only = overlays.length ? overlays.reduce((latest, each) => (each.seq > latest.seq ? each : latest)) : undefined;
+  const only = overlays.reduce((latest, each) => (each.seq > latest.seq ? each : latest));
   const ask = (view: View, data: unknown) => {
     // An event the answer said otherwise of carries its rule in `why` (see `answeredOver`).
-    const rule = only && !only.unsure && (only.rules?.get(key) ?? overlayRule(store, only, data));
-    const why = rule && only!.why?.cause ? { ...only!.why, cause: { ...only!.why.cause, rule } } : only?.why;
+    const rule = !only.unsure && (only.rules?.get(key) ?? overlayRule(store, only, data));
+    const why = rule && only.why?.cause ? { ...only.why, cause: { ...only.why.cause, rule } } : only.why;
     return why ? because(why, () => view.reexecute(key)) : view.reexecute(key);
   };
   for (const view of store.views) {

@@ -598,12 +598,6 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     };
   };
 
-  /**
-   * Every piece of data `startQuery()` and `startPages()` hand out passes here: the
-   * development guard wraps it.
-   */
-  const handOut = (data: unknown, artifact: OperationArtifact, variables: Record<string, unknown>): unknown => guardData(data, artifact, variables);
-
   /** Remembers which call site showed a query's data, so `refetch` can find what to run again. */
   const remember = (value: unknown, data: unknown, site: QuerySite, request: Fetch) => {
     if (typeof data !== 'object' || data === null) return;
@@ -651,9 +645,9 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       const stopParts = hearParts(client, key, listener);
       return { latest, stop: () => { stopParts(); stopAnswers(); } };
     },
-    handOut,
-    queryContext: (client, artifact) => queryContext(client, artifact),
-    toDocument: (artifact) => toDocument(artifact),
+    handOut: guardData,
+    queryContext,
+    toDocument,
     skipped: skippedBy,
     sameShape,
     useHydrating: hooks.useHydrating,
@@ -1052,7 +1046,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       useLayoutEffect(() => () => {}, [site, client, key, held, parts]);
       // In place of the render after a hydrating one (below): an empty root is the same on the server.
       useLayoutEffect(() => () => {}, [hydratingHTML]);
-      const value = handOut(empty, artifact, variables);
+      const value = guardData(empty, artifact, variables);
       handed.set(value as object, NOT_STALE);
       rememberSkipped(value);
       if (!read) return value;
@@ -1268,7 +1262,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     } else staleSites?.delete(site);
     // Stale data was fetched with the earlier variables: the guard compares reads with those, and
     // does not check the arguments of reads made on it (they are the new ones).
-    const value = handOut(patched, artifact, good.variables);
+    const value = guardData(patched, artifact, good.variables);
     markStale(value, stale);
     // Asked again for these arguments while they show: not for data of earlier ones (`isStale`'s), not
     // on the server, nor in the render that hydrates the server's HTML (it shows what the server did).

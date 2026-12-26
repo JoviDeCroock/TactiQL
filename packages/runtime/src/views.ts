@@ -21,8 +21,6 @@ export type { EventLists, Pending, Received, Request };
 import { features, notInstalled } from './features.ts';
 import { onScreen } from './reasons.ts';
 
-declare const process: { env: { NODE_ENV?: string } };
-
 type DocumentNode = Operation['query'];
 
 /** A query's variables and document, which an insert's list is compared with. */
@@ -406,8 +404,7 @@ function checkSoon(screen: Screen): void {
       if (!decided) continue;
       for (const [key] of view.shown()) {
         if (decided.has(key) || view.loading(key)) continue;
-        const record = screen.retired.size ? retiredOf(screen, key) : undefined;
-        if (record) dropRetired(screen, key);
+        dropRetired(screen, key);
         decided.add(key);
       }
     }

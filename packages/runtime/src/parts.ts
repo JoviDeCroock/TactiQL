@@ -675,10 +675,6 @@ const partKeys = new WeakMap<OperationArtifact, Map<string, { all: Set<string>; 
 const conditional = (selection: { directives?: readonly { name: { value: string } }[] | undefined }) =>
   !!selection.directives?.some((directive) => directive.name.value === 'include' || directive.name.value === 'skip');
 
-function keysOf(artifact: OperationArtifact, part: OperationPart): Set<string> {
-  return partKeysOf(artifact, part).all;
-}
-
 function partKeysOf(artifact: OperationArtifact, part: OperationPart): { all: Set<string>; certain: Set<string> } {
   let byLabel = partKeys.get(artifact);
   if (!byLabel) partKeys.set(artifact, (byLabel = new Map()));
@@ -746,7 +742,7 @@ const onPath = (path: readonly string[], partPath: readonly string[]) =>
 // yet (or that did not come), not as a field the operation does not select. Production has no guard.
 if (process.env.NODE_ENV !== 'production') notePartKeys((object, path, artifact, key) => {
   for (const part of artifact.parts ?? []) {
-    if (!onPath(path, part.path) || !keysOf(artifact, part).has(key)) continue;
+    if (!onPath(path, part.path) || !partKeysOf(artifact, part).all.has(key)) continue;
     const place = places_.get(object)?.find((candidate) => candidate.label === part.label);
     const response = place ? responses.get(place.client)?.get(place.key) : undefined;
     const where = path.length ? ` at ${path.join('.')}` : '';

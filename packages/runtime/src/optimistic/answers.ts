@@ -33,7 +33,7 @@ export function received(client: Client, key: number, result: Received): void {
   fresh(store, key, result);
   if (result.operation) store.policies.set(key, result.operation.context?.requestPolicy);
   if (store.patchedAt.size || store.fieldsPatchedAt.size) checkSoon(store);
-  if (!store?.overlays.length || result.stale) return;
+  if (!store.overlays.length || result.stale) return;
   const state = keyState(store, key);
   const stamp = result.operation?.context.tactiqlStamp as Stamp | undefined;
   let at = -1;
@@ -114,7 +114,7 @@ export function received(client: Client, key: number, result: Received): void {
 export function answered(client: Client, key: number, result: Received): void {
   const store = storeOf(client);
   fresh(store, key, result);
-  if (!store?.overlays.length || result.stale || result.error || result.data == null) return;
+  if (!store.overlays.length || result.stale || result.error || result.data == null) return;
   if ((result.operation?.context.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit') return;
   const stamp = result.operation?.context.tactiqlStamp as Stamp | undefined;
   const state = keyState(store, key);
@@ -297,7 +297,7 @@ function listsOfType(data: unknown, type: string, keys: readonly string[]): stri
  * one whose answer was counted already (`answered`, the cache has it), while another
  * request is on its way.
  */
-function requestOf(state: KeyState, at: number, counted: readonly number[] = []): number {
+function requestOf(state: KeyState, at: number, counted: readonly number[]): number {
   if (state.pending.has(at) && !counted.includes(at)) return at;
   let oldest: number | undefined;
   for (const pending of state.pending) if (pending < at && !counted.includes(pending) && (oldest === undefined || pending < oldest)) oldest = pending;
@@ -312,7 +312,7 @@ function requestOf(state: KeyState, at: number, counted: readonly number[] = [])
  * The oldest request on its way for the key other than `at`, or -1 (from before) when there
  * is none; one whose answer was counted already only when no other is on its way.
  */
-function oldestBut(state: KeyState, at: number, counted: readonly number[] = []): number {
+function oldestBut(state: KeyState, at: number, counted: readonly number[]): number {
   let oldest = -1;
   for (const pending of state.pending) if (pending !== at && !counted.includes(pending) && (oldest < 0 || pending < oldest)) oldest = pending;
   if (oldest >= 0) return oldest;
