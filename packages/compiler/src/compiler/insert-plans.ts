@@ -8,7 +8,8 @@ import '../analysis/analysis-frames.ts';
 import { printArguments, codeValue } from '../shared/print.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
-import { createSelectionSet, type ArgValue, type DataSource, type InsertCheck, type ValueCheck, type OperationIR, type SelectionSet, type WrittenObject } from '../ir.ts';
+import { createSelectionSet, dependsOnVariable, type DataSource, type InsertCheck, type ValueCheck, type OperationIR, type SelectionSet, type WrittenObject } from '../ir.ts';
+import { cloneSet } from '../link/link-functions.ts';
 import { compareText, type ListRead, type DataView, type Source, type ConnectionReads } from './compiler-types.ts';
 import { Edits } from './edits.ts';
 
@@ -109,17 +110,8 @@ export abstract class InsertPlans extends Edits {
     const checks = (operation.inserts ?? []).filter((check) => check.event);
     const rootField = [...operation.set.fields.values()][0];
     if (!checks.length || !rootField?.set) return { operation, diagnostics };
-    const copy = (set: SelectionSet): SelectionSet => ({
-      type: set.type,
-      fields: new Map([...set.fields].map(([key, field]) => [key, { ...field, set: field.set && copy(field.set) }])),
-      inline: new Map([...set.inline].map(([type, inline]) => [type, copy(inline)])),
-      spreads: new Map(set.spreads),
-    });
-    const top = copy(rootField.set);
+    const top = cloneSet(rootField.set);
     const reported = new Set<string>();
-    /** A variable anywhere in an argument's value: the reader's own, which the event cannot be asked with. */
-    const variable = (value: ArgValue): boolean =>
-      value.kind === 'variable' || (value.kind === 'list' && value.items.some(variable)) || (value.kind === 'object' && value.fields.some((field) => variable(field.value)));
     for (const check of checks) {
       // The object of each event: the field's own value, or the payload's field that is it.
       let object = top;
@@ -142,7 +134,8 @@ export abstract class InsertPlans extends Edits {
           const reader = read.readers[0]!;
           const node = reader.set.fields.get(key);
           if (!node) continue;
-          if (node.args.some((arg) => variable(arg.value))) {
+          // A variable is the reader's own, which the event cannot be asked with.
+          if (node.args.some(dependsOnVariable)) {
             const id = `${check.into}:${prefix}${key}`;
             if (reported.has(id) || !check.at) continue;
             reported.add(id);
@@ -217,13 +210,7 @@ export abstract class InsertPlans extends Edits {
     const rootField = [...operation.set.fields.values()][0];
     const returned = rootField && this.schema.mutationType ? this.schema.field(this.schema.mutationType, rootField.name) : undefined;
     if (!checks.length || !rootField?.set || !returned || isListType(getNullableType(returned.type))) return { operation, unselected, carried };
-    const copy = (set: SelectionSet): SelectionSet => ({
-      type: set.type,
-      fields: new Map([...set.fields].map(([key, field]) => [key, { ...field, set: field.set && copy(field.set) }])),
-      inline: new Map([...set.inline].map(([type, inline]) => [type, copy(inline)])),
-      spreads: new Map(set.spreads),
-    });
-    const top = copy(rootField.set);
+    const top = cloneSet(rootField.set);
     const note = 'selected for the inserted value';
     let skipped: string[] = [];
     /** `written`: the value's objects at this place, each form of it (a literal, a branch of a condition); `at`: its path from the item. */
@@ -685,19 +672,15 @@ export abstract class InsertPlans extends Edits {
    */
   private valueArguments(operation: OperationIR, check: ValueCheck, analysis: ModuleAnalysis, readers: Set<string>, describe: (source: Source) => { text: string }): Diagnostic[] {
     const out: Diagnostic[] = [];
-    const applies = (condition: string, type: string) => condition === type || this.schema.possibleTypes(condition).includes(type);
-    const variable = (value: ArgValue): boolean =>
-      value.kind === 'variable' || (value.kind === 'list' && value.items.some(variable)) || (value.kind === 'object' && value.fields.some((field) => variable(field.value)));
     /** The arguments of a read as code: a variable as its reader wrote it. */
-    const written = (read: ListRead) =>
-      read.field.args.map((arg) => `${arg.name}: ${codeValue(arg.value, (name) => this.writtenAs(read.root, name))}`).join(', ');
+    const written = (read: ListRead) => this.argumentsOf({ set: read.owner, root: read.root, path: read.path }, read.field.key);
     const sorted = (reads: readonly ListRead[]) => [...reads].sort((a, b) => compareText(a.root.file, b.root.file) || a.root.start - b.root.start || compareText(a.path.join('.'), b.path.join('.')));
     for (const plain of check.plain) {
       const sets = new Map<string, ListRead>();
       for (const read of sorted(this.readsOf(plain.field))) {
-        if (!read.field.args.length || !plain.owners.some((owner) => applies(read.owner.type, owner))) continue;
+        if (!read.field.args.length || !plain.owners.some((owner) => this.applies(read.owner.type, owner))) continue;
         readers.add(read.root.file);
-        const key = read.field.args.some((arg) => variable(arg.value)) ? `${read.root.file}#${read.root.name}#${read.path.join('.')}` : printArguments(read.field.args);
+        const key = read.field.args.some(dependsOnVariable) ? `${read.root.file}#${read.root.name}#${read.path.join('.')}` : printArguments(read.field.args);
         if (!sets.has(key)) sets.set(key, read);
       }
       if (sets.size < 2) continue;
@@ -726,7 +709,7 @@ export abstract class InsertPlans extends Edits {
     // A read with a variable argument at or below the field, on a type the value is written for.
     const below = (set: SelectionSet, read: ListRead, seen: Set<string>): ListRead | undefined => {
       for (const field of set.fields.values()) {
-        if (field.args.some((arg) => variable(arg.value))) return { ...read, owner: set, field, path: [...read.path, field.key] };
+        if (field.args.some(dependsOnVariable)) return { ...read, owner: set, field, path: [...read.path, field.key] };
         if (field.set) {
           const deeper = below(field.set, { ...read, path: [...read.path, field.key] }, seen);
           if (deeper) return deeper;
@@ -746,8 +729,8 @@ export abstract class InsertPlans extends Edits {
       return undefined;
     };
     for (const read of sorted(this.readsOf(check.field))) {
-      if (!check.parents.some((parent) => applies(read.owner.type, parent))) continue;
-      const found = read.field.args.some((arg) => variable(arg.value)) ? read : read.field.set && below(read.field.set, read, new Set());
+      if (!check.parents.some((parent) => this.applies(read.owner.type, parent))) continue;
+      const found = read.field.args.some(dependsOnVariable) ? read : read.field.set && below(read.field.set, read, new Set());
       if (!found) continue;
       kept(check.start, check.end, check.where, check.path, found);
       break;
