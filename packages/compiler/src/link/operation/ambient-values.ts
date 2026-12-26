@@ -4,8 +4,9 @@
 import { basename } from 'node:path';
 import { codes } from '../../diagnostics/diagnostics.ts';
 import { atomicText, computedKey, computedText, constant, joinParts, mixedArgumentAdvice, walkSelectionSets, type ArgValue, type ComputedArgument, type FragmentArgument, type FragmentIR, type JsLiteral, type PassedValue, type ProviderSite, type RootIR, type SelectionSet, type SpreadNode, type AmbientValue, type AmbientLive, type AmbientPlace, type AmbientWrite, ambientBindingKey, ambientKey } from '../../ir.ts';
+import { graphqlName } from '../../project/module-names.ts';
 import { literalToValue, placeholderFor, truthy } from '../../shared/literal.ts';
-import { ambientDefaulted, ambientRead, asComputed, bySite, composed, evaluate, graphqlName, leafArgument, leafText, lookup, MAX_PASSED_THROUGH, sameArgument, TRUE, variable, writeReaches } from '../link-functions.ts';
+import { ambientDefaulted, ambientRead, asComputed, bySite, composed, evaluate, leafArgument, leafText, lookup, MAX_PASSED_THROUGH, sameArgument, TRUE, variable, writeReaches } from '../link-functions.ts';
 import { LinkProblems } from './link-problems.ts';
 
 export abstract class AmbientBindings extends LinkProblems {

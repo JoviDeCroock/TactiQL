@@ -45,6 +45,7 @@ import { ANY_MEMBER, PROTOTYPE } from '../analysis/analyze-tables.ts';
 import { type ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import type { Ast } from '../checker/backend.ts';
 import { isIdentifierName, tokenize } from '../project/callers.ts';
+import { graphqlName } from '../project/module-names.ts';
 import type { Compiler } from '../compiler/compiler.ts';
 import type { LinkedOperation } from '../compiler/compiler-types.ts';
 import type { OperationIR, SelectionSet } from '../ir.ts';
@@ -205,11 +206,6 @@ function hasComputedName(source: Ast.SourceFile, ast: typeof Ast): boolean {
   source.forEachChild(visit);
   return found;
 }
-
-const graphqlName = (text: string): string => {
-  const name = text.replace(/[^A-Za-z0-9_]/g, '_');
-  return /^[0-9]/.test(name) ? `_${name}` : name;
-};
 
 /**
  * What can follow what in an operation's name (`createOperation`):

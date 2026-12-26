@@ -40,6 +40,7 @@ import {
   type AmbientWrite,
 } from '../ir.ts';
 import { codes, formatRecipe, infoOf, type RecipeId } from '../diagnostics/diagnostics.ts';
+import { graphqlName } from '../project/module-names.ts';
 import { codeValue, printValue } from '../shared/print.ts';
 import type { DocumentOrigin, KeyRefusalCause } from './link.ts';
 
@@ -128,10 +129,6 @@ const LINE_END = /(?:#[^\n\r]+)?(?:[\r\n]+|$)/g;
  */
 export const asSent = (text: string): string =>
   text.split(GRAPHQL_STRING).map((part, index) => (index % 2 === 0 ? part.replace(LINE_END, '\n') : part)).join('').trim();
-export const graphqlName = (text: string): string => {
-  const name = text.replace(/[^A-Za-z0-9_]/g, '_');
-  return /^[0-9]/.test(name) ? `_${name}` : name;
-};
 export const printed = (value: ArgValue | undefined): string => (value ? printValue(value) : '');
 /** The prop a fragment argument is passed as, for messages. */
 export const propOf = (arg: FragmentArgument): string => (arg.computed ? computedText(arg.computed) : arg.slot.path.at(-1) ?? arg.name);

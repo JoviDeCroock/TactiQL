@@ -48,7 +48,8 @@ import {
 } from 'graphql';
 import type { Compiler } from '../compiler/compiler.ts';
 import { compareNames } from '../shared/compare-names.ts';
-import { fieldReads, allFieldReads, type FieldRead } from './reads.ts';
+import { lineColumn } from '../shared/source-text.ts';
+import { fieldReads, allFieldReads, firstSentence, type FieldRead } from './reads.ts';
 import { notKnownSites, type NotKnownSite } from './usage.ts';
 
 export type ChangeKind =
@@ -533,7 +534,6 @@ export function requestFailures(current: GraphQLSchema, next: GraphQLSchema, req
 }
 
 const RANK: Record<Severity, number> = { breaking: 0, unknown: 1, meaning: 2, deprecated: 3, safe: 4 };
-const firstSentence = (message: string) => /^[\s\S]*?[.!?](?=\s|$)/.exec(message)?.[0] ?? message;
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 /** What the code writes into the cache: a patch, an optimistic value, an insert value. */
 const isWrite = (mention: FieldMention) => mention.kind === 'patch' || mention.kind === 'optimistic' || mention.kind === 'insert';
@@ -730,12 +730,6 @@ function classify(
     });
   }
   return impacts.sort((a, b) => RANK[a.severity] - RANK[b.severity] || compareNames(a.change.coordinate, b.change.coordinate) || compareNames(a.change.kind, b.change.kind));
-}
-
-/** Line and column (1-based) of an offset in a text. */
-function lineColumn(text: string, offset: number): { line: number; column: number } {
-  const before = text.slice(0, offset);
-  return { line: before.split('\n').length, column: offset - before.lastIndexOf('\n') };
 }
 
 /**
