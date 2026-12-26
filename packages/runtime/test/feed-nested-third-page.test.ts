@@ -8,11 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import type { OperationArtifact, Pages, PreviousPages } from '../src/index.ts';
 import { until } from './scenarios.ts';
-import './dom.ts';
-
-const react = await import('react');
-const reactDOM = await import('react-dom/client');
-const preact = await import('preact');
+import { frameworks, mount, sleep } from './framework-views.ts';
 
 const fields = '{ rows { __typename id text } next }';
 const parent: OperationArtifact = {
@@ -32,21 +28,21 @@ const pages: OperationArtifact = {
   feed: { path: ['issue'], keys: ['id'], type: 'Issue', via: 'refetchFrom' },
 };
 
-describe.each(['React StrictMode', 'Preact'] as const)('%s', (framework) => {
+describe.each(frameworks)('%s', (framework) => {
   // Each twice: a forward feed, and its `{ previous }` twin over the mirrored list (each page's
   // rows the other way round, the pages read toward the list's start), read back the forward way.
-  it.each([
+  const rows = [
     ['document cache', () => cacheExchange, 'next'],
     ['Graphcache', () => graphcache(), 'next'],
     ['document cache', () => cacheExchange, 'previous'],
     ['Graphcache', () => graphcache(), 'previous'],
-  ] as const)(
+  ] as const;
+
+  it.each(rows)(
     'keeps a nested feed consistent when its parent refreshes during page three (%s, %s)',
     async (_name, cache, direction) => {
       const mirrored = direction === 'previous';
-      const isReact = framework === 'React StrictMode';
-      const bindings = isReact ? await import('../src/react.ts') : await import('../src/preact.ts');
-      const h = (isReact ? react.createElement : preact.h) as (...args: any[]) => any;
+      const { bindings, h, StrictMode, app, commit, text: shown, unmount } = mount(framework);
       const requested: { operation: string; after: string | null }[] = [];
       let list = ['1', '2', '3', '4', '5', '6', '7'];
       let suffix = '';
@@ -116,20 +112,11 @@ describe.each(['React StrictMode', 'Preact'] as const)('%s', (framework) => {
         return h(Feed, { issue: data.issue });
       }
 
-      const container = document.createElement('div');
-      document.body.appendChild(container);
-      const root = isReact ? reactDOM.createRoot(container) : undefined;
-      const tree = h(
-        bindings.Provider,
-        { value: client },
-        h(bindings.QueryBoundary, { pending: 'loading', fallback: (error: Error) => error.message }, h(Screen)),
-      );
       try {
-        if (root) root.render(h(react.StrictMode, null, tree));
-        else preact.render(tree, container);
-        await until(() => expect(container.textContent).toBe('1,2'));
+        commit(h(StrictMode, null, app(client, h(Screen))));
+        await until(() => expect(shown()).toBe('1,2'));
         await loadMore();
-        await until(() => expect(container.textContent).toBe('1,2,3,4'));
+        await until(() => expect(shown()).toBe('1,2,3,4'));
         const more = loadMore();
         await until(() => expect(requested.at(-1)?.after).toBe('4'));
         list = ['0', ...list];
@@ -137,19 +124,77 @@ describe.each(['React StrictMode', 'Preact'] as const)('%s', (framework) => {
         const refreshed = bindings.refetch(rootQuery);
         await refreshed;
         await more;
-        await until(() => expect(container.textContent).toBe('0!,1!,2!,3!,4!,5!'));
+        await until(() => expect(shown()).toBe('0!,1!,2!,3!,4!,5!'));
         release();
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        expect(container.textContent).toBe('0!,1!,2!,3!,4!,5!');
+        await sleep(20);
+        expect(shown()).toBe('0!,1!,2!,3!,4!,5!');
         expect([...new Set(seen.map((text) => text.replaceAll('!', '')))]).toEqual(['1,2', '1,2,3,4', '0,1,2,3,4,5']);
         expect(requested.map(({ after }) => after)).toEqual([null, '2', '4', null, '1', '3']);
       } finally {
-        if (root) root.unmount();
-        else preact.render(null, container);
-        container.remove();
+        unmount();
         release();
       }
     },
     compileLimit(1),
+  );
+
+  // A parent refetch that succeeds with unchanged data clears a direct nested feed's first-page errors.
+  it.each(rows)(
+    'clears a nested first-page error after the parent returns identical data without errors (%s, %s)',
+    async (_name, cache, direction) => {
+      const { bindings, h, StrictMode, app, commit, text: shown, unmount } = mount(framework);
+      const data = {
+        issue: {
+          __typename: 'Issue',
+          id: 'issue-1',
+          comments: {
+            __typename: 'Comments',
+            rows: [{ __typename: 'Comment', id: '1', text: null }],
+            next: null,
+          },
+        },
+      };
+      let failed = true;
+      const client = new Client({
+        url: 'http://localhost/graphql',
+        exchanges: [cache(), fetchExchange],
+        fetch: async () =>
+          Response.json({
+            data,
+            ...(failed
+              ? { errors: [{ message: 'comment text failed', path: ['issue', 'comments', 'rows', 0, 'text'] }] }
+              : {}),
+          }),
+      });
+
+      type Issue = { comments: { rows: { text: string | null }[] } };
+      let rootQuery: unknown;
+      function Screen() {
+        const result = bindings.startQuery(parent, {}, { partial: true }) as { issue: Issue };
+        rootQuery = result;
+        const feed = bindings.startPages(
+          pages,
+          (after: unknown = null) => [{ after }, after],
+          result.issue,
+          (source: Issue) => source.comments,
+          direction === 'previous' ? { previous: () => null } : () => null,
+          { partial: true },
+        );
+        const parentErrors = bindings.errorsOf(result).length;
+        const feedErrors = bindings.errorsOf(feed).length;
+        return h('p', null, `${parentErrors}/${feedErrors}`);
+      }
+
+      try {
+        commit(h(StrictMode, null, app(client, h(Screen))));
+        await until(() => expect(shown()).toBe('1/1'));
+        failed = false;
+        await bindings.refetch(rootQuery);
+        await until(() => expect(shown()).toMatch(/^0\//));
+        expect(shown()).toBe('0/0');
+      } finally {
+        unmount();
+      }
+    },
   );
 });
