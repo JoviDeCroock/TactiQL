@@ -364,14 +364,8 @@ type Run = (artifact: OperationArtifact, variables: Record<string, unknown>, opt
  * does not ship them. Found at the call: an api made before the module that calls one loads
  * calls it once it is in.
  */
-export interface ApiCalls {
-  preload: typeof preload;
-  pages: typeof pages;
-  watch: typeof watch;
-  setDirectives: typeof setDirectives;
-}
-
-export const apiCalls: ApiCalls = { preload, pages, watch, setDirectives };
+export const apiCalls = { preload, pages, watch, setDirectives };
+export type ApiCalls = typeof apiCalls;
 
 function apiCallsFor(call: string): ApiCalls {
   if (!features.api) throw notInstalled(call, '@tactiql/runtime/api-calls', 'installApiCalls()');
