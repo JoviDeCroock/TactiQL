@@ -137,8 +137,8 @@ export function spreadsByReference(mod: ModuleAnalysis, node: CallLike, inputs: 
       // `todos.map(helpers.byText)`: a function of the project the compiler does not follow to by name is each one it may be.
       // (And one a library call made, held in a const, `const done = matches({ done: true })`: as the call written here.)
       if (!input.nested && input.name === undefined && isCallLike(mod, node) &&
-          (mayBeProjectFunction(mod, expression) || madeByCall(mod, expression)) &&
-          ((external ??= isExternalCallLike(mod, node)) || (!fn?.body && helperCalls(mod, node, input))) && rowsHandedAt(mod, node, input).length) {
+          (mayBeProjectFunction(mod, expression) || typedFunction(mod, expression) || madeByCall(mod, expression)) &&
+          ((external ??= isExternalCallLike(mod, node)) || (!fn?.body && helperCalls(mod, node, input))) && rowsHandedAt(mod, node, input).size) {
         spreadPicked(mod, node, input, expression, inputs, receiver, true);
       } else if (fn && !(external ??= isExternalCallLike(mod, node))) {
         const others = inputs.filter((other) => other !== input && !other.spread && !isFunctionLiteral(mod, other.expression)).map((other) => other.expression);
@@ -399,7 +399,7 @@ function looseCalledWithData(mod: ModuleAnalysis, node: CallLike, input: Input, 
 function spreadPicked(mod: ModuleAnalysis, node: CallLike, input: Input, expression: Ast.Node, inputs: readonly Input[], receiver: Ast.Node | undefined, byName = false): void {
   if (carriedAt(mod, expression).length) return;
   const type = withoutNullish(mod, typeAt(mod, expression));
-  if (!fixedDataParameters(mod, type).length && !looseCalledWithData(mod, node, input, type) && !rowsHandedAt(mod, node, input).length) return;
+  if (!fixedDataParameters(mod, type).length && !looseCalledWithData(mod, node, input, type) && !rowsHandedAt(mod, node, input).size) return;
   const others = inputs.filter((other) => other !== input && !other.spread && !isFunctionLiteral(mod, skipOuter(mod, other.expression))).map((other) => other.expression);
   // (Rows that hold the data in members too, `todos.map((todo) => ({ todo }))`: see `selectHanded`.)
   const targets = rowTargets(mod, union(mod, [receiver, ...others].filter((other): other is Ast.Node => !!other &&
@@ -407,13 +407,14 @@ function spreadPicked(mod: ModuleAnalysis, node: CallLike, input: Input, express
   if (!targets.length) return;
   const found = callbacksIn(mod, expression);
   const fns = [...found.fns];
+  const inPlace: FnNode[] = [];
   let unknown = found.unknown;
   for (const param of found.params) {
     const binders = mod.host.bindersOf(param.fn, param.index, param.path);
     // (Handed on by name, `todos.map(props.renderItem)`: a function written in place where the prop is given,
     // `renderItem={(todo) => ...}`, is followed there with what the component hands it, as for `todos.map((todo) =>
     // props.renderItem(todo))`; one given by its name, `renderItem={label}`, is followed here.)
-    fns.push(...(byName ? binders.fns.filter((fn) => !writtenInPlace(mod, fn)) : binders.fns));
+    for (const fn of binders.fns) (byName && writtenInPlace(mod, fn) ? inPlace : fns).push(fn);
     unknown ??= binders.unknown ?? (binders.overflow ? expression : undefined);
   }
   // A function another call made, whose type names what it reads (`prop('text')`): those fields, and nothing to say.
@@ -453,6 +454,7 @@ function spreadPicked(mod: ModuleAnalysis, node: CallLike, input: Input, express
       { recipe: 'call-function-list' });
     return;
   }
+  if (inPlace.length && looseBetween(mod, node, input, expression, inPlace)) return;
   for (const fn of fns) {
     const entry = mod.host.entryFor(fn);
     for (const slot of entry?.slots ?? []) {
@@ -460,6 +462,41 @@ function spreadPicked(mod: ModuleAnalysis, node: CallLike, input: Input, express
     }
     followHanded(mod, node, input, fn, entry, targets, expression);
   }
+}
+
+/** Whether a value is typed `Function`, which names no parameter (`items.map(f as any)` of `f: Function`). */
+function typedFunction(mod: ModuleAnalysis, expression: Ast.Node): boolean {
+  const symbol = withoutNullish(mod, typeAt(mod, expression)).getSymbol();
+  return symbol?.name === 'Function' && symbol.declarations.some((declaration) => isExternalPath(declaration.path));
+}
+
+/**
+ * For `spreadPicked`: a function that came as a parameter and is handed on by name (`items.map(render)`), typed so that the
+ * data gets `any` on its way through (`render: (item: any) => unknown`, `render: any`, `render as (item: any) => unknown`).
+ * A function written where it is given (`own(todos, (item) => item.done)`) takes its parameter's type from there, so what
+ * it reads is lost: TACTIQL1160 at the type to write, where one of those functions (`fns`) has a parameter for the data.
+ */
+function looseBetween(mod: ModuleAnalysis, node: CallLike, input: Input, expression: Ast.Node, fns: readonly FnNode[]): boolean {
+  for (const [index, handed] of rowsHandedAt(mod, node, input)) {
+    const read = fns.some((fn) => fn.parameters.some((parameter, at) => at === index || (!!parameter.dotDotDotToken && at < index)));
+    if (!read) continue;
+    // (A cast where it is handed on, `f as (item: any) => unknown`, and the type it was declared with.)
+    for (const at of [expression, input.expression]) {
+      const type = withoutNullish(mod, typeAt(mod, at));
+      const own = mod.facts.callSignaturesOf(type)[0];
+      const taken = own && mod.facts.parameterType(own, index);
+      if (own ? !taken || !anyStands(mod, taken, handed) : !isLoose(mod, type) && !typedFunction(mod, at)) continue;
+      const data = mod.checker.typeToString(handed);
+      const name = shortText(mod, expression);
+      reportAt(mod, 'error', codes.typedAny, input.expression,
+        `"${name}" is called by "${calleeText(mod, node)}" with schema data (${data}), and is typed ${mod.checker.typeToString(type)} here, so the fields ` +
+        'the function given for it reads cannot be followed back to the query and are not fetched. ' +
+        (at !== expression ? `Hand "${name}" on without the cast` : own ? `Type its parameter as ${data}` : `Type "${name}" as a function that takes ${data}`) +
+        `${importNote(mod, data, mod.file)}.`, { recipe: 'type-parameter' });
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Whether a name holds what a library call returns (`const done = matches({ done: true })`, of this module), a cast of it too. */
@@ -526,22 +563,23 @@ function madeReads(mod: ModuleAnalysis, expression: Ast.Node): readonly string[]
 
 /**
  * The parameters at which a library call calls the function handed as `input` with schema data, as its declaration
- * says once resolved here: `todos.map(f)` calls `f(todo, index, todos)`, so 0 and 2; `todos.reduce(f, '')` 1 and 3.
+ * says once resolved here, and the type of each: `todos.map(f)` calls `f(todo, index, todos)`, so 0 and 2; `todos.reduce(f, '')` 1 and 3.
  */
-function rowsHandedAt(mod: ModuleAnalysis, node: CallLike, input: Input): readonly number[] {
-  if (input.name !== undefined || input.nested || !isCallLike(mod, node)) return [];
+function rowsHandedAt(mod: ModuleAnalysis, node: CallLike, input: Input): ReadonlyMap<number, Sync.Type> {
+  const out = new Map<number, Sync.Type>();
+  if (input.name !== undefined || input.nested || !isCallLike(mod, node)) return out;
   const signature = signatureOf(mod, node);
-  if (mod.checker.isUnknownSignature(signature)) return [];
+  if (mod.checker.isUnknownSignature(signature)) return out;
   const declared = withoutNullish(mod, mod.facts.parameterType(signature, input.index));
-  const out = new Set<number>();
   for (const member of unionMembers(mod, [declared])) {
     for (const callable of mod.facts.callSignaturesOf(member)) {
       callable.parameters.forEach((_, index) => {
-        if (heldTypenames(mod, mod.facts.parameterType(callable, index)).length) out.add(index);
+        const type = mod.facts.parameterType(callable, index);
+        if (!out.has(index) && heldTypenames(mod, type).length) out.set(index, type);
       });
     }
   }
-  return [...out].sort((a, b) => a - b);
+  return new Map([...out].sort(([a], [b]) => a - b));
 }
 
 /**
@@ -559,7 +597,7 @@ export function followHanded(mod: ModuleAnalysis, node: CallLike, input: Input, 
   const signature = signatureOf(mod, node);
   if (mod.checker.isUnknownSignature(signature)) return;
   const declared = withoutNullish(mod, mod.facts.parameterType(signature, input.index));
-  for (const index of rowsHandedAt(mod, node, input)) {
+  for (const index of rowsHandedAt(mod, node, input).keys()) {
     const parameter = fn.parameters[index];
     if (!parameter || parameter.dotDotDotToken || (only && !only(index))) continue;
     const handed = unionMembers(mod, [declared]).flatMap((member) => mod.facts.callSignaturesOf(member))

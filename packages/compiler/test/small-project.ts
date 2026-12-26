@@ -19,7 +19,7 @@ const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app')
 
 /**
  * What a whole check of the project says and makes. `modules` are written in `src`, beside the generated module
- * `./graphql`. `inspect` is given the compiler after the first check, before it closes.
+ * `./graphql` (a package's types at `../node_modules/<name>/index.d.ts`). `inspect` is given the compiler after the first check, before it closes.
  */
 export async function checkProject(
   schema: string,
@@ -44,7 +44,10 @@ export async function checkEdits(
     copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
     mkdirSync(join(root, 'src'));
     copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
-    for (const [name, code] of Object.entries(modules)) writeFileSync(join(root, 'src', name), code);
+    for (const [name, code] of Object.entries(modules)) {
+      mkdirSync(dirname(join(root, 'src', name)), { recursive: true });
+      writeFileSync(join(root, 'src', name), code);
+    }
     if (Object.values(modules).some((code) => code.includes("from 'react'"))) {
       mkdirSync(join(root, 'node_modules', '@types'), { recursive: true });
       symlinkSync(

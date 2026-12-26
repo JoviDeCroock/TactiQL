@@ -513,7 +513,7 @@ export const registry1300 = {
       },
       {
         id: 'type-the-row',
-        when: "A child of a library's element is given a function the library calls with a row and types any, its parameter left untyped (PrimeReact's <Column body={(row) => ...}>)",
+        when: "A library given the data, or a child of its element, takes a function that it calls with a row and types any, its parameter left untyped (PrimeReact's <Column body={(row) => ...}>, a table's columns: { render(row: any) })",
         title: "Type the function's parameter as a row: what it reads is selected",
         before: "const todos = startQuery().todos({ limit: 10 });\n  return <Table value={todos}><Column field=\"text\" /><Column body={(todo) => String(todo.done)} /></Table>;",
         after: "const todos = startQuery().todos({ limit: 10 });\n  return <Table value={todos}><Column field=\"text\" /><Column body={(todo: Todo) => String(todo.done)} /></Table>;",

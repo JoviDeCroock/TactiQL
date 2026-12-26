@@ -1002,6 +1002,8 @@ analysis.
 | `childProp` | 1 | nodes | a const's initializer, for a function a child element's prop names (one in another module is not followed: TACTIQL1352 stays) |
 | `functionReadsRow` | 2 | mixed | whether the callee a value that may be a row is handed to is declared in the language's library (`lib.*.d.ts`), for a built-in that converts it to a primitive (`new Date(v)`) (path); whether the variable a row is assigned to is declared in the function (identity) |
 | `membersOf` | 1 | path | whether a member of a library's type past the first ones is declared by the language's library or React's types, which hold no row |
+| `functionsBeside` | 1 | own | the declaration a name written beside a package's rows refers to, for a function declared in M |
+| `handedAsRow` | 1 | path | whether a package or the language's library declares the type a value typed any goes on as |
 | `domAttribute` | 3 | mixed | the declarations of a library prop: whether one is a member of an interface named `…Attributes` in React's types (its file's path, or a `react` module around it), and the interfaces its props interface extends (nodes) |
 | `mappedItems` | 2 | mixed | whether a prop reads the parameter of a `.map` callback (identity), and the initializer of a const of this module the `.map` runs on, when nothing writes it (own) |
 | `itemMember` | 1 | identity |  |
@@ -1014,6 +1016,7 @@ analysis.
 | `codeUnseen` | 3 | mixed | whether the callee's file is the runtime or the generated module (path); the declaration a call or tag names, for whether it is a function without a body and without an implementation, or a const declared without a value in an ambient context (nodes) |
 | `returnedToAnything` | 1 | nodes | the declaration a name handed to code out of sight names, for whether it may be a function: a function declaration, or a const whose value is a function, a conditional, a reference or a `useCallback` (kinds and initializer) |
 | `handedByName` | 1 | type | the callee's declaration, for its generic signature: its type parameters and the declared type of the prop or member a function is given at, and of the prop or member typed by a type parameter that a member comes through |
+| `typedFunction` | 1 | path | whether a value's type is the language's own `Function` |
 | `handedBackToPackage` | 4 | path | the package a spread parameter's type and the element or call it is spread into are declared in: the directory under node_modules of each declaration's file, or the module a `declare module` names |
 | `writtenValue` | 1 | path | whether the declaration a name points to is a `const` of this module, and only then its initializer |
 | `placedObject` | 1 | path | whether the declaration a name points to is a `const` of this module holding an object literal, and only then its uses in this module (each an element of a list or a prop's value) |

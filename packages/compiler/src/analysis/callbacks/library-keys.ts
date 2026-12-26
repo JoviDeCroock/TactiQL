@@ -32,6 +32,7 @@ import { keysTyped, mentionsTied } from './key-values.ts';
 import { childInstances, renderedMembers } from '../packages/child-elements.ts';
 import { handedObject, keyExample, misspeltNear, selectPath, unfieldedKey, unseenFields, unseenNote } from '../packages/unnamed-fields.ts';
 import { typedParameter } from '../owners/callbacks-given.ts';
+import { sayLooseRows } from '../packages/loose-rows.ts';
 import { importedLiteral } from '../spreads/picked-values.ts';
 import { untraceable } from '../resolution/untraced-reasons.ts';
 import { typeHolds } from '../returns/summaries.ts';
@@ -170,7 +171,9 @@ export function libraryKeys(mod: ModuleAnalysis, input: Input, context: SinkCont
   if (call) keysOfCall(mod, c);
   else if (keysOfElement(mod, c)) return true;
   const callee = shortText(mod, call ? (node as Ast.CallExpression).expression : (node as Ast.JsxOpeningLikeElement).tagName);
-  return keysSaid(mod, c, callee) ?? keysFinished(mod, c, callee);
+  const taken = keysSaid(mod, c, callee) ?? keysFinished(mod, c, callee);
+  if (mod.diagnostics.length === saidBefore) sayLooseRows(mod, c, callee);
+  return taken;
 }
 
 function keyedSignature(mod: ModuleAnalysis, input: Input, node: CallLike, declaration: Ast.Node) {

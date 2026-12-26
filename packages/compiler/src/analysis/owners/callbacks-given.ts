@@ -225,15 +225,15 @@ export function annotatedRowsOf(mod: ModuleAnalysis, fn: CallbackFn, site: { nod
   return undefined;
 }
 
-/** A function as written with `parameter` typed `type` (`(row: Todo) => row.text`), or its head alone when it is long. */
+/** A function as written with `parameter` typed `type` (`(row: Todo) => row.text`), whatever it was typed, or its head alone when it is long. */
 export function typedParameter(mod: ModuleAnalysis, fn: Ast.ArrowFunction | Ast.FunctionExpression, parameter: Ast.ParameterDeclaration, type: string): string {
   const start = fn.getStart(mod.sourceFile);
   const source = textOf(mod, fn);
   const name = textOf(mod, parameter.name);
   const from = parameter.name.getStart(mod.sourceFile) - start;
-  const to = parameter.name.end - start;
+  const to = (parameter.type ?? parameter.name).end - start;
   const bare = fn.kind === mod.kind.ArrowFunction && !source.slice(0, from).includes('(');
-  const whole = bare ? `${source.slice(0, from)}(${name}: ${type})${source.slice(to)}` : `${source.slice(0, to)}: ${type}${source.slice(to)}`;
+  const whole = bare ? `${source.slice(0, from)}(${name}: ${type})${source.slice(to)}` : `${source.slice(0, from)}${name}: ${type}${source.slice(to)}`;
   return whole.length <= 80 && !whole.includes('\n') ? whole : `(${name}: ${type}) => ...`;
 }
 
