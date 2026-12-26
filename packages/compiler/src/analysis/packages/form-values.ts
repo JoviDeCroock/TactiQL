@@ -35,10 +35,6 @@ import { keyExample, selectPath, selectWritten, unseenFields, unseenNote } from 
 import { isPlainOperand } from './sinks.ts';
 import { outermost } from '../owners/comparators.ts';
 
-// ---------------------------------------------------------------------------
-// Forms a package makes of schema data (react-hook-form's `useForm`)
-// ---------------------------------------------------------------------------
-
 /**
  * Whether a call of a package makes a form of the data it is given or later takes (react-hook-form's `useForm`): a
  * generic function of code out of sight whose result is an object type written out (not a class nor an interface), that

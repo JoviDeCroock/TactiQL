@@ -27,10 +27,6 @@ import { propertyValues } from './spreads/held-values.ts';
 /** Methods of a list that call the function they are given once per item. */
 const LOOP_METHODS = new Set(['map', 'forEach', 'flatMap', 'filter', 'find', 'findLast', 'findIndex', 'findLastIndex', 'some', 'every']);
 
-// ---------------------------------------------------------------------------
-// Fragment arguments: parameters of a fragment function that are not schema data
-// ---------------------------------------------------------------------------
-
 /**
  * The parameter slot of `fn` an expression purely refers to: the parameter itself, a
  * binding destructured from it, or a property path off it (`props.comments`).

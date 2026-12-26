@@ -21,10 +21,6 @@ import { patternSources } from '../written-places.ts';
 import { signalRead } from '../returns/settled-bindings.ts';
 import { pureCall, pureOperands, whyNotPure } from '../hoisting/pure-calls.ts';
 
-// ---------------------------------------------------------------------------
-// Writes: bindings that are assigned after their declaration
-// ---------------------------------------------------------------------------
-
 /** An assignment that leaves the value written in the target: `=`, `??=`, `||=`, `&&=`. */
 export function keepsWhatIsSet(mod: ModuleAnalysis, assignment: Ast.BinaryExpression): boolean {
   const k = mod.kind;

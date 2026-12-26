@@ -23,10 +23,6 @@ import { writtenTargets } from './resolution/object-members.ts';
 import { typeAt } from './checker-access.ts';
 import { isPure } from './operations/executor-calls.ts';
 
-// ---------------------------------------------------------------------------
-// Selections
-// ---------------------------------------------------------------------------
-
 export function selectField(mod: ModuleAnalysis, 
   targets: readonly Target[],
   typenames: readonly string[],

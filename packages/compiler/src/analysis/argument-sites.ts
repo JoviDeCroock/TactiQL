@@ -45,10 +45,6 @@ import { fieldSitesIn } from './places/field-sites.ts';
 import { runsAfterRender } from './places/run-order.ts';
 import { functionFromExpression } from './spreads/actions.ts';
 
-// ---------------------------------------------------------------------------
-// Arguments
-// ---------------------------------------------------------------------------
-
 /** A value the checker knows exactly (`const PAGE = 5`) is as good as a literal. */
 export function constantValue(mod: ModuleAnalysis, expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined {
   const { TypeFlags } = mod.host.backend.sync;
