@@ -41,12 +41,6 @@ export function CellReads() {
   );
 }
 
-export function Legacy() {
-  const todos = startQuery().todos({ limit: 3 });
-  const table = useReactTable({ data: [...todos], columns: [{ accessorKey: 'text' }], getCoreRowModel: getCoreRowModel() });
-  return table.getRowModel().rows.length;
-}
-
 const fnColumns = [column.accessor((todo) => todo.author?.name, { id: 'author' })];
 
 export function HelperFn() {

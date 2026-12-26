@@ -109,11 +109,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
       KeyColumn: ['text'],
       HelperKeys: ['done', 'text'],
       CellReads: ['text'],
-      Legacy: ['text'],
       HelperFn: [],
       ChosenColumns: ['done', 'text'],
     });
-    expect(errors('tableV8.tsx')).toEqual(['50:46 TACTIQL1001']);
+    expect(errors('tableV8.tsx')).toEqual(['44:46 TACTIQL1001']);
     expect(fields('tableV9.tsx')).toEqual(v8);
     // `<table.FlexRender cell={cell} />` renders what the table was given, whose columns are followed where it is made: no
     // diagnostic of its own (was TACTIQL1055, "may be any component").
