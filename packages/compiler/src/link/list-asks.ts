@@ -429,9 +429,10 @@ export interface LaterMount {
  */
 export function laterMount(entities: ResultEntities | undefined, call: PatchCall, reaches: readonly PatchReach[]): LaterMount | undefined {
   // A call that says nothing beyond its result: urql's document cache lets go of what it would ask, as without tactiql.
-  if (!reaches.length && !call.refetch && !call.removes?.length && !call.removesFromFeed?.length && !call.inserts) return undefined;
+  const removed = [...(call.removes ?? []), ...(call.removesFromFeed ?? []), ...(call.removesFromLists ?? []).flatMap((target) => target.type.split(' | '))];
+  if (!reaches.length && !call.refetch && !removed.length && !call.inserts) return undefined;
   const types = new Set(Object.entries(entities ?? {}).filter(([type, entity]) => countsAsReturned(type, entity)).map(([type]) => type));
-  for (const type of [...(call.removes ?? []), ...(call.removesFromFeed ?? [])]) types.add(type);
+  for (const type of removed) types.add(type);
   if (call.refetch?.kind === 'types') for (const type of call.refetch.types) types.add(type);
   const fields = reaches.filter((reach) => reach.queries.length && !types.has(reach.field.split('.')[0]!)).map((reach) => reach.field);
   const keyOnly = [...types].filter((type) => entities?.[type]?.fields.every((name) => entities[type]!.keys.includes(name)));

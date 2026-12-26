@@ -157,7 +157,6 @@ export function schemaUsage(compiler: Compiler, only?: readonly string[]): Schem
   const touched = new Set([...fetchedBy.keys()].map((key) => key.slice(0, key.indexOf('.'))));
   for (const type of [...touched]) if (isInterfaceType(schema.getType(type))) for (const each of related(type)) touched.add(each);
   const types = (only ? [...only] : [...touched]).sort();
-  const keyFieldsOf = (type: string): readonly string[] => compiler.config.keys[type] ?? compiler.config.keyFields;
 
   const notKnown = notKnownSites(compiler, checked.diagnostics, index);
 
@@ -184,7 +183,7 @@ export function schemaUsage(compiler: Compiler, only?: readonly string[]): Schem
         seen.add(id);
         return true;
       }).sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.at - b.at));
-      const isKey = !reads.length && keyFieldsOf(type).includes(field);
+      const isKey = !reads.length && compiler.keyFieldsOf(type).includes(field);
       fetched.push({ type, field, reads: reads.length, modules: new Set(reads.map((read) => read.file)).size, operations, ...(isKey ? { key: true as const } : {}), ...(reason !== undefined ? { deprecated: reason } : {}) });
       if (reason !== undefined) {
         deprecated.push({ type, field, reason, reads: reads.map((read) => ({ file: read.file, line: read.line, column: read.column, text: read.text })), operations, ...(isKey ? { key: true as const } : {}) });

@@ -260,11 +260,14 @@ export function propsOf(mod: ModuleAnalysis, name: string): { name: string; type
   });
 }
 
+/** A text as a single-quoted string of TypeScript: `'Bob\'s "own"'`. */
+const quoted = (text: string) => `'${JSON.stringify(text).slice(1, -1).replace(/\\"/g, '"').replace(/'/g, "\\'")}'`;
+
 /** A value of a type, to start a test from (see `propsOf`). */
 function valueOfType(mod: ModuleAnalysis, type: Sync.Type, name: string, depth = 0): string | undefined {
   const { TypeFlags, SignatureKind, SymbolFlags } = mod.host.backend.sync;
   if (depth > 4) return undefined;
-  if (type.flags & TypeFlags.StringLiteral) return JSON.stringify((type as Sync.StringLiteralType).value).replace(/^"|"$/g, "'");
+  if (type.flags & TypeFlags.StringLiteral) return quoted((type as Sync.StringLiteralType).value);
   if (type.flags & TypeFlags.NumberLiteral) return String((type as Sync.NumberLiteralType).value);
   if (type.flags & TypeFlags.BooleanLiteral) return mod.checker.typeToString(type);
   if (type.flags & TypeFlags.String) return `'${name}'`;

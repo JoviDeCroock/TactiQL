@@ -5,7 +5,7 @@
  */
 import { beforeAll, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import type { CheckResult } from '../src/index.ts';
+import { laterMount, schemaUsage, screenFixtureOf, type CheckResult } from '../src/index.ts';
 import { checkProject } from './small-project.ts';
 
 const SDL = `
@@ -120,10 +120,22 @@ export function Lazy() { return <FromVariable todo={startQuery().todos[0]!} />; 
 };
 
 let checked: CheckResult;
+let removal: ReturnType<typeof laterMount>;
+let usage: ReturnType<typeof schemaUsage>;
+let screen: ReturnType<typeof screenFixtureOf>;
 beforeAll(async () => {
-  checked = await checkProject(SDL, MODULES, 'typescript', undefined, {
-    keys: { User: null, Money: null, Upload: null, Country: ['code'] },
-  });
+  checked = await checkProject(
+    SDL,
+    MODULES,
+    'typescript',
+    (compiler, result) => {
+      const untag = result.operations.find((operation) => operation.name === 'Untag_untagMutation')!;
+      removal = laterMount(untag.entities, untag, []);
+      usage = schemaUsage(compiler, ['Money']);
+      screen = screenFixtureOf(compiler, 'Untag');
+    },
+    { keys: { User: null, Money: null, Upload: null, Country: ['code'] } },
+  );
 }, compileLimit(3));
 
 /** The one diagnostic of a line of a module. */
@@ -173,4 +185,19 @@ it('gives no advice that would not compile or that is said already', () => {
 it('offers to inline a method taken off connect() only where nothing else names it', () => {
   // `export { run }`, `{ load }`, and one that is only called.
   expect([5, 6, 7].map((line) => !!at(`Api.ts:${line}`).fix)).toEqual([false, false, true]);
+});
+
+it('counts what remove: { from: list } takes out among what a query mounted later asks for', () => {
+  expect(removal?.types).toEqual(['Todo']);
+});
+
+it('calls no field a key of a type the config gives none', () => {
+  expect(usage.fetched.map((each) => [each.field, each.key])).toEqual([
+    ['amount', undefined],
+    ['id', undefined],
+  ]);
+});
+
+it('writes a prop whose type is a text with an apostrophe as a string that compiles', () => {
+  expect(screen?.props).toEqual([{ name: 'mode', type: `"it's"`, value: String.raw`'it\'s'` }]);
 });
