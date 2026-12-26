@@ -356,40 +356,19 @@ export function fragmentArguments(suite: Suite): void {
   });
 
   it('executes inline and native documents to the same data', () => {
-    const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
-    const todos = [1, 2, 3].map((n) => ({
-      id: String(n),
-      text: `todo ${n}`,
-      done: n % 2 === 0,
-      author: { id: `u${n}`, name: `user ${n}`, avatar: ({ size }: { size: number }) => `avatar-${size}`, todos: [] },
-      comments: ({ first }: { first?: number | null }) =>
-        Array.from({ length: first ?? 5 }, (_, index) => ({ id: `c${index}`, body: `comment ${index}` })),
-    }));
-    const rootValue = { todos: ({ limit }: { limit?: number }) => todos.slice(0, limit ?? undefined) };
-
     const page = native
       .transform(file('ArgList.tsx'))!
       .operations.find((operation) => operation.name === 'ArgList_ArgPageQuery')!;
-    const run = (operation: LinkedOperation, props: Record<string, unknown>) => {
-      // The variables as compiled code computes them from the component's props.
-      const variableValues = Object.fromEntries(
-        operation.variables.map((variable) => [variable.name, new Function('props', `return ${variable.expr}`)(props)]),
-      );
-      const results = [
-        parse(operation.document),
-        parse(operation.persistedDocument, { experimentalFragmentArguments: true }),
-      ].map((document) => executeSync({ schema, document, rootValue, variableValues }));
-      for (const result of results) expect(result.errors).toBeUndefined();
-      expect(JSON.parse(JSON.stringify(results[1]!.data))).toEqual(JSON.parse(JSON.stringify(results[0]!.data)));
-      return JSON.parse(JSON.stringify(results[0]!.data)).todos_40b2a072[0];
-    };
+    // The first of the page's `todos`.
+    const run = (props: Record<string, unknown>) =>
+      (executeTodo(page, props) as unknown as Record<string, unknown>[])[0]!;
 
-    const expanded = run(page, { expanded: true, count: 2, first: 1 });
+    const expanded = run({ expanded: true, count: 2, first: 1 });
     expect(expanded.author).toEqual({ __typename: 'User', name: 'user 1', avatar_8958ccf1: 'avatar-32' });
     expect(expanded.comments_6f3bf6b4).toHaveLength(1);
     expect(expanded.comments_4b8075e8).toHaveLength(2);
 
-    const collapsed = run(page, { expanded: false, count: 0 });
+    const collapsed = run({ expanded: false, count: 0 });
     expect(collapsed.author).toBeUndefined();
     expect(collapsed.comments_6f3bf6b4).toHaveLength(2); // ArgSection's default
     expect(collapsed.comments_4b8075e8).toBeUndefined();
@@ -440,11 +419,11 @@ export function fragmentArguments(suite: Suite): void {
 
   /**
    * Runs an operation's inline and native documents with the variables compiled code
-   * sends for `props` (as JSON, so `undefined` is left out) and returns the data of
-   * `todo(id: "1")`, which both documents must agree on.
+   * sends for `props` (as JSON, so `undefined` is left out) and returns the data of the
+   * first root field, which both documents must agree on. With `widened`, the data of the
+   * native document, which may fetch more where guards widened.
    */
   const executeTodo = (operation: LinkedOperation, props: Record<string, unknown> | undefined, widened = false) => {
-    const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
     const todo = {
       id: '1',
       text: 'todo 1',
@@ -453,6 +432,7 @@ export function fragmentArguments(suite: Suite): void {
       comments: ({ first }: { first?: number | null }) =>
         Array.from({ length: first ?? 5 }, (_, index) => ({ id: `c${index}`, body: `comment ${index}` })),
     };
+    const rootValue = { todo: () => todo, todos: () => [todo] };
     const variableValues = JSON.parse(
       JSON.stringify(
         Object.fromEntries(
@@ -466,15 +446,12 @@ export function fragmentArguments(suite: Suite): void {
     const results = [
       parse(operation.document),
       parse(operation.persistedDocument, { experimentalFragmentArguments: true }),
-    ].map((document) => executeSync({ schema, document, rootValue: { todo: () => todo }, variableValues }));
+    ].map((document) => executeSync({ schema: mockSchema, document, rootValue, variableValues }));
     for (const result of results) expect(result.errors).toBeUndefined();
     const [inline, persisted] = results.map((result) => JSON.parse(JSON.stringify(result.data)));
     if (!widened) expect(persisted).toEqual(inline);
     return Object.values((widened ? persisted : inline) as Record<string, Record<string, unknown>>)[0]!;
   };
-  /** The data of the native document, which may fetch more where guards widened. */
-  const executeTodoNative = (operation: LinkedOperation, props: Record<string, unknown> | undefined) =>
-    executeTodo(operation, props, true);
 
   it('lets undefined take the receiving default before a guard is tested', () => {
     for (const name of ['argDefaults_GuardDefaultQuery', 'argDefaults_GuardForwardQuery']) {
@@ -596,7 +573,7 @@ export function fragmentArguments(suite: Suite): void {
     expect(wrappers.document).toContain('text\n');
     const both = operation('argDefaults.tsx', 'argDefaults_GuardBothQuery', 'native');
     expect(both.persistedDocument.match(/\.\.\.argDefaults_Shown_todo\(show: true\)/g)).toHaveLength(2);
-    expect(executeTodoNative(both, { show: false }).text).toBe('todo 1');
+    expect(executeTodo(both, { show: false }, true).text).toBe('todo 1');
   });
 
   it('specializes the native document where values meet across fragments', () => {
