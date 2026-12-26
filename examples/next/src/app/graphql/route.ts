@@ -9,7 +9,6 @@ import { clearLog, execute, fail, hold, inspect, log, release, respond } from '.
 export async function POST(request: Request): Promise<Response> {
   const member = /(?:^|;\s*)member=(\w+)/.exec(request.headers.get('cookie') ?? '')?.[1];
   const authorization = request.headers.get('authorization') ?? (member ? `Bearer user:${member}` : null);
-  // A session that ended: the API refuses it with 401, as an API behind a session does.
   if (authorization === 'Bearer user:expired') return Response.json({ errors: [{ message: 'Session expired' }] }, { status: 401 });
   return respond(await execute(await request.json(), authorization));
 }
