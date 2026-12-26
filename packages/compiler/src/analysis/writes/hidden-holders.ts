@@ -43,7 +43,7 @@ export function definedAccessorsOf(mod: ModuleAnalysis, receiver: Ast.Node): FnN
       const known = all.get(key);
       all.set(key, known === 'unknown' || found === 'unknown' ? 'unknown' : [...(known ?? []), ...found]);
     };
-    // The functions of a descriptor's `get` and `set`; `value` too, which a call of the property runs.
+    // The functions of a descriptor's `get` and `set`.
     const accessorsIn = (descriptor: Ast.Node | undefined): FnNode[] | 'unknown' => {
       const literal = descriptor && skipOuter(mod, descriptor);
       if (!literal || literal.kind !== k.ObjectLiteralExpression) return 'unknown';
@@ -51,15 +51,14 @@ export function definedAccessorsOf(mod: ModuleAnalysis, receiver: Ast.Node): FnN
       for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
         if (property.kind === k.SpreadAssignment) return 'unknown';
         const name = nameOfProperty(mod, (property as Ast.PropertyAssignment).name);
-        if (name !== 'get' && name !== 'set' && name !== 'value') continue;
+        if (name !== 'get' && name !== 'set') continue;
         if (property.kind === k.MethodDeclaration || property.kind === k.GetAccessor || property.kind === k.SetAccessor) {
-          if (name !== 'value') out.push(property as FnNode);
+          out.push(property as FnNode);
           continue;
         }
         const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
           : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
         if (!value || !mod.facts.callSignaturesOf(withoutNullish(mod, typeAt(mod, value))).length) continue;
-        if (name === 'value') continue;
         const fns = functionsOf(mod, value);
         if (!fns.length) return 'unknown';
         out.push(...fns);

@@ -591,13 +591,13 @@ function formHandedSite(mod: ModuleAnalysis, fn: Ast.Node): Ast.Node | undefined
 }
 
 /** The form a call or element is a method or hook of, and the paths it is given; undefined when it is none. */
-export function formSiteOf(mod: ModuleAnalysis, site: Ast.Node): { made: Ast.CallExpression; keys: FormKey[]; runtime: Ast.Node[] } | undefined {
+export function formSiteOf(mod: ModuleAnalysis, site: Ast.Node): { made: Ast.CallExpression; keys: FormKey[] } | undefined {
   if (!formsPossible(mod)) return undefined;
   const k = mod.kind;
   let made: Ast.CallExpression | undefined;
   let except: Ast.Node | undefined;
   if (site.kind === k.CallExpression) {
-    if (formMade(mod, site)) return { made: site as Ast.CallExpression, keys: [], runtime: [] };
+    if (formMade(mod, site)) return { made: site as Ast.CallExpression, keys: [] };
     const part = formPart(mod, (site as Ast.CallExpression).expression);
     if (part?.path.length) made = part.made;
   }
@@ -608,9 +608,8 @@ export function formSiteOf(mod: ModuleAnalysis, site: Ast.Node): { made: Ast.Cal
   }
   if (!made) return undefined;
   const keys: FormKey[] = [];
-  const runtime: Ast.Node[] = [];
-  for (const value of formSiteValues(mod, site, site.kind === k.CallExpression ? undefined : except)) formKeys(mod, value, keys, runtime, 0);
-  return { made, keys, runtime };
+  for (const value of formSiteValues(mod, site, site.kind === k.CallExpression ? undefined : except)) formKeys(mod, value, keys, [], 0);
+  return { made, keys };
 }
 
 /**

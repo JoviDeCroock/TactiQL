@@ -34,7 +34,6 @@ export function valueField(
   name: string,
   owners: readonly Owner[],
   where: string,
-  check?: { values: WrittenObject[]; data: { text: string; sources: Lazy<readonly DataSource[]> }[]; plain: ValuePlain[] },
 ): OptimisticValue | undefined {
   const k = host.kind;
   const definition = owners[0]!.definition;
@@ -71,8 +70,7 @@ export function valueField(
     written = returned;
   }
   // One value for every set of arguments: right while the project reads the field with one set.
-  const own = !check;
-  check ??= { values: [], data: [], plain: [] };
+  const check: { values: WrittenObject[]; data: { text: string; sources: Lazy<readonly DataSource[]> }[]; plain: ValuePlain[] } = { values: [], data: [], plain: [] };
   if (args && !fn) check.plain.push({ owners: owners.map((each) => each.owner), field: name, start: host.start(entry.property), end: entry.property.end });
   const out: OptimisticValue = whole ? { whole: true, ...(args ? { args: true } : {}) } : args ? { args: true } : {};
   let ok = true;
@@ -106,7 +104,7 @@ export function valueField(
                 if (each) check.values.push(each);
                 else ok = false;
               } else {
-                const part = partObject(host, one, named.name, targets, at, check, perSet);
+                const part = partObject(host, one, named.name, targets, at, perSet);
                 // Each arm of a condition writes fields of its own.
                 if (part) Object.assign(out, mergeValues({ values: out.values, fields: out.fields }, part, mergingAt(host, value, where), name));
                 else ok = false;
@@ -122,7 +120,7 @@ export function valueField(
   }
   if (!ok) return undefined;
   // A field with arguments is checked even with nothing in it to check: a read of it with a variable argument is (TACTIQL1371).
-  if (own && (whole || perSet) && (args || check.values.length || check.data.length || check.plain.length)) {
+  if ((whole || perSet) && (args || check.values.length || check.data.length || check.plain.length)) {
     host.valueCheck!({
       where: /\w+\(\)/.exec(where)?.[0] ?? where,
       path: at.replace(/^.*\w+\(\)\.?/, '') || name,
@@ -369,7 +367,6 @@ function partObject(
   type: string,
   targets: readonly SelectionSet[],
   where: string,
-  check: { values: WrittenObject[]; data: { text: string; sources: Lazy<readonly DataSource[]> }[]; plain: ValuePlain[] },
   perSet = false,
 ): OptimisticValue | undefined {
   const node = host.skipOuter(value) as Ast.ObjectLiteralExpression;
