@@ -35,7 +35,7 @@ export type CompactField =
  * it an artifact stays as it is: readable in compiled code, and the import and the expansion
  * cost more than they save. `TACTIQL_COMPACT_THRESHOLD` sets it (0: every field that expands back, shorter or not).
  */
-export const COMPACT_THRESHOLD = 2048;
+const COMPACT_THRESHOLD = 2048;
 
 function threshold(): number {
   const set = typeof process === 'object' ? process.env.TACTIQL_COMPACT_THRESHOLD : undefined;
