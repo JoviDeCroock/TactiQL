@@ -253,18 +253,15 @@ function declarationsIn(code: string): Map<string, string> {
 }
 
 /**
- * Bytes as compiled today, as ceilings. The Node position read by `__typename` selects
- * `__typename id` once for every Node type (its document wrote them again for each of the 300
- * types: 19,618 B, 154 B now; the artifact 21,127 B, 449 B). The union selects
+ * Bytes, as ceilings. The Node position read by `__typename` selects
+ * `__typename id` once for every Node type. The union selects
  * the key of every member it can be, `... on Node { __typename id }`, once for all 40. The
  * artifacts are compact: each entry once for the types that share it, the names of the types in
  * the module's lists, and in `nullable` each shape of an interface's members once for the members
- * that share it (`timelineActors`: 26,047 B as it is, 732 B by type, 346 B with the members'
- * shapes grouped too). Its document selects `actor` in each of the 40 types: no interface they
+ * that share it. The document of `timelineActors` selects `actor` in each of the 40 types: no interface they
  * share has the field. An `open` link names the response key it is at, where the run time looks
  * for it null: `issue_372d95d0` once on the root (15 B in each artifact under `issue`), `actor`
- * once for the 40 types that hold it (240 B when each wrote it). The mutation selects what the other queries read on the types it returns,
- * `actor { login }` included.
+ * once for the 40 types that hold it.
  */
 const BUDGET: Record<'nodeTitle' | 'timeline' | 'timelineActors' | 'mutation', { artifact: number; document: number }> =
   {
@@ -280,8 +277,7 @@ const LISTS_BUDGET = 8447;
 /**
  * The artifacts that hold a route's pages and a part's retry, and their module's lists. The
  * route's pages artifact names the union's 40 types in `typenames`, `open`, `nullable` and
- * `keys`, and is written compact on its own, inside the artifact that holds it (7,961 B when it
- * was written as it is). A part's retry holds its operation's name, id and document, and no field by type.
+ * `keys`, and is written compact on its own, inside the artifact that holds it. A part's retry holds its operation's name, id and document, and no field by type.
  * The issue's `open` link names its key on the root, as in `timeline`.
  */
 const ROUTES_BUDGET: Record<'BoardPage' | 'IssuePage' | 'lists', number> = {
