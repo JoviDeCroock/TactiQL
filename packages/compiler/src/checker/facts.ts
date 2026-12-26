@@ -34,6 +34,11 @@ interface OwnNames {
 /** Types visited for one answer before the compiler gives up and says any name. */
 const MAX_NAMED_TYPES = 2000;
 
+/** A walk that asks the checker as it goes, for `api.batch` to run beside others. */
+type Asking = Generator<Request, void, any>;
+type Request = ReturnType<Sync.Checker['isArrayType']['gen']> extends Generator<infer R> ? R | YieldOf<ReturnType<typeof Sync.all>> : never;
+type YieldOf<G> = G extends Generator<infer R> ? R : never;
+
 /**
  * Maps TypeScript types back to the GraphQL object types they stand for. Everything is
  * memoized by type id, since each question is a round trip to the checker process.
@@ -643,6 +648,93 @@ export class TypeFacts {
       if (depth === 0) this.carriedNames.set(type.id, names);
     }
     return names;
+  }
+
+  /**
+   * What `carried` asks of each of these types, asked for all of them together: the walks go down side by side, and each
+   * step of all of them is one round trip. It decides nothing: `carried` then finds the answers kept.
+   */
+  prefetchCarried(types: readonly Sync.Type[]): void {
+    const pending = [...new Map(types.map((type) => [type.id, type])).values()].filter((type) => !this.carriedNames.has(type.id));
+    if (!pending.length) return;
+    const met = new Set<number>();
+    try {
+      this.api.batch(...pending.map((type) => this.fetchCarried(type, 0, met)));
+    } catch {
+      // A prefetch only saves round trips: what it did not answer is asked one by one.
+    }
+  }
+
+  private *fetchCarried(type: Sync.Type, depth: number, met: Set<number>): Asking {
+    if (met.has(type.id) || this.carriedNames.has(type.id)) return;
+    met.add(type.id);
+    const { TypeFlags, ObjectFlags, all } = this.backend.sync;
+    let inside: readonly Sync.Type[] = [];
+    if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
+      inside = yield* (type as Sync.UnionOrIntersectionType).getTypes.gen();
+    } else if (type.flags & TypeFlags.Object) {
+      yield* type.getSymbol.gen();
+      if (type.isMappedType()) yield* this.fetchMappedOver(type);
+      if (!((type as Sync.ObjectType).objectFlags & ObjectFlags.Reference)) return;
+      if (!this.arrays.has(type.id)) yield* this.prefetchArray(type);
+      if (type.isTypeReference() && !this.argumentsByType.has(type.id)) this.argumentsByType.set(type.id, yield* this.checker.getTypeArguments.gen(type));
+      inside = this.argumentsByType.get(type.id) ?? [];
+    }
+    if (depth < 4 && inside.length) yield* all(...inside.map((each) => this.fetchCarried(each, depth + 1, met)));
+  }
+
+  /** What `mappedOver` asks of a mapped type: its template, and the branches of a conditional one. */
+  private *fetchMappedOver(type: Sync.MappedType): Asking {
+    if (this.directNames.has(type.id) || (yield* type.getNameType.gen())) return;
+    const { TypeFlags, all } = this.backend.sync;
+    const values = yield* type.getTemplateType.gen();
+    const members = values.flags & TypeFlags.Union ? yield* (values as Sync.UnionOrIntersectionType).getTypes.gen() : [values];
+    const template = members.filter((each) => !(each.flags & (TypeFlags.Undefined | TypeFlags.Null)));
+    const [only] = template;
+    if (template.length === 1 && only!.isConditionalType() && (yield* only.getCheckType.gen()).isIndexedAccessType()) {
+      yield* all(only.getTrueType.gen(), only.getFalseType.gen());
+    }
+  }
+
+  /**
+   * What a walk down containers (`containerChildren`, as far as `depth` levels) asks below a type, a level at a time: a few
+   * round trips for each level, not a few for each type. It decides nothing, as `prefetchCarried`.
+   */
+  prefetchContainers(type: Sync.Type, depth: number): void {
+    const { TypeFlags, ObjectFlags } = this.backend.sync;
+    const met = new Set<number>([type.id]);
+    let level: Sync.Type[] = [type];
+    try {
+      for (let at = 0; level.length; at++) {
+        // The members of a union are on its own level.
+        for (let index = 0; index < level.length; index++) {
+          const each = level[index]!;
+          if (!(each.flags & TypeFlags.Union)) continue;
+          for (const member of (each as Sync.UnionOrIntersectionType).getTypes()) if (!met.has(member.id)) {
+            met.add(member.id);
+            level.push(member);
+          }
+        }
+        this.prefetchCarried(level);
+        if (at >= depth) return;
+        const open = level.filter((each) => each.flags & TypeFlags.Object && !this.childrenByType.has(each.id) && !this.direct(each).length);
+        // Of one type only its signatures are left to ask, which the walk below does with no batch around them.
+        if (open.length > 1) this.prefetchInputs(open);
+        const records = open.filter((each) => !((each as Sync.ObjectType).objectFlags & ObjectFlags.Reference) && !this.callSignaturesOf(each).length);
+        if (records.length > 1) {
+          const members = this.api.batch(...records.map((each) => each.getProperties.gen()), ...records.map((each) => each.getIndexInfos.gen())) as (readonly Sync.Symbol[])[];
+          this.typesOfSymbols(members.slice(0, records.length).flatMap((properties) => this.mayHold(properties)));
+        }
+        const next: Sync.Type[] = [];
+        for (const each of level) if (each.flags & TypeFlags.Object && !this.direct(each).length) for (const child of this.containerChildren(each)) if (!met.has(child.id)) {
+          met.add(child.id);
+          next.push(child);
+        }
+        level = next;
+      }
+    } catch {
+      // As above: the walk asks for what is missing.
+    }
   }
 
   /**

@@ -61,6 +61,7 @@ export function dataReach(mod: ModuleAnalysis, root: Sync.Type): DataReach {
       else inside.push({ type, argument });
     }
     facts.prefetchInputs(inside.map((each) => each.type));
+    facts.prefetchCarried(inside.map((each) => each.type));
     const open: { type: Sync.Type; argument: boolean }[] = [];
     const calls: { signature: Sync.Signature; argument: boolean }[] = [];
     for (const each of inside) {

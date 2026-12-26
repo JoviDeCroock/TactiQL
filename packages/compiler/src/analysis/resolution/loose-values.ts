@@ -404,6 +404,7 @@ function heldTypenamesUncached(mod: ModuleAnalysis, type: Sync.Type): readonly s
   if (carried.length && mod.facts.direct(withoutNullish(mod, type)).length) return carried;
   // Beside the schema types it names, a type may hold boxes of others (`Map<User, { todo: Todo }[]>`).
   const names = new Set<string>(carried);
+  mod.facts.prefetchContainers(type, 4);
   if (collectHeld(mod, type, names, 0, new Set())) mod.withUnknown.add(type.id);
   return names.size > carried.length ? [...names].sort() : carried;
 }
