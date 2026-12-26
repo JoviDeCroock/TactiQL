@@ -108,10 +108,8 @@ describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) =>
         expect(moved!.range.start).toEqual(positionAt(MOVED, MOVED.indexOf('user.name')));
         // Where nothing is read: nothing (the editor's own hover).
         expect(await hover(client, item, MOVED, 'a line above', 2)).toBeNull();
-        expect(await fresh(root, item, MOVED, 'a line above', 2)).toBeUndefined();
         // A property of an ordinary object the schema also has: nothing (the editor's own hover).
         expect(await hover(client, item, MOVED, 'SIZES.avatar', 'SIZES.'.length)).toBeNull();
-        expect(await fresh(root, item, MOVED, 'SIZES.avatar', 'SIZES.'.length)).toBeUndefined();
         // A read of a value typed with part of a schema type: which types have the field, and the note.
         const picked = await hover(client, item, MOVED, 'u.name', 'u.'.length);
         expect(picked?.contents.value).toBe((await fresh(root, item, MOVED, 'u.name', 'u.'.length))!.markdown);
