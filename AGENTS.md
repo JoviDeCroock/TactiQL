@@ -71,9 +71,10 @@ A method that moves to another file takes its row to that file's heading, with t
 - After a change under `packages/compiler/src`, run `scaling.test.ts`, `editRequests.test.ts` and
   `checkerRequests.test.ts` (in `packages/compiler/test/`) whole. They count what the compiler
   asks the type checker; a count that went up is a finding to fix, not a number to record again.
-- The edit matrix (`pnpm test:matrix`) is not part of `pnpm test`: it takes hours, so run it on GitHub
-  (`pnpm test:matrix:ci`), for a change `pnpm test:changed` names it for. The cases it
-  found are held by `packages/compiler/test/editMatrixCut.test.ts`, which is.
+- The edit matrix (`pnpm test:matrix`) is not part of `pnpm test`: it takes over three hours of runners. GitHub
+  runs it each night on `main`. Run it yourself (`pnpm test:matrix:ci`) before a release, or when you must know
+  before the merge about a change `pnpm test:changed` names it for. Otherwise merge, and look at the night's run. The cases it
+  found are held by `packages/compiler/test/editMatrixCut.test.ts`, which `pnpm test` does run.
 - A run defaults to at most four workers and half the cores. When several agents run full suites on one machine, set
   `TACTIQL_TEST_WORKERS=2`; never raise it above the default on a shared machine. On macOS wrap
   long runs in `caffeinate -i -s`: a sleep fails tests.
