@@ -186,7 +186,7 @@ function spreadsValue(mod: ModuleAnalysis, field: GraphQLField<unknown, unknown>
   for (const writer of writers) {
     if (!canHoist(mod, writer.value, root)) return dynamicValue(mod, writer.value, type, [name], root, writer.spread ? name : undefined) && undefined;
   }
-  const text = compose((node) => hoistedText(mod, node, root, true)?.text);
+  const text = compose((node) => hoistedText(mod, node, root)?.text);
   if (text === undefined) return undefined;
   const variable = addVariable(mod, root, name, String(getNullableType(type)), text, writers.at(-1)!.value);
   recordArgument(mod, writers.at(-1)!.value, root, [name], { variable });
