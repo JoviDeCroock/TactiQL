@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { type CommitRun, type RunJob, runToFollow, saysGreen } from '../../../scripts/ci/passed.ts';
+import { type CommitRun, type RunJob, runsOf, runToFollow, saysGreen } from '../../../scripts/ci/passed.ts';
 
 const now = Date.parse('2026-12-26T12:00:00Z');
 const run: CommitRun = {
@@ -39,7 +39,7 @@ describe('a run that says a commit is good', () => {
 
   it.each<[string, Partial<CommitRun>]>([
     ['of another commit', { head_sha: 'other' }],
-    ['of a pull request that is closed', { event: 'pull_request', pull_requests: [] }],
+    ['of a pull request nobody knows the base of', { event: 'pull_request', pull_requests: [] }],
     ['of a pull request into a branch', { event: 'pull_request', pull_requests: [{ base: { ref: 'other' } }] }],
     ['of main, which may have skipped its jobs', { head_branch: 'main' }],
     ['that failed', { conclusion: 'failure' }],
@@ -53,6 +53,22 @@ describe('a run that says a commit is good', () => {
     ['with a failed Next.js shard', [...jobs, { name: 'Next.js 1', conclusion: 'failure' }]],
     ['with no check at all', jobs.slice(0, 1)],
   ])('is not one %s', (_, others) => expect(saysGreen(run, others, 'commit', now)).toBe(false));
+});
+
+it('knows the pull request of a run after the push to main that closed it', () => {
+  const answers: Record<string, unknown> = {
+    'actions/workflows/ci.yml/runs?head_sha=commit&per_page=100': {
+      workflow_runs: [run, { ...run, event: 'pull_request', head_branch: 'feature', pull_requests: [] }],
+    },
+    'commits/commit/pulls': [
+      { head: { sha: 'commit' }, base: { ref: 'main' } },
+      { head: { sha: 'later' }, base: { ref: 'other' } },
+    ],
+  };
+  const [ours, pull] = runsOf('commit', (path) => answers[path]);
+  expect(ours).toBe(run);
+  expect(pull!.pull_requests).toEqual([{ head: { sha: 'commit' }, base: { ref: 'main' } }]);
+  expect(saysGreen(pull!, jobs, 'commit', now)).toBe(true);
 });
 
 describe('the run that `pnpm test:ci` shows in place of a new one', () => {

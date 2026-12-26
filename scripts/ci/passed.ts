@@ -17,7 +17,7 @@ export interface CommitRun {
   status: string;
   conclusion: string | null;
   created_at: string;
-  /** The open pull requests with this commit as their head. */
+  /** The pull requests with this commit as their head (`runsOf`: GitHub's own list leaves out a closed one). */
   pull_requests?: readonly { base: { ref: string } }[];
 }
 export interface RunJob {
@@ -72,13 +72,23 @@ export const runToFollow = (runs: readonly CommitRun[], merged: boolean, now = D
   );
 
 const ask = (path: string) =>
-  JSON.parse(execFileSync('gh', ['api', `repos/{owner}/{repo}/actions/${path}`], { encoding: 'utf8' })) as unknown;
+  JSON.parse(execFileSync('gh', ['api', `repos/{owner}/{repo}/${path}`], { encoding: 'utf8' })) as unknown;
 
-/** The runs of ci.yml for a commit, the newest first. */
-export const runsOf = (commit: string) =>
-  (ask(`workflows/ci.yml/runs?head_sha=${commit}&per_page=100`) as { workflow_runs: CommitRun[] }).workflow_runs;
+/**
+ * The runs of ci.yml for a commit, the newest first. A push of the commit to main closes its pull request, and GitHub then
+ * lists none with its runs: the commit's own list still has it.
+ */
+export function runsOf(commit: string, get: (path: string) => unknown = ask): CommitRun[] {
+  const { workflow_runs } = get(`actions/workflows/ci.yml/runs?head_sha=${commit}&per_page=100`) as {
+    workflow_runs: CommitRun[];
+  };
+  if (!workflow_runs.some(({ event }) => event === 'pull_request')) return workflow_runs;
+  const pulls = get(`commits/${commit}/pulls`) as { head: { sha: string }; base: { ref: string } }[];
+  const pull_requests = pulls.filter(({ head }) => head.sha === commit);
+  return workflow_runs.map((run) => (run.event === 'pull_request' ? { ...run, pull_requests } : run));
+}
 
-export const jobsOf = (run: CommitRun) => (ask(`runs/${run.id}/jobs?per_page=100`) as { jobs: RunJob[] }).jobs;
+export const jobsOf = (run: CommitRun) => (ask(`actions/runs/${run.id}/jobs?per_page=100`) as { jobs: RunJob[] }).jobs;
 
 if (import.meta.main) {
   const commit = process.argv[2]!;
