@@ -39,6 +39,31 @@ describe('the development guard', () => {
     expect(data.viewer.nickname).toBeUndefined();
   });
 
+  it('leaves alone what a custom scalar holds, which is the data of no field', () => {
+    const scalars = { highlights: true, parts: true, data: false };
+    const answer = {
+      search: {
+        __typename: 'Results',
+        highlights: { a: { score: 3 } },
+        parts: [{ a: 1 }],
+        data: { a: 1, list: [{}] },
+        events: [{ __typename: 'Event', data: { __typename: 'Info' }, more: 1 }],
+      },
+      events: [{ __typename: 'Event', data: [{ __typename: 'Info' }] }],
+    };
+    const { search, events } = guardData(answer, { ...artifact, verify: { scalars } }) as any;
+    expect([search.highlights.b, search.highlights.a.rank, search.parts[0].b]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    // A key of a scalar at one place and of objects at another: objects say their type.
+    expect([search.data.b, search.data.list[0].b]).toEqual([undefined, undefined]);
+    expect(() => search.events[0].data.label).toThrow('at search.events.0.data,');
+    expect(() => events[0].data[0].label).toThrow('at events.0.data.0,');
+    expect(() => search.total).toThrow('at search,');
+  });
+
   it('leaves alone what tools and frameworks probe for', () => {
     const data = guardData(response(), artifact) as any;
     const todo = data.todos[0];

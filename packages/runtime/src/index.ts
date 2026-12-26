@@ -88,6 +88,11 @@ export interface OperationArtifact {
     conditions?: Readonly<Record<string, readonly string[]>>;
     /** Variables computed from a context where the query starts (ambient values of fragments), with the contexts they read. */
     contexts?: Readonly<Record<string, readonly string[]>>;
+    /**
+     * Response keys of fields that return a custom scalar (`JSON`): what is inside is the server's own, no fields of
+     * the operation. False when the key is a field of objects at another place in it.
+     */
+    scalars?: Readonly<Record<string, boolean>>;
   };
   /**
    * Set on a mutation called with `optimistic`: how to find the objects its literal

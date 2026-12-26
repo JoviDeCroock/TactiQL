@@ -546,7 +546,7 @@ export abstract class Linking extends SiteKeys {
       const bound = this.linkBindings.get(linked);
       const contexts = Object.fromEntries(linked.variables.flatMap((variable) =>
         (variable.ambient?.contexts.length ? [[variable.name, [...variable.ambient.contexts]] as const] : [])));
-      const info = verifyInfo(linked.document, bound?.bindings ?? new Map(), bound?.specialized, contexts);
+      const info = verifyInfo(linked.document, { schema: this.schema.schema, scalars: this.config.scalars }, bound?.bindings ?? new Map(), bound?.specialized, contexts);
       if (info) artifact.verify = info;
     }
     if (operation.optimistic) artifact.optimistic = operation.optimistic;

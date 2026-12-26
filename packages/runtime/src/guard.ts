@@ -242,6 +242,12 @@ function wrap(value: unknown, origin: Origin): unknown {
   return proxy;
 }
 
+/** Whether a value is objects of the schema: each says its type. */
+function holdsObjects(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(holdsObjects);
+  return typeof value === 'object' && value !== null && '__typename' in value;
+}
+
 const HANDLER: ProxyHandler<object> = {
   get(target, key, receiver) {
     const value = Reflect.get(target, key, receiver);
@@ -258,6 +264,9 @@ const HANDLER: ProxyHandler<object> = {
     // A frozen property must be returned as it is (a proxy invariant).
     const descriptor = Object.getOwnPropertyDescriptor(target, key);
     if (!descriptor || (descriptor.configurable === false && descriptor.writable === false)) return value;
+    // What a custom scalar holds is the server's own: a key it lacks is `undefined`, as in production.
+    const scalar = origin.run.artifact.verify?.scalars?.[key];
+    if (scalar || (scalar === false && !holdsObjects(value))) return value;
     return wrap(value, { run: origin.run, path: [...origin.path, key] });
   },
 };

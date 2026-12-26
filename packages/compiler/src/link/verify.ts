@@ -10,12 +10,21 @@
  * them apart by the response path of the data a read is made on (`spreads`).
  */
 import {
+  getNamedType,
+  isCompositeType,
+  isScalarType,
+  isSpecifiedScalarType,
   Kind,
   parse,
   parseValue,
+  TypeInfo,
   valueFromASTUntyped,
+  visit as visitDocument,
+  visitWithTypeInfo,
   type DirectiveNode,
+  type DocumentNode,
   type FragmentDefinitionNode,
+  type GraphQLSchema,
   type SelectionSetNode,
 } from 'graphql';
 import type { ArgValue } from '../ir.ts';
@@ -35,6 +44,30 @@ export interface VerifyInfo {
   conditions?: Record<string, string[]>;
   /** Variables computed from a context where the query starts, with the contexts they read. */
   contexts?: Record<string, string[]>;
+  /**
+   * Response keys of fields that return a custom scalar (`JSON`): what is inside is the server's own, no fields of the
+   * operation. False when the key is a field of objects at another place in it.
+   */
+  scalars?: Record<string, boolean>;
+}
+
+/** Scalar types of TypeScript no object is given as. */
+const PRIMITIVE = /^(?:string|number|boolean|bigint)$/;
+
+/** The response keys that hold a custom scalar (`scalars`), but for those the config types as a string or number. */
+function scalarKeys(ast: DocumentNode, schema: GraphQLSchema, types: Readonly<Record<string, string>>): Record<string, boolean> | undefined {
+  const info = new TypeInfo(schema);
+  const scalars = new Set<string>();
+  const objects = new Set<string>();
+  visitDocument(ast, visitWithTypeInfo(info, {
+    Field(node) {
+      const type = getNamedType(info.getType());
+      const key = node.alias?.value ?? node.name.value;
+      if (isCompositeType(type)) objects.add(key);
+      else if (isScalarType(type) && !isSpecifiedScalarType(type) && !(Object.hasOwn(types, type.name) && PRIMITIVE.test(types[type.name]!))) scalars.add(key);
+    },
+  }));
+  return scalars.size ? Object.fromEntries([...scalars].sort().map((key) => [key, !objects.has(key)])) : undefined;
 }
 
 /** A fragment argument's value as the runtime compares it; undefined when it holds variables inside. */
@@ -76,6 +109,7 @@ function boundArgs(env: ReadonlyMap<string, ArgValue | undefined>): Record<strin
 
 export function verifyInfo(
   document: string,
+  schema: { readonly schema: GraphQLSchema; readonly scalars: Readonly<Record<string, string>> },
   bindings: ReadonlyMap<string, ReadonlyMap<string, ArgValue | undefined>>,
   specialized: ReadonlyMap<string, { fragment: string; env: ReadonlyMap<string, ArgValue | undefined>; keys?: Readonly<Record<string, string>>; site?: string }> = new Map(),
   contexts: Readonly<Record<string, readonly string[]>> = {},
@@ -168,5 +202,8 @@ export function verifyInfo(
   for (const definition of ast.definitions) if (definition.kind === Kind.OPERATION_DEFINITION) visit(definition.selectionSet, [], new Set());
   if (conditions.size) info.conditions = Object.fromEntries([...conditions].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, names]) => [key, [...names].sort()]));
 
-  return info.fragments || info.spreads || info.defaults || info.conditions || info.contexts ? info : undefined;
+  const scalars = scalarKeys(ast, schema.schema, schema.scalars);
+  if (scalars) info.scalars = scalars;
+
+  return Object.keys(info).length ? info : undefined;
 }
