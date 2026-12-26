@@ -16,7 +16,7 @@ import { mockClient, type ClientFixture } from '../src/graphql.testing';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-/** What the fixture was asked: `browser page null`, `browser page t2`. */
+/** What the fixture was asked: `page null`, `page t2`. */
 const asked: string[] = [];
 const texts = ['Write the compiler', 'Wire up urql', 'Ship persisted operations', 'Take a nap'];
 let release: (() => void) | undefined;
@@ -24,10 +24,10 @@ let release: (() => void) | undefined;
 let slow = false;
 const waiting: (() => void)[] = [];
 const answerPages = () => waiting.splice(0).forEach((resolve) => resolve());
-const fixture = (side: string) => ({
+const fixture = {
   query: {
     todoPages: ({ first, after }) => {
-      asked.push(`${side} page ${after ?? null}`);
+      asked.push(`page ${after ?? null}`);
       const start = after ? Number(after.slice(1)) : 0;
       const page = texts.slice(start, start + first).map((text, index) => ({ id: `t${start + index + 1}`, text }));
       const answer = { edges: page.map((node) => ({ cursor: node.id, node })), pageInfo: { hasNextPage: start + first < texts.length, endCursor: page.at(-1)?.id ?? null } };
@@ -36,12 +36,12 @@ const fixture = (side: string) => ({
   },
   mutation: {
     addTodo: async ({ text }) => {
-      asked.push(`${side} add ${text}`);
+      asked.push(`add ${text}`);
       await new Promise<void>((resolve) => (release = resolve));
       return { id: 't9', text, status: 'OPEN', author: { id: 'u1', name: 'Ada', avatar: '' } };
     },
   },
-}) satisfies ClientFixture;
+} satisfies ClientFixture;
 
 const until = async (condition: () => boolean) => {
   for (let i = 0; i < 200 && !condition(); i++) await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
@@ -51,16 +51,16 @@ const until = async (condition: () => boolean) => {
 it('loads more from the browser, and shows a new todo at the top while it is added', async () => {
   const container = document.createElement('div');
   const root = createRoot(container);
-  await act(async () => root.render(<Provider value={mockClient(fixture('browser'))}><Suspense fallback="loading"><Compose /><Inbox /></Suspense></Provider>));
+  await act(async () => root.render(<Provider value={mockClient(fixture)}><Suspense fallback="loading"><Compose /><Inbox /></Suspense></Provider>));
   const items = () => [...container.querySelectorAll('#inbox li')].map((item) => item.textContent);
   await until(() => items().length === 2);
   expect(items()).toEqual(['Write the compiler', 'Wire up urql']);
   // One feed for both readers: one request.
-  expect(asked).toEqual(['browser page null']);
+  expect(asked).toEqual(['page null']);
 
   await act(async () => (container.querySelector('#inbox-more') as HTMLButtonElement).click());
   await until(() => items().length === 4);
-  expect(asked).toEqual(['browser page null', 'browser page t2']);
+  expect(asked).toEqual(['page null', 'page t2']);
 
   const form = container.querySelector('#compose') as HTMLFormElement;
   form.querySelector('input')!.value = 'Reply to Grace';
