@@ -3,7 +3,7 @@
  * every module a browser would load is what a new session compiles it to, and the operations
  * snapshot the dev server keeps (`snapshot: true`) is what a check of the project makes.
  */
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { SNAPSHOT_FILE } from '@tactiql/compiler';
 import { createServer } from 'vite';
@@ -18,21 +18,11 @@ import { viteWatch, watched } from './watching.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-/**
- * `TACTIQL_SERVED_ORDER`, a hunt for orders of events the server must handle: its watcher sees
- * no file of the project, and after each step the test reports the files the step changed
- * itself. `reverse`: in the reverse of their order by name. `late`: each step's files, then
- * the previous step's again (a late event of a file reported before). Unset: the watcher
- * reports them as they come.
- */
-const order = process.env.TACTIQL_SERVED_ORDER as 'reverse' | 'late' | undefined;
-
 /** A dev server on a project, and what tactiql last compiled each module to. */
 async function devServer(root: string): Promise<Live> {
   const compiled = new Map<string, string>();
   /** Files its watcher does not see (`Live.hide`). */
   const hidden = new Set<string>();
-  const ignored = (path: string) => hidden.has(path) || (!!order && (path === root || path.startsWith(`${root}/`)));
   const plugin = tactiql();
   const server = await createServer({
     root,
@@ -53,23 +43,9 @@ async function devServer(root: string): Promise<Live> {
     // The project's `paths` (scenarios that map an import through the tsconfig).
     resolve: { tsconfigPaths: true },
     // Polling (see watching.ts), and the files a step hides (`Live.hide`) ignored.
-    server: { middlewareMode: true, ws: false, watch: { ...viteWatch, ignored: [ignored] } },
+    server: { middlewareMode: true, ws: false, watch: { ...viteWatch, ignored: (path) => hidden.has(path) } },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
-  /** A forced order (`order`): the files there now, and the last step's files. */
-  const known = new Set(
-    readdirSync(root, { recursive: true, withFileTypes: true })
-      .filter((entry) => entry.isFile() && !/\/(node_modules|dist)(\/|$)/.test(entry.parentPath))
-      .map((entry) => join(entry.parentPath, entry.name)),
-  );
-  let previous: string[] = [];
-  const report = (file: string) => {
-    const path = join(root, file);
-    const event = !existsSync(path) ? 'unlink' : known.has(path) ? 'change' : 'add';
-    if (event === 'unlink') known.delete(path);
-    else known.add(path);
-    server.watcher.emit(event, path);
-  };
   let reports = 0;
   for (const event of ['add', 'change', 'unlink'] as const) server.watcher.on(event, () => reports++);
   return {
@@ -111,7 +87,6 @@ async function devServer(root: string): Promise<Live> {
     // An edit before the watcher has the file is never reported (see `watched`). The generated
     // testing module is tactiql's own, which no step edits.
     async ready() {
-      if (order) return;
       expect(
         await watched(
           server.watcher,
@@ -121,14 +96,6 @@ async function devServer(root: string): Promise<Live> {
             .filter((file) => !hidden.has(file)),
         ),
       ).toBe(true);
-    },
-    async after(files) {
-      if (!order) return;
-      // What the watcher would report: not node_modules (Vite ignores it), not a file a step hides.
-      const reported = files.filter((file) => !file.startsWith('node_modules/') && !hidden.has(join(root, file)));
-      for (const file of order === 'reverse' ? [...reported].sort().reverse() : reported) report(file);
-      if (order === 'late') for (const file of previous) report(file);
-      previous = reported;
     },
     snapshot() {
       const file = join(root, SNAPSHOT_FILE);
