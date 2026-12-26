@@ -1,4 +1,4 @@
-// next dev with LOADER_OPTION=old, then with LOADER_OPTION=new over the same .next (its
+// next dev with { option: 'old' } in next.config.mjs, then { option: 'new' }, over the same .next (its
 // persistent cache), a module edited in between, as happens when a config's loader options
 // change. Prints which options the loader was called with in the second run.
 import { spawn } from 'node:child_process';
@@ -21,11 +21,11 @@ const freePort = () =>
     });
   });
 
-async function dev(run, option, paths) {
+async function dev(run, paths) {
   const port = await freePort();
   const child = spawn(process.execPath, [next, 'dev', '--turbopack', '-p', String(port)], {
     cwd: here,
-    env: { ...process.env, LOADER_OPTION: option, REPRO_RUN: run, NEXT_TELEMETRY_DISABLED: '1' },
+    env: { ...process.env, REPRO_RUN: run, NEXT_TELEMETRY_DISABLED: '1' },
     detached: true,
     stdio: 'ignore',
   });
@@ -59,11 +59,11 @@ rmSync(join(here, '.next'), { recursive: true, force: true });
 rmSync(log, { force: true });
 try {
   writeFileSync(config, configWith({ option: 'old' }));
-  await dev('1', 'old', ['/', '/other', '/api']);
+  await dev('1', ['/', '/other', '/api']);
   // The config and a module change between the runs.
   writeFileSync(config, configWith({ option: 'new', added: true }));
   writeFileSync(message, "export const message = 'two';\n");
-  await dev('2', 'new', ['/', '/other', '/api']);
+  await dev('2', ['/', '/other', '/api']);
 } finally {
   writeFileSync(message, original);
   writeFileSync(config, originalConfig);
