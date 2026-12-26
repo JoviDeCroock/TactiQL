@@ -16,6 +16,7 @@ import { declarationOf, symbolAt, symbolReferences, typeAt } from '../checker-ac
 import { union } from '../resolution/traced-values.ts';
 import { usedAt } from '../spreads/held-values.ts';
 import { foreignText } from '../places/storage.ts';
+import { outermost } from '../owners/comparators.ts';
 import { isWithin } from '../resolution/kept-data.ts';
 import { callAround } from '../packages/sinks.ts';
 import { changeableAt, namesChanged, rendering } from './state-changes.ts';
@@ -173,12 +174,14 @@ function findReducerUse(mod: ModuleAnalysis, made: Ast.CallExpression): ReducerU
   if (init) return `${usedAt(mod, 'useReducer', 'given an init function', init)}, whose result the compiler does not follow (compute the first state in place: useReducer(reducer, init(arg)))`;
   const reducer = given && reducerFunction(mod, given);
   if (!reducer || !initial) return `${usedAt(mod, 'useReducer', 'given a reducer', given ?? made)} that is not a function of this module the compiler sees`;
-  // A reducer declared by name is handed to this call alone: called or handed anywhere else, its `action` is more than what is dispatched here.
-  if (!isFunctionLiteral(mod, reducer)) {
-    const name = (reducer as Ast.FunctionDeclaration).name ?? ((reducer.parent as Ast.VariableDeclaration | undefined)?.name);
+  // A reducer with a name (`function reducer`, `const reducer = (state, action) => ...`) is handed to this call alone:
+  // called or handed anywhere else, its `action` is more than what is dispatched here.
+  if (!isWithin(mod, reducer, given!)) {
+    const declaration = reducer.kind === k.FunctionDeclaration ? reducer : outermost(mod, reducer).parent;
+    const name = (declaration as Ast.FunctionDeclaration | undefined)?.name;
     const symbol = name?.kind === k.Identifier ? symbolAt(mod, name) : undefined;
     if (!symbol) return `${usedAt(mod, 'useReducer', 'given a reducer', given!)} that is not a function of this module the compiler sees`;
-    const statement = reducer.kind === k.FunctionDeclaration ? reducer : reducer.parent?.parent?.parent;
+    const statement = reducer.kind === k.FunctionDeclaration ? reducer : declaration?.parent?.parent;
     if ((statement as Ast.FunctionDeclaration | undefined)?.modifiers?.some((modifier) => modifier.kind === k.ExportKeyword)) {
       return `its reducer "${textOf(mod, name!)}" is exported, and another module may call it with actions of its own`;
     }

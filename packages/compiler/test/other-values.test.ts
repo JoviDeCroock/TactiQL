@@ -29,6 +29,7 @@ const reducer = (declared: string, comes: string): Program =>
     comes,
     `type State = { picked: Todo | null; label?: string };\n${declared}`,
   );
+const REDUCE = '(state: State, action: { todo: Todo }): State => ({ picked: action.todo, label: action.todo.text })';
 
 const PROGRAMS: Record<string, Program> = {
   'an argument after a spread of two': middle('last(...pair, first)', 'first{text}'),
@@ -39,6 +40,13 @@ const PROGRAMS: Record<string, Program> = {
   'a function toSpliced puts in': reads('[readText].toSpliced(0, 0, pick())'),
   'functions toSpliced puts in from a list': reads('[readText].toSpliced(0, 0, ...[pick()])'),
   'toSpliced that only takes out': reads('[readText, readText].toSpliced(0, 1)', 'first{text}'),
+
+  'a reducer in a const, called elsewhere': reducer(
+    `const reducer = ${REDUCE};\nexport const label = (todo: Todo) => reducer({ picked: null }, { todo }).label;`,
+    'TACTIQL1001 TACTIQL1020',
+  ),
+  'a reducer in a const, exported': reducer(`export const reducer = ${REDUCE};`, 'TACTIQL1001'),
+  'a reducer in a const of its own': reducer(`const reducer = ${REDUCE};`, 'first{text}'),
 };
 
 describe.each<BackendName>(['typescript', 'tsrs'])('either of two values, on %s', (backend) => {
