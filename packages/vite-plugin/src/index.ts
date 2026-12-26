@@ -1,6 +1,6 @@
-import { realpathSync, unwatchFile, watchFile } from 'node:fs';
+import { unwatchFile, watchFile } from 'node:fs';
 import { relative, isAbsolute } from 'node:path';
-import { BuildSession, fileStamp, type BuildOptions, type Diagnostic } from '@tactiql/compiler';
+import { BuildSession, fileStamp, realpath, type BuildOptions, type Diagnostic } from '@tactiql/compiler';
 import type { EnvironmentModuleNode, FSWatcher, Plugin, ResolvedConfig, ViteDevServer } from 'vite';
 
 export type TactiqlPluginOptions = BuildOptions;
@@ -298,14 +298,6 @@ function reloadLeftBehind(devServer: ViteDevServer): NonNullable<BuildSession['f
       }
     }
   };
-}
-
-function realpath(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
 }
 
 export { tactiql };

@@ -20,12 +20,13 @@
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainThread } from 'node:worker_threads';
+import { realpath } from '@tactiql/compiler';
 import { compileModule, type CompileReply, type CompileRequest } from './session-host.ts';
 
 /** Where `withTactiql()` puts the private directory of the build's sockets. */
@@ -175,12 +176,8 @@ function stampOfServer(): string {
 
 /** The socket of the compiler process of a project, mode and owner, in `dir`. */
 export function socketPathOf(dir: string, request: Pick<CompileRequest, 'options' | 'production'>, owner: number): string {
-  let root = request.options.root;
-  try {
-    root = realpathSync(root);
-  } catch {
-    // No such directory: named as it is written.
-  }
+  // No such directory: named as it is written.
+  const root = realpath(request.options.root);
   const hash = createHash('sha256').update(JSON.stringify([root, request.options.next?.distDir ?? '.next', request.production, owner, stampOfServer()])).digest('hex').slice(0, 12);
   return join(dir, `${hash}.sock`);
 }
@@ -342,7 +339,7 @@ function buildEnded(owner: number): number | undefined {
   return undefined;
 }
 
-function alive(pid: number): boolean {
+export function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
