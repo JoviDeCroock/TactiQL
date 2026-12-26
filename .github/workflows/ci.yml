@@ -24,6 +24,8 @@ env:
 jobs:
   suite:
     name: Suite ${{ matrix.shard }}
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.green != 'true' }}
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
@@ -63,6 +65,8 @@ jobs:
 
   next:
     name: Next.js ${{ matrix.shard }}
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.green != 'true' }}
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
@@ -88,6 +92,8 @@ jobs:
 
   lint:
     name: Lint and format
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.green != 'true' }}
     runs-on: ubuntu-24.04-arm
     steps:
       - *checkout
@@ -99,6 +105,8 @@ jobs:
 
   types:
     name: Types
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.green != 'true' }}
     runs-on: ubuntu-24.04-arm
     steps:
       - *checkout
@@ -115,6 +123,8 @@ jobs:
 
   packages:
     name: Packages and examples
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.green != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - *checkout
@@ -134,3 +144,24 @@ jobs:
           pnpm exec playwright-core install --with-deps --only-shell chromium webkit
           node scripts/test-browser.mjs
       - *unchanged
+
+  # On main every job waits for this one, which looks for the green run of `pnpm test:ci` for the same commit.
+  # If there is one, the jobs are skipped. If there is none, or the look fails, they run. A new job needs their
+  # `needs` and `if` too.
+  tested:
+    name: Tested before
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      green: ${{ steps.passed.outputs.green }}
+    steps:
+      - *checkout
+      - *node
+      - id: passed
+        continue-on-error: true
+        run: node scripts/ci/passed.ts "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}

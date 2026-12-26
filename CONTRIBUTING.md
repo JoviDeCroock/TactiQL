@@ -63,6 +63,10 @@ test runs on one of them. A new test needs nothing. When one shard takes much
 longer than the others, record the times of a green run and commit them:
 `node scripts/ci/timings.ts <run id>`.
 
+A push to `main` runs nothing again when `pnpm test:ci` passed for the same commit in the
+last 24 hours (`scripts/ci/passed.ts`). A commit rebased after its run is another commit and
+runs in full. To test such a commit once more, run `pnpm test:ci` on it.
+
 To run the checks on your machine, run them one at a time if you share a checkout.
 The Next.js tests temporarily edit routes that the other tests read.
 
