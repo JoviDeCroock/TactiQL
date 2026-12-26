@@ -94,6 +94,14 @@ function indexOf(bytes: Uint8Array, pattern: Uint8Array): number {
   return -1;
 }
 
+/** How many of the last bytes may be the start of a `</head>` whose end is in the next write. */
+function headBegun(bytes: Uint8Array): number {
+  for (let length = Math.min(HEAD_END.length - 1, bytes.length); length > 0; length--) {
+    if (indexOf(bytes.subarray(bytes.length - length), HEAD_END.subarray(0, length)) === 0) return length;
+  }
+  return 0;
+}
+
 const asBytes = (chunk: Uint8Array | string): Uint8Array => (typeof chunk === 'string' ? encoder.encode(chunk) : chunk);
 
 /**
@@ -106,6 +114,14 @@ function intoDestination<W extends PipeDestination>(destination: W, pending: () 
   let first = true;
   /** A document's first flush, its scripts waiting for its `</head>`. */
   let inHead: string | undefined;
+  /** The end of the last write, kept back while it may be the start of the `</head>` (React cuts where its buffer is full). */
+  let begun: Uint8Array | undefined;
+  /** The document has no `</head>` so far: what was kept back goes out, then the scripts. */
+  const withoutHead = () => {
+    if (begun) destination.write(begun);
+    if (inHead) destination.write(inHead);
+    begun = inHead = undefined;
+  };
   const write = (chunk: Uint8Array | string, ...rest: never[]): boolean => {
     if (atFlush) {
       atFlush = false;
@@ -115,7 +131,14 @@ function intoDestination<W extends PipeDestination>(destination: W, pending: () 
       first = false;
     }
     if (inHead !== undefined) {
-      const bytes = asBytes(chunk);
+      let bytes = asBytes(chunk);
+      if (begun) {
+        const joined = new Uint8Array(begun.length + bytes.length);
+        joined.set(begun);
+        joined.set(bytes, begun.length);
+        bytes = joined;
+        begun = undefined;
+      }
       const at = indexOf(bytes, HEAD_END);
       if (at !== -1) {
         destination.write(bytes.subarray(0, at));
@@ -123,17 +146,20 @@ function intoDestination<W extends PipeDestination>(destination: W, pending: () 
         inHead = undefined;
         return destination.write(bytes.subarray(at), ...rest);
       }
+      const kept = headBegun(bytes);
+      // A copy: React fills its buffer again.
+      if (kept) begun = bytes.slice(bytes.length - kept);
+      return destination.write(bytes.subarray(0, bytes.length - kept), ...rest);
     }
     return destination.write(chunk, ...rest);
   };
   const flush = () => {
-    // A first flush without a `</head>` in it: after it, then.
-    if (inHead) destination.write(inHead);
-    inHead = undefined;
+    withoutHead();
     atFlush = true;
     destination.flush?.();
   };
   const end = (...rest: never[]) => {
+    withoutHead();
     const html = pending();
     if (html) destination.write(html);
     return destination.end(...rest);

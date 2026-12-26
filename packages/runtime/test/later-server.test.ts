@@ -1277,6 +1277,72 @@ describe('in the browser, from a server that streams', () => {
     }
   });
 
+  it.each(['before', 'after'] as const)(
+    'a client that replaces another of the session, %s the rest came: it shows the part too, asking nothing and saying nothing',
+    async (when) => {
+      const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const server = createDeferServer();
+        const query = toDocument(todoPage);
+        const variables = { id: 't1' };
+        const fetched: OperationResult[] = [];
+        const complete = gate();
+        const fetching = server
+          .client(false)
+          .query(query, variables)
+          .subscribe((result) => {
+            fetched.push(result);
+            if (!result.hasNext) complete.release();
+          });
+        await complete.promise;
+        fetching.unsubscribe();
+        server.requests.length = 0;
+        vi.stubGlobal('fetch', server.fetch);
+        const { key } = createRequest(query, variables);
+        const at = now();
+        const sent = (result: OperationResult): Record<string, SentResult> => ({
+          [key]: { data: JSON.stringify(result.data), ...(result.hasNext ? { hasNext: true } : {}), at },
+        });
+        const rest = gate();
+        const props = {
+          results: sent(fetched[0]!),
+          sentAt: at,
+          request: { id: 'signed-in', startedAt: at },
+          session: 's1',
+          config,
+          rest: rest.promise.then(() => sent(fetched.at(-1)!)),
+        };
+        const container = document.createElement('div');
+        const root = ReactDOM.createRoot(container as unknown as Element);
+        // The same boundary, under a Provider whose client the app makes anew for a new token.
+        const show = (client: Client) =>
+          React.act(async () =>
+            root.render(
+              createElement(
+                Provider,
+                { value: client },
+                createElement(HydrateClient, props as never, createElement(TodoPage, { id: 't1' })),
+              ),
+            ),
+          );
+        const signedIn = () => connect({ url: '/graphql', preferGetMethod: false, stream: true, session: 's1' }).client;
+        const come = () => React.act(async () => rest.release());
+        await show(signedIn());
+        expect(container.textContent).toContain('Loading comments…');
+        if (when === 'after') await come();
+        await show(signedIn());
+        if (when === 'before') await come();
+        await until(() => expect(container.textContent).toContain('hello'));
+        expect(server.requests).toEqual([]);
+        expect(said.mock.calls.filter(([message]) => String(message).startsWith('tactiql:'))).toEqual([]);
+        await React.act(async () => root.unmount());
+      } finally {
+        said.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it("server components: a part that failed shows each <Later>'s fallback after hydration as in the HTML, without a request", async () => {
     try {
       const { server, container, errors, caught, unmount } = await hydrateFlight(

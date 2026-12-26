@@ -153,6 +153,73 @@ describe('hydrationStream() on the server', () => {
     expect(server.requests).toHaveLength(1);
   });
 
+  it("into(): the shell's scripts go in the document's <head> wherever React's buffer cuts its </head>", async () => {
+    const server = createServer();
+    const page = (padding: number, api: ReturnType<typeof connect>) =>
+      createElement(
+        'html',
+        null,
+        createElement(
+          'head',
+          null,
+          ...Array.from({ length: 4 }, (_, at) =>
+            createElement('meta', { key: at, name: `m${at}`, content: 'x'.repeat(at ? 900 : padding) }),
+          ),
+        ),
+        createElement(
+          'body',
+          null,
+          createElement(Hydrate, { api, url: '/graphql', children: createElement(List, { limit: 3 }) } as never),
+        ),
+      );
+    let cut = 0;
+    const misplaced: number[] = [];
+    const render = async (padding: number) => {
+      const api = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false });
+      await api.preload(definition, 3);
+      const html = hydrationStream();
+      const sink = destination();
+      const whole = html.into(sink);
+      let before = '';
+      const watched = new Proxy(whole, {
+        get: (target, key) =>
+          key === 'write'
+            ? (chunk: Uint8Array) => {
+                const text = new TextDecoder().decode(chunk);
+                if (/<(\/(h(e(ad?)?)?)?)?$/.test(before.slice(-6)) && /^(\/?h?e?a?d?>)/.test(text)) cut++;
+                before = text;
+                return target.write(chunk);
+              }
+            : (Reflect.get(target, key, target) as unknown),
+      });
+      const { pipe } = renderToPipeableStream(html.wrap(page(padding, api)), {
+        onShellReady: () => void pipe(watched as never),
+      });
+      await sink.ended;
+      const text = sink.text();
+      const script = text.indexOf(SCRIPT);
+      if (script === -1 || script > text.indexOf('</head>') || text.split('</head>').length !== 2)
+        misplaced.push(padding);
+    };
+    // Every place of `</head>` near the end of React's first buffer (4096 bytes), byte by byte.
+    for (let padding = 1080; padding < 1280; padding++) await render(padding);
+    expect(misplaced).toEqual([]);
+    // Six of them are cut inside it.
+    expect(cut).toBe(6);
+  });
+
+  it('into(): a document that ends in the start of a </head> loses nothing of it', () => {
+    const sink = destination();
+    const into = hydrationStream().into(sink);
+    into.write('<!DOCTYPE html><html><head><title>a</title></he' as never);
+    into.flush!();
+    into.write('ad><body></body></html>' as never);
+    into.end();
+    expect(sink.text().replaceAll('|', '')).toBe(
+      '<!DOCTYPE html><html><head><title>a</title></head><body></body></html>',
+    );
+  });
+
   it('transform: the same order through renderToReadableStream', async () => {
     const server = createServer();
     const held = gate();

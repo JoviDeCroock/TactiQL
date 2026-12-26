@@ -19,8 +19,11 @@ declare const process: { env: { NODE_ENV?: string } };
  */
 export function followRest(client: Client, rest: Promise<Record<string, SentResult>>, payload: Pick<HydrationPayload, 'sentAt' | 'request' | 'session'>, tab?: string): void {
   const hydration = hydrations.get(client);
-  if (!hydration || hydration.rests.has(rest) || followed.has(rest)) return;
-  followed.add(rest);
+  if (!hydration) return;
+  let mine = followed.get(hydration);
+  if (!mine) followed.set(hydration, (mine = new WeakSet()));
+  if (mine.has(rest)) return;
+  mine.add(rest);
   hydration.rests.add(rest);
   void rest.then(
     (results) => {
@@ -36,7 +39,8 @@ export function followRest(client: Client, rest: Promise<Record<string, SentResu
     () => hydration.rests.delete(rest),
   );
 }
-const followed = new WeakSet<object>();
+/** The rests each client followed: a client that replaces another of the session (a new token) gets them too. */
+const followed = new WeakMap<Hydration, WeakSet<object>>();
 
 /**
  * Reads what a `<Hydrate>`'s rest restored for an operation nothing reads, until its response

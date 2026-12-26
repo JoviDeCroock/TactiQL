@@ -248,8 +248,8 @@ export function liveFeed(clients: Clients, compiled: CompiledFeedDefinition, arg
     current = undefined;
     lastAsked = undefined;
     refreshing.write(false);
-    // Nothing is on its way any more: the pages shown stay readable.
-    if (state.loading) publish({ ...state, loading: false });
+    // Nothing is on its way any more: the pages shown stay readable. A mock shows what it was given until it is undone.
+    if (state.loading && !mocked) publish({ ...state, loading: false });
   };
 
   const sync = () => {

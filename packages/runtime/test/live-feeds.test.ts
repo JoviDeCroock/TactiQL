@@ -584,6 +584,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live feeds, compiled (%s)', 
     await act(() => render(null, container as never));
   });
 
+  it('mockLive(feed, undefined, { loading: true }) goes on loading when a reader leaves, until it is undone', async () => {
+    const run = await fresh(dev, true);
+    const { feed } = await run.load<Queries>('queries.ts');
+    const undo = mockLive(feed as never, undefined, { loading: true });
+    const seen: boolean[] = [];
+    const read = () => effect(() => void seen.push(feed.loading.value));
+    read()();
+    // A feed nobody reads any more ends in a microtask.
+    await sleep(0);
+    read()();
+    expect(seen).toEqual([true, true]);
+    expect(run.sent).toEqual([]);
+    undo();
+  });
+
   it('renders on a mockClient() fixture', async () => {
     const run = await fresh(dev, true);
     const table = schemaTable(SchemaModel.fromSDL(SDL)) as SchemaTable;
