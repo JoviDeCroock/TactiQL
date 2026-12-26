@@ -26,14 +26,13 @@ import { withoutNullish } from '../callbacks/expected-types.ts';
 import { withWritten } from './object-members.ts';
 import { shortText } from '../provenance.ts';
 import { saysNothing } from '../packages/filled-containers.ts';
+import { itemsBack } from './handed-back.ts';
+import { isGlobalObject } from '../spreads/held-values.ts';
 import { functionOf, mayBeList } from '../fragment-arguments.ts';
 import { isWithin } from './kept-data.ts';
 import { calleeTarget, hookName } from '../returns/settled-bindings.ts';
-import { isGlobalObject } from '../spreads/held-values.ts';
 import { isListValue } from './member-types.ts';
 
-/** Methods of a Map, Set, list or iterator that give back what it holds (`Array.from` what it is given). */
-const HANDS_BACK = new Set(['get', 'values', 'keys', 'entries', 'at', 'find', 'findLast', 'pop', 'shift', 'next', 'from', 'slice', 'filter', 'toReversed', 'toSorted']);
 
 /** A call that puts `value` under `name` of a copy of `data` (see `keyedWrite`). */
 export interface KeyedWrite {
@@ -171,25 +170,21 @@ function writtenOver(mod: ModuleAnalysis, { data, name, value }: KeyedWrite): Va
 }
 
 /**
- * A method of a Map, Set, list or iterator, or `Array.from`, that gives back what it holds, typed so that the type says
+ * A call of the language that gives back what it is given (see `itemsBack`), typed so that the type says
  * nothing of it (`m.get(key)` of a `Map<number, object>`, `m.keys()` of a `Map<object, number>`), where the code put
  * schema data in (`m.set(1, todo)`): the data comes back, but nothing ties what is read of it to the query, so it is
  * not followed, and a read of a field of it says why (TACTIQL1001). Undefined for any other call.
  */
 function heldLoosely(mod: ModuleAnalysis, call: Ast.CallExpression | Ast.NewExpression, receiver: Ast.Node | undefined): Value | undefined {
-  const k = mod.kind;
-  if (call.kind !== k.CallExpression) return undefined;
-  const callee = skipOuter(mod, (call as Ast.CallExpression).expression);
-  const method = callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name.text : undefined;
-  if (!method || !HANDS_BACK.has(method)) return undefined;
-  const inputs = method === 'from' ? (call as Ast.CallExpression).arguments.slice(0, 1) : receiver ? [receiver] : [];
+  const inputs = itemsBack(mod, call, receiver);
   if (!inputs.length || !loosely(mod, withoutNullish(mod, typeAt(mod, call)), 0)) return undefined;
   const given = union(mod, inputs);
   if (!given.targets.length) return given.why ? { targets: EMPTY.targets, why: given.why } : undefined;
   const typenames = [...new Set(given.targets.map((target) => target.set.type))].join(' | ');
-  const why = `"${shortText(mod, call)}" gives back the ${typenames} data put into "${shortText(mod, inputs[0]!)}" typed ` +
+  const held = inputs.find((input) => resolve(mod, input).targets.length) ?? inputs[0]!;
+  const why = `"${shortText(mod, call)}" gives back the ${typenames} data put into "${shortText(mod, held)}" typed ` +
     `${mod.checker.typeToString(typeAt(mod, call))}, which says nothing of what is read of it (type what it holds as ${typenames})`;
-  mod.looseWhys.set(why, shortText(mod, inputs[0]!));
+  mod.looseWhys.set(why, shortText(mod, held));
   return { targets: EMPTY.targets, why };
 }
 

@@ -15,6 +15,12 @@ const filled = (code: string, comes = BOTH, before = ''): Program =>
   body(`const rows = [...list]; ${code} return <p>{rows.map((row) => row.text)}</p>;`, comes, before);
 const spread = (object: string, comes = BOTH): Program =>
   body(`const it = ${object}; return <p>{it.todo.text}</p>;`, comes);
+/** An item of a list typed object, given back by a method. */
+const loose = (item: string): Program =>
+  body(
+    `const bag: object[] = []; bag.push(...list); return <p>{(${item} as { text: string }).text}</p>;`,
+    'TACTIQL1001',
+  );
 const middle = (call: string, comes = 'list{text}'): Program =>
   body(
     `const pair = [list[0]!, list[1]!] as const; return <p>{${call}.text}</p>;`,
@@ -35,6 +41,11 @@ const PROGRAMS: Record<string, Program> = {
   'a list a flatMap callback writes out with a spread': body(
     'const more = list.map((todo) => ({ todo })); const rows = [first].flatMap((todo) => [{ todo }, ...more]); return <p>{rows.map((row) => row.todo.text)}</p>;',
   ),
+
+  'an item splice gives back': loose('bag.splice(0, 1)[0]'),
+  'an item of a reversed list': loose('bag.reverse()[0]'),
+  'an item of a flat list': loose('bag.flat()[0]'),
+  'an item reduce gives back': loose('bag.reduce((one, next) => next)'),
 
   'an argument after a spread of two': middle('last(...pair, first)', 'first{text}'),
   'an argument in a spread of two': middle('mid(...pair, first)'),

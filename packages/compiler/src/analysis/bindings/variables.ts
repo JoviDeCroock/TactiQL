@@ -109,11 +109,16 @@ export function itemTypedLoosely(mod: ModuleAnalysis, fn: FnNode, parameter: Ast
   const call = at.parent;
   if (call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).arguments[0], at)) return undefined;
   const member = calleeMember(mod, (call as Ast.CallExpression).expression);
-  if (!member?.name || !ITEM_CALLBACKS.has(member.name)) return undefined;
+  if (!member?.name) return undefined;
+  const reduces = member.name === 'reduce' || member.name === 'reduceRight';
+  const pairs = reduces || member.name === 'sort' || member.name === 'toSorted';
+  if (!pairs && !ITEM_CALLBACKS.has(member.name)) return undefined;
   const index = fn.parameters.indexOf(parameter);
   if (index !== 0 && index !== 1) return undefined;
   if (!saysNothing(mod, withoutNullish(mod, typeAt(mod, parameter)))) return undefined;
-  if (index === 1 && !/^(Readonly)?(Map|Set)$/.test(withoutNullish(mod, typeAt(mod, member.receiver)).getSymbol()?.name ?? '')) return undefined;
+  // `reduce((last, item) => ...)`: the first is an item too where no other value is given to start with.
+  if (reduces && index === 0 && (call as Ast.CallExpression).arguments.length > 1) return undefined;
+  if (index === 1 && !pairs && !/^(Readonly)?(Map|Set)$/.test(withoutNullish(mod, typeAt(mod, member.receiver)).getSymbol()?.name ?? '')) return undefined;
   const held = resolve(mod, member.receiver);
   if (held === CYCLE) return undefined;
   if (!held.targets.length) return isLooseWhy(mod, held.why) ? { targets: EMPTY.targets, why: held.why } : undefined;
