@@ -1,6 +1,6 @@
 /**
- * The data flows of the L4 review (`test/flows/src/c`, copied as the review wrote them:
- * `fl_*` through built-ins, `fill*` through lists and collections the code fills). Each
+ * Data flows, one app each under `test/flows/src/c`: `fl_*` through built-ins,
+ * `fill*` through lists and collections the code fills. Each
  * form the compiler follows compiles, and each one it does not is an error that names
  * the step that stops it, never the bare "Cannot tell where … comes from".
  */
@@ -28,7 +28,7 @@ const REJECTED: Record<string, string[]> = {
 /** A reason that says only that the value is lost, not where or what to write instead. */
 const BARE = [/comes from\. Schema data/, /may be the value here, and it cannot be traced/];
 
-describe.each<BackendName>(['typescript', 'tsrs'])('the flows of the review on %s', (backend) => {
+describe.each<BackendName>(['typescript', 'tsrs'])('data flows through built-ins and filled collections on %s', (backend) => {
   let compiler: Compiler;
   beforeAll(async () => {
     const config = resolveConfig({
