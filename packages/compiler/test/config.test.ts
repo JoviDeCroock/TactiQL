@@ -89,7 +89,7 @@ describe('runtime setting', () => {
       .exports as Record<string, unknown>;
     // `./package.json` is for tools that read the package's version. `./testing` has fixtures for tests: it starts no queries, and is no runtime for the generated module;
     // `./insert-html` and `./request` are where a framework puts its HTML streaming hook, its render store and
-    // `after()` (Next.js's), for `<Hydrate>`. `./feeds`, `./mutations`, `./lists`, `./patches`, `./later`, `./lazy-code` and `./api-calls` are features compiled code installs where they are used (features.ts);
+    // `after()` (Next.js's), for `<Hydrate>`. `./feeds`, `./mutations`, `./lists`, `./patches`, `./names`, `./later`, `./lazy-code` and `./api-calls` are features compiled code installs where they are used (features.ts);
     // `./graphcache` is the normalized cache an app opts into in its client's exchanges.
     expect(Object.keys(RUNTIME_ENTRIES).sort()).toEqual(
       Object.keys(exports)
@@ -97,7 +97,7 @@ describe('runtime setting', () => {
         .filter(
           (entry) =>
             RUNTIME_ENTRIES[`@tactiql/runtime${entry.slice(1)}`] ||
-            !/testing|signals|insert-html|request|feeds|mutations|lists|patches|later|lazy-code|api-calls|graphcache/.test(
+            !/testing|signals|insert-html|request|feeds|mutations|lists|patches|names|later|lazy-code|api-calls|graphcache/.test(
               entry,
             ),
         )
