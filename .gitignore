@@ -6,11 +6,10 @@ dist
 *.tsbuildinfo
 .DS_Store
 .tactiql
-packages/compiler/test/fixtures/*/src/graphql.ts
-packages/compiler/test/fixtures/*/src/graphql.*.ts
+packages/*/test/fixtures/*/src/graphql.ts
+packages/*/test/fixtures/*/src/graphql.*.ts
 .gstack/
-packages/vite-plugin/test/.scratch
-packages/runtime/test/.scratch
+packages/*/test/.scratch
 examples/todos/test/printed/src/graphql.ts
 examples/todos/test/printed/src/graphql.*.ts
 examples/todos/test/flows/src/graphql.ts
@@ -18,9 +17,5 @@ examples/todos/test/flows/src/graphql.*.ts
 examples/*/src/tactiql-fixtures
 examples/*/src/tactiql-screens
 examples/todos/test/printed/src/tactiql-fixtures
-packages/compiler/test/.scratch
-packages/cli/test/.scratch
-packages/library-oracle/test/fixtures/*/src/graphql.ts
-packages/library-oracle/test/fixtures/*/src/graphql.*.ts
 # There while the CLI is packed (scripts/cli-skills.mjs).
 packages/cli/skills/
