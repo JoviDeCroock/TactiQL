@@ -37,6 +37,7 @@ import { checkPresence } from '../resolution/presence-tests.ts';
 import { checkAnyState, checkHandedSetters, reportAnyInside } from '../packages/any-places.ts';
 import { spreadsForTag } from '../spreads/tag-spreads.ts';
 import { checkPutsUnseen, elementPropErrors, handedPropList, putIntoContainer } from '../packages/filled-containers.ts';
+import { ownLooseMembers } from '../packages/unnamed-members.ts';
 import { checkAnnotatedValues, checkAnyCalls, checkUndeclaredProps, checkUntypedCalls, checkUntypedTags } from '../positions/untyped-calls.ts';
 import { checkErasures } from '../positions/erased-types.ts';
 import { checkIndirectCalls } from '../callbacks/call-inputs.ts';
@@ -407,6 +408,7 @@ export function run(mod: ModuleAnalysis): ModuleAnalysis {
   checkSignalSites(mod);
   checkPackageFills(mod, calls);
   checkAddedMembers(mod);
+  mod.diagnostics.push(...ownLooseMembers(mod));
   checkLater(mod, calls);
 
   // Every fragment a caller may spread has to exist, even when nothing is read.

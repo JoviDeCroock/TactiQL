@@ -117,6 +117,7 @@ export class GenericWalk extends GenericValues {
         break;
       case k.PropertyAssignment:
       case k.ShorthandPropertyAssignment:
+        if (relations.loose) this.kept.push(parent);
         if (parent.parent?.kind === k.ObjectLiteralExpression) return this.push(parent.parent, 'box');
         break;
       case k.ConditionalExpression: {
@@ -344,6 +345,7 @@ export class GenericWalk extends GenericValues {
       else if (!each.handed) this.into(given, use);
       else this.handedTo(given, use, each.why);
     }
+    if (effects.kept) this.kept.push(...effects.kept);
     // (What it returns: the item handed, the list, or a container of them, `pass(item)[key]` reading the item.)
     if (effects.transfers.length) this.push(call, effects.returns === 'item' || effects.returns === 'list' ? effects.returns : 'box');
   }
@@ -370,6 +372,7 @@ export class GenericWalk extends GenericValues {
     if (found === 'quiet') return;
     if (!found) return this.fail(use, 'it is handed to an element the compiler does not follow');
     if ('outside' in found) return this.fail(use, `it hands it to ${found.outside}`, 'outside', { reader: found.outside });
+    if (found.effects.kept) this.kept.push(...found.effects.kept);
     for (const each of found.effects.reads) {
       if (each.path.some((step) => !('names' in step))) return this.fail(use, 'it hands it on to a component that reads it by a key it is given', 'key');
       reads.push({ path: each.path, at: use });
@@ -475,6 +478,6 @@ export class GenericWalk extends GenericValues {
     }
     const only = transferRoles.size === 1 ? [...transferRoles][0] : undefined;
     const defaults = fn.parameters.map((each) => each.initializer ? this.keyOf(each.initializer) : each.questionToken ? { names: [] } : undefined);
-    return { reads, transfers, sources, unresolved, returns: only === 'item' || only === 'list' ? only : 'box', defaults };
+    return { reads, transfers, sources, unresolved, returns: only === 'item' || only === 'list' ? only : 'box', defaults, ...(this.kept.length ? { kept: this.kept } : {}) };
   }
 }

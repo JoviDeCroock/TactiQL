@@ -49,6 +49,8 @@ export abstract class GenericValues {
   protected readonly transfers: Ast.Node[] = [];
   protected readonly sources: number[] = [];
   protected readonly unresolved: Unresolved[] = [];
+  /** See `Effects.kept`. */
+  protected readonly kept: Ast.Node[] = [];
   protected readonly parameter: Ast.ParameterDeclaration | undefined;
   protected readonly seen = new Set<string>();
   // Callbacks of built-in list methods whose parameters are followed, and the call whose result their return makes.

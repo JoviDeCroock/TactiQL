@@ -17,6 +17,7 @@ import type { Ast } from '../checker/backend.ts';
 import type { Compiler } from '../compiler/compiler.ts';
 import type { LinkedOperation } from '../compiler/compiler-types.ts';
 import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
+import { usesOfGifts } from '../analysis/packages/unnamed-members.ts';
 import type { ReadProvenance } from '../analysis/analysis-results.ts';
 import { codes, type Diagnostic } from '../diagnostics/diagnostics.ts';
 import type { FragmentIR, RootIR, SpreadNode } from '../ir.ts';
@@ -81,7 +82,7 @@ export function orphanReads(
     origins.push({ key, handed, fn });
   }
 
-  const out: Diagnostic[] = elementReads(analyses);
+  const out: Diagnostic[] = [...elementReads(analyses), ...looseMembers(analyses)];
   const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
   const errorsAt = new Map<string, Ast.Node[]>();
   /**
@@ -294,6 +295,20 @@ function elementReads(analyses: readonly ModuleAnalysis[]): Diagnostic[] {
     given ??= new Set(analyses.flatMap((each) => [...each.dataProps()]));
     return analysis.elementPropErrors(given);
   });
+}
+
+/** Data one module puts into a member typed `unknown` that another takes out of it (see `unnamed-members.ts`). */
+function looseMembers(analyses: readonly ModuleAnalysis[]): Diagnostic[] {
+  const names = new Set(analyses.flatMap((analysis) => [...analysis.looseNames()]));
+  if (!names.size) return [];
+  const put = analyses.map((analysis) => ({ analysis, ...analysis.looseGifts(names) }));
+  const typed = new Set(put.flatMap((each) => [...each.typed]));
+  const gifts = put.map(({ analysis, gifts: own }) => ({ analysis, given: typed.size ? [...own, ...analysis.widenedGifts(typed)] : own })).filter(({ given }) => given.length);
+  if (!gifts.length) return [];
+  const all = gifts.flatMap(({ given }) => given);
+  const uses = usesOfGifts(all, (members) => analyses.flatMap((analysis) => analysis.looseUses(members)));
+  return gifts.flatMap(({ analysis, given }) => analysis.looseMemberErrors(given, uses)
+    .filter((error) => !analysis.diagnostics.some((said) => said.code === error.code && said.start === error.start)));
 }
 
 function functionLabel(compiler: Compiler, fn: Ast.Node): string | undefined {

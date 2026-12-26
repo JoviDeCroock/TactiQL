@@ -30,6 +30,7 @@ import { isExternalCallLike } from '../owners/callbacks-given.ts';
 import { lineOf } from '../resolution/lost-reads.ts';
 import { skipOuterUp } from '../bindings/container-puts.ts';
 import { reportEscape } from './generic-calls.ts';
+import { keptLoosely } from './unnamed-members.ts';
 
 export function looseUseOf(mod: ModuleAnalysis, fn: FnNode, node: Ast.Node, path: readonly string[] = [], items = false): Effects {
   const found = holderStarts(fn as GenericFn, node, path, items ? 'list' : 'item',
@@ -164,9 +165,11 @@ export function followLoose(mod: ModuleAnalysis, input: Input, context: SinkCont
   const targets = resolve(mod, input.expression).targets;
   if (!targets.length) return false;
   let said = false;
+  mod.followedLoosely.add(input.expression);
   for (const { path, items } of places) {
     const effects = looseEffectsOf(mod, fn, index, path, items, 0);
     if (!effects) continue;
+    keptLoosely(mod, input.expression, typenames, fn, index, path, effects);
     // (The data itself at the place, or held below it, `[todo, 1]` at `readonly [unknown, number]`: no fix written for that.)
     const itself = path.length === prefix.length;
     const shown = fieldsToHand(mod, typenames);

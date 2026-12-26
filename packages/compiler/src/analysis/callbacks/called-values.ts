@@ -2,6 +2,7 @@
  * Calls through a value: every function it may be gets the arguments' data (`spreadEach`, `spreadCallees`), a tagged
  * template and a memo comparator are such calls, and a value that cannot be followed is reported (`reportUnresolved`).
  */
+import { hidesInMembers } from '../packages/unnamed-members.ts';
 import { basename } from 'node:path';
 import type { Entry } from '../analysis-results.ts';
 import type { CallLike, FnNode, Input, ParamPath, SinkContext, Value } from '../analysis-types.ts';
@@ -405,7 +406,8 @@ function plainCast(mod: ModuleAnalysis, expression: Ast.Node): boolean {
 function holdsNone(mod: ModuleAnalysis, value: Ast.Node, depth: number): boolean {
   const { TypeFlags } = mod.host.backend.sync;
   const type = typeAt(mod, value);
-  if (type.flags & (TypeFlags.Any | TypeFlags.Unknown) || dataReach(mod, type) !== 'nothing') return false;
+  // (What a named member typed `unknown` may hide is said where data is put into it, `looseMemberErrors`.)
+  if (type.flags & (TypeFlags.Any | TypeFlags.Unknown) || !hidesInMembers(mod, type)) return false;
   // (A function is handed data by whoever calls it, and what one typed any gives may be data.)
   for (const signature of mod.facts.callSignaturesOf(withoutNullish(mod, type))) {
     if (mod.checker.getReturnTypeOfSignature(signature).flags & TypeFlags.Any) return false;

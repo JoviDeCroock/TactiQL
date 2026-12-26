@@ -18,11 +18,11 @@ const ENTRIES = [
   'importEdits', 'isFeed', 'isListAt', 'isPages', 'isPreviousFeed', 'keyParameter', 'keyReadsProblem', 'keyRewrites', 'keyedQueries', 'keysAt',
   'getterProblems', 'getterSources',
   'laterEdits', 'lazyComponent', 'literalBinders', 'liveAliasOf', 'liveFixtureOf', 'liveOf', 'liveReadersOf', 'livesOf',
-  'looseEffects', 'mapUseIn', 'markFailed', 'memberFunctions', 'membersNamed', 'moduleLives', 'movableGuardFix', 'rendersAt', 'ownerOf',
+  'looseEffects', 'looseGifts', 'looseMemberErrors', 'looseNames', 'looseUses', 'mapUseIn', 'markFailed', 'memberFunctions', 'membersNamed', 'moduleLives', 'movableGuardFix', 'rendersAt', 'ownerOf',
   'parameterDefault', 'passedReason', 'plainReadsIn', 'propsOf', 'providedFunctionContexts', 'providesContext', 'readAt',
   'readContext', 'readsIn', 'readsLandingAt', 'readsOf', 'readsOfApi', 'renderWrites', 'resultUse', 'returnedValues', 'rewrites', 'run',
   'readsElementProps', 'runsOpaque', 'screenOf', 'signalRead', 'siteContext', 'stableUnderOf', 'stateOf', 'summaryOf', 'takesSignal', 'untracedTypes', 'untypedReadsIn',
-  'variableOrigin', 'verifyDeclarations', 'writesList',
+  'variableOrigin', 'verifyDeclarations', 'widenedGifts', 'writesList',
   // Getters.
   'insertion', 'sourceText',
 ] as const satisfies readonly (keyof ModuleAnalysis)[];

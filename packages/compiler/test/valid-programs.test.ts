@@ -164,10 +164,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('valid programs on %s', (back
       '19 TACTIQL1001',
       '19 TACTIQL1055',
       '20 TACTIQL1055',
-      '21 TACTIQL1055',
       '22 TACTIQL1055',
+      // (Data below a type that says nothing: where `Giver` puts it in, not at the component of `Hidden`.)
       '23 TACTIQL1007',
-      '23 TACTIQL1096',
+      '23 TACTIQL1007',
       '4 TACTIQL1160',
       '5 TACTIQL1160',
       '6 TACTIQL1160',

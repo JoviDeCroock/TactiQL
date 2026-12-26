@@ -1,0 +1,634 @@
+/**
+ * Schema data put into a member of an object whose type says nothing of what it holds: `state: artist` of
+ * `{ pathname: string; state?: unknown }`. TypeScript has forgotten what is in it wherever the object goes (a context, a
+ * state, a store, a const, what a function returns), and code reads it there through a cast (`(loc.state as { slug?:
+ * string }).slug`), a guard or a function that takes `unknown`. The compiler follows data into a place typed loosely
+ * itself (see `followLoose`), not into a member of an object handed on, so nothing said that `slug` is in no query.
+ *
+ * Said from both ends: a member of one declaration that some code puts data in, and that some code uses for more than to
+ * compare it. Either alone loses nothing. Which names to ask the checker of is told by the syntax: a member declared
+ * `unknown`, `object` and the like in the project, or one that is cast.
+ */
+import type { Ast, Sync } from '../../checker/backend.ts';
+import type { ModuleAnalysis } from '../module/module-analysis.ts';
+import { codes, type Diagnostic } from '../../diagnostics/diagnostics.ts';
+import { withoutNullish } from '../callbacks/expected-types.ts';
+import { signatureOf, symbolAt, typeAt } from '../checker-access.ts';
+import { carriedAt } from '../owners/parameter-types.ts';
+import { diagnosticAt, isCallLike, skipOuter } from '../syntax-helpers.ts';
+import { heldTypenames } from '../resolution/loose-values.ts';
+import { looseData, looselyTyped } from './loose-places.ts';
+import { resolve } from '../resolution/traced-values.ts';
+import { shortText } from '../provenance.ts';
+import type { Effects } from '../generic-effects.ts';
+import type { FnNode } from '../analysis-types.ts';
+import { usesOf } from '../argument-sites.ts';
+import { isExternalPath } from '../builtins.ts';
+import { listItem } from '../spreads/handed-functions.ts';
+import { listItemTypes } from './row-types.ts';
+import { dataReach } from '../positions/data-reach.ts';
+import { packageCode } from '../spreads/returned-items.ts';
+import { skipOuterUp } from '../bindings/container-puts.ts';
+
+/** A member typed loosely, by where it is declared. */
+export interface LooseMember {
+  readonly name: string;
+  readonly declared: readonly string[];
+}
+
+/** Data put into one: the value, and its schema types. */
+export interface LooseGift extends LooseMember {
+  readonly node: Ast.Node;
+  readonly typenames: readonly string[];
+  readonly typed: string;
+}
+
+/** What `looseGifts` found: `typed`, the names under which an object holds data by its own type. */
+export interface LooseGifts {
+  readonly gifts: readonly LooseGift[];
+  readonly typed: ReadonlySet<string>;
+}
+
+/** What a member typed loosely holds, used for more than to compare it. */
+export interface LooseUse extends LooseMember {
+  readonly file: string;
+  readonly line: number;
+  readonly at: string;
+  /** Not used here but handed on to this member, of another type (`{ data: loc.state }`, a `Loc` given to a `{ state?: unknown }`). */
+  readonly into?: LooseMember | undefined;
+  readonly text: string;
+}
+
+const declaredAt = (handle: Sync.NodeHandle) => `${handle.path}#${handle.index}`;
+
+const sameMember = (one: LooseMember, other: LooseMember) => one.name === other.name && one.declared.some((each) => other.declared.includes(each));
+
+/** The names of members that may hold data without a type for it: declared so in this module, or cast where they are read. */
+export function looseNames(mod: ModuleAnalysis): ReadonlySet<string> {
+  if (mod.namesOfLoose) return mod.namesOfLoose;
+  const k = mod.kind;
+  const out = new Set<string>();
+  const nameOf = (node: Ast.Node | undefined) => (node && (node.kind === k.Identifier || node.kind === k.PrivateIdentifier || node.kind === k.StringLiteral) ? (node as Ast.Identifier).text : undefined);
+  /** `unknown`, `object`, `{}`, `Record<string, unknown>`, a type parameter; also beside `null` or `undefined`. */
+  const says = (type: Ast.Node | undefined): boolean => {
+    if (!type) return false;
+    if (type.kind === k.UnknownKeyword || type.kind === k.ObjectKeyword) return true;
+    if (type.kind === k.TypeLiteral) return (type as Ast.TypeLiteralNode).members.every((member) => member.kind === k.IndexSignature);
+    if (type.kind === k.UnionType) return (type as Ast.UnionTypeNode).types.some(says);
+    if (type.kind === k.ArrayType) return says((type as Ast.ArrayTypeNode).elementType);
+    if (type.kind === k.TypeOperator) return says((type as Ast.TypeOperatorNode).type);
+    if (type.kind === k.ParenthesizedType) return says((type as Ast.ParenthesizedTypeNode).type);
+    // (A name of a type the module declares, or a type parameter: the checker is asked of the member.)
+    return type.kind === k.TypeReference;
+  };
+  const visit = (node: Ast.Node): void => {
+    if (node.kind === k.PropertySignature || node.kind === k.PropertyDeclaration || (node.kind === k.Parameter && !!(node as Ast.ParameterDeclaration).modifiers?.length)) {
+      const member = node as Ast.PropertySignatureDeclaration;
+      const name = nameOf(member.name);
+      if (name && says(member.type)) out.add(name);
+    } else if (node.kind === k.AsExpression || node.kind === k.TypeAssertionExpression) {
+      const read = skipOuter(mod, (node as Ast.AsExpression).expression);
+      const name = memberRead(mod, read);
+      if (name !== undefined) out.add(name);
+    } else if (node.kind === k.BindingElement) {
+      const element = node as Ast.BindingElement;
+      const name = nameOf(element.propertyName ?? element.name);
+      if (name && !element.dotDotDotToken && element.parent.kind === k.ObjectBindingPattern && LOOSE_CAST.test(mod.sourceFile.text)) out.add(name);
+    }
+    node.forEachChild(visit);
+  };
+  visit(mod.sourceFile);
+  return mod.namesOfLoose = out;
+}
+
+/** The name a member is read or written by (`loc.state`, `loc['state']`). */
+function memberRead(mod: ModuleAnalysis, node: Ast.Node): string | undefined {
+  const k = mod.kind;
+  if (node.kind === k.PropertyAccessExpression) return (node as Ast.PropertyAccessExpression).name.text;
+  if (node.kind !== k.ElementAccessExpression) return undefined;
+  const key = (node as Ast.ElementAccessExpression).argumentExpression;
+  return key.kind === k.StringLiteral || key.kind === k.NoSubstitutionTemplateLiteral ? (key as Ast.StringLiteral).text : undefined;
+}
+
+/** Whether a module's text casts or narrows a name at all. */
+const LOOSE_CAST = /\bas\b|\bin\b/;
+
+/**
+ * Whether a member's type may hide data below no name of its own: `unknown` and the like (see `looselyTyped`), a list of
+ * it, an object of any keys that has it among its values (`Record<string, string | Record<string, unknown> | null>`).
+ */
+export function hidesData(mod: ModuleAnalysis, type: Sync.Type, depth: number): boolean {
+  const { TypeFlags } = mod.host.backend.sync;
+  if (depth > 3) return false;
+  const own = withoutNullish(mod, type);
+  if (looselyTyped(mod, own)) return true;
+  if (own.flags & TypeFlags.Union) {
+    // (Beside the data's own type, `Todo | Record<string, unknown>`, data is taken as itself.)
+    return !mod.facts.carried(own).length && (own as Sync.UnionOrIntersectionType).getTypes().some((member) => hidesData(mod, member, depth + 1));
+  }
+  if (!(own.flags & TypeFlags.Object) || mod.facts.callSignaturesOf(own).length) return false;
+  if (mod.facts.isList(own)) return listItemTypes(mod, own).some((item) => hidesData(mod, item, depth + 1));
+  return !mod.checker.getPropertiesOfType(own).length && mod.checker.getIndexInfosOfType(own).some((info) => hidesData(mod, info.valueType, depth + 1));
+}
+
+/**
+ * Whether all a type hides (see `hidesData`) it hides in members of names of their own, which `looseGifts` and `looseUses`
+ * look at: no data by its type, and no function or part of it that may give some back unseen.
+ */
+export function hidesInMembers(mod: ModuleAnalysis, type: Sync.Type, depth = 0): boolean {
+  const { TypeFlags } = mod.host.backend.sync;
+  const own = withoutNullish(mod, type);
+  const reach = own.flags & (TypeFlags.Any | TypeFlags.Unknown) ? undefined : dataReach(mod, own);
+  if (reach !== 'unknown') return reach === 'nothing';
+  if (depth > 3) return false;
+  if (own.flags & (TypeFlags.Union | TypeFlags.Intersection)) return (own as Sync.UnionOrIntersectionType).getTypes().every((member) => hidesInMembers(mod, member, depth + 1));
+  if (!(own.flags & TypeFlags.Object) || mod.facts.isList(own) || mod.facts.callSignaturesOf(own).length || mod.checker.getIndexInfosOfType(own).length) return false;
+  return mod.checker.getPropertiesOfType(own).every(({ name }) => {
+    const member = mod.facts.propertyType(own, name);
+    return !!member && !(member.flags & TypeFlags.Any) && (hidesData(mod, member, 0) || hidesInMembers(mod, member, depth + 1));
+  });
+}
+
+/** The member `name` of a value's type, where its type says nothing of what it holds. */
+function looseMember(mod: ModuleAnalysis, of: Sync.Type | undefined, name: string): (LooseMember & { readonly typed: string }) | undefined {
+  const { TypeFlags } = mod.host.backend.sync;
+  if (!of) return undefined;
+  const bare = withoutNullish(mod, of);
+  const members = bare.flags & TypeFlags.Union ? (bare as Sync.UnionOrIntersectionType).getTypes() : [bare];
+  for (const member of members) {
+    const type = mod.facts.propertyType(member, name);
+    if (!type || !hidesData(mod, type, 0)) continue;
+    const declared = (mod.facts.propertySymbol(member, name)?.declarations ?? []).map(declaredAt);
+    if (declared.length) return { name, declared, typed: mod.checker.typeToString(type) };
+  }
+  return undefined;
+}
+
+/** Where this module puts schema data into a member of one of `names` typed loosely. */
+export function looseGifts(mod: ModuleAnalysis, names: ReadonlySet<string>): LooseGifts {
+  const k = mod.kind;
+  const out: LooseGift[] = [];
+  const typed = new Set<string>();
+  const dataOf = (value: Ast.Node): string[] => {
+    const plain = skipOuter(mod, value);
+    if (PLAIN.some((kind) => plain.kind === k[kind])) return [];
+    return [...new Set([...carriedAt(mod, value), ...dataIn(mod, typeAt(mod, value)), ...looseData(mod, value)])];
+  };
+  const give = (value: Ast.Node, name: string, memberOf: () => (LooseMember & { typed: string }) | undefined): void => {
+    const typenames = mod.followedLoosely.has(value) ? [] : dataOf(value);
+    if (!typenames.length) return;
+    const member = memberOf();
+    if (member) out.push({ ...member, node: value, typenames });
+    else typed.add(name);
+  };
+  const visit = (node: Ast.Node): void => {
+    if (node.kind === k.PropertyAssignment || node.kind === k.ShorthandPropertyAssignment) {
+      const property = node as Ast.PropertyAssignment;
+      const { name } = property;
+      if ((name.kind === k.Identifier || name.kind === k.StringLiteral) && names.has((name as Ast.Identifier).text)) {
+        give(node.kind === k.PropertyAssignment ? property.initializer : name, (name as Ast.Identifier).text,
+          () => looseMember(mod, mod.checker.getContextualType(node.parent as Ast.Expression), (name as Ast.Identifier).text));
+      }
+    } else if (node.kind === k.BinaryExpression && (node as Ast.BinaryExpression).operatorToken.kind === k.EqualsToken) {
+      const { left, right } = node as Ast.BinaryExpression;
+      const to = skipOuter(mod, left);
+      const name = memberRead(mod, to);
+      if (name !== undefined && names.has(name)) give(right, name, () => memberAt(mod, to as Ast.PropertyAccessExpression, name));
+    } else if (node.kind === k.NewExpression) constructed(node as Ast.NewExpression);
+    node.forEachChild(visit);
+  };
+  /** `new Box(artist)` of a class of the project whose constructor takes it typed loosely, and keeps it as a member. */
+  const constructed = (node: Ast.NewExpression): void => {
+    for (const [index, value] of (node.arguments ?? []).entries()) {
+      const typenames = dataOf(value);
+      if (typenames.length) keptByConstructor(mod, node, index, 0, (member) => out.push({ ...member, node: value, typenames }));
+    }
+  };
+  visit(mod.sourceFile);
+  return { gifts: [...out, ...mod.keptLoosely.filter((gift) => names.has(gift.name))], typed };
+}
+
+/**
+ * Objects whose own type names the data under one of `names` (`const loc = { pathname: '/', state: artist }`), at a place
+ * whose type says nothing of that member (`<Location.Provider value={loc}>`): the type of the place is where it is forgotten.
+ */
+export function widenedGifts(mod: ModuleAnalysis, names: ReadonlySet<string>): readonly LooseGift[] {
+  const out: LooseGift[] = [];
+  handedPlaces(mod, (value) => {
+    if (mod.followedLoosely.has(value)) return;
+    const own = typeAt(mod, value);
+    if (mod.facts.direct(withoutNullish(mod, own)).length || !dataIn(mod, own).length) return;
+    const to = mod.checker.getContextualType(value as Ast.Expression);
+    if (to && to.id !== own.id) for (const member of forgotten(mod, own, to, names, 0)) out.push({ ...member, node: value });
+  });
+  return out;
+}
+
+/** Each value of this module put at a place with a type of its own: an argument, a prop, an annotated const, what a function returns. */
+function handedPlaces(mod: ModuleAnalysis, visitValue: (value: Ast.Node) => void, copies = false): void {
+  const k = mod.kind;
+  const at = (value: Ast.Node | undefined): void => {
+    if (!value) return;
+    const plain = skipOuter(mod, value);
+    if (plain.kind === k.ConditionalExpression) {
+      at((plain as Ast.ConditionalExpression).whenTrue);
+      at((plain as Ast.ConditionalExpression).whenFalse);
+    } else if (NAMED.some((kind) => plain.kind === k[kind]) || (copies && plain.kind === k.ObjectLiteralExpression &&
+      (plain as Ast.ObjectLiteralExpression).properties.some((each) => each.kind === k.SpreadAssignment))) visitValue(value);
+  };
+  const visit = (node: Ast.Node): void => {
+    switch (node.kind) {
+      case k.CallExpression: case k.NewExpression: (node as Ast.CallExpression).arguments?.forEach(at); break;
+      case k.JsxSpreadAttribute: at((node as Ast.JsxSpreadAttribute).expression); break;
+      case k.JsxExpression: if (node.parent.kind === k.JsxAttribute) at((node as Ast.JsxExpression).expression); break;
+      case k.VariableDeclaration: case k.PropertyDeclaration: if ((node as Ast.VariableDeclaration).type) at((node as Ast.VariableDeclaration).initializer); break;
+      case k.PropertyAssignment: at((node as Ast.PropertyAssignment).initializer); break;
+      case k.ShorthandPropertyAssignment: at((node as Ast.ShorthandPropertyAssignment).name); break;
+      case k.ReturnStatement: at((node as Ast.ReturnStatement).expression); break;
+      case k.ArrowFunction: at((node as Ast.ArrowFunction).body); break;
+      case k.BinaryExpression: if ((node as Ast.BinaryExpression).operatorToken.kind === k.EqualsToken) at((node as Ast.BinaryExpression).right); break;
+      case k.ArrayLiteralExpression: (node as Ast.ArrayLiteralExpression).elements.forEach(at); break;
+    }
+    node.forEachChild(visit);
+  };
+  visit(mod.sourceFile);
+}
+
+const NAMED = ['Identifier', 'PropertyAccessExpression', 'ElementAccessExpression', 'CallExpression', 'NewExpression', 'AwaitExpression'] as const satisfies readonly (keyof typeof Ast.SyntaxKind)[];
+
+/** The members of `names` that hold data by the type `own` and are typed loosely in `to`, also in lists and below other members. */
+function forgotten(mod: ModuleAnalysis, own: Sync.Type, to: Sync.Type, names: ReadonlySet<string>, depth: number): (LooseMember & { typed: string; typenames: readonly string[] })[] {
+  if (depth > 3) return [];
+  const [given, place] = [withoutNullish(mod, own), withoutNullish(mod, to)];
+  if (mod.facts.isList(given)) {
+    const [item, of] = [listItem(mod, given), listItem(mod, place)];
+    return item && of ? forgotten(mod, item, of, names, depth + 1) : [];
+  }
+  if (given.flags & mod.host.backend.sync.TypeFlags.Union) return (given as Sync.UnionOrIntersectionType).getTypes().flatMap((member) => forgotten(mod, member, to, names, depth + 1));
+  if (mod.facts.direct(given).length || !dataIn(mod, given).length) return [];
+  return mod.checker.getPropertiesOfType(given).flatMap(({ name }) => {
+    const type = mod.facts.propertyType(given, name);
+    const typenames = type ? dataIn(mod, type) : [];
+    if (!type || !typenames.length) return [];
+    const loose = names.has(name) ? looseMember(mod, place, name) : undefined;
+    if (loose) return [{ ...loose, typenames }];
+    const below = mod.facts.propertyType(place, name);
+    return below ? forgotten(mod, type, below, names, depth + 1) : [];
+  });
+}
+
+/**
+ * Data handed to a function that takes it typed loosely and writes it into an object (`const at = (state: unknown): Loc =>
+ * ({ pathname: '/', state })`), keeps it as a member of its own (`constructor(readonly held: unknown)`), or hands on
+ * whole the object that holds it: given to that member where the function is handed it.
+ */
+export function keptLoosely(mod: ModuleAnalysis, node: Ast.Node, typenames: readonly string[], fn: FnNode, index: number, path: readonly string[], effects: Effects): void {
+  const keep = (member: ReturnType<typeof looseMember>) => { if (member) mod.keptLoosely.push({ ...member, node, typenames }); };
+  for (const property of effects.kept ?? []) {
+    const { name, parent } = property as Ast.PropertyAssignment;
+    if (name.kind === mod.kind.Identifier || name.kind === mod.kind.StringLiteral) keep(looseMember(mod, mod.checker.getContextualType(parent as Ast.Expression), (name as Ast.Identifier).text));
+  }
+  const parameter = fn.parameters[index]!;
+  if (!effects.handsHolder || !path.length) return;
+  let of: Sync.Type | undefined = typeAt(mod, parameter);
+  for (const step of path.slice(0, -1)) of = of && mod.facts.propertyType(withoutNullish(mod, of), step);
+  keep(looseMember(mod, of, path.at(-1)!));
+}
+
+/** The schema types of the data a type holds, also in an intersection (`Object.assign({ pathname }, { state: artist })`). */
+function dataIn(mod: ModuleAnalysis, type: Sync.Type): readonly string[] {
+  const held = heldTypenames(mod, type);
+  const bare = withoutNullish(mod, type);
+  if (held.length || !(bare.flags & mod.host.backend.sync.TypeFlags.Intersection)) return held;
+  return [...new Set((bare as Sync.UnionOrIntersectionType).getTypes().flatMap((member) => heldTypenames(mod, member)))];
+}
+
+/** The members a constructor (or the one it calls as `super`) keeps the argument at `index` in, which it takes typed loosely. */
+function keptByConstructor(mod: ModuleAnalysis, node: Ast.NewExpression | Ast.CallExpression, index: number, depth: number, keep: (member: LooseMember & { typed: string }) => void): void {
+  const k = mod.kind;
+  const { SignatureKind, TypeFlags } = mod.host.backend.sync;
+  // (Each class a picked one may be, `new (wide ? Wide : Narrow)(artist)`. `super(...)` has no type of its own to ask.)
+  const type = node.expression.kind === k.SuperKeyword ? undefined : typeAt(mod, node.expression);
+  const signatures = !type ? [signatureOf(mod, node)]
+    : (type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type]).flatMap((each) => mod.checker.getSignaturesOfType(each, SignatureKind.Construct));
+  for (const signature of signatures) {
+    const fn = mod.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.resolve() as Ast.ConstructorDeclaration | undefined;
+    if (fn?.body) keptByBody(mod, fn, index, depth, keep);
+  }
+}
+
+function keptByBody(mod: ModuleAnalysis, fn: Ast.ConstructorDeclaration, index: number, depth: number, keep: (member: LooseMember & { typed: string }) => void): void {
+  const k = mod.kind;
+  const parameter = fn.parameters[index];
+  if (!parameter || depth > 4 || parameter.name.kind !== k.Identifier || !looselyTyped(mod, typeAt(mod, parameter))) return;
+  const own = (inner: Ast.Node | undefined) => !!inner && skipOuter(mod, inner).kind === k.Identifier && (skipOuter(mod, inner) as Ast.Identifier).text === (parameter.name as Ast.Identifier).text;
+  const to = (member: (LooseMember & { typed: string }) | undefined) => { if (member) keep(member); };
+  if (parameter.modifiers?.length) to(namedMember(mod, parameter.name as Ast.Identifier, typeAt(mod, parameter)));
+  const visit = (inner: Ast.Node): void => {
+    if (inner.kind === k.BinaryExpression && (inner as Ast.BinaryExpression).operatorToken.kind === k.EqualsToken && own((inner as Ast.BinaryExpression).right)) {
+      const written = skipOuter(mod, (inner as Ast.BinaryExpression).left);
+      const name = memberRead(mod, written);
+      if (name !== undefined) to(memberAt(mod, written as Ast.PropertyAccessExpression, name));
+    } else if (inner.kind === k.PropertyAssignment && own((inner as Ast.PropertyAssignment).initializer) || inner.kind === k.ShorthandPropertyAssignment && own((inner as Ast.ShorthandPropertyAssignment).name)) {
+      const { name } = inner as Ast.PropertyAssignment;
+      if (name.kind === k.Identifier || name.kind === k.StringLiteral) to(looseMember(mod, mod.checker.getContextualType(inner.parent as Ast.Expression), (name as Ast.Identifier).text));
+    } else if (inner.kind === k.CallExpression && (inner as Ast.CallExpression).expression.kind === k.SuperKeyword) {
+      (inner as Ast.CallExpression).arguments.forEach((argument, at) => { if (own(argument)) keptByConstructor(mod, inner as Ast.CallExpression, at, depth + 1, keep); });
+    }
+    inner.forEachChild(visit);
+  };
+  visit(fn.body!);
+}
+
+/** The member a declaration's or an access's name is, where `type` hides what it holds. */
+function namedMember(mod: ModuleAnalysis, name: Ast.Node, type: Sync.Type): (LooseMember & { typed: string }) | undefined {
+  const declared = (symbolAt(mod, name)?.declarations ?? []).map(declaredAt);
+  return declared.length && hidesData(mod, type, 0) ? { name: (name as Ast.Identifier).text, declared, typed: mod.checker.typeToString(type) } : undefined;
+}
+
+/** The member `name` an access reads or writes, where its type hides what it holds; a private one (`this.#held`) by its symbol. */
+function memberAt(mod: ModuleAnalysis, access: Ast.PropertyAccessExpression, name: string): (LooseMember & { typed: string }) | undefined {
+  return name.startsWith('#') ? namedMember(mod, access.name, typeAt(mod, access)) : looseMember(mod, typeAt(mod, access.expression), name);
+}
+
+/** Values that are no schema data, whatever place they are given to. */
+const PLAIN = ['StringLiteral', 'NoSubstitutionTemplateLiteral', 'TemplateExpression', 'NumericLiteral', 'TrueKeyword', 'FalseKeyword', 'NullKeyword',
+  'JsxElement', 'JsxSelfClosingElement', 'JsxFragment', 'PrefixUnaryExpression'] as const satisfies readonly (keyof typeof Ast.SyntaxKind)[];
+
+/** Where this module uses what `members` hold, or hands it on to other members. */
+export function looseUses(mod: ModuleAnalysis, members: readonly LooseMember[]): readonly LooseUse[] {
+  const k = mod.kind;
+  const names = new Set(members.map((member) => member.name));
+  const out: LooseUse[] = [];
+  const add = (member: LooseMember | undefined, node: Ast.Node, into?: LooseMember): void => {
+    if (!member || !members.some((each) => sameMember(each, member)) || (into && sameMember(into, member))) return;
+    const at = mod.sourceFile.getLineAndCharacterOfPosition(node.getStart(mod.sourceFile));
+    out.push({ name: member.name, declared: member.declared, file: mod.file, line: at.line + 1, at: mod.host.position(node), text: shortText(mod, node), into });
+  };
+  const usesAt = (uses: readonly Ast.Node[], memberOf: () => LooseMember | undefined): void => {
+    const member = uses.length ? memberOf() : undefined;
+    if (member) for (const use of uses) add(member, use, memberGiven(mod, use));
+  };
+  const visit = (node: Ast.Node): void => {
+    const name = memberRead(mod, node);
+    if (name !== undefined && names.has(name)) usesAt(usedAt(mod, node, 0), () => memberAt(mod, node as Ast.PropertyAccessExpression, name));
+    else if (node.kind === k.BindingElement && node.parent.kind === k.ObjectBindingPattern) {
+      const element = node as Ast.BindingElement;
+      const key = element.propertyName ?? element.name;
+      if (!element.dotDotDotToken && element.name?.kind === k.Identifier && key && (key.kind === k.Identifier || key.kind === k.StringLiteral) && names.has((key as Ast.Identifier).text)) {
+        usesAt(usedAs(mod, element.name as Ast.Identifier, 0), () => looseMember(mod, typeAt(mod, node.parent), (key as Ast.Identifier).text));
+      }
+    } else if (node.kind === k.AsExpression || node.kind === k.TypeAssertionExpression) {
+      // `(loc as { state?: { slug?: string } }).state`
+      retyped(node, typeAt(mod, (node as Ast.AsExpression).expression), typeAt(mod, node), 0);
+    }
+    node.forEachChild(visit);
+  };
+  /** An object that holds a member of `members`, at a place of another type. */
+  const retyped = (node: Ast.Node, own: Sync.Type, to: Sync.Type, depth: number): void => {
+    const [given, place] = [withoutNullish(mod, own), withoutNullish(mod, to)];
+    if (place.flags & mod.host.backend.sync.TypeFlags.Any) {
+      for (const member of membersIn(mod, given, members, depth)) add(member, node);
+      return;
+    }
+    if (depth > 2 || given.id === place.id) return;
+    if (mod.facts.isList(given)) {
+      const [item, of] = [listItem(mod, given), listItem(mod, place)];
+      if (item && of) retyped(node, item, of, depth + 1);
+      return;
+    }
+    for (const member of membersIn(mod, given, members, 2)) {
+      const into = looseMember(mod, place, member.name);
+      const type = into ? undefined : mod.facts.propertyType(place, member.name);
+      if (into || (type && mayRead(mod, type) && !mod.facts.carried(type).length)) add(member, node, into);
+    }
+  };
+  visit(mod.sourceFile);
+  handedPlaces(mod, (value) => {
+    const own = typeAt(mod, value);
+    const held = membersIn(mod, own, members, 0);
+    if (!held.length) return;
+    const to = mod.checker.getContextualType(value as Ast.Expression);
+    if (to) retyped(value, own, to, 0);
+    // (No type at all: a prop of a component whose props are typed any, `React.FC<any>`.)
+    if (toPackage(mod, value) || (!to && ofUntypedProps(mod, value))) for (const member of held) add(member, value);
+  }, true);
+  return out;
+}
+
+/** Which of `members` an object holds by its type, itself or below members and lists of its own the project's types name. */
+function membersIn(mod: ModuleAnalysis, own: Sync.Type, members: readonly LooseMember[], depth: number): readonly LooseMember[] {
+  const { TypeFlags } = mod.host.backend.sync;
+  if (depth > 2 || !(own.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union))) return [];
+  let known = heldMembers.get(members);
+  if (!known) heldMembers.set(members, known = new Map());
+  const id = `${own.id}:${depth}`;
+  const before = known.get(id);
+  if (before) return before;
+  known.set(id, []);
+  const found = membersInUncached(mod, withoutNullish(mod, own), members, depth);
+  known.set(id, found);
+  return found;
+}
+
+/** What `membersIn` found of a type, for one list of members: they are looked for in every module, whose types are the same. */
+const heldMembers = new WeakMap<readonly LooseMember[], Map<string, readonly LooseMember[]>>();
+
+function membersInUncached(mod: ModuleAnalysis, given: Sync.Type, members: readonly LooseMember[], depth: number): readonly LooseMember[] {
+  const { TypeFlags } = mod.host.backend.sync;
+  if (!(given.flags & (TypeFlags.Object | TypeFlags.Intersection)) || mod.facts.direct(given).length || mod.facts.callSignaturesOf(given).length) return [];
+  if (mod.facts.isList(given)) return listItemTypes(mod, given).flatMap((item) => membersIn(mod, item, members, depth + 1));
+  // (A type of React, the page or a package holds the project's objects only where the project names it.)
+  const foreign = given.getSymbol()?.declarations.some((each) => isExternalPath(each.path));
+  const out: LooseMember[] = [];
+  const names = new Set(members.map((member) => member.name));
+  for (const { name } of mod.checker.getPropertiesOfType(given)) {
+    if (names.has(name)) {
+      const member = looseMember(mod, given, name);
+      if (member && members.some((each) => sameMember(each, member))) out.push(member);
+    } else if (depth < 2 && !foreign) {
+      const below = mod.facts.propertyType(given, name);
+      if (below) out.push(...membersIn(mod, below, members, depth + 1));
+    }
+  }
+  return out;
+}
+
+/** Whether a value is handed to a package's function or component, not one of React's (a hook, a setter, a context) or the language's. */
+function toPackage(mod: ModuleAnalysis, value: Ast.Node): boolean {
+  const k = mod.kind;
+  const up = skipOuterUp(mod, value.parent);
+  const node = up.kind === k.JsxSpreadAttribute ? up.parent.parent : up.kind === k.JsxExpression && up.parent.kind === k.JsxAttribute ? up.parent.parent.parent : up;
+  if (!isCallLike(mod, node)) {
+    const jsx = node.kind === k.JsxOpeningElement || node.kind === k.JsxSelfClosingElement ? node as Ast.JsxOpeningLikeElement : undefined;
+    return !!jsx && !/^[a-z]/.test(jsx.tagName.getText(mod.sourceFile)) && packageCode(mod, jsx) && !isProvider(mod, jsx.tagName);
+  }
+  const { expression } = node as Ast.CallExpression;
+  return !QUIET.test(expression.getText(mod.sourceFile)) && packageCode(mod, node as Ast.CallExpression) && !REACT.test(signatureOf(mod, node as Ast.CallExpression).declaration!.path);
+}
+
+/** Whether a value is a prop of a component of the code, or a spread of its props. */
+function ofUntypedProps(mod: ModuleAnalysis, value: Ast.Node): boolean {
+  const k = mod.kind;
+  const up = skipOuterUp(mod, value.parent);
+  const opening = up.kind === k.JsxSpreadAttribute ? up.parent.parent : up.kind === k.JsxExpression && up.parent.kind === k.JsxAttribute ? up.parent.parent.parent : undefined;
+  return !!opening && !/^[a-z]/.test((opening as Ast.JsxOpeningLikeElement).tagName.getText(mod.sourceFile));
+}
+
+/** `<Location.Provider value={loc}>`, `<Location value={loc}>`: a context hands its value to the project's own code. */
+function isProvider(mod: ModuleAnalysis, tag: Ast.Node): boolean {
+  const symbol = typeAt(mod, tag).getSymbol();
+  return !!symbol && /^(?:Provider|Context)/.test(symbol.name) && symbol.declarations.some((each) => REACT.test(each.path));
+}
+
+const REACT = /[\\/](?:@types[\\/])?p?react[\\/]/;
+
+/** The member typed loosely that a use hands the value on to: `{ data: loc.state }`, `<Row data={loc.state} />`. */
+function memberGiven(mod: ModuleAnalysis, use: Ast.Node): LooseMember | undefined {
+  const k = mod.kind;
+  if (use.kind !== k.PropertyAssignment && use.kind !== k.ShorthandPropertyAssignment && use.kind !== k.JsxAttribute) return undefined;
+  const { name } = use as Ast.PropertyAssignment;
+  if (name.kind !== k.Identifier && name.kind !== k.StringLiteral) return undefined;
+  return looseMember(mod, mod.checker.getContextualType(use.parent as Ast.Expression), (name as Ast.Identifier).text);
+}
+
+/** The uses of a name that say or need more of what it holds. */
+function usedAs(mod: ModuleAnalysis, name: Ast.Identifier, depth: number): Ast.Node[] {
+  return usesOf(mod, name).flatMap((use) => (use === name ? [] : usedAt(mod, use, depth)));
+}
+
+/**
+ * The use of a value typed loosely that may read a field of it, or hand it to code that does: a cast, `in`, an argument, a
+ * prop of a component, what a function returns. None for one that reads nothing of it (`typeof`, a comparison, a
+ * test of whether it is there) and for a cast to the data's own type that the compiler follows.
+ */
+function usedAt(mod: ModuleAnalysis, value: Ast.Node, depth: number): Ast.Node[] {
+  const k = mod.kind;
+  if (depth > 4) return [value];
+  let node = value;
+  for (let up = node.parent; up; node = up, up = node.parent) {
+    switch (up.kind) {
+      case k.ParenthesizedExpression: case k.NonNullExpression: case k.SatisfiesExpression: case k.SpreadAssignment:
+        continue;
+      case k.AsExpression: case k.TypeAssertionExpression: {
+        const type = typeAt(mod, up);
+        if (looselyTyped(mod, type) && type.flags & mod.host.backend.sync.TypeFlags.Unknown) continue;
+        // (Cast to the data's own type, what is read of it is followed, or said there. So is a value known to be the data.)
+        return !mayRead(mod, type) || mod.facts.carried(type).length || resolve(mod, value).targets.length ? [] : [up];
+      }
+      case k.BinaryExpression: {
+        const { left, operatorToken, right } = up as Ast.BinaryExpression;
+        const operator = operatorToken.kind;
+        if (operator === k.InKeyword) return right === node ? [up] : [];
+        if (operator === k.EqualsToken) return left === node ? [] : [up];
+        if (operator === k.AmpersandAmpersandToken && left === node) return [];
+        if (operator === k.AmpersandAmpersandToken || operator === k.BarBarToken || operator === k.QuestionQuestionToken) continue;
+        return [];
+      }
+      case k.ConditionalExpression:
+        if ((up as Ast.ConditionalExpression).condition === node) return [];
+        continue;
+      case k.VariableDeclaration: {
+        const { name } = up as Ast.VariableDeclaration;
+        return name.kind === k.Identifier ? usedAs(mod, name as Ast.Identifier, depth + 1) : [up];
+      }
+      case k.CallExpression: case k.NewExpression: {
+        const callee = (up as Ast.CallExpression).expression;
+        if (callee === node) return [up];
+        return QUIET.test(callee.getText(mod.sourceFile)) ? [] : [up];
+      }
+      // `[loc.state]` that a hook compares.
+      case k.ArrayLiteralExpression:
+        return up.parent.kind === k.CallExpression && (up.parent as Ast.CallExpression).arguments.indexOf(up as Ast.Expression) > 0 &&
+          /(?:^|\.)use[A-Z]\w*$/.test((up.parent as Ast.CallExpression).expression.getText(mod.sourceFile)) ? [] : [up];
+      case k.JsxExpression: {
+        if (up.parent.kind !== k.JsxAttribute) return [];
+        const tag = (up.parent.parent.parent as Ast.JsxOpeningLikeElement).tagName;
+        return tag.kind === k.Identifier && /^[a-z]/.test((tag as Ast.Identifier).text) ? [] : [up.parent];
+      }
+      case k.PropertyAccessExpression:
+        return COUNTS.has((up as Ast.PropertyAccessExpression).name.text) ? [] : [up];
+      case k.PropertyAssignment: case k.ShorthandPropertyAssignment: case k.ReturnStatement: case k.ArrowFunction:
+      case k.ElementAccessExpression: case k.ForOfStatement: case k.ForInStatement: case k.JsxSpreadAttribute: case k.SpreadElement: case k.AwaitExpression:
+        return [up];
+      default:
+        return [];
+    }
+  }
+  return [];
+}
+
+/** Members of a list that tell nothing of its items. */
+const COUNTS: ReadonlySet<string> = new Set(['length', 'size']);
+
+/** Calls that read no field of what they are given, or show it to a developer. */
+const QUIET = /^(?:console\.\w+|Boolean|String|Number|Array\.isArray|Object\.is)$/;
+
+/** Whether a value cast to a type may have a field read: not a string, a number, a function. */
+function mayRead(mod: ModuleAnalysis, type: Sync.Type): boolean {
+  const { TypeFlags } = mod.host.backend.sync;
+  const bare = withoutNullish(mod, type);
+  if (bare.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter | TypeFlags.Union | TypeFlags.Intersection)) return true;
+  return !!(bare.flags & (TypeFlags.Object | TypeFlags.NonPrimitive)) && !mod.facts.callSignaturesOf(bare).length;
+}
+
+/** Where what a member holds is used, there or in the members it is handed on to. */
+function useOf(gift: LooseMember, uses: readonly LooseUse[]): LooseUse | undefined {
+  const members: LooseMember[] = [gift];
+  for (const member of members) {
+    for (const use of uses) {
+      if (!sameMember(member, use)) continue;
+      if (!use.into) return use;
+      const { into } = use;
+      if (!members.some((each) => sameMember(each, into))) members.push(into);
+    }
+  }
+  return undefined;
+}
+
+/** The uses of what `gifts` put, also in the members it is handed on to; `usesIn` finds those of some members in the modules looked at. */
+export function usesOfGifts(gifts: readonly LooseMember[], usesIn: (members: readonly LooseMember[]) => readonly LooseUse[]): readonly LooseUse[] {
+  const out: LooseUse[] = [];
+  const known = [...gifts];
+  for (let next: readonly LooseMember[] = gifts; next.length;) {
+    const found = usesIn(next);
+    out.push(...found);
+    next = found.flatMap(({ into }) => {
+      if (!into || known.some((each) => sameMember(each, into))) return [];
+      known.push(into);
+      return [into];
+    });
+  }
+  return out;
+}
+
+/** TACTIQL1007 at each of `gifts` whose member some of `uses` use. */
+export function looseMemberErrors(mod: ModuleAnalysis, gifts: readonly LooseGift[], uses: readonly LooseUse[]): Diagnostic[] {
+  const said = new Set<Ast.Node>();
+  return gifts.flatMap((gift) => {
+    // (Data another error is about already is not fetched by what is written there either.)
+    const { pos, end } = gift.node;
+    if (said.has(gift.node) || mod.diagnostics.some((each) => each.severity === 'error' && each.start >= pos && each.start < end)) return [];
+    const use = useOf(gift, uses);
+    if (!use) return [];
+    said.add(gift.node);
+    const { node, name, typed, typenames } = gift;
+    const types = typenames.join(' | ');
+    const data = shortText(mod, node);
+    const where = use.file === mod.file ? `line ${use.line}` : use.at;
+    return [diagnosticAt(mod, 'error', codes.slotNotTraceable, node.getStart(mod.sourceFile), node.end,
+      `"${data}" is ${types} data put into "${name}", typed ${typed}, which says nothing of its fields, and "${use.text}" (${where}) takes it from there: ` +
+        `the compiler does not follow the data through that member, so what is read of it is not fetched. Type "${name}" with the data's type (${types}), ` +
+        'or put in a plain object of the fields that are read.',
+      { recipe: 'type-the-member' })];
+  });
+}
+
+/** What this module puts into such a member and takes out of it itself. */
+export function ownLooseMembers(mod: ModuleAnalysis): Diagnostic[] {
+  const names = looseNames(mod);
+  if (!names.size) return [];
+  const { gifts: put, typed } = looseGifts(mod, names);
+  const gifts = typed.size ? [...put, ...widenedGifts(mod, typed)] : put;
+  return gifts.length ? looseMemberErrors(mod, gifts, usesOfGifts(gifts, (members) => looseUses(mod, members))) : [];
+}

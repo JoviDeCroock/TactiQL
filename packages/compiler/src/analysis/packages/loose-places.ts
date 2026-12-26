@@ -148,7 +148,7 @@ export function looseEffects(mod: ModuleAnalysis, fn: FnNode, index: number, pat
     else mod.looseSummaries.delete(id);
     return all;
   }
-  const kept = { ...all, height };
+  const kept = { ...all, height, handsHolder: !!found?.starts.some((start) => start.role === 'box') };
   mod.looseSummaries.set(id, kept);
   return kept;
 }

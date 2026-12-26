@@ -665,6 +665,15 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'type-the-member',
+        when: 'Data is put into a member typed `unknown` (the state of a location, what a class or a store keeps), and other code takes it out with a cast or a guard',
+        title: 'Type the member with the data that is put in it',
+        before: 'type Place = { path: string; state?: unknown };',
+        after: 'type Place = { path: string; state?: Todo };',
+        setup: "{{recipe}}\nconst labelOf = (place: Place) => (place.state as { text?: string } | undefined)?.text;\nexport function Open() {\n  const [todo] = startQuery().todos({ limit: 1 });\n  const place: Place = { path: `/${todo?.id}`, state: todo };\n  return <p>{labelOf(place)}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
         id: 'type-each-member',
         when: 'A component\'s props are a union of objects, and a prop that is a schema type in one member is typed otherwise in another (any, object, a type of the project\'s own), or is another schema type no GraphQL type covers with it',
         title: 'Type the prop by the schema type in each member that has it',

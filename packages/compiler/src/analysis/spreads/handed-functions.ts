@@ -33,7 +33,9 @@ import { selectPath, unseenFields, unseenNote } from '../packages/unnamed-fields
 import { codeLine, foreignText } from '../places/storage.ts';
 import { keyPosition } from '../packages/keyed-callbacks.ts';
 import { anyStands } from '../packages/any-places.ts';
+import { ELEMENT } from '../analyze-tables.ts';
 import { looseEffectsOf, looselyTyped, narrows } from '../packages/loose-places.ts';
+import { keptLoosely } from '../packages/unnamed-members.ts';
 import { shortText } from '../provenance.ts';
 import { sayLoose } from '../packages/loose-uses.ts';
 import { castTypesOfParameter } from '../resolution/untraced-reasons.ts';
@@ -694,6 +696,13 @@ export function selectHanded(mod: ModuleAnalysis, node: CallLike, rows: readonly
   if (isLoose(mod, mine)) {
     const casts = castTypesOfParameter(mod, fn, index, path);
     for (const cast of casts) selectExpected(mod, here, cast, expression, undefined, 0);
+    // (Followed into this function; where it hands on what holds the data, see `keptLoosely`.)
+    if (casts.length) {
+      mod.followedLoosely.add(expression);
+      const down = path.map((step) => (step === '[]' ? ELEMENT : step));
+      const effects = fn.body && looseEffectsOf(mod, fn, index, down, false, 0);
+      if (effects) keptLoosely(mod, expression, here.map((target) => target.set.type), fn, index, down, effects);
+    }
     if (!casts.length && mine.flags & TypeFlags.Unknown) mod.serialized.push({ expression, targets: here });
     return;
   }

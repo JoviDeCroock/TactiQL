@@ -88,6 +88,10 @@ export interface Effects {
   readonly unresolved: readonly Unresolved[];
   /** What every transfer is, when it is one thing: the item it is given, the list, or a container of them. */
   readonly returns?: 'item' | 'list' | 'box';
+  /** Of data typed loosely: the members of objects the function writes it into (`{ pathname, state }`), see `unnamed-members.ts`. */
+  readonly kept?: readonly Ast.Node[];
+  /** Of data typed loosely held in an object: whether the function hands the object on whole. */
+  readonly handsHolder?: boolean;
   /** Set on what a function being walked gives back to a call of itself (`pick(xs, other, depth - 1)` in `pick`). */
   readonly recursive?: GenericFn;
   /** How many generic functions deep the calls it makes with the data go (0: it hands the data to none). */

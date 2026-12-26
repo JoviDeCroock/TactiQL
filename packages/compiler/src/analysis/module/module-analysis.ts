@@ -53,6 +53,7 @@ import { keysAt } from '../resolution/read-keys.ts';
 import { lazyComponent } from '../callbacks/loaded-components.ts';
 import { literalBinders } from '../callbacks/function-values.ts';
 import { looseEffects } from '../packages/loose-places.ts';
+import { looseGifts, looseMemberErrors, looseNames, looseUses, widenedGifts, type LooseGift, type LooseGifts, type LooseMember, type LooseUse } from '../packages/unnamed-members.ts';
 import { handedOn, type HandedOn, type Widened } from '../positions/widened-types.ts';
 import { parameterDefault } from '../module-syntax.ts';
 import { readsOfApi } from '../operations/executor-calls.ts';
@@ -403,6 +404,11 @@ export class ModuleAnalysis {
   fillers: ReadonlySet<string> | undefined;
   elementReads?: readonly ElementPropRead[];
   propsOfData?: ReadonlySet<string>;
+  /** See `looseNames`. */
+  namesOfLoose?: ReadonlySet<string>;
+  /** Data handed to a place typed loosely that `followLoose` followed, and what the walk saw put into an object there. */
+  readonly followedLoosely = new Set<Ast.Node>();
+  readonly keptLoosely: LooseGift[] = [];
   /** `genericEffects` by function, parameter and whether the data is its items; null while it is being walked. */
   genericSummaries = new Map<string, Effects | null>();
   /** Fixtures passed to fragment parameters (see `FixtureSite`). */
@@ -760,6 +766,22 @@ export class ModuleAnalysis {
     return looseEffects(this, fn, index, path, items, depth);
   }
 
+  looseGifts(names: ReadonlySet<string>): LooseGifts {
+    return looseGifts(this, names);
+  }
+
+  looseMemberErrors(gifts: readonly LooseGift[], uses: readonly LooseUse[]): Diagnostic[] {
+    return looseMemberErrors(this, gifts, uses);
+  }
+
+  looseNames(): ReadonlySet<string> {
+    return looseNames(this);
+  }
+
+  looseUses(members: readonly LooseMember[]): readonly LooseUse[] {
+    return looseUses(this, members);
+  }
+
   mapUseIn(variable: Ast.VariableDeclaration): { node: Ast.Node; changed: boolean } | 'unseen' | undefined {
     return mapUseIn(this, variable);
   }
@@ -926,6 +948,10 @@ export class ModuleAnalysis {
 
   verifyDeclarations(runtime: string, verify: boolean): string {
     return verifyDeclarations(this, runtime, verify);
+  }
+
+  widenedGifts(names: ReadonlySet<string>): readonly LooseGift[] {
+    return widenedGifts(this, names);
   }
 
   writesList(variable: Ast.VariableDeclaration): Ast.Node | undefined {

@@ -7,6 +7,14 @@ import { rootFields, type Suite } from './suite.ts';
 export function anyPlaces(suite: Suite): void {
   const { compile, documents, failures, flat, reportedDocuments, run } = suite;
 
+  it('says of data put into a member typed unknown that the member forgets its fields, where something takes it out', () => {
+    const reported = compile('heldInUnknownMembers.tsx').diagnostics.filter((d) => d.severity === 'error');
+    expect(reported.map((d) => `${d.line} ${d.code}[${d.recipe}]`)).toEqual([
+      '11 TACTIQL1007[type-the-member]',
+      '31 TACTIQL1007[type-the-member]',
+    ]);
+  });
+
   it('says of schema data handed to a place of a project function the checker types any what it says of a parameter written any: a prop, a child, a spread, a member, implicit any, the error type', () => {
     // Each was a warning that nothing is read, or nothing at all for the spread. Now TACTIQL1160 at the annotation, as for
     // `show(todo: any)`: one for the component a JSX element and a call both hand the data to (`MemberAny`).

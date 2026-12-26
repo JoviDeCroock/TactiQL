@@ -211,6 +211,13 @@ The **Takes** column says which of three things a place uses:
 | --- | --- | --- | --- | --- |
 | `looseRelations` | 2 | code, outside | Schema data handed to the project at a place typed loosely (`unknown`, `object`, `{}`, an object of any keys) and walked in the body (loose-flows.ts): a call the walk meets names its declaration through the checker's signature, so a type predicate of the project (`isText(x): x is { text: string }`) narrows instead of taking the data, the standard library's printers stay quiet, and a package's function is the reader TACTIQL1352 names at the hand-off; an element names its component through `tagComponent`, a package's being that reader and one of the project walked again from the prop it is given. | `soundness/src/soundness/looseHandoffErrors.tsx` |
 
+### `analysis/packages/unnamed-members.ts`
+
+| Method | Sites | Takes | A callee that is a value | Pinned by |
+| --- | --- | --- | --- | --- |
+| `keptByConstructor` | 2 | code | Data handed to a class of the project whose constructor takes it typed loosely (`constructor(readonly held: unknown)`): the members the constructor's body keeps it in. Every construct signature of the callee's type is looked at, each class a picked one may be (`new (wide ? Wide : Narrow)(todo)`); only `super(...)`, which has no type to ask, takes the checker's one. | `soundness/src/soundness/heldInUnknownMembers.tsx` |
+| `toPackage` | 1 | outside | Whether a call that is handed an object with data in a member typed `unknown` is of React's own code (a hook, a setter), which hands the object back to the project, or of another package's, which may read it whole and is said. A value of several functions takes the checker's one; `packageCode` has asked whether that is outside before. | `soundness/src/soundness/heldInUnknownMembers.tsx` |
+
 ### `analysis/packages/selected-types.ts`
 
 | Method | Sites | Takes | A callee that is a value | Pinned by |
