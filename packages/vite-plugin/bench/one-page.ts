@@ -177,8 +177,6 @@ export function Live0(props: { authorId: string }) {
     },
   }) as Plugin;
   let hot: { start: number; end: number; reported: number; requests: number; analysed: number } | undefined;
-  /** The requests the save under way has sent. */
-  let counts: Map<string, number> | undefined;
   /** When the edit being measured was saved (`Date.now()`, as Vite stamps a change). */
   let savedAt = 0;
   /** The file the edit being measured saves: a late event of another (the snapshot's own write) is not the save. */
@@ -196,7 +194,7 @@ export function Live0(props: { authorId: string }) {
       end: performance.now(),
       reported: Math.max(hot?.reported ?? 0, reported),
       // What the first call sent: the one that compiles.
-      requests: hot?.requests ?? (counts ? total(counts) : 0),
+      requests: hot?.requests ?? (saveCounts ? total(saveCounts) : 0),
       analysed: hot?.analysed ?? analysed(),
     };
     return result;
@@ -270,7 +268,7 @@ export function Live0(props: { authorId: string }) {
       : (ids) => {
           Object.assign(behind, {
             sentAt: performance.now(),
-            requests: counts ? total(counts) : 0,
+            requests: saveCounts ? total(saveCounts) : 0,
             analysed: analysed(),
             ids: ids.length,
           });
@@ -294,7 +292,7 @@ export function Live0(props: { authorId: string }) {
       ] as const) {
         hot = undefined;
         writes.length = 0;
-        counts = saveCounts = countRequests(session!.compiler as Compiler);
+        saveCounts = countRequests(session!.compiler as Compiler);
         behind = { steps: 0, longest: 0, most: 0 };
         const saved = performance.now();
         savedAt = Date.now();
@@ -304,7 +302,7 @@ export function Live0(props: { authorId: string }) {
         while (!hot) await sleep(5);
         // The other environments' calls.
         await sleep(50);
-        const heard = hot as { start: number; end: number; reported: number };
+        const heard = hot as { start: number; end: number; reported: number; requests: number; analysed: number };
         const asked = performance.now();
         // As the HMR client asks for them again: over HTTP, stamped with the save. Not Page0 when the save left it
         // behind (a page whose mutation carries what every query reads): its update comes after.
@@ -315,7 +313,7 @@ export function Live0(props: { authorId: string }) {
         console.log(
           `${label.padEnd(20)} watcher ${Math.round(heard.start - saved)} ms, hotUpdate ${Math.round(heard.end - heard.start)} ms (${heard.reported} modules, ` +
             `${heard.requests} requests, ${heard.analysed} analysed), ${later ? 'Label (Page0 behind)' : 'Label and Page0'} ${Math.round(answered - asked)} ms; save to page ${Math.round(answered - saved)} ms; ` +
-            `${total(counts)} requests, ${analysed()} modules analysed`,
+            `${total(saveCounts)} requests, ${analysed()} modules analysed`,
         );
         if (values.subscription || values['shared-mutations']) {
           for (const waited = performance.now(); session!.behindPending && performance.now() - waited < 60_000;)
