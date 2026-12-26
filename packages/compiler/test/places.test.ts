@@ -114,8 +114,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('options that name a place, o
   });
 
   it('refuses data serialized whole into a mutation argument, asking for the fields by name', () => {
-    // (Was the TACTIQL1096 warning until JSON.stringify() of schema data became TACTIQL1351: the mutation would get the
-    // fields the query happened to select, so the fix, `{ id: todo.id, text: todo.text }`, is the page's to write.)
     expect(of('Sends.tsx')).toEqual(['7 TACTIQL1351']);
   });
 });

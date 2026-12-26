@@ -95,7 +95,7 @@ const PICKED_UNSEEN: typeof PICKED = {
   'by an assignment': ['let format: typeof Short = Short; if (long) format = Long;', '{format.line(first)}'],
   'out of the entries of an object': ['const entry = Object.entries({ Short, Long })[0]!;', '{entry[1].line(first)}'],
 };
-/** State a hook keeps and hands out what sets it: where only one field is read of it, that was neither selected nor said. */
+/** State a hook keeps and hands out what sets it: where only one field is read of it. */
 const HELD: Record<string, string> = {
   'in a list':
     "function useDraft(todo: Todo) { const [draft, setDraft] = useState(todo); return [draft, (patch: Partial<Todo>) => setDraft((was) => ({ ...was, ...patch }))] as const; }\nexport function Page() { const [draft, edit] = useDraft(startQuery().todo({ id: 'x' })!); return <p onClick={() => edit({ done: true })}>{draft.text}</p>; }",

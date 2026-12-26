@@ -65,7 +65,6 @@ export function packageObjects(suite: Suite): void {
     const message = (line: number) =>
       failures(result.diagnostics).find((diagnostic) => diagnostic.line === line)!.message;
     expect(message(36)).toContain('"box" is returned at line 30');
-    // (Its recipe was "Receive the data as a parameter", the fallback: the advice is to return what is read of it.)
     expect(failures(result.diagnostics).find((diagnostic) => diagnostic.line === 36)!.recipe).toBe(
       'return-what-is-read',
     );
@@ -75,7 +74,6 @@ export function packageObjects(suite: Suite): void {
       expect.stringContaining('at line 77 ("box.all()")'),
       expect.stringContaining('at line 83 ("boxes.addAll('),
     ]);
-    // (Was the fallback, "Receive the data as a parameter": the advice is to put the data in where it is read.)
     expect(
       [68, 73, 79, 83].map(
         (line) => failures(result.diagnostics).find((diagnostic) => diagnostic.line === line)!.recipe,
@@ -209,8 +207,6 @@ export function packageObjects(suite: Suite): void {
   });
 
   it('says a string at a key of the rows that names no field and is near none as TACTIQL1013, as a later name of a path', () => {
-    // Was on the merge of AP-b's rule: `map(todos, 'zzzz')` was a call given the data whole (TACTIQL1352, nothing in the
-    // call names a field); `sortBy(todos, 'zzzz')` said nothing; <Bar dataKey="zzzz"> kept the chart's TACTIQL1352.
     const result = compile('noFieldKey.tsx');
     expect(
       failures(result.diagnostics).map(

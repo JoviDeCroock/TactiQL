@@ -77,8 +77,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
   };
 
   it("selects what a column reads of a row through the table's own types, on TanStack Table 8 and 9", () => {
-    // Was (stack/twentyeight40): a `cell` reading `info.row.original`, a header or footer reading the table's rows, a
-    // display column, a function in `meta`, a filter or sort function selected nothing and said nothing on both.
     expect(fields('sweepV8.tsx')).toEqual({
       Header: ['text'],
       Footer: ['done'],
@@ -117,8 +115,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
 
   it('selects the same for a table on either version, with the cell rendered by flexRender or <table.FlexRender>', () => {
     const v8 = fields('tableV8.tsx');
-    // Columns chosen with `?:` between two lists of the module: each followed (was: TACTIQL1352 and TACTIQL1001 local-list,
-    // whose advice, a const of this module or a list made in the function, the code already followed).
+    // Columns chosen with `?:` between two lists of the module: each followed.
     expect(v8).toEqual({
       FnColumn: ['done'],
       KeyColumn: ['text'],
@@ -261,7 +258,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
   );
 
   it('follows the data handed to a Table 8 table in each form its `TData[]` makes an app write', () => {
-    // Was: only the first table of a module's columns selected what they read (`[...todos]` here); the others nothing.
+    // Tables that share a module's columns: each selects what they read, not only the first (`[...todos]`).
     expect(fields('dataV8.tsx')).toEqual({
       Spread: ['done', 'text'],
       Cast: ['done', 'text'],
@@ -313,8 +310,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
   });
 
   it('selects the fields a react-hook-form form names by their paths, and what it gives back as it is read', () => {
-    // Was: TACTIQL1352 at the data given to useForm in each, with every field the type nests selected for defaultValues,
-    // none for values or reset, and TACTIQL1001 where getValues(name) and handleSubmit's values are read.
     expect(fields('forms.tsx')).toEqual({
       Defaults: ['author', 'name', 'text'],
       Values: ['done'],

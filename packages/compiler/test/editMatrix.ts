@@ -692,6 +692,12 @@ async function coldBuild(
   }
 }
 
+/** Where a group's project holds the module `anchorModule` writes. */
+const ANCHOR = join('src', 'matrixAnchor.ts');
+
+/** A fixture project's schema. */
+export const schemaOf = (fixture: string) => buildSchema(readFileSync(join(fixture, 'schema.graphql'), 'utf8'));
+
 /**
  * A module that reads, type by type, the fields queries select across the whole project
  * (`Compiler.sharedFields`): with `mutationResults: 'shared'` a mutation's result holds them,
@@ -699,12 +705,6 @@ async function coldBuild(
  * where a type is out of its reach (each type is read once, through fields with arguments or
  * fields the project reads anyway, so that it adds no field of its own).
  */
-/** Where a group's project holds the module `anchorModule` writes. */
-const ANCHOR = join('src', 'matrixAnchor.ts');
-
-/** A fixture project's schema. */
-export const schemaOf = (fixture: string) => buildSchema(readFileSync(join(fixture, 'schema.graphql'), 'utf8'));
-
 export function anchorModule(
   schema: ReturnType<typeof buildSchema>,
   fieldsOf: (type: string) => readonly string[],

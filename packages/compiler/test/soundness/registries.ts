@@ -36,7 +36,6 @@ export function registries(suite: Suite): void {
   });
 
   it('follows an item of a local list called by its index, as for…of calls each', async () => {
-    // Was (main at e329c37): TACTIQL1055 "handed on at `fns[0]!(todo)`" (an element call taken for a hand-on).
     expect(compile('elementCalls.ts').diagnostics).toEqual([]);
     expect((await run('elementCalls.ts', 'FirstItem')).value).toBe('user 1');
     expect((await run('elementCalls.ts', 'ByIndex', 1)).value).toBe('false');

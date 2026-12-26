@@ -1,6 +1,6 @@
 /**
  * Finding a hook's callers: the modules that can call a function are found by the names
- * it is visible under (see src/callers.ts), and each caller's module decides. Missing a
+ * it is visible under (see src/project/callers.ts), and each caller's module decides. Missing a
  * caller silently drops what it reads from the hook's query, so the search is compared
  * with brute force: every call of every module, asked about every function.
  */

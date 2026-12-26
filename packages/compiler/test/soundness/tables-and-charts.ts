@@ -120,7 +120,6 @@ export function tablesAndCharts(suite: Suite): void {
   });
 
   it('walks rows and columns handed to a library in a spread as if written as props or arguments, and says a spread it cannot read', () => {
-    // Was: nothing selected and nothing said for each, the function component's and the class component's alike.
     const fields = (file: string, operation: string) =>
       [
         ...new Set(
@@ -207,7 +206,7 @@ export function tablesAndCharts(suite: Suite): void {
     expect(reportedDocuments('getterTable.tsx').getterTable_PlainQuery).toMatch(/\btext\b/);
   });
   it('selects what a function of the module given by name to a package element reads of the rows beside it (react-select getOptionLabel, Option)', () => {
-    // Was: silent, nothing selected, for a function declaration at a prop (a const of a function literal was followed).
+    // A function declaration at a prop, not a const of a function literal.
     expect(errors('optionByName.tsx')).toEqual(['22:53 TACTIQL1018']);
     const docs = reportedDocuments('optionByName.tsx');
     expect(docs.optionByName_LabelQuery).toMatch(/author\s*\{[^}]*\bname\b/);
@@ -457,7 +456,6 @@ export function tablesAndCharts(suite: Suite): void {
   });
 
   it('selects what a cell function reads of a row the library types with a type over it (Readonly, Partial, R & {}, Simplify)', () => {
-    // Was: nothing, and nothing said, for each mapped one: a mapped type over the row was not taken for the row.
     const docs = documents('libraryMarkers.tsx');
     const fields = (name: string) =>
       docs[`libraryMarkers_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '')
@@ -755,22 +753,17 @@ export function tablesAndCharts(suite: Suite): void {
   });
 
   it('a table drawn by a call follows a column function written in the call, and says columns another call makes (TACTIQL1352)', () => {
-    // Was: `renderTable({ rows, columns: columnsOf<Todo>() })` selected nothing and said nothing: a function typed in place
-    // (`cell?: (row: T) => unknown`) was not seen to take the rows.
+    // The library types the column function in place (`cell?: (row: T) => unknown`), not by an alias.
     expect(errors('libraryCall.ts')).toEqual(['11:73 TACTIQL1352']);
     expect(reportedDocuments('libraryCall.ts').libraryCall_CallInlineQuery).toMatch(/\btext\b/);
   });
 
   it('selects a key a library names through a type parameter constrained to an item of the data (ramda pluck, library sweep R3)', () => {
-    // Was: `pluck('text', todos)` selected no text and said nothing.
     expect(errors('libraryTied.ts')).toEqual([]);
     expect(documents('libraryTied.ts').libraryTied_PluckQuery).toMatch(/\btext\b/);
   });
 
   it('selects what columns the code makes name or read of the rows, and says where a column hands a row on (merge-21 #2)', () => {
-    // Was (9787e5e3, on TanStack Table and lodash in an app on GitHub's schema): an `accessorFn` in a const or written in
-    // the call, and `map(todos, 'author.name')`, selected nothing and said nothing; columns made in `useMemo` or by a
-    // helper's calls were TACTIQL1001 at `columns`.
     const docs = documents('libraryColumnsMade.tsx');
     const fields = (name: string) =>
       new Set(
@@ -802,12 +795,6 @@ export function tablesAndCharts(suite: Suite): void {
   });
 
   it('selects what callbacks of a library read of a row they reach through its types, or says where it goes (TanStack cell, Dec 12)', () => {
-    // Was (stack/twentyeight40, on TanStack Table 8 and 9): `cell: (info) => info.row.original.text`, a row taken apart in
-    // the parameter, a comparator's rows and the rows of a list in the context selected nothing and said nothing: a read
-    // was a path from the parameter (`row.original.text`), whose first name is no field. A second table of the same
-    // columns selected nothing either: a function was read for the first call it was handed to; a function declaration
-    // named in a column was not opened; and a column helper of the library, handed no data, was taken for a list that
-    // keeps data (TACTIQL1001, and TACTIQL1013 for the column it made).
     const docs = documents('libraryCallbackReach.tsx');
     const fields = (name: string) =>
       new Set(

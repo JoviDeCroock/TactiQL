@@ -470,11 +470,6 @@ describe('an invalid document', () => {
   });
 });
 
-/**
- * Every mutation of the fixture app, with payloads of interfaces and unions, compiles in both
- * `mutationResults` modes: an abstract payload is selected per type it can be, and a field two
- * of those types return differently (`Todo.author: User`, `Comment.author: User!`) is left out.
- */
 /** The fields each inline fragment of `field` selects, by type condition. */
 const inlineFields = (document: string, field: string) => {
   const found: Record<string, string[]> = {};
@@ -492,6 +487,11 @@ const inlineFields = (document: string, field: string) => {
   return found;
 };
 
+/**
+ * Every mutation of the fixture app, with payloads of interfaces and unions, compiles in both
+ * `mutationResults` modes: an abstract payload is selected per type it can be, and a field two
+ * of those types return differently (`Todo.author: User`, `Comment.author: User!`) is left out.
+ */
 // Which fields a payload selects is decided where operations are linked, from the schema: on one backend (the analysis
 // of the app's modules is run on both by the tests above and by compiler.test.ts).
 describe('abstract payloads', () => {

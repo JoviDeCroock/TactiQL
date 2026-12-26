@@ -73,8 +73,6 @@ export function mutationResults(suite: Suite): void {
   });
 
   it("follows a mutation's promise where it goes: a const, a helper returning it, ?:, Promise.all; a let set again is said (QA12 #4)", () => {
-    // Was (main at 723c9554): only a member read on the call itself was TACTIQL1350; through `const pending`, `send()`, a
-    // conditional or an unawaited Promise.all the read was undefined at run time, and the mutation selected nothing under it, silently.
     const result = compile('mutationPromiseHeld.ts');
     expect(
       result.diagnostics.map(
@@ -100,7 +98,6 @@ export function mutationResults(suite: Suite): void {
   });
 
   it("selects what is read of a mutation's result awaited, in .then or ['then'], through Promise.all or use() (QA12 #4, #5)", async () => {
-    // Was (main at 723c9554): `mutation.addTodo(...)['then'](...)` was TACTIQL1350, "'then'" read off the promise.
     const result = compile('mutationPromiseUnwrapped.ts');
     expect(result.diagnostics).toEqual([]);
     for (const operation of result.operations.filter((each) => !each.name.endsWith('_Void_addTodoMutation'))) {
@@ -118,7 +115,6 @@ export function mutationResults(suite: Suite): void {
   });
 
   it("follows a mutation's promise through Promise.resolve, an array, a function called on the spot, .finally; a ref or state by its type (QA13 #11)", () => {
-    // Was (main at 72b29a08): none of these was TACTIQL1350; each read is undefined at run time, and the mutation selected nothing under it.
     expect(errors('mutationPromiseFollowed.ts')).toEqual(
       ['7:10', '14:10', '21:10', '27:10', '33:10', '41:10', '48:10'].map((at) => `${at} TACTIQL1350`),
     );
@@ -134,7 +130,6 @@ export function mutationResults(suite: Suite): void {
   });
 
   it("selects what is read of a mutation's result unwrapped where it goes; members every promise has and a Promise of the project's are no TACTIQL1350 (QA13 #11, #12, #17)", async () => {
-    // Was (main at 72b29a08): ComputedThen (`[key]`, `key = 'then'`), PromiseToString and ShadowedPromise were TACTIQL1350.
     const result = compile('mutationPromiseFollowedFine.ts');
     expect(result.diagnostics).toEqual([]);
     const author = (name: string) =>
@@ -174,10 +169,7 @@ export function mutationResults(suite: Suite): void {
   });
 
   it("refuses what an iterator hands out, a Set's items, a generator's, an iterable class's, a parameter typed after a function (QA9)", () => {
-    // Was (main at 65e8e9c7): ShowsNext, Generated, Iterable and ParameterTyped selected text only, silently (the method or the
-    // first function the type was made from: qaMakeText for `make: typeof qaMakeText`); SetEach TACTIQL1055.
-    // Generated (36:35) was refused until the matrix's components (item 3 of the round after QA10): a generator's items are
-    // what it yields, followed now, both functions' reads in its query.
+    // Generated (36:35) is followed: a generator's items are what it yields.
     expect(errors('qa9Refused.ts')).toEqual([
       '28:10 TACTIQL1055',
       '32:30 TACTIQL1055',
