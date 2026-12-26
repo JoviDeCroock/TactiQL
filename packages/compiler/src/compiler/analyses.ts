@@ -208,6 +208,13 @@ export abstract class Analyses extends Dependents {
       returnedValues: (fn, name, depth) => (analyses.add(fileOf(fn)), compiler.returnedValues(fn, name, depth)),
       genericEffectsFor: (fn, index, items, depth, called) => (analyses.add(fileOf(fn)), compiler.genericEffectsFor(fn, index, items, depth, called)),
       looseEffectsFor: (fn, index, path, items, depth) => (analyses.add(fileOf(fn)), compiler.looseEffectsFor(fn, index, path, items, depth)),
+      functionsNaming: (declaration) => {
+        importers.add(fileOf(declaration));
+        const found = compiler.functionsNaming(declaration);
+        for (const fn of found) analyses.add(fileOf(fn));
+        return found;
+      },
+      handedOnFor: (fn) => (analyses.add(fileOf(fn)), compiler.handedOnFor(fn)),
       // Asked after `membersNamed` for the same name, which records the modules writing one.
       writesByType: compiler.writesByType,
       // A module a loader names (`lazy(() => import('./X'))`): what it exports is read from it.

@@ -14,7 +14,7 @@ const ENTRIES = [
   'callbacksPassed', 'calledFunctions', 'callersOf', 'carriedTypesAt', 'callsIn', 'clonedProps', 'computedOf', 'computedReadersOf', 'consumerBase', 'contextFeeds',
   'contextFunctions', 'contextReadersOf', 'dataContext', 'dataContextOf', 'dataProps', 'definitionOf', 'definitionUse', 'diagnostic', 'elementPropErrors', 'elementReach',
   'dynamicLoadOf', 'enclosingFunctions', 'entryOf', 'failurePlace', 'feedOriginOf', 'feedsPassed', 'fieldWrites', 'firstReads',
-  'fixtureSlotOf', 'fragmentFunction', 'functionMemberNames', 'genericEffects', 'guardSourcesOf', 'handedAt', 'heldValues',
+  'fixtureSlotOf', 'fragmentFunction', 'functionMemberNames', 'genericEffects', 'guardSourcesOf', 'handedAt', 'handedOn', 'heldValues',
   'importEdits', 'isFeed', 'isListAt', 'isPages', 'isPreviousFeed', 'keyParameter', 'keyReadsProblem', 'keyRewrites', 'keyedQueries', 'keysAt',
   'getterProblems', 'getterSources',
   'laterEdits', 'lazyComponent', 'literalBinders', 'liveAliasOf', 'liveFixtureOf', 'liveOf', 'liveReadersOf', 'livesOf',

@@ -11,7 +11,9 @@ import type { ClonedProps } from '../analysis/analysis-results.ts';
 import { CallerIndex } from '../project/callers.ts';
 import { type Ast } from '../checker/backend.ts';
 import type { Called, Effects } from '../analysis/generic-effects.ts';
+import type { HandedOn } from '../analysis/positions/widened-types.ts';
 import { ownFrame, within } from '../checker/text-reads.ts';
+import { same } from '../shared/node-keys.ts';
 import { Readers } from './readers.ts';
 
 export abstract class CallSites extends Readers {
@@ -255,6 +257,49 @@ export abstract class CallSites extends Readers {
 
   looseEffectsFor(fn: FnNode, index: number, path: readonly string[], items: boolean, depth: number): Effects | undefined {
     return this.analysisOf(fn.getSourceFile().fileName)?.looseEffects(fn, index, path, items, depth);
+  }
+
+  handedOnFor(fn: FnNode): readonly HandedOn[] {
+    return this.analysisOf(fn.getSourceFile().fileName)?.handedOn(fn) ?? [];
+  }
+
+  /**
+   * The outermost functions of the project that name what a declaration declares (a function, a variable of a module, a
+   * class, whose own members count), also through a variable of a module made with it (`const useIt = create(it)`).
+   */
+  functionsNaming(declaration: Ast.Node): readonly FnNode[] {
+    const k = this.backend.ast.SyntaxKind;
+    const isFn = (node: Ast.Node) => node.kind === k.FunctionDeclaration || node.kind === k.FunctionExpression || node.kind === k.ArrowFunction ||
+      node.kind === k.MethodDeclaration || node.kind === k.Constructor || node.kind === k.GetAccessor || node.kind === k.SetAccessor;
+    /** The outermost function a node is in, and the declaration of its module it is written in. */
+    const around = (node: Ast.Node): { fn: FnNode | undefined; named: Ast.Node | undefined } => {
+      let fn: FnNode | undefined;
+      let named: Ast.Node | undefined;
+      for (let at: Ast.Node | undefined = node; at; at = at.parent) {
+        if (isFn(at)) fn = at as FnNode;
+        if (at.kind === k.VariableDeclaration || at.kind === k.FunctionDeclaration || at.kind === k.ClassDeclaration) named = at;
+      }
+      return { fn, named };
+    };
+    const { named: start } = around(declaration);
+    if (!start) return [];
+    return this.namingFunctions.get(`${start.getSourceFile().fileName}:${start.pos}:${start.end}`, () => {
+      const found = new Map<string, FnNode>();
+      const add = (fn: FnNode) => found.set(`${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}`, fn);
+      const queue = [start];
+      this.projectWideLookup = true;
+      for (const each of queue) {
+        if (each.kind === k.ClassDeclaration) for (const member of (each as Ast.ClassDeclaration).members) if (isFn(member)) add(member as FnNode);
+        for (const usage of this.languageService.getSignatureUsage(each)) {
+          const name = usage.name.resolve();
+          if (!name || this.notAUse(name)) continue;
+          const { fn, named } = around(name);
+          if (fn) add(fn);
+          else if (named && !queue.some((other) => same(other, named))) queue.push(named);
+        }
+      }
+      return [...found.values()];
+    });
   }
 
   heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined {

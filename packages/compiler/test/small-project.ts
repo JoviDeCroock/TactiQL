@@ -1,5 +1,5 @@
 /** A project of a schema and a few modules in a directory of its own, compiled once. */
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +21,13 @@ export async function checkProject(
     mkdirSync(join(root, 'src'));
     copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     for (const [name, code] of Object.entries(modules)) writeFileSync(join(root, 'src', name), code);
+    if (Object.values(modules).some((code) => code.includes("from 'react'"))) {
+      mkdirSync(join(root, 'node_modules', '@types'), { recursive: true });
+      symlinkSync(
+        join(import.meta.dirname, '..', 'node_modules', '@types', 'react'),
+        join(root, 'node_modules', '@types', 'react'),
+      );
+    }
     const config = resolveConfig({ root, schema: 'schema.graphql', backend });
     const compiler = await Compiler.create(config);
     try {

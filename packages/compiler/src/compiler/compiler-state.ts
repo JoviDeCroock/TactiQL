@@ -9,7 +9,7 @@ import { MANIFESTS } from '../shared/own-packages.ts';
 import { type KeyFragment } from '../shared/print.ts';
 import { ProgramLinks, type ProgramNames } from '../shared/file-identity.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
-import { type AnalysisHost, type WritesOfType } from '../analysis/analysis-types.ts';
+import { type AnalysisHost, type FnNode, type WritesOfType } from '../analysis/analysis-types.ts';
 import { type Binders, type Consumer, type Member, type Passed } from '../analysis/analysis-results.ts';
 import { CallerIndex } from '../project/callers.ts';
 import { type ClonedNames } from '../project/package-clones.ts';
@@ -138,6 +138,8 @@ export abstract class CompilerState {
    * against the `tests` globs (once per file per snapshot).
    */
   readonly recordingWork = { planWalks: 0, testMatches: 0 };
+  /** `functionsNaming` by declaration. */
+  protected namingFunctions = new ReadingCache<string, readonly FnNode[]>();
   protected callSites = new ReadingCache<string, readonly (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[]>();
   /** Kept across snapshots: unchanged files are not tokenized again. */
   protected readonly callers = new CallerIndex();

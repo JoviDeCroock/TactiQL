@@ -58,6 +58,7 @@ export abstract class Snapshots extends Analyses {
     this.binders.clear();
     this.contextFunctions.clear();
     this.callSites.clear();
+    this.namingFunctions.clear();
     this.returnedUses.clear();
     this.planReads.clear();
     this.testModules.clear();

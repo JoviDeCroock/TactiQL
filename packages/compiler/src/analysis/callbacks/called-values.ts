@@ -503,11 +503,13 @@ export function spreadEach(mod: ModuleAnalysis, site: CallLike, fns: readonly Fn
   const argumentsFor = (fn: FnNode, index: number) => (argsFor ? argsFor(fn, index) : argumentsAt(mod, call!, index));
   // (The parameters' types of every function, in one round trip.)
   if (call) prefetchTypes(mod, fns.flatMap((fn) => fixed.map((index) => fn.parameters[Math.min(index, fn.parameters.length - 1)]).filter((parameter): parameter is Ast.ParameterDeclaration => !!parameter)));
+  const { handingTo } = mod;
   const seen = new Set<string>();
   for (const fn of fns) {
     const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    mod.handingTo = [fn];
     const entry = mod.host.entryFor(fn);
     for (const slot of entry?.slots ?? []) {
       if (!fixed.includes(slot.index)) continue;
@@ -573,6 +575,7 @@ export function spreadEach(mod: ModuleAnalysis, site: CallLike, fns: readonly Fn
       }
     }
   }
+  mod.handingTo = handingTo;
 }
 
 /**

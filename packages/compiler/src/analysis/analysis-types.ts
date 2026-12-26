@@ -10,6 +10,7 @@ import type { Fix, RelatedLocation } from '../diagnostics/diagnostics.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from '../checker/facts.ts';
 import type { FieldWrites } from './field-writes.ts';
 import type { Called, Effects } from './generic-effects.ts';
+import type { HandedOn } from './positions/widened-types.ts';
 import type { AmbientBinding, AmbientLive, AmbientWrite, ArgSlot, ArgUse, OperationIR, RootIR, SelectionSet, SlotDefaults, VariableDef } from '../ir.ts';
 import type { SchemaModel } from '../schema/schema.ts';
 import type { Lazy, ReadFrame } from '../checker/text-reads.ts';
@@ -125,6 +126,10 @@ export interface AnalysisHost {
   genericEffectsFor(fn: FnNode, index: number, items: boolean, depth: number, called?: Called): Effects | undefined;
   /** What a function of the project does with data at a place typed loosely, asked of its module (see `ModuleAnalysis.looseEffects`). */
   looseEffectsFor(fn: FnNode, index: number, path: readonly string[], items: boolean, depth: number): Effects | undefined;
+  /** The values a function of the project hands on in its body, asked of its module (see `ModuleAnalysis.handedOn`). */
+  handedOnFor(fn: FnNode): readonly HandedOn[];
+  /** The outermost functions of the project that name a function, a variable of a module or a class (see `Compiler.functionsNaming`). */
+  functionsNaming(declaration: Ast.Node): readonly FnNode[];
   /** The declarations a module exports under a name (`default` too), for the component a loader takes (see `ModuleAnalysis.lazyComponent`). */
   exportsNamed(file: string, name: string): readonly Ast.Node[];
   /**

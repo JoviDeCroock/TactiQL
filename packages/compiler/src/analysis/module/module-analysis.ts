@@ -53,6 +53,7 @@ import { keysAt } from '../resolution/read-keys.ts';
 import { lazyComponent } from '../callbacks/loaded-components.ts';
 import { literalBinders } from '../callbacks/function-values.ts';
 import { looseEffects } from '../packages/loose-places.ts';
+import { handedOn, type HandedOn, type Widened } from '../positions/widened-types.ts';
 import { parameterDefault } from '../module-syntax.ts';
 import { readsOfApi } from '../operations/executor-calls.ts';
 import { rendersAt } from '../spreads/rendered-sites.ts';
@@ -358,6 +359,15 @@ export class ModuleAnalysis {
   bases: Map<string, string> | undefined;
   /** `looseEffects` by function, parameter, path and whether the data is a list; null while it is being walked. */
   looseSummaries = new Map<string, Effects | null>();
+  /** `handedOn` by function. */
+  handedOnIn = new Map<string, readonly HandedOn[]>();
+  /** The functions of the project the data being handed over goes to (see `selectExpected`). */
+  handingTo: readonly FnNode[] = [];
+  /** `widenedTypes` by type and functions, and those of the type being selected now. */
+  widened = new Map<string, { widened: Widened | undefined; returned: boolean }>();
+  widening: Widened | undefined;
+  /** A number for each of them, for `selectedExpected`. */
+  readonly widenings = new Map<Widened, number>();
   /** Schema data put where `any` stands in the type of the place: reported after the other checks (see `reportAnyInside`). */
   anyPending: Ast.Node[] = [];
   /** The setter and dispatch calls `checkAnyState` reported: what they are given is not TACTIQL1352's. */
@@ -736,6 +746,10 @@ export class ModuleAnalysis {
 
   livesOf(fn: FnNode): Ast.VariableDeclaration[] {
     return livesOf(this, fn);
+  }
+
+  handedOn(fn: FnNode): readonly HandedOn[] {
+    return handedOn(this, fn);
   }
 
   looseEffects(fn: FnNode, index: number, path: readonly string[], items: boolean, depth: number): Effects | undefined {

@@ -14,6 +14,7 @@ import { constraintOf, withoutNullish } from '../callbacks/expected-types.ts';
 import { calleeMember, isFnNode, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { anyInside, anyQuietPlace, anyStands, dataArguments } from './any-places.ts';
 import { listItemTypes } from './row-types.ts';
+import { keptIn, widenedTypes } from '../positions/widened-types.ts';
 import { pickHint, shortText } from '../provenance.ts';
 import { unseenRecipe } from '../callbacks/unseen-code.ts';
 import { holdsObjects } from '../resolution/loose-values.ts';
@@ -56,7 +57,27 @@ export function allowsUndefined(mod: ModuleAnalysis, type: Sync.Type): boolean {
  * field's selections (through lists and nullability). A list's targets are those
  * of its items, so arrays in the expected type are looked through.
  */
-export function selectExpected(mod: ModuleAnalysis, targets: readonly Target[], expected: Sync.Type, site: Ast.Node, unseen: string | undefined, depth: number, listDepth = 0,
+export function selectExpected(mod: ModuleAnalysis, targets: readonly Target[], expected: Sync.Type, site: Ast.Node, unseen: string | undefined, depth: number): void {
+  if (!targets.length) return;
+  // The place's own type is not all that is read of the data there: see `widenedTypes`.
+  const around = functionAround(mod, site);
+  const handed = mod.handingTo.length > 0;
+  mod.widening = widenedTypes(mod, expected, { fns: handed ? mod.handingTo : around ? [around] : [], around, kept: handed ? undefined : keptIn(mod, site) });
+  try {
+    selectInto(mod, targets, expected, site, unseen, depth);
+  } finally {
+    mod.widening = undefined;
+  }
+}
+
+/** The outermost function a node is in: data kept in a value of the function is handed on there. */
+function functionAround(mod: ModuleAnalysis, node: Ast.Node): FnNode | undefined {
+  let found: FnNode | undefined;
+  for (let at: Ast.Node | undefined = node.parent; at; at = at.parent) if (isFnNode(mod, at)) found = at;
+  return found;
+}
+
+function selectInto(mod: ModuleAnalysis, targets: readonly Target[], expected: Sync.Type, site: Ast.Node, unseen: string | undefined, depth: number, listDepth = 0,
   via: readonly string[] = []): void {
   const { TypeFlags } = mod.host.backend.sync;
   if (depth > 8) {
@@ -77,17 +98,21 @@ export function selectExpected(mod: ModuleAnalysis, targets: readonly Target[], 
   }
   if (isLoose(mod, type)) return;
   if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
-    for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) selectExpected(mod, targets, member, site, unseen, depth, listDepth, via);
+    for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) selectInto(mod, targets, member, site, unseen, depth, listDepth, via);
     return;
   }
-  const memo = `${targets.map((target) => setId(mod, target.set)).join(',')}:${type.id}`;
+  const { widening } = mod;
+  const memo = `${targets.map((target) => setId(mod, target.set)).join(',')}:${type.id}${widening ? `:${mod.widenings.get(widening) ?? mod.widenings.set(widening, mod.widenings.size).get(widening)}` : ''}`;
   if (mod.selectedExpected.has(memo)) return;
   mod.selectedExpected.add(memo);
+  for (const wider of widening?.get(type.id) ?? []) {
+    selectInto(mod, targets, wider, site, unseen ?? `it is handed on there to a place typed ${mod.checker.typeToString(wider)}`, depth, listDepth, via);
+  }
 
   // Lists select on their items: TypeScript only lets lists go where arrays are expected.
   if (mod.facts.isList(type)) {
     for (const element of listItemTypes(mod, type)) {
-      selectExpected(mod, targets, element, site, unseen, depth + 1, listDepth + 1, via);
+      selectInto(mod, targets, element, site, unseen, depth + 1, listDepth + 1, via);
     }
     return;
   }
@@ -139,7 +164,7 @@ export function selectExpected(mod: ModuleAnalysis, targets: readonly Target[], 
     for (const argument of mod.facts.typeArguments(type)) {
       // (`Iterable<T, any, any>`: an `any` that holds no data is no place of it.)
       if (argument.flags & TypeFlags.Any && !places.includes(argument)) continue;
-      selectExpected(mod, targets, argument, site, unseen, depth + 1, 0, via);
+      selectInto(mod, targets, argument, site, unseen, depth + 1, 0, via);
     }
   }
   const properties = mod.checker.getPropertiesOfType(type);
@@ -159,7 +184,7 @@ export function selectExpected(mod: ModuleAnalysis, targets: readonly Target[], 
       !anyQuietPlace(mod, site)) anyInside(mod, site);
     return;
   }
-  for (const info of indexes) selectExpected(mod, targets, info.valueType, site, unseen, depth + 1, 0, via);
+  for (const info of indexes) selectInto(mod, targets, info.valueType, site, unseen, depth + 1, 0, via);
   if (!properties.length) return;
   const types = mod.facts.typesOfSymbols(properties);
   properties.forEach((property, index) => {
@@ -187,7 +212,7 @@ export function selectExpected(mod: ModuleAnalysis, targets: readonly Target[], 
       return;
     }
     const child = selectField(mod, targets, typenames, name, site, undefined, property);
-    if (child.length) selectExpected(mod, child, types[index]!, site, unseen, depth + 1, 0, [...via, name]);
+    if (child.length) selectInto(mod, child, types[index]!, site, unseen, depth + 1, 0, [...via, name]);
   });
 }
 

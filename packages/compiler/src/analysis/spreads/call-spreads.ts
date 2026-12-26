@@ -285,7 +285,10 @@ export function spreadsFor(mod: ModuleAnalysis, node: CallLike): void {
       // A function that takes no parameter there is not what runs (`useMemo(() => run)` is not
       // `() => run`): what the callee's type says it is called with decides.
       const reaches = !fn || input.index < fn.parameters.length || fn.parameters.some((parameter) => !!parameter.dotDotDotToken);
+      const { handingTo } = mod;
+      mod.handingTo = reaches && context.fn ? [context.fn] : [];
       sinkInput(mod, input, reaches ? context : { node, fn: undefined, entry: undefined });
+      mod.handingTo = handingTo;
     }
   }
   if (fn?.body) checkErasedArguments(mod, node, fn, inputs);
