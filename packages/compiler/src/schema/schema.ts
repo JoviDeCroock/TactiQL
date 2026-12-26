@@ -454,7 +454,10 @@ function schemaText(file: string, base: string): { text: string; introspection: 
 /** Where JSON.parse stops in `text` (`3:15`) and why (`unexpected ","`), for a message that names the file. */
 export function notJson(text: string): { at: string; why: string } {
   const offset = jsonError(text);
-  return { at: lineColumn(text, offset), why: offset >= text.length ? 'it ends early' : `unexpected ${JSON.stringify(text[offset])}` };
+  const char = text[offset];
+  // A space JSON does not take (a no-break space in pasted text) looks like one it does: said by its code.
+  const code = char !== undefined && /[^\S ]/.test(char) ? ` (U+${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')})` : '';
+  return { at: lineColumn(text, offset), why: char === undefined ? 'it ends early' : `unexpected ${JSON.stringify(char)}${code}` };
 }
 
 /** A JSON string, number or literal, from `lastIndex`. */
@@ -464,7 +467,7 @@ const JSON_TOKEN = /(?:"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4})
 function jsonError(text: string): number {
   let at = 0;
   const space = () => {
-    while (/\s/.test(text[at] ?? '')) at++;
+    while (/[ \t\r\n]/.test(text[at] ?? '')) at++;
   };
   const fail = (): never => {
     throw at;

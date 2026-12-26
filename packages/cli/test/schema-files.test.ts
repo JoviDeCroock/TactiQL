@@ -181,6 +181,10 @@ describe('a schema file or config that does not parse', () => {
     expect(await said(configured('cut-json', 'schema.json', { 'schema.json': '{\n  "data": {' }), 'check')).toMatch(
       /^tactiql: schema\.json:2:12 is not JSON: it ends early\./,
     );
+    // A no-break space, as pasted text has them, is no space of JSON: said where it is, not at the end of the file.
+    expect(
+      await said(configured('nbsp-json', 'schema.json', { 'schema.json': '{\n\u00a0\u00a0"data": 1\n}\n' }), 'check'),
+    ).toMatch(/^tactiql: schema\.json:2:1 is not JSON: unexpected "\u00a0" \(U\+00A0\)\./);
     expect(
       await said(configured('no-schema', 'schema.json', { 'schema.json': '{ "data": { "viewer": null } }' }), 'check'),
     ).toMatch(/^tactiql: schema\.json is JSON but no introspection result: it has no "__schema"/);
