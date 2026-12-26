@@ -245,7 +245,7 @@ export function genericFunctions(suite: Suite): void {
       '"make" is a function whose code the compiler cannot see',
     );
     expect(compile('factoryErrors.ts').diagnostics[0]!.recipe).toBe('write-the-function-inline');
-    expect(documents('factoriesJsx.tsx').factoriesJsx_PropFactoryQuery!.replace(/\s+/g, ' ')).toContain(
+    expect(flat(documents('factoriesJsx.tsx').factoriesJsx_PropFactoryQuery!)).toContain(
       'todo(id: "2") { __typename text }',
     );
   });

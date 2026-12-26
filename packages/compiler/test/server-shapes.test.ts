@@ -23,52 +23,51 @@ const here = dirname(fileURLToPath(import.meta.url));
 /** Inside the package, so the project resolves what the fixture resolves. */
 const root = join(here, '.scratch', `shapes-${process.pid}`);
 
-beforeAll(() => {
+/** A project on the schema and the queries of the rsc fixture, with `files` under `src/`. */
+function writeProject(root: string, include: string[], files: Record<string, string>) {
   rmSync(root, { recursive: true, force: true });
-  mkdirSync(root, { recursive: true });
+  mkdirSync(join(root, 'src'), { recursive: true });
   const fixture = join(here, 'fixtures', 'rsc');
-  for (const file of ['schema.graphql', 'src/react.ts', 'src/env.d.ts']) {
-    mkdirSync(dirname(join(root, file)), { recursive: true });
-    cpSync(join(fixture, file), join(root, file));
-  }
+  for (const file of ['schema.graphql', 'src/react.ts', 'src/env.d.ts']) cpSync(join(fixture, file), join(root, file));
   // The schema module is generated (and git-ignored in the fixture): written here, not copied,
   // so this file does not depend on another test having compiled the fixture first.
   writeSchemaModule(resolveConfig({ root, schema: 'schema.graphql', keyFields: false, serverComponents: true }));
   cpSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
-  writeFileSync(join(root, 'src', 'shapes.d.ts'), DECLARATIONS);
   writeFileSync(
     join(root, 'src', 'queries.ts'),
     `${readFileSync(join(fixture, 'src', 'queries.ts'), 'utf8')}${QUERIES}`,
   );
-  writeFileSync(join(root, 'next.config.mjs'), NEXT_CONFIG);
   writeFileSync(
     join(root, 'tsconfig.json'),
-    JSON.stringify(
-      {
-        compilerOptions: {
-          strict: true,
-          target: 'esnext',
-          module: 'esnext',
-          moduleResolution: 'bundler',
-          jsx: 'preserve',
-          noEmit: true,
-          skipLibCheck: true,
-          types: [],
-        },
-        // As Next.js writes it: the type files of the build directory are part of the program.
-        include: ['src', 'build/types/**/*.ts'],
+    JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        target: 'esnext',
+        module: 'esnext',
+        moduleResolution: 'bundler',
+        jsx: 'preserve',
+        noEmit: true,
+        skipLibCheck: true,
+        types: [],
       },
-      null,
-      2,
-    ),
+      include,
+    }),
   );
-  for (const shape of shapes) {
-    for (const [file, text] of Object.entries(shape.files)) {
-      const path = join(root, 'src', file);
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, text);
-    }
+  for (const [file, text] of Object.entries(files)) {
+    const path = join(root, 'src', file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
   }
+}
+
+beforeAll(() => {
+  // As Next.js writes it: the type files of the build directory are part of the program.
+  writeProject(
+    root,
+    ['src', 'build/types/**/*.ts'],
+    Object.assign({ 'shapes.d.ts': DECLARATIONS }, ...shapes.map((shape) => shape.files)),
+  );
+  writeFileSync(join(root, 'next.config.mjs'), NEXT_CONFIG);
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -183,40 +182,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what the server runs outside
     'routes/about.tsx': `${hookText('routes/about.tsx', 'About')}`,
     'menu.ts': `import { About } from './routes/about';\nexport const menu = [About.name];\n`,
   };
-  beforeAll(() => {
-    rmSync(other, { recursive: true, force: true });
-    mkdirSync(join(other, 'src'), { recursive: true });
-    for (const file of ['schema.graphql', 'src/react.ts', 'src/env.d.ts'])
-      cpSync(join(here, 'fixtures', 'rsc', file), join(other, file));
-    writeSchemaModule(
-      resolveConfig({ root: other, schema: 'schema.graphql', keyFields: false, serverComponents: true }),
-    );
-    cpSync(runtimeStub, join(other, 'src', 'runtime.d.ts'));
-    writeFileSync(
-      join(other, 'src', 'queries.ts'),
-      `${readFileSync(join(here, 'fixtures', 'rsc', 'src', 'queries.ts'), 'utf8')}${QUERIES}`,
-    );
-    writeFileSync(
-      join(other, 'tsconfig.json'),
-      JSON.stringify({
-        compilerOptions: {
-          strict: true,
-          target: 'esnext',
-          module: 'esnext',
-          moduleResolution: 'bundler',
-          jsx: 'preserve',
-          noEmit: true,
-          skipLibCheck: true,
-          types: [],
-        },
-        include: ['src'],
-      }),
-    );
-    for (const [file, text] of Object.entries(files)) {
-      mkdirSync(dirname(join(other, 'src', file)), { recursive: true });
-      writeFileSync(join(other, 'src', file), text);
-    }
-  });
+  beforeAll(() => writeProject(other, ['src'], files));
   afterAll(() => rmSync(other, { recursive: true, force: true }));
 
   const messages: string[] = [];

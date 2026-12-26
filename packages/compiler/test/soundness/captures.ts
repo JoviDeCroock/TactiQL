@@ -1,90 +1,27 @@
 /** What an ad-hoc query (api.query()) copies of the code around it. Run by `soundness.test.ts`. */
-import { readFileSync } from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
-import { executeSync, parse } from 'graphql';
 import { expect, it } from 'vitest';
-import { guardData, verifyArguments } from '../../../runtime/src/guard.ts';
-import { file, rootValue, schema } from './projects.ts';
-import { type Artifact, type Suite } from './suite.ts';
+import type { Suite } from './suite.ts';
 
 export function captures(suite: Suite): void {
-  const { adhoc, compile, errors, failures, run } = suite;
+  const { adhoc, compile, errors, exported, reportedDocuments, run } = suite;
 
-  it.each(
-    readFileSync(file('adhocCaptures.ts'), 'utf8')
-      .split('\n')
-      .flatMap((line) => /^export function (\w+)/.exec(line)?.[1] ?? []),
-  )('reads what an ad-hoc query captures as of its own call when two are in flight: %s', async (name) => {
-    const { code, diagnostics } = compile('adhocCaptures.ts', true);
-    expect(diagnostics).toEqual([]);
-    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$tactiqlVerify';
-    const source = stripTypeScriptTypes(
-      code!.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=function)/g, ''),
-    );
-    const sent: Record<string, unknown>[] = [];
-    // Both calls start before either answers, as overlapping calls of a real client do.
-    const connect = () => ({
-      async query(
-        artifact: Artifact,
-        variables: () => [Record<string, unknown>, unknown],
-        read: (data: unknown, captured: unknown) => unknown,
-      ) {
-        const [variableValues, captured] = variables();
-        sent.push(variableValues);
-        await Promise.resolve();
-        const result = executeSync({
-          schema,
-          document: parse(artifact.document),
-          rootValue: rootValue(),
-          variableValues,
-        });
-        expect(result.errors).toBeUndefined();
-        return read(guardData(JSON.parse(JSON.stringify(result.data)), artifact, variableValues), captured);
-      },
-    });
-    const settings = { limit: 1, nested: { limit: 1 }, 'max-limit': 1 };
-    const calls = new Function('connect', verifyName, `${source}\nreturn ${name};`)(connect, verifyArguments)(
-      undefined,
-      settings,
-    );
-    expect(await Promise.all(calls)).toEqual([
-      { count: 1, requested: 1 },
-      { count: 2, requested: 2 },
-    ]);
-    // Each call sent its own values: the first 1, the second 2.
-    expect(sent.map((variables) => Object.values(variables))).toEqual([[1], [2]]);
-  });
+  it.each(exported('adhocCaptures.ts'))(
+    'reads what an ad-hoc query captures as of its own call when two are in flight: %s',
+    async (name) => {
+      expect(compile('adhocCaptures.ts', true).diagnostics).toEqual([]);
+      const { call, sent } = adhoc('adhocCaptures.ts');
+      const settings = { limit: 1, nested: { limit: 1 }, 'max-limit': 1 };
+      expect(await Promise.all(call(name, settings))).toEqual([
+        { count: 1, requested: 1 },
+        { count: 2, requested: 2 },
+      ]);
+      // Each call sent its own values: the first 1, the second 2.
+      expect(sent.map((variables) => Object.values(variables))).toEqual([[1], [2]]);
+    },
+  );
 
   it('copies what a guard or an argument in an ad-hoc query reads of an object around it at the call: in, computed keys, optional chains', async () => {
-    const { code, diagnostics } = compile('adhocGuards.ts', true);
-    expect(failures(diagnostics)).toEqual([]);
-    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$tactiqlVerify';
-    const source = stripTypeScriptTypes(
-      code!.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=function)/g, ''),
-    );
-    const sent: Record<string, unknown>[] = [];
-    // The response comes in after the function changed the object.
-    const connect = () => ({
-      async query(
-        artifact: Artifact,
-        variables: () => [Record<string, unknown>, unknown],
-        read: (data: unknown, captured: unknown) => unknown,
-      ) {
-        const [variableValues, captured] = variables();
-        sent.push(variableValues);
-        await Promise.resolve();
-        const result = executeSync({
-          schema,
-          document: parse(artifact.document),
-          rootValue: rootValue(),
-          variableValues,
-        });
-        expect(result.errors).toBeUndefined();
-        return read(guardData(JSON.parse(JSON.stringify(result.data)), artifact, variableValues), captured);
-      },
-    });
-    const call = (name: string) =>
-      new Function('connect', verifyName, `${source}\nreturn ${name};`)(connect, verifyArguments)(undefined);
+    const { call, sent } = adhoc('adhocGuards.ts');
     for (const name of ['inTest', 'constKey', 'parameterKey', 'keyIn', 'inNested', 'optionalChain', 'testedInner']) {
       expect([name, await call(name)]).toEqual([name, ['1']]);
     }
@@ -94,9 +31,7 @@ export function captures(suite: Suite): void {
     expect(await call('handedOnByLet')).toEqual(['todo 1']);
     expect(await call('handedOnInPlace')).toEqual(['todo 1']);
     expect(await call('assignsAround')).toEqual([3, 3, 3, 3, 3]);
-    const documents = Object.fromEntries(
-      compile('adhocGuards.ts').operations.map((operation) => [operation.name, operation.document]),
-    );
+    const documents = reportedDocuments('adhocGuards.ts');
     expect(documents.adhocGuards_usedWhole_promiseQuery).not.toContain('@include');
     expect(documents.adhocGuards_inTest_promiseQuery).toContain('@include');
     // The argument as of the call, and the development check agrees.
