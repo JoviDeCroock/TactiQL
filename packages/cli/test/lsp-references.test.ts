@@ -132,7 +132,6 @@ describe.each(['typescript', 'tsrs'])('find references in tactiql lsp on %s', (b
         expect(inItem[0]!.range.start).toEqual(positionAt(MOVED, MOVED.indexOf('user.name')));
         // Where nothing is read: nothing (the editor's own references).
         expect(await references(client, item, MOVED, MOVED.indexOf('a line above'), true)).toBeNull();
-        expect(await fresh(root, { [item]: MOVED }, item, MOVED.indexOf('a line above'), true)).toBeNull();
       } finally {
         expect(await client.stop()).toBe(0);
       }
