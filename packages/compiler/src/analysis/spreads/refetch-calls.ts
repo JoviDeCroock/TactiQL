@@ -171,19 +171,33 @@ function partialFix(mod: ModuleAnalysis, call: Ast.CallExpression, options: Ast.
 }
 
 /** Whether query options written in the source set `partial` to `true`. */
-function partialOption(mod: ModuleAnalysis, options: Ast.Node): boolean {
+const partialOption = (mod: ModuleAnalysis, options: Ast.Node): boolean => partialOf(mod, options) === true;
+
+/**
+ * What query options say of `partial`, as far as their source and types tell; undefined where they do not have it or it may
+ * be either. The last one that says it counts: `{ partial: true, ...options }` has what `options` say.
+ */
+function partialOf(mod: ModuleAnalysis, options: Ast.Node): boolean | undefined {
   const k = mod.kind;
   const node = skipOuter(mod, options);
-  if (node.kind !== k.ObjectLiteralExpression) {
-    // Options from elsewhere: their type says whether `partial` is always true.
-    const type = mod.facts.propertyType(typeAt(mod, node), 'partial');
-    return !!type && mod.checker.typeToString(type) === 'true';
+  const said = (type: Sync.Type | undefined): boolean | undefined => {
+    const text = type && mod.checker.typeToString(type);
+    return text === 'true' ? true : text === 'false' ? false : undefined;
+  };
+  if (node.kind !== k.ObjectLiteralExpression) return said(mod.facts.propertyType(typeAt(mod, node), 'partial'));
+  for (const property of [...(node as Ast.ObjectLiteralExpression).properties].reverse()) {
+    if (property.kind === k.SpreadAssignment) {
+      const spread = partialOf(mod, (property as Ast.SpreadAssignment).expression);
+      if (spread !== undefined) return spread;
+    } else if (property.kind === k.ShorthandPropertyAssignment || property.kind === k.PropertyAssignment) {
+      const { name } = property as Ast.PropertyAssignment | Ast.ShorthandPropertyAssignment;
+      if (nameOfProperty(mod, name) !== 'partial') continue;
+      // A name that may be either (`{ partial }` of a prop) is a query someone starts with it.
+      if (property.kind === k.ShorthandPropertyAssignment) return said(typeAt(mod, name)) ?? true;
+      const value = skipOuter(mod, (property as Ast.PropertyAssignment).initializer);
+      return value.kind === k.TrueKeyword || said(typeAt(mod, value));
+    }
   }
-  for (const property of (node as Ast.ObjectLiteralExpression).properties) {
-    if (property.kind === k.ShorthandPropertyAssignment && nameOfProperty(mod, (property as Ast.ShorthandPropertyAssignment).name) === 'partial') return true;
-    if (property.kind !== k.PropertyAssignment || nameOfProperty(mod, (property as Ast.PropertyAssignment).name) !== 'partial') continue;
-    return skipOuter(mod, (property as Ast.PropertyAssignment).initializer).kind === k.TrueKeyword;
-  }
-  return false;
+  return undefined;
 }
 
