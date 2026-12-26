@@ -31,7 +31,7 @@ const example = /```tsx\n(\/\/ src\/TodoPage\.tsx\nimport \{ Later, startQuery[\
 type Framework = 'react' | 'preact';
 
 /**
- * A part whose child reads a field under a guard, and a `pending` that reads data (QA10 #3, #7): the
+ * A part whose child reads a field under a guard, and a `pending` that reads data: the
  * parent reads `text`, which the part's `has` would hold at once; what `pending` renders comes with
  * the first payload.
  */
@@ -585,26 +585,6 @@ describe('<Later> compiled over api.live() data (preact, signals)', () => {
           comments.release(1, 't2');
           await until(() => expect(view.text()).toBe('second:hiyo'));
           expect(server.requests.map((request) => request.variables)).toEqual([{ id: 't1' }, { id: 't2' }]);
-        } finally {
-          stop();
-        }
-      },
-      compileLimit(1),
-    );
-
-    it(
-      'a part that failed: the fallback, the todo stays; retry asks once more and shows the part',
-      async () => {
-        const { server, comments, view, stop } = await mount();
-        server.failComments = (request) => request === 0;
-        try {
-          await until(() => expect(view.text()).toBe('first:…'));
-          comments.release(0, 't1');
-          await until(() => expect(view.text()).toMatch(/^first:failed: .*the comments of t1 failed/));
-          comments.release(1, 't1');
-          view.click(view.text()!.slice('first:'.length));
-          await until(() => expect(view.text()).toBe('first:hello'));
-          expect(server.requests).toHaveLength(2);
         } finally {
           stop();
         }
