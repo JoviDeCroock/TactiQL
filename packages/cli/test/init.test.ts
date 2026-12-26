@@ -407,6 +407,40 @@ describe('tactiql init in an app that uses urql', () => {
   });
 
   // TypeScript 7 dropped baseUrl; the compiler follows paths, not baseUrl. TypeScript 5 apps still have it.
+  it('takes the generated module for part of a tsconfig where TypeScript does', async () => {
+    const said: Record<string, boolean> = {};
+    for (const include of [
+      '.',
+      './',
+      './src/',
+      '**/src',
+      '*rc',
+      '**/graphql.ts',
+      '**/raphql.ts',
+      'src/**/raphql.ts',
+      'lib/**/*',
+    ]) {
+      const dir = urqlApp(`include-${Object.keys(said).length}`, {
+        'tsconfig.json': JSON.stringify({ include: [include] }),
+      });
+      const { stdout } = await init(dir, '--dry-run');
+      expect(stdout).toMatch(/tsconfig\.json (includes|does not include) src\/graphql\.ts/);
+      said[include] = stdout.includes('tsconfig.json includes src/graphql.ts.');
+    }
+    // As "tsc --listFilesOnly" lists them.
+    expect(said).toEqual({
+      '.': true,
+      './': true,
+      './src/': true,
+      '**/src': true,
+      '*rc': false,
+      '**/graphql.ts': true,
+      '**/raphql.ts': false,
+      'src/**/raphql.ts': false,
+      'lib/**/*': false,
+    });
+  });
+
   it('says what to do about a baseUrl in the tsconfig', async () => {
     const app = (name: string, baseUrl: string) => {
       const dir = urqlApp(name);

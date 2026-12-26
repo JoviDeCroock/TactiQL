@@ -218,9 +218,12 @@ function globToRegExp(glob: string): RegExp {
   for (let i = 0; i < glob.length; i++) {
     const char = glob[i]!;
     if (char === '*' && glob[i + 1] === '*') {
-      source += '.*';
+      // `**/` stands for whole directories: `**/api.ts` does not match `src/my-api.ts`.
       i++;
-      if (glob[i + 1] === '/') i++;
+      if (glob[i + 1] === '/') {
+        source += '(?:.*/)?';
+        i++;
+      } else source += '.*';
     } else if (char === '*') source += '[^/]*';
     else if (char === '?') source += '[^/]';
     else source += char.replace(/[.+^${}()|[\]\\]/g, '\\$&');
@@ -236,9 +239,11 @@ function includes(tsconfigPath: string, config: Tsconfig, file: string): boolean
   if (config.files?.some((entry) => resolve(dir, entry) === file)) return true;
   const include = config.include ?? (config.files ? [] : ['**/*']);
   return include.some((entry) => {
-    const pattern = entry.replace(/^\.\//, '').replace(/\/$/, '');
+    const pattern = entry.replace(/^\.(?:\/|$)/, '').replace(/\/$/, '');
+    if (!pattern) return true;
     if (!/[*?]/.test(pattern)) return rel === pattern || rel.startsWith(`${pattern}/`);
-    return globToRegExp(pattern).test(rel);
+    // As TypeScript reads it: a last name without a wildcard or a dot is a directory (`packages/*/src`).
+    return globToRegExp(/[*?.][^/]*$/.test(pattern) ? pattern : `${pattern}/**/*`).test(rel);
   });
 }
 
