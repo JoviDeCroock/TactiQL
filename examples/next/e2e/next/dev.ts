@@ -46,21 +46,17 @@ function coldDev<T extends { remove(): void } | undefined = undefined>(bundler: 
 export function nextDev(bundler: Bundler): void {
   it("with Cache Components, a signed-in visitor's hole asks once, as the visitor: the development validation's HTML passes of the page ask nothing, and nothing is refused as seen in two requests", async () => {
     const server = await serve('dev', bundler, `.next-e2e-cc-dev-${bundler}`);
-    try {
-      for (const member of ['alice', 'bob', 'alice']) {
-        await clear(server);
-        const html = await (await fetch(`${server.url}/e2e/member-hole`, { headers: { cookie: `member=${member}` } })).text();
-        expect(/id="member">(\w+)</.exec(html)?.[1], member).toBe(member);
-        // Next.js validates the page after the response, rendering its HTML again from the
-        // request's payload (\`validation-client\`, \`prerender-client\`): those asked a second
-        // and third time, anonymously.
-        await new Promise((resolve) => setTimeout(resolve, 2_000));
-        expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
-      }
-      expect(server.output()).not.toMatch(/in two requests|tactiql:/);
-    } finally {
-      await server.stop();
+    for (const member of ['alice', 'bob', 'alice']) {
+      await clear(server);
+      const html = await (await fetch(`${server.url}/e2e/member-hole`, { headers: { cookie: `member=${member}` } })).text();
+      expect(/id="member">(\w+)</.exec(html)?.[1], member).toBe(member);
+      // Next.js validates the page after the response, rendering its HTML again from the
+      // request's payload (\`validation-client\`, \`prerender-client\`): those asked a second
+      // and third time, anonymously.
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
     }
+    expect(server.output()).not.toMatch(/in two requests|tactiql:/);
   });
 
   // The tests that only read pages share one next dev (a start takes long, and compiles each page
@@ -201,54 +197,44 @@ export function nextDev(bundler: Bundler): void {
       const distDir = `.next-e2e-dev-${bundler}`;
       const server = dev.server();
       const page = () => fetch(`${server.url}/todos/t1`).then((response) => response.text());
+      expect(await page()).toContain('by <!-- -->Ada');
+      expect(await page()).not.toContain('id="big"');
+      const change = edit(AUTHOR, ...BIGGER);
       try {
-        expect(await page()).toContain('by <!-- -->Ada');
-        expect(await page()).not.toContain('id="big"');
-        const change = edit(AUTHOR, ...BIGGER);
-        try {
-          await untilProgress(async () => (await page()).includes('<img id="big" src="https://i.pravatar.cc/64?u=ada"'), () => server.output(), COMPILING);
-          // The dev server's manifest, which the route handler reads (process.env.TACTIQL_MANIFEST), has the new document.
-          await untilProgress(() => !!read(join(root, distDir, 'tactiql', 'persisted-operations.json'))?.includes('avatar(size: 64)'), () => server.output(), COMPILING);
-          expect(read(production)).toBe(before);
-        } finally {
-          change.restore();
-        }
-        await untilProgress(async () => !(await page()).includes('id="big"'), () => server.output(), COMPILING);
-        expect(server.output()).not.toMatch(/TACTIQL\d+/);
+        await untilProgress(async () => (await page()).includes('<img id="big" src="https://i.pravatar.cc/64?u=ada"'), () => server.output(), COMPILING);
+        // The dev server's manifest, which the route handler reads (process.env.TACTIQL_MANIFEST), has the new document.
+        await untilProgress(() => !!read(join(root, distDir, 'tactiql', 'persisted-operations.json'))?.includes('avatar(size: 64)'), () => server.output(), COMPILING);
+        expect(read(production)).toBe(before);
       } finally {
-        await server.stop();
+        change.restore();
       }
+      await untilProgress(async () => !(await page()).includes('id="big"'), () => server.output(), COMPILING);
+      expect(server.output()).not.toMatch(/TACTIQL\d+/);
     });
   });
 
   describe(COLD_DEV, () => {
     const dev = coldDev(bundler, `.next-e2e-dev-${bundler}`, addUnchecked);
     it('checks what client components read of server data, however it arrives: a field the document lacks throws, naming it', async () => {
-      const routes = dev.prepared();
       const server = dev.server();
-      try {
-        for (const way of UNCHECKED_WAYS) {
-          const before = server.output().length;
-          const response = await fetch(`${server.url}/unchecked/${way}`);
-          const html = await response.text();
-          await until(() => /"secret" was read from the data of \w+ \(props from a server component\)/.test(server.output().slice(before)), 20_000, () => `${way}: ${response.status}\n${server.output().slice(before)}`);
-          // Never the page with the field silently empty.
-          expect(html, way).not.toMatch(/<p>Write the compiler<\/p>/);
-        }
-        // Two sizes on one user across the boundary, with the development checks on: each site reads its own key.
-        const faces = await (await fetch(`${server.url}/e2e/faces`)).text();
-        const sizes = [...(/<p id="faces">(.*?)<\/p>/.exec(faces)?.[1] ?? '').matchAll(/src="[^"?]*\/(\d+)\?u=ada" width="(\d+)"/g)].map((match) => [match[1], match[2]]);
-        expect(sizes).toEqual([['24', '24'], ['96', '96']]);
-        // The same read through a parameter typed object never reaches the guard: it does not compile.
+      for (const way of UNCHECKED_WAYS) {
         const before = server.output().length;
-        const refused = await fetch(`${server.url}/unchecked/refused`);
-        await refused.text();
-        await untilProgress(() => server.output().slice(before).includes('TACTIQL1352'), () => server.output(), COMPILING);
-        expect(refused.status).toBe(500);
-      } finally {
-        routes.remove();
-        await server.stop();
+        const response = await fetch(`${server.url}/unchecked/${way}`);
+        const html = await response.text();
+        await until(() => /"secret" was read from the data of \w+ \(props from a server component\)/.test(server.output().slice(before)), 20_000, () => `${way}: ${response.status}\n${server.output().slice(before)}`);
+        // Never the page with the field silently empty.
+        expect(html, way).not.toMatch(/<p>Write the compiler<\/p>/);
       }
+      // Two sizes on one user across the boundary, with the development checks on: each site reads its own key.
+      const faces = await (await fetch(`${server.url}/e2e/faces`)).text();
+      const sizes = [...(/<p id="faces">(.*?)<\/p>/.exec(faces)?.[1] ?? '').matchAll(/src="[^"?]*\/(\d+)\?u=ada" width="(\d+)"/g)].map((match) => [match[1], match[2]]);
+      expect(sizes).toEqual([['24', '24'], ['96', '96']]);
+      // The same read through a parameter typed object never reaches the guard: it does not compile.
+      const before = server.output().length;
+      const refused = await fetch(`${server.url}/unchecked/refused`);
+      await refused.text();
+      await untilProgress(() => server.output().slice(before).includes('TACTIQL1352'), () => server.output(), COMPILING);
+      expect(refused.status).toBe(500);
     });
   });
 
@@ -258,22 +244,16 @@ export function nextDev(bundler: Bundler): void {
       // Written before the server started (coldDev): webpack's next dev can miss a route directory
       // created while it is starting (see `serve`). The change the test is about comes after.
       const island = dev.prepared();
-      let server: Server | undefined;
-      try {
-        server = dev.server();
-        let html = '';
-        await untilProgress(async () => (html = await (await fetch(`${server!.url}/island`)).text()).includes('<p id="island">'), () => server!.output(), COMPILING);
-        expect(html).toContain('<p id="island">5</p>');
-        expect(server.output()).not.toContain('TACTIQL1185');
-        island.serverImports();
-        await untilProgress(async () => {
-          await fetch(`${server!.url}/island`);
-          return server!.output().includes('TACTIQL1185');
-        }, () => server!.output(), COMPILING);
-      } finally {
-        island.remove();
-        await server?.stop();
-      }
+      const server = dev.server();
+      let html = '';
+      await untilProgress(async () => (html = await (await fetch(`${server.url}/island`)).text()).includes('<p id="island">'), () => server.output(), COMPILING);
+      expect(html).toContain('<p id="island">5</p>');
+      expect(server.output()).not.toContain('TACTIQL1185');
+      island.serverImports();
+      await untilProgress(async () => {
+        await fetch(`${server.url}/island`);
+        return server.output().includes('TACTIQL1185');
+      }, () => server.output(), COMPILING);
     });
   });
 
@@ -346,7 +326,6 @@ export function nextDev(bundler: Bundler): void {
         expect(server.output()).not.toMatch(/TACTIQL\d+/);
       } finally {
         route.remove();
-        await server.stop();
       }
     });
   });
@@ -395,8 +374,6 @@ export function nextDev(bundler: Bundler): void {
           untilProgress(async () => (answer = await page('/e2e/keyed/added')).status !== 404, server.output, { quiet: 60_000, cap: 180_000 }));
         // Its output reaches the terminal by the next answer.
         await page('/e2e/keyed/added');
-        // What the server said about the added route, for a run that fails.
-        writeFileSync(join(root, '.next-e2e-journal', `keyed-${bundler}.txt`), server.output().slice(from));
         await step('the helper\'s error reported', async () => {
           expect({ status: answer.status, error: ERROR.test(server.output().slice(from)) }, `${answer.html.slice(0, 300)}\n${server.output().slice(from)}`).toEqual({ status: 500, error: true });
         });
@@ -408,7 +385,6 @@ export function nextDev(bundler: Bundler): void {
         expect(server.output().slice(after)).not.toMatch(/TACTIQL1002/);
       } finally {
         rmSync(added, { recursive: true, force: true });
-        await server.stop();
       }
     });
   });
