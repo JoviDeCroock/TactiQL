@@ -23,6 +23,19 @@ export function show(options: { account: Pictured; size?: number }) { return ima
 export function hosted(account: { host?: { slug?: string | null; bio?: string | null } | null }) { return account.host?.bio; }
 export function Picture(props: { account: Pictured; alt?: string }) { return <img src={image(props.account)} alt={props.alt} />; }
 export function plain(account: { slug?: string | null }) { return account.slug; }
+export function generic<T extends Pictured>(account: T) { return account.imageUrl; }
+export function genericOption<T extends Pictured>(options: { account: T }) { return options.account.imageUrl; }
+export function GenericPicture<T extends Pictured>({ account }: { account: T }) { return <i>{account.imageUrl}</i>; }
+export function cast(account: unknown) { return (account as Pictured).imageUrl; }
+export function castHop(account: unknown) { return cast(account); }
+export function castObject(options: { account: object }) { const wide = options.account as Pictured; return wide.imageUrl; }
+export function castNothing(account: unknown) { return (account as { slug?: string }).slug; }
+const isPictured = (value: unknown): value is Pictured => !!value;
+export function guarded(account: unknown) { return isPictured(account) ? account.imageUrl : ''; }
+export function tested(account: object) { return 'imageUrl' in account ? String(account.imageUrl) : ''; }
+export function pair<T>(one: T): [T] { return [one]; }
+export function looseSlug(account: unknown) { return typeof account === 'object' ? String(account) : ''; }
+export function testedMember(options: { account: object }) { return 'imageUrl' in options.account ? String(options.account.imageUrl) : ''; }
 export function sized(account: { slug?: string | null; avatar?: string }) { return account.avatar; }
 `;
 
@@ -40,12 +53,30 @@ const HANDS: Record<string, { code: string; more: string[] }> = {
   Annotated: { code: '[account].map((each: Pictured) => each.imageUrl)', more: ['imageUrl'] },
   Element: { code: '<Picture account={account} />', more: ['imageUrl'] },
   Spread: { code: '<Picture {...{ account }} />', more: ['imageUrl'] },
+  Generic: { code: 'generic(account)', more: ['imageUrl'] },
+  GenericMember: { code: 'genericOption({ account })', more: ['imageUrl'] },
+  GenericElement: { code: '<GenericPicture account={account} />', more: ['imageUrl'] },
+  Cast: { code: 'cast(account)', more: ['imageUrl'] },
+  CastHop: { code: 'castHop(account)', more: ['imageUrl'] },
+  CastObject: { code: 'castObject({ account })', more: ['imageUrl'] },
+  Guarded: { code: 'guarded(account)', more: ['imageUrl'] },
+  Tested: { code: 'tested(account)', more: ['imageUrl'] },
+  TestedMember: { code: 'testedMember({ account })', more: ['imageUrl'] },
+  AppliedList: { code: 'image.apply(null, pair(account))', more: ['imageUrl'] },
+  Called: { code: 'image.call(null, account)', more: ['imageUrl'] },
+  Applied: { code: 'image.apply(null, [account])', more: ['imageUrl'] },
+  Bound: { code: 'image.bind(null, account)()', more: ['imageUrl'] },
+  Reflected: { code: 'Reflect.apply(image, null, [account])', more: ['imageUrl'] },
+  LoosePlain: { code: 'looseSlug(account)', more: [] },
   Plain: { code: 'plain(account)', more: [] },
+  CastNothing: { code: 'castNothing(account)', more: [] },
   Unrelated: { code: "image({ slug: 'a' }) + account.name", more: [] },
 };
 
 const APP = `import { startQuery, type Account } from './graphql';
-import { hosted, image, Picture, plain, show, viaConst, viaHop, viaReturn, type Pictured } from './image';
+import {
+  cast, castHop, castNothing, castObject, generic, genericOption, GenericPicture, guarded, hosted, image, looseSlug, pair, Picture, plain, show, tested, testedMember, viaConst, viaHop, viaReturn, type Pictured,
+} from './image';
 type Known = { slug?: string | null; name?: string | null };
 ${Object.entries(HANDS)
   .map(
