@@ -9,29 +9,18 @@
 import { cacheExchange, fetchExchange, type Client } from '@urql/core';
 import { createElement, Suspense, type ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { connect, type CompiledDefinition } from '../src/client.ts';
+import { connect } from '../src/client.ts';
 import { HydrateClient } from '../src/hydrate-client.ts';
 import type { BrowserClientConfig } from '../src/hydration.ts';
 import { Provider, startQuery } from '../src/react.ts';
 import { resetHydration } from '../src/testing.ts';
 import { browser, renderRequest } from './html-pass.ts';
+import { definition, user } from './hydrate-users.ts';
 
 afterEach(resetHydration);
 
 vi.mock('@tactiql/runtime/insert-html', () => import('./insert-html-mock.ts'));
 
-const definition = (name: string, field: string): CompiledDefinition => ({
-  arity: 0,
-  artifact: {
-    kind: 'query',
-    name,
-    id: name,
-    document: `query ${name} { ${field} { __typename id name } }`,
-    typenames: ['User'],
-  },
-  variables: () => [{}, undefined],
-  read: (data) => (data as Record<string, { name: string }>)[field]!.name,
-});
 const viewer = definition('StreamTwoViewerQuery', 'viewer');
 const friend = definition('StreamTwoFriendQuery', 'friend');
 const Viewer = () => createElement('span', null, startQuery(viewer) as string);
@@ -42,7 +31,6 @@ const config: BrowserClientConfig = {
   serverUrl: 'http://localhost/graphql-stream-two',
   preferGetMethod: false,
 };
-const user = (name: string) => ({ __typename: 'User', id: name, name });
 /** A client of the account: each request named by the client that sent it, answered with `answer`'s users. */
 const client = (name: string, answer: string, requests: string[]): Client =>
   connect({

@@ -6,12 +6,13 @@
  * or its polling. React and Preact, urql's document cache and Graphcache.
  */
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { Client, cacheExchange, subscriptionExchange, type ExecutionResult } from '@urql/core';
+import { Client } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';
 import type { OperationArtifact, Pages } from '../src/index.ts';
 import { createServer, until } from './scenarios.ts';
 import { frameworks, mount as mountView, sleep } from './framework-views.ts';
+import { subscribingClients } from './subscribing-clients.ts';
 
 const todos: OperationArtifact = {
   kind: 'query',
@@ -247,23 +248,7 @@ describe.each(frameworks)('%s', (framework) => {
 
     it("a subscription drops the old client's events and stream", async () => {
       const { bindings, h, render, text } = mount();
-      const streams = new Map<string, { next(result: ExecutionResult): void; closed: boolean }>();
-      const subscribing = (name: string) =>
-        new Client({
-          url: `http://localhost/${name}`,
-          exchanges: [
-            cache() === true ? cacheExchange : graphcache(),
-            subscriptionExchange({
-              forwardSubscription: () => ({
-                subscribe(sink) {
-                  const stream = { next: (result: ExecutionResult) => sink.next(result), closed: false };
-                  streams.set(name, stream);
-                  return { unsubscribe: () => void (stream.closed = true) };
-                },
-              }),
-            }),
-          ],
-        });
+      const { streams, subscribing } = subscribingClients(cache);
       const clientA = subscribing('a');
       const clientB = subscribing('b');
       function Ticks() {

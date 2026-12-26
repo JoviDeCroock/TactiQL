@@ -5,13 +5,12 @@
  * it, also a later navigation's payload, and nothing says the account changed. A client that
  * replaces another in time (the successor rule) is in hydrate.test.ts.
  */
-import { createRequest } from '@urql/core';
 import { afterEach, expect, it, vi } from 'vitest';
-import { connect, type CompiledDefinition } from '../src/client.ts';
-import type { HydrationPayload, SentResult } from '../src/hydration.ts';
-import { toDocument } from '../src/index.ts';
+import { connect } from '../src/client.ts';
+import type { HydrationPayload } from '../src/hydration.ts';
 import { resetHydration } from '../src/testing.ts';
 import './dom.ts';
+import { definition, keyOf, payload, user, type Request } from './hydrate-users.ts';
 
 afterEach(resetHydration);
 
@@ -25,31 +24,10 @@ const { cacheExchange, fetchExchange } = await import('@urql/core');
 const h = (type: unknown, props?: object | null, ...children: unknown[]) =>
   (React.createElement as (...rest: unknown[]) => import('react').ReactElement)(type, props, ...children);
 const act = (callback: () => unknown) => React.act(callback as never);
-const definition = (name: string, field: string): CompiledDefinition => ({
-  arity: 0,
-  artifact: {
-    kind: 'query',
-    name,
-    id: name,
-    document: `query ${name} { ${field} { __typename id name } }`,
-    typenames: ['User'],
-  },
-  variables: () => [{}, undefined],
-  read: (data) => (data as Record<string, { name: string }>)[field]!.name,
-});
 const viewer = definition('TwoViewerQuery', 'viewer');
 const friend = definition('TwoFriendQuery', 'friend');
 const other = definition('TwoOtherQuery', 'other');
-const keyOf = (def: CompiledDefinition) => String(createRequest(toDocument(def.artifact), {}).key);
 const config = { url: 'http://localhost/graphql-two' };
-const user = (name: string) => ({ __typename: 'User', id: name, name });
-type Request = { id: string; startedAt: number };
-function payload(results: Record<string, unknown>, request: Request): HydrationPayload {
-  const sentAt = Date.now();
-  const sent: Record<string, SentResult> = {};
-  for (const [key, data] of Object.entries(results)) sent[key] = { data: JSON.stringify(data), at: sentAt };
-  return { results: sent, sentAt, config, request };
-}
 const client = (name: string, requests: string[]) =>
   connect({
     ...config,
@@ -84,8 +62,8 @@ it('each boundary restores the part of the server render that is under it; a lat
     );
   const page = (left: HydrationPayload, right: HydrationPayload, rightChild: unknown = h(Friend)) =>
     h('main', null, side(shell, left, h(Viewer), 'left'), side(widget, right, rightChild, 'right'));
-  const left = payload({ [keyOf(viewer)]: { viewer: user('viewer (server)') } }, first);
-  const right = payload({ [keyOf(friend)]: { friend: user('friend (server)') } }, first);
+  const left = payload(config, { [keyOf(viewer)]: { viewer: user('viewer (server)') } }, first);
+  const right = payload(config, { [keyOf(friend)]: { friend: user('friend (server)') } }, first);
   const container = document.createElement('div');
   const root = ReactDOM.createRoot(container as unknown as Element);
   try {
@@ -95,7 +73,9 @@ it('each boundary restores the part of the server render that is under it; a lat
     // A navigation: the right side's next page, rendered by the server for the same visitor.
     const next: Request = { id: 'two-2', startedAt: Date.now() };
     await act(async () =>
-      root.render(page(left, payload({ [keyOf(other)]: { other: user('other (server)') } }, next), h(Other)) as never),
+      root.render(
+        page(left, payload(config, { [keyOf(other)]: { other: user('other (server)') } }, next), h(Other)) as never,
+      ),
     );
     await settle();
     const notes = warn.mock.calls
