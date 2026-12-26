@@ -124,7 +124,10 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
           // In a dev server with hot updates, a module that holds live queries disposes them
           // when an update replaces it (see `TransformOptions.hot`).
           const serve = vite.command === 'serve';
-          await session.start(vite.root, { serve, production: vite.isProduction, hot: serve && vite.server.hmr !== false });
+          // (An app's own `define` of it is what its code sees: `vite build` with NODE_ENV defined as "development".)
+          const defined: unknown = vite.define?.['process.env.NODE_ENV'];
+          const production = typeof defined === 'string' ? defined === '"production"' : vite.isProduction;
+          await session.start(vite.root, { serve, production, hot: serve && vite.server.hmr !== false });
           heard.clear();
         }
       } catch (error) {

@@ -36,7 +36,7 @@ function project(name: string): string {
 async function bundle(
   root: string,
   plugin: TactiqlPluginOptions,
-  options: { mode?: string; ssr?: boolean } = {},
+  options: { mode?: string; ssr?: boolean; define?: Record<string, string> } = {},
 ): Promise<string> {
   const previous = process.env.NODE_ENV;
   const config: InlineConfig = {
@@ -45,6 +45,7 @@ async function bundle(
     logLevel: 'silent',
     mode: options.mode ?? 'production',
     plugins: [tactiql(plugin)],
+    ...(options.define ? { define: options.define } : {}),
     build: {
       outDir: 'dist',
       emptyOutDir: true,
@@ -106,6 +107,23 @@ describe('vite plugin', () => {
     expect(documents(await bundle(root, strip('production'), { mode: 'development', ssr: true }))).toBe(true);
     expect(documents(await bundle(root, strip(true), { mode: 'development', ssr: true }))).toBe(false);
     expect(documents(await bundle(root, strip(false), { mode: 'production' }))).toBe(true);
+  });
+
+  it('tells the guard what a custom scalar holds in the bundles that run it, by the NODE_ENV their code sees', async () => {
+    const root = project('scalars');
+    writeFileSync(join(root, 'schema.graphql'), 'scalar JSON\ntype Query { settings: JSON }\n');
+    writeFileSync(
+      join(root, 'src', 'app.ts'),
+      "import { startQuery } from './graphql';\nexport const settings = () => JSON.stringify(startQuery().settings);\n",
+    );
+    const plugin = { config: { schema: 'schema.graphql' } };
+    const told = async (options: { mode: string; define?: Record<string, string> }) =>
+      /"?settings"?: (?:true|!0)/.test(await bundle(root, plugin, options));
+    const define = (env: string) => ({ 'process.env.NODE_ENV': JSON.stringify(env) });
+    expect(await told({ mode: 'development' })).toBe(true);
+    expect(await told({ mode: 'production' })).toBe(false);
+    expect(await told({ mode: 'production', define: define('development') })).toBe(true);
+    expect(await told({ mode: 'development', define: define('production') })).toBe(false);
   });
 
   it('fails the build with the diagnostic and its code frame', async () => {
