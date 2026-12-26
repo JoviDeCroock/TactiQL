@@ -95,7 +95,7 @@ function sayLetOut(mod: ModuleAnalysis, { out, handed }: Widened, id: number, ta
     const name = functionName(mod, fn);
     const call = !handed.has(keyOf(fn)) && runs.some((run) => same(run, fn)) ? called : undefined;
     sayLoose(mod, effects, { expression: site, typenames, targets, name: name ? `"${name}"` : 'a function',
-      lead: `"${shortText(mod, site)}" ${list ? 'holds' : 'is'} ${typenames.join(' | ')} data handed on typed ${typeText}`, typeText, list: false, fn, read, grown, ...(call ? { call } : {}) });
+      lead: `"${shortText(mod, site)}" ${list ? 'holds' : 'is'} ${typenames.join(' | ')} data handed on typed ${typeText}`, list: false, fn, read, grown, ...(call ? { call } : {}) });
     // (Given back untyped, `(account: Known): any => account`: what its callers read of it is in no type.)
     if (effects.transfers.length) {
       reportAt(mod, 'error', codes.slotNotTraceable, site,
