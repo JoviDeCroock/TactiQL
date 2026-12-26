@@ -71,6 +71,10 @@
       "types": "./dist/patches.d.ts",
       "default": "./dist/patches.js"
     },
+    "./names": {
+      "types": "./dist/names.d.ts",
+      "default": "./dist/names.js"
+    },
     "./later": {
       "types": "./dist/later.d.ts",
       "default": "./dist/later.js"

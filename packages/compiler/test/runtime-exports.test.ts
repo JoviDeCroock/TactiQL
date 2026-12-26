@@ -26,6 +26,7 @@ const EXPORTS: Readonly<Record<string, string>> = {
   installMutations: 'none: nothing (fills the mutations slot of the runtime)',
   installLists: 'none: nothing (fills the lists slot of the runtime)',
   installPatches: 'none: nothing (fills the patches slot of the runtime)',
+  installNames: 'none: nothing (fills the names slot of the runtime)',
   installLater: 'none: nothing (fills the parts slot of the runtime)',
   installLazyCode: 'none: an artifact and imports the compiler wrote',
   installApiCalls: 'none: nothing (fills the api calls slot of the runtime)',

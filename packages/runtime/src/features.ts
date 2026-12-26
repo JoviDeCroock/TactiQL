@@ -10,6 +10,7 @@
  * installed once serves all of them, and installing it again (a module run again by a hot
  * update, two entries) keeps the first.
  */
+import type { OperationResult } from '@urql/core';
 import type { createPages } from './pages.ts';
 import type { Calls } from './calls.ts';
 import type { ApiCalls } from './client.ts';
@@ -48,6 +49,8 @@ export interface Features {
    * `api.setDirectives()`. Filled by `installApiCalls()` of `@tactiql/runtime/api-calls`.
    */
   api?: ApiCalls;
+  /** Gives fields sent under response keys of their own their names back in a result (names.ts). Filled by `installNames()` of `@tactiql/runtime/names`. */
+  names?: (names: Readonly<Record<string, string>>, result: OperationResult) => void;
   /** `<Later>`'s parts: what follows a response in parts (parts.ts). Filled by `installLater()` of `@tactiql/runtime/later`. */
   parts?: Parts;
   /** Loads the code of a query's lazy components as it is asked (lazy-code.ts). Filled by `installLazyCode()` of `@tactiql/runtime/lazy-code`. */

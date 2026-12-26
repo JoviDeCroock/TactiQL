@@ -3,6 +3,7 @@ import type { NullableShape, OptimisticShape } from './optimistic.ts';
 import type { FeedError } from './errors.ts';
 import { completeResult } from './client.ts';
 import { sentWith } from './directives.ts';
+import { named } from './reasons.ts';
 
 /**
  * What the compiler passes to the runtime for every operation: the document a
@@ -117,6 +118,11 @@ export interface OperationArtifact {
    */
   counted?: { readonly insert?: true; readonly remove?: true };
   /**
+   * Set where the document selects fields under response keys of their own, as the types of a union return them
+   * differently: by each of those keys, the one the code reads the field by (see names.ts).
+   */
+  names?: Readonly<Record<string, string>>;
+  /**
    * Set on a query: what it selects under each nullable object field an optimistic
    * value could fill in while it is `null`, and on the items of each list `insert` can
    * add to, by response path (lists left out).
@@ -181,6 +187,8 @@ export interface PartRetry {
   id: string;
   /** Absent when documents are stripped for persisted operations. */
   document?: string;
+  /** Its fields sent under response keys of their own (see `OperationArtifact.names`). */
+  names?: Readonly<Record<string, string>>;
   /** The root field it asks the object by (`node`, a Query field), or `root` for a part on the query root. */
   by: string;
   /** Its variables read off the part's object: variable name → the object's key field. */
@@ -259,7 +267,7 @@ export function toDocument<Data = unknown, Variables extends AnyVariables = AnyV
       : ({ kind: 'Document', definitions: [], documentId: artifact.id } as unknown as DocumentInput);
     documents.set(artifact, document);
     artifacts.set(document as object, artifact);
-    if (!artifact.document) stripped.set(artifact.id, artifact);
+    if (!artifact.document || artifact.names) stripped.set(artifact.id, artifact);
   }
   return document as DocumentInput<Data, Variables>;
 }
@@ -553,6 +561,7 @@ export async function fetchQuery<Data = unknown>(
 ): Promise<Data> {
   // The query's answer, not what a cache has of it in part (see `cachePartial`).
   const result = await completeResult(client.query(toDocument<Data>(artifact), sentWith(client, artifact, variables ?? {}), withTypenames(artifact, context)));
+  if (result) named(toDocument(artifact), result);
   if (result?.error) throw result.error;
   return result?.data as Data;
 }

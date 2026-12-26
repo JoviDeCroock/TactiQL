@@ -17,6 +17,8 @@ import { type Client, makeOperation, type Operation, type OperationContext, type
 import { answersNetwork, keepLedger, type LedgerOf } from './ledger.ts';
 import { inParts, type Payload } from './payloads.ts';
 import { filter, lazy, onEnd, onPush, onStart, pipe, type Source, subscribe, take, toPromise as wonkaPromise } from 'wonka';
+import { features, notInstalled } from './features.ts';
+import { artifactOf } from './index.ts';
 import { noteRoutes } from './routes.ts';
 import { keeper } from './same-objects.ts';
 import { leaves, reads } from './reasons/readers.ts';
@@ -575,12 +577,21 @@ export function operationOf(source: unknown): Operation | undefined {
   return typeof source === 'object' || typeof source === 'function' ? sourceOperations.get(source as object) : undefined;
 }
 
+/** A result of a document's operation, with the names of fields sent under keys of their own (see `OperationArtifact.names`). */
+export function named(document: unknown, result: OperationResult): void {
+  const names = artifactOf(document)?.names;
+  if (!names) return;
+  if (!features.names) throw notInstalled('a query of fields that types return differently', '@tactiql/runtime/names', 'installNames()');
+  features.names(names, result);
+}
+
 /** Results of an operation, reported to the log, and a mutation's types remembered for `attribute`. */
 function observed(state: Tagging, operation: Operation, source: ReturnType<Client['executeRequestOperation']>): ReturnType<Client['executeRequestOperation']> {
   const seen = new WeakSet<object>();
   const report = (result: OperationResult) => {
     if (seen.has(result)) return;
     seen.add(result);
+    named(operation.query, result);
     if (operation.kind === 'query') state.keep(result, () => state.holds.get(result.operation.key) ?? state.screen?.shown(result.operation.key), () => mayComeInParts(operation));
     if (process.env.NODE_ENV !== 'production') handedOut.set(state, { count: (handedOut.get(state)?.count ?? 0) + 1, key: result.operation.key });
     // Every result passes here before it is handed out: the entities of nested feeds read again by their path are noted.

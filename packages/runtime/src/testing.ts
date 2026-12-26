@@ -27,6 +27,7 @@ import { installFeeds } from './feeds.ts';
 import { installLists } from './lists.ts';
 import { installMutations } from './mutations.ts';
 import { installPatches } from './patches.ts';
+import { installNames } from './names.ts';
 import { installLater } from './later.ts';
 import { installApiCalls } from './api-calls.ts';
 import { isPeek, isSentByServer, keptPatches, listen, nameOf, seesForwards, tagOf, type Listener, type RequestCause, type RequestReason } from './reasons.ts';
@@ -37,6 +38,7 @@ installFeeds();
 installMutations();
 installLists();
 installPatches();
+installNames();
 installLater();
 installApiCalls();
 

@@ -240,17 +240,18 @@ build of a small app, compared with the app under "On top of", without React or 
 | Feature | What turns it on | KB gzip | On top of |
 | --- | --- | --- | --- |
 | urql alone | `@urql/core` and `urql`, without TactiQL | 11.0 | – |
-| Queries | `startQuery()` | 18.5 | urql alone |
+| Queries | `startQuery()` | 18.6 | urql alone |
 | Queries on connect() | `connect({ url })` and its client in the `Provider`, as [Setup](setup.md) writes it | 5.4 | Queries |
-| Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 17.5 | Queries |
-| Optimistic updates | `optimistic` or `patch` in a call | 2.4 | Mutations and events |
+| Mutations and events | `startMutation()`, `startSubscription()`, `api.accept()` | 17.6 | Queries |
+| Optimistic updates | `optimistic` or `patch` in a call | 2.3 | Mutations and events |
 | Lists | `insert` or `remove` in a call | 8.1 | Mutations and events |
 | Parts that come later | `<Later>` (`@defer`) | 4.3 | Queries |
+| Fields types return differently | a field that the types of a union or interface return with different types | 0.5 | Queries |
 | Feeds | `startPages()`, `definePages()` | 10.7 | Queries |
 | Normalized cache | `normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included | 27.2 | Queries |
 | Server rendering | `<Hydrate>` | 6.0 | Queries on connect() |
-| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 17.6 | urql alone |
-| Live queries, no view library | `api.live()` with `signals: true` | 22.3 | urql alone |
+| Queries in Preact | `runtime: '@tactiql/runtime/preact'` | 17.7 | urql alone |
+| Live queries, no view library | `api.live()` with `signals: true` | 22.4 | urql alone |
 
 You pay for a feature only when you use it, in the chunk of the screen that uses it. The compiler
 adds the import. The normalized cache is the one you turn on yourself.

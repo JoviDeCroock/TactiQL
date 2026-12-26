@@ -538,7 +538,7 @@ const retryKey = (label: string, path: readonly (string | number)[]) => `${label
 const retryArtifacts = new WeakMap<PartRetry, OperationArtifact>();
 const retryArtifact = (retry: PartRetry): OperationArtifact => {
   let artifact = retryArtifacts.get(retry);
-  if (!artifact) retryArtifacts.set(retry, (artifact = { kind: 'query', name: retry.name, id: retry.id, ...(retry.document ? { document: retry.document } : {}) }));
+  if (!artifact) retryArtifacts.set(retry, (artifact = { kind: 'query', name: retry.name, id: retry.id, ...(retry.document ? { document: retry.document } : {}), ...(retry.names ? { names: retry.names } : {}) }));
   return artifact;
 };
 
@@ -698,7 +698,8 @@ function partKeysOf(artifact: OperationArtifact, part: OperationPart): { all: Se
       for (const selection of selections?.selections ?? []) {
         const maybe = optional || conditional(selection);
         if (selection.kind === 'Field') {
-          const key = selection.alias?.value ?? selection.name.value;
+          const sent = selection.alias?.value ?? selection.name.value;
+          const key = artifact.names?.[sent] ?? sent;
           found.all.add(key);
           if (!maybe) found.certain.add(key);
         } else if (selection.kind === 'InlineFragment') collect(selection.selectionSet, maybe);

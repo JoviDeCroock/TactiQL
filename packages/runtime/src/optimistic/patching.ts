@@ -4,6 +4,7 @@
 import type { Client } from '@urql/core';
 import { contextOf } from '../directives.ts';
 import { features } from '../features.ts';
+import { artifactOf } from '../index.ts';
 import type { Values } from '../written-values.ts';
 import { type Asked, originals, type Place, type View } from '../views.ts';
 import { membersIn } from '../refetch-rule.ts';
@@ -278,12 +279,14 @@ export function fieldsNamed(document: DocumentNode): Map<string, FieldNode[]> {
   let found = fieldsByKey.get(document);
   if (found) return found;
   const fields = new Map<string, FieldNode[]>();
+  const names = artifactOf(document)?.names;
   const visit = (node: unknown): void => {
     if (Array.isArray(node)) return node.forEach(visit);
     if (!isObject(node)) return;
     if (node.kind === 'Field') {
       const field = node as unknown as FieldNode;
-      const key = field.alias?.value ?? field.name.value;
+      const sent = field.alias?.value ?? field.name.value;
+      const key = names?.[sent] ?? sent;
       let list = fields.get(key);
       if (!list) fields.set(key, (list = []));
       list.push(field);

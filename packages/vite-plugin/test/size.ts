@@ -74,6 +74,14 @@ export const APPS: readonly SizeApp[] = [
     over: 'query',
   },
   {
+    name: 'names',
+    project: 'react',
+    entry: 'names.tsx',
+    feature: 'Fields types return differently',
+    turnsOn: 'a field that the types of a union or interface return with different types',
+    over: 'query',
+  },
+  {
     name: 'feed',
     project: 'react',
     entry: 'feed.tsx',
