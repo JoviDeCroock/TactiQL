@@ -7,6 +7,7 @@ On this page:
 
 - [Queries outside components](#queries-outside-components): `defineQuery()`, `connect()` and the
   `api`
+- [Give a panel its own query](#give-a-panel-its-own-query) to keep lists out of a page preload
 - [The same object again, by its key](#the-same-object-again-by-its-key): load more of an object on
   demand
 - [Operation directives](#operation-directives), such as Shopify's `@inContext`
@@ -63,7 +64,7 @@ query queries_todoQuery($id: ID!) {
 
 A definition is one query, and it fetches what **all** its readers read. If a script reads every
 comment of a todo, each `TodoPage` fetches them too. Give readers with very different needs their
-own definitions.
+[own definitions](#give-a-panel-its-own-query).
 
 ### What the callback may read
 
@@ -150,6 +151,99 @@ the navigation waits for the data.
 - A preload counts for 30 seconds. A later render follows its own [request
   policy](loading.md#request-policies).
 - If the preload failed, the render asks again.
+
+## Give a panel its own query
+
+A page needs the title of a todo. Its panel also shows five comments. If both use
+the same definition, even a visitor who never opens the panel pays for the comments.
+Use `tactiql print --opportunities` to find lists like this.
+
+Give the two readers separate definitions. The callbacks can be identical. Their
+names tell TactiQL which reads belong together. Preload the same definition that
+the component starts.
+
+```tsx
+// src/details.ts
+import { defineQuery } from './graphql';
+
+export const title = defineQuery((query, id: string) => query.todo({ id }));
+export const panel = defineQuery((query, id: string) => query.todo({ id }));
+
+// src/Header.tsx
+import { startQuery } from './graphql';
+import { title } from './details';
+
+export function Header({ id }: { id: string }) {
+  const todo = startQuery(title, id);
+  return todo ? <h1>{todo.text}</h1> : null;
+}
+
+// src/Panel.tsx
+import { startQuery } from './graphql';
+import { panel } from './details';
+
+export function Panel({ id }: { id: string }) {
+  const todo = startQuery(panel, id);
+  return <ul>{todo?.comments({ first: 5 }).map(c => <li key={c.id}>{c.body}</li>)}</ul>;
+}
+```
+
+The header skips the list. Mount `Panel` only when it opens, under its own loading
+and error boundaries. Its reads then start the second request.
+
+```graphql
+query details_titleQuery($id: ID!) {
+  todo_ddac779b: todo(id: $id) {
+    id
+    text
+  }
+}
+
+query details_panelQuery($id: ID!) {
+  todo_ddac779b: todo(id: $id) {
+    comments_6b375b7f: comments(first: 5) {
+      body
+      id
+    }
+    id
+  }
+}
+```
+
+To check reuse with the document cache, preload the header, open the panel and
+return to the header for the same todo. The last preload should send nothing.
+
+```ts
+// src/visits.test.ts
+import { requestLog } from '@tactiql/runtime/testing';
+import { title, panel } from './details';
+import { connect } from './graphql';
+import { mockClient } from './graphql.testing';
+
+export async function visitPanel() {
+  const client = mockClient({
+    query: { todo: ({ id }) => ({ id, text: 'Write', comments: () => [{ id: 'c1', body: 'Ready' }] }) },
+  });
+  const api = connect(client);
+  const log = requestLog(client);
+  await api.preload(title, '1');
+  await api.preload(panel, '1');
+  await api.preload(title, '1');
+  return log.sent;
+}
+```
+
+```text
+$ log visitPanel
+query details_titleQuery (call: preload)
+query details_panelQuery (call: preload)
+```
+
+If most visitors open the panel, sharing one definition can save a request and
+give both components the same snapshot. Separate requests can see different
+versions of the todo, and a normalized cache can still update both readers.
+If everyone needs the comments and only their arrival can wait, see
+[Loading part of a query later](later.md).
 
 ## The same object again, by its key
 
