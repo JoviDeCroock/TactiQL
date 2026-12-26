@@ -221,7 +221,7 @@ export function functionsHeld(suite: Suite): void {
       ),
     ).toEqual([
       '6:10 TACTIQL1055[declare-method-in-class] Cannot see which functions "xUnknown.render" may be: it is called with schema data, and what those ' +
-        'functions read has to be added to the query, but "Object.setPrototypeOf(xUnknown, loadPrototype())" (xprotoUnknown.ts:7:3) sets the prototype ' +
+        'functions read has to be added to the query, but "Object.setPrototypeOf(xUnknown, loadPrototype())" (xprotoUnknown.ts:13:3) sets the prototype ' +
         'of a value it may be called on to one the compiler does not follow. Declare the method in a class and make an instance of it ' +
         '(`class Done extends Base { override render(todo: Todo) { ... } }`, `new Done().render(todo)`), or call the function by its name (`renderDone(todo)`).',
     ]);
