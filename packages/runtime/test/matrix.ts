@@ -810,25 +810,26 @@ export function matrixScenarios(view: View, bindings: any) {
     });
 
     // Without a cache exchange urql sends a `cache-only` read to the network: the watch hears a real answer.
-    it.skipIf(cache === 'none')('a cache read of a request that failed leaves api.watch with the failure', async () => {
-      const { client, responses } = server();
-      responses.A = networkError;
-      const def = {
-        artifact: query,
-        arity: 1,
-        variables: (id: string) => [{ id }, id],
-        read: (root: any) => root.user_12345678.name,
-      };
-      const states: any[] = [];
-      const stop = connect(client).watch(def as never, 'A' as never, (state: any) => states.push(state));
-      await until(() => expect(states.at(-1)?.error?.message).toBe('[Network] offline'));
-      const seen = states.length;
-      // What another part of the app may do: urql hands the answer to every reader of the request.
-      client.readQuery(toDocument(query), { id: 'A' }, { requestPolicy: 'cache-only' });
-      await wait(20);
-      stop();
-      expect(states.length).toBe(seen);
-    });
+    if (cache !== 'none')
+      apiOnly('a cache read of a request that failed leaves api.watch with the failure', async () => {
+        const { client, responses } = server();
+        responses.A = networkError;
+        const def = {
+          artifact: query,
+          arity: 1,
+          variables: (id: string) => [{ id }, id],
+          read: (root: any) => root.user_12345678.name,
+        };
+        const states: any[] = [];
+        const stop = connect(client).watch(def as never, 'A' as never, (state: any) => states.push(state));
+        await until(() => expect(states.at(-1)?.error?.message).toBe('[Network] offline'));
+        const seen = states.length;
+        // What another part of the app may do: urql hands the answer to every reader of the request.
+        client.readQuery(toDocument(query), { id: 'A' }, { requestPolicy: 'cache-only' });
+        await wait(20);
+        stop();
+        expect(states.length).toBe(seen);
+      });
 
     /**
      * How many requests each case takes. The first client render of server-rendered
