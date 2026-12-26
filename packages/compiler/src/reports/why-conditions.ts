@@ -134,7 +134,7 @@ export function formatConditions(alternatives: readonly (readonly WhyCondition[]
 }
 
 /** The conditions on each way to a field of a printed document, by its response path (see `WhyInclusion.conditions`), without their sources. */
-export function conditionsAt(document: string, path: readonly string[], cache = new Map<string, DocumentNode | null>()): WhyCondition[][] {
+export function conditionsAt(document: string, path: readonly string[], cache: Map<string, DocumentNode | null>): WhyCondition[][] {
   return (conditionsAlong(document, path, cache) ?? []).map((conditions) =>
     conditions.map((condition) => ({ variable: condition.variable, include: condition.include, expr: '', sources: [] })));
 }
