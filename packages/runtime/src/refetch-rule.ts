@@ -153,8 +153,8 @@ const fieldOf = (entry: string): string => /^[_A-Za-z][_0-9A-Za-z]*/.exec(entry)
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** Whether the data holds an object of the type: an error's, which `typenames` leaves out where it is a union's member. */
-const showsType = (data: unknown, type: string): boolean => !!findIn(data, (object) => object.__typename === type);
+/** Whether the data shows an error of the type, which `typenames` leaves out where it is a union's member (see the compiler's `typenames`). */
+export const showsError = (data: unknown, type: string): boolean => type.endsWith('Error') && !!findIn(data, (object) => object.__typename === type);
 
 /** Whether a view's artifact carries the lists: one compiled before them is asked as before. */
 export const hasPlaces = (places: Places | undefined): boolean => !!places && (places.open !== undefined || places.reads !== undefined);
@@ -167,7 +167,7 @@ export const decidable = (result: Result): boolean => [...result.objects.values(
  * response as it came, before any patch), `typenames` its artifact's.
  */
 export function decide(result: Result, given: Places, typenames: readonly string[] | undefined, data: unknown, feed: FeedOf | undefined = ownList(given, data)): Verdict {
-  for (const type of result.unkeyed) if (typenames?.includes(type) || showsType(data, type)) return { ask: true, rule: `${type} has no key fields` };
+  for (const type of result.unkeyed) if (typenames?.includes(type) || showsError(data, type)) return { ask: true, rule: `${type} has no key fields` };
   const stayed = feed ? stays(result, given, feed) : { places: given, stable: new Map<string, readonly string[]>() };
   if (typeof stayed === 'string') return { ask: true, rule: stayed };
   const verdict = decided(result, stayed.places, data, feed);

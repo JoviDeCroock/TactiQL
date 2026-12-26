@@ -61,6 +61,10 @@ export function Buttons() {
     const result = await mutation.stop({ refetch: false });
     return result.__typename === 'PythonError' ? result.message : result.name;
   };
+  calls.stopNamed = async () => {
+    const result = await mutation.stop({ refetch: ['PythonError'] });
+    return result.__typename === 'PythonError' ? result.message : result.name;
+  };
   calls.dim = async () => (await mutation.dim()).theme;
   return null;
 }
@@ -134,6 +138,11 @@ describe.each<Framework>(['react', 'preact'])('a mutation that returns an error 
     try {
       expect(await asked('stop', 'refused')).toEqual(['src_stop_stopMutation', 'src_JobQuery', 'src_SyncQuery']);
       expect(await asked('stopQuietly', 'refused')).toEqual(['src_stopQuietly_stopMutation']);
+      expect(await asked('stopNamed', 'refused')).toEqual([
+        'src_stopNamed_stopMutation',
+        'src_JobQuery',
+        'src_SyncQuery',
+      ]);
       expect(await asked('stop', 'refused')).toEqual(['src_stop_stopMutation', 'src_JobQuery', 'src_SyncQuery']);
     } finally {
       close();

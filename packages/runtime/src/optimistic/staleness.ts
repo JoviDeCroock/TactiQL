@@ -13,7 +13,7 @@ import { review, sweep } from './review.ts';
 import { type Received, unwire } from './answers.ts';
 import { equal, isRoot } from './patching.ts';
 import { isObject } from './entities.ts';
-import { instrument, release, storeOf, stores } from './operations.ts';
+import { instrument, release, storeOf, stores, typesHeld } from './operations.ts';
 import { type Entity, HISTORY, type KeyState, type Overlay, type Sent, type Stamp, type Store } from './model.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -279,12 +279,12 @@ export function reasking(result: Received): boolean {
 /** The mounted views whose queries can contain one of the types: requested again from the network. */
 export function refetchTypes(store: Store, types: readonly string[], why = currentReason(), overlay?: Overlay): void {
   // A view that left and holds a type named is let go: its next mount asks.
-  for (const record of [...store.retired]) if (record.typenames?.some((typename) => types.includes(typename))) store.retired.delete(record);
+  for (const record of [...store.retired]) if (typesHeld(record, types).length) store.retired.delete(record);
   if (!types.length) return;
   patched(store, types);
   for (const view of [...store.views]) {
-    const named = view.typenames?.filter((typename) => types.includes(typename));
-    if (!named?.length) continue;
+    const named = typesHeld(view, types);
+    if (!named.length) continue;
     // The request log's `cause.rule`: what `tactiql print` says of the query.
     const tagged = why?.cause ? { ...why, cause: { ...why.cause, types: named, rule: refetchNames(types, named) } } : undefined;
     for (const [key] of view.shown()) {
