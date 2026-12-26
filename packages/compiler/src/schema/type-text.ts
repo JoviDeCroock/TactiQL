@@ -44,7 +44,7 @@ export function doc(description: string | null | undefined, deprecation: string 
  * line and the deprecation above it as JSDoc: TypeScript takes a member's JSDoc only from the lines before it, and then
  * strikes the argument through where a call writes it (`avatar({ px: 24 })`). Members at `indent` and two more.
  */
-export function argumentsType<A extends { readonly deprecationReason?: string | null | undefined }>(list: readonly A[], member: (arg: A) => string, indent: string): string {
+function argumentsType<A extends { readonly deprecationReason?: string | null | undefined }>(list: readonly A[], member: (arg: A) => string, indent: string): string {
   if (!list.some((arg) => arg.deprecationReason != null)) return `{ ${list.map(member).join('; ')} }`;
   const lines = list.flatMap((arg) => [
     ...(arg.deprecationReason != null ? [`${indent}  /** @deprecated ${arg.deprecationReason.replace(/\s*\n\s*/g, ' ').replace(/\*\//g, '*\\/')} */`] : []),
@@ -81,25 +81,11 @@ export class TypeText {
     return scalars[name] ?? 'unknown';
   }
 
-  protected output(type: GraphQLOutputType, nullable = true): string {
-    if (isNonNullType(type)) return this.output(type.ofType, false);
+  protected typeText(type: GraphQLOutputType | GraphQLInputType, nullable = true): string {
+    if (isNonNullType(type)) return this.typeText(type.ofType, false);
     let text: string;
     if (isListType(type)) {
-      const inner = this.output(type.ofType);
-      text = `readonly ${inner.includes(' ') ? `(${inner})` : inner}[]`;
-    } else if (isScalarType(type)) {
-      text = this.scalar(type.name);
-    } else {
-      text = type.name;
-    }
-    return nullable ? `${text} | null` : text;
-  }
-
-  protected input(type: GraphQLInputType, nullable = true): string {
-    if (isNonNullType(type)) return this.input(type.ofType, false);
-    let text: string;
-    if (isListType(type)) {
-      const inner = this.input(type.ofType);
+      const inner = this.typeText(type.ofType);
       text = `readonly ${inner.includes(' ') ? `(${inner})` : inner}[]`;
     } else if (isScalarType(type)) {
       text = this.scalar(type.name);
@@ -111,7 +97,7 @@ export class TypeText {
 
   protected args(list: readonly GraphQLArgument[]): string {
     const optional = list.every(isOptionalInput);
-    return `args${optional ? '?' : ''}: ${argumentsType(list, (arg) => `${arg.name}${isOptionalInput(arg) ? '?' : ''}: ${this.input(arg.type)}`, '  ')}`;
+    return `args${optional ? '?' : ''}: ${argumentsType(list, (arg) => `${arg.name}${isOptionalInput(arg) ? '?' : ''}: ${this.typeText(arg.type)}`, '  ')}`;
   }
 
   /**
@@ -151,7 +137,7 @@ export class TypeText {
           // `null` over a payload's object says nothing about objects on screen.
           value = nested && (isNonNullType(def.type) || !keys.length ? nested : `${nested} | null`);
         } else if (keys.length) {
-          value = this.output(def.type);
+          value = this.typeText(def.type);
         }
         if (value) members.push(`readonly ${def.name}${keys.includes(def.name) ? '' : '?'}: ${value}`);
       }
@@ -216,7 +202,7 @@ export class TypeText {
       } else if (isCompositeType(type)) {
         text = this.keyless(type.name) ? this.valueType(type.name) : this.optimisticType(type.name) ?? this.valueType(type.name);
       } else {
-        text = this.output(type, false);
+        text = this.typeText(type, false);
       }
       return nullable ? `${text} | null` : text;
     };
@@ -225,30 +211,22 @@ export class TypeText {
     return `${value} | ((${this.args(def.args).replace(/^args\?:/, 'args:')}) => ${value})`;
   }
 
-  /**
-   * What a mutation that returns a scalar takes as its optimistic value: objects that say
-   * their type, one or an array of them (`{ __typename: 'Todo', id, done: true }`).
-   */
-  protected typedPatch(): string {
-    this.typedPatches = true;
-    return '$OptimisticPatch | readonly $OptimisticPatch[]';
-  }
-
   protected mutationField(def: GraphQLField<unknown, unknown>): string {
     const comment = doc(def.description, def.deprecationReason, '  ');
     const named = getNamedType(def.type);
     const list = isListType(getNullableType(def.type));
-    const value = isCompositeType(named) ? (list ? undefined : this.optimisticType(named.name)) : this.typedPatch();
+    // One that returns a scalar takes objects that say their type (`{ __typename: 'Todo', id, done: true }`).
+    const value = isCompositeType(named) ? (list ? undefined : this.optimisticType(named.name)) : '$OptimisticPatch | readonly $OptimisticPatch[]';
     this.typedPatches = true;
     const params = this.executorParams(def, [`options?: $MutationOptions<${value ?? 'never'}, $Typename, $Patch | readonly $Patch[], $Ref>`]);
     // A schema type may be called `Promise`; the global one is meant.
-    return `${comment}  ${def.name}(${params}): globalThis.Promise<${this.output(def.type)}>;\n`;
+    return `${comment}  ${def.name}(${params}): globalThis.Promise<${this.typeText(def.type)}>;\n`;
   }
 
   protected subscriptionField(def: GraphQLField<unknown, unknown>): string {
     const comment = doc(def.description, def.deprecationReason, '  ');
     // `undefined` means "no event yet", so it stays apart from a nullable payload.
-    const event = this.output(def.type);
+    const event = this.typeText(def.type);
     const latest = this.executorParams(def, ['options?: $SubscriptionOptions<$Typename>']);
     // The type parameter starts with `$`, so it cannot shadow a schema type (`enum R`).
     const reducer = `reducer: (previous: $R | undefined, event: ${event}) => $R`;
@@ -267,10 +245,10 @@ export class TypeText {
     const comment = doc(def.description, def.deprecationReason, '  ');
     if (def.args.length && isNonNullType(def.type) && def.args.every(isOptionalInput)) {
       this.optionalFields = true;
-      const members = argumentsType(def.args, (arg) => `${arg.name}?: ${this.input(arg.type)}`, '  ');
-      return `${comment}  readonly ${def.name}: $Field<${this.output(def.type)}, ${members}>;\n`;
+      const members = argumentsType(def.args, (arg) => `${arg.name}?: ${this.typeText(arg.type)}`, '  ');
+      return `${comment}  readonly ${def.name}: $Field<${this.typeText(def.type)}, ${members}>;\n`;
     }
-    if (def.args.length) return `${comment}  ${def.name}(${this.args(def.args)}): ${this.output(def.type)};\n`;
-    return `${comment}  readonly ${def.name}: ${this.output(def.type)};\n`;
+    if (def.args.length) return `${comment}  ${def.name}(${this.args(def.args)}): ${this.typeText(def.type)};\n`;
+    return `${comment}  readonly ${def.name}: ${this.typeText(def.type)};\n`;
   }
 }
