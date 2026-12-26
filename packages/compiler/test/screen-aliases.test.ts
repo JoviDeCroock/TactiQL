@@ -1,4 +1,6 @@
 /** `print --fixture` of a screen whose hooks and components are called by another name than the one they are declared with. */
+import { readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { screenFixtureOf, type BackendName } from '../src/index.ts';
@@ -60,4 +62,42 @@ it.each<BackendName>(['typescript', 'tsrs'])(
     });
   },
   compileLimit(3),
+);
+
+it(
+  'finds the client a module connects to through an import that ends in .js and through a path alias',
+  async () => {
+    const screen = (from: string, name: string) => `import { connect, defineQuery } from './graphql';
+import { client } from '${from}';
+const connected = connect(client);
+const Viewer = defineQuery((query) => query.viewer);
+export async function ${name}() { return (await connected.fetch(Viewer))?.name; }
+`;
+    const tsconfig = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures', 'app', 'tsconfig.json'), 'utf8'));
+    tsconfig.compilerOptions.paths = { '@/*': ['./src/*'] };
+    const found: Record<string, unknown> = {};
+    await checkProject(
+      SDL,
+      {
+        '../tsconfig.json': JSON.stringify(tsconfig),
+        'client.ts': `import type { Client } from './graphql';
+declare function signal<T>(value: T): { value: T };
+declare const made: Client;
+export const client = signal(made);
+`,
+        'plain.ts': screen('./client', 'Plain'),
+        'js.ts': screen('./client.js', 'Js'),
+        'alias.ts': screen('@/client', 'Alias'),
+      },
+      'typescript',
+      (compiler) => {
+        for (const name of ['Plain', 'Js', 'Alias'])
+          found[name] = screenFixtureOf(compiler, name)?.clients?.map(
+            (each) => `${basename(each.declaredIn)} ${each.holds}`,
+          );
+      },
+    );
+    expect(found).toEqual({ Plain: ['client.ts signal'], Js: ['client.ts signal'], Alias: ['client.ts signal'] });
+  },
+  compileLimit(2),
 );

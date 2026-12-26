@@ -486,7 +486,9 @@ export function scalarPlaceholder(configured: string, scalar: string, field: str
   let text = configured.trim();
   if (depth > 8) return undefined;
   while (/^\(.*\)$/s.test(text) && balanced(text.slice(1, -1))) text = text.slice(1, -1).trim();
-  const first = splitUnion(text).find((member) => member !== 'null' && member !== 'undefined') ?? text;
+  // A function has no value to write: `() => string[]` is no list.
+  if ([...text.matchAll(/=>/g)].some((arrow) => balanced(text.slice(0, arrow.index)))) return undefined;
+  const first = splitTop(text, '|').find((member) => member !== 'null' && member !== 'undefined') ?? text;
   if (first !== text) return scalarPlaceholder(first, scalar, field, depth + 1);
   if (/^(['"]).*\1$/.test(text) || /^-?\d+(\.\d+)?n?$/.test(text) || text === 'true' || text === 'false') return text.startsWith('"') ? quote(JSON.parse(text) as string) : text;
   if (text === 'null' || text === 'undefined') return text;
@@ -521,8 +523,8 @@ function objectPlaceholder(body: string, scalar: string, depth: number): string 
   for (const member of splitTop(body, ';,\n')) {
     const match = /^(?:readonly\s+)?(['"]?)([\w$-]+)\1\s*(\?)?\s*:\s*(.+)$/s.exec(member);
     if (!match) {
-      // An index signature holds no member that must be there; a method cannot be written here.
-      if (/^(?:readonly\s+)?\[/.test(member)) continue;
+      // An index signature or an optional method (`make?(): string`) holds no member that must be there; a method cannot be written here.
+      if (/^(?:readonly\s+)?\[|^(['"]?)[\w$-]+\1\s*\?\s*[(<]/.test(member)) continue;
       return undefined;
     }
     const [, quoteMark, key, optional, type] = match;
@@ -544,7 +546,7 @@ function balanced(text: string): boolean {
       if (char === quoteChar && text[index - 1] !== '\\') quoteChar = '';
     } else if (char === '"' || char === "'") quoteChar = char;
     else if ('<([{'.includes(char)) depth++;
-    else if ('>)]}'.includes(char) && --depth < 0) return false;
+    else if ('>)]}'.includes(char) && !(char === '>' && text[index - 1] === '=') && --depth < 0) return false;
   }
   return depth === 0 && !quoteChar;
 }
@@ -569,28 +571,6 @@ function splitTop(text: string, separators: string): string[] {
   }
   pieces.push(text.slice(start).trim());
   return pieces.filter(Boolean);
-}
-
-/** The members of a top-level union type, `'a' | 'b'` → [`'a'`, `'b'`]; one member for anything else. */
-function splitUnion(text: string): string[] {
-  const members: string[] = [];
-  let depth = 0;
-  let quoteChar = '';
-  let start = 0;
-  for (let index = 0; index < text.length; index++) {
-    const char = text[index]!;
-    if (quoteChar) {
-      if (char === quoteChar && text[index - 1] !== '\\') quoteChar = '';
-    } else if (char === '"' || char === "'") quoteChar = char;
-    else if ('<([{'.includes(char)) depth++;
-    else if ('>)]}'.includes(char)) depth--;
-    else if (char === '|' && depth === 0) {
-      members.push(text.slice(start, index).trim());
-      start = index + 1;
-    }
-  }
-  members.push(text.slice(start).trim());
-  return members.filter(Boolean);
 }
 
 const quote = (text: string) => `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;

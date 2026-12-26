@@ -21,7 +21,7 @@ import { verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
 import { Compiler, fixtureOf, fixturesOf, loadConfig, resolveConfig, type BackendName } from '../src/index.ts';
 import type { FragmentIR, SelectionSet } from '../src/ir.ts';
-import { argumentsOf, type Collecting } from '../src/reports/fixture.ts';
+import { argumentsOf, scalarPlaceholder, type Collecting } from '../src/reports/fixture.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, 'fixtures', 'app');
@@ -590,6 +590,18 @@ describe('printed fixtures of readers of live queries', () => {
       "mockLive(dashboard, { me: mock<User>({ name: 'name' }), todo: mock<Todo>({}) })",
     ]);
   });
+});
+
+it('a scalar whose type holds a function has a value where the function need not be there', () => {
+  const value = (type: string) => scalarPlaceholder(type, 'Money', 'price');
+  expect(value('{ id: string; format?: () => string }')).toBe("{ id: 'id' }");
+  expect(value('{ id: string; format?(): string } | null')).toBe("{ id: 'id' }");
+  expect(value('Map<string, () => void> | null')).toBe('new Map()');
+  expect(value('Set<() => void> | Date')).toBe('new Set()');
+  expect(value('(() => void)[]')).toBe('[]');
+  // A function that must be there has no value to write, nor has a function that returns a list.
+  expect(value('{ id: string; format: () => string }')).toBeUndefined();
+  expect(value('() => string[]')).toBeUndefined();
 });
 
 describe('printed fixtures of custom scalars', () => {

@@ -11,8 +11,6 @@ import {
   type SelectionNode,
   type SelectionSetNode,
 } from 'graphql';
-import { existsSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
 import type { Compiler } from '../compiler/compiler.ts';
 import type { OperationIR } from '../ir.ts';
 import { modulesNamingFunction } from './scope.ts';
@@ -50,14 +48,10 @@ export interface ScreenFixture {
 /** `const api = connect(client)` at the top level of a module. */
 const MODULE_CONNECT = /^(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?=\s*connect\(\s*([A-Za-z_$][\w$]*)\s*\)/gm;
 
-/** The module a relative import names, among the project's files. */
+/** The module an import names, among the project's files: also as `./client.js`, or by a path alias (`@/client`). */
 function importedModule(compiler: Compiler, from: string, specifier: string): string | undefined {
-  if (!specifier.startsWith('.')) return undefined;
-  const base = resolve(dirname(from), specifier);
-  for (const candidate of [base, ...['.ts', '.tsx', '.mts', '.js', '.jsx'].map((ext) => base + ext), ...['/index.ts', '/index.tsx'].map((ext) => base + ext)]) {
-    if (existsSync(candidate) && compiler.analyze(candidate)) return candidate;
-  }
-  return undefined;
+  const target = compiler.callerIndexOfProgram().resolvedImportsOf(from).find((each) => each.specifier === specifier)?.target;
+  return target && compiler.analyze(target) ? target : undefined;
 }
 
 /** Where a module's binding is declared: this module, or the module it imports it from (one step), with the name it has there. */
