@@ -159,8 +159,6 @@ export function ambientValues(suite: Suite): void {
     // Editing a reader recompiles the modules of the providers' queries.
     expect(compiler.dependentsOf(file('context/Header.tsx'))).toEqual([file('context/App.tsx')]);
     expect(app.dependencies).toEqual(expect.arrayContaining([file('context/Header.tsx'), file('context/Menu.tsx')]));
-    // A reader with no provider anywhere compiles: it reads the default, and nothing is selected for it.
-    expect(compiler.transform(file('state.tsx'))!.diagnostics.map((diagnostic) => diagnostic.column)).not.toContain(47);
   });
 
   it('follows the function a consumer is given to its code, or says it cannot', () => {

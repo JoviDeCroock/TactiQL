@@ -200,6 +200,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
 
   it('resolves insert.into to the parent object, the response key and the item type', () => {
     const { code } = transform('executors/lists.tsx');
+    // The runtime finds the list whose query has the values the call passes: `paths` pairs where
+    // each variable is in the arguments with its name.
     expect(code!.match(/into: .*?(?=, value: )/g)).toMatchInlineSnapshot(`
       [
         "into: { parent: null, key: "todos_de8f7383", type: "Todo", args: {"limit":10,"status":"OPEN"} }",
@@ -211,9 +213,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
         "into: { parent: null, key: "todos_10fafee0", type: "Todo", paths: ["limit","limit"], args: { limit } }",
       ]
     `);
-    // The runtime finds the list whose query has the values the call passes: `paths` pairs where
-    // each variable is in the arguments with its name.
-    expect(code).toContain('paths: ["limit","limit"], args: { limit } }');
     // Where a fragment reads the list, its variables are named by each query that spreads it:
     // `fields` are the paths into the arguments, which the runtime compares with the field's
     // arguments in the document of each query on screen.

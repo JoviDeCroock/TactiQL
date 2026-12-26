@@ -269,7 +269,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
 
   it('marks the pages operation of a { previous } feed with its direction (what tactiql print shows); a forward feed has none', () => {
     const operations = compiler.check().operations;
-    const direction = (name: string) => operations.find((candidate) => candidate.name === name)?.direction ?? 'next';
     expect(
       operations
         .filter((candidate) => candidate.direction)
@@ -283,7 +282,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
       'Send_feedPagesQuery',
       'queries_historyPagesQuery',
     ]);
-    expect(direction('queries_todosPagesQuery')).toBe('next');
   });
 
   it('prints a fixture whose page one says there is a page before it, and whose earlier page is empty and says there is none (print --fixture)', () => {
