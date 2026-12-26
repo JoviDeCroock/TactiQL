@@ -12,7 +12,7 @@ import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { connect } from '../src/client.ts';
 import type { OperationArtifact } from '../src/index.ts';
-import { until } from './scenarios.ts';
+import { steady, until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
@@ -97,10 +97,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     ['document cache', () => cacheExchange],
     ['Graphcache', () => graphcache()],
   ] as const)('%s', (_cache, cache) => {
-    it.each(endings)('%s rejects the pending read and reaches the boundary', async (name, first, end, message) => {
-      // Graphcache reads every event out of its store, a new object each time: a payload without
-      // data, which urql merges into the event before it, looks like that event sent again.
-      if (_cache === 'Graphcache' && name === 'an event with neither data nor errors') return;
+    it.each(endings)('%s rejects the pending read and reaches the boundary', async (_name, first, end, message) => {
       const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
       // The component and the iterator each on a client of its own: two streams, each fed the same.
       const sinks: Sink[] = [];
@@ -168,6 +165,59 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       await until(() => expect(container.textContent).toBe(`failed: ${message}`));
       // The error was read once: the stream is over after it.
       expect(await iterator.next()).toEqual({ value: undefined, done: true });
+    });
+
+    it('the end of the stream is not another event: a reducer counts each event once', async () => {
+      const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
+      const sinks: Sink[] = [];
+      const make = () =>
+        new Client({
+          url: 'http://localhost/graphql',
+          exchanges: [
+            cache(),
+            subscriptionExchange({
+              forwardSubscription: () => ({
+                subscribe(sink) {
+                  sinks.push(sink as Sink);
+                  return { unsubscribe() {} };
+                },
+              }),
+            }),
+          ],
+        });
+      const client = make();
+      function Count() {
+        const subscribe = bindings.startSubscription() as (...args: unknown[]) => number | undefined;
+        return jsx('p', null, `events: ${subscribe(tick, 'tick', undefined, (count = 0) => count + 1) ?? 0}`);
+      }
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = framework === 'react' ? reactDOM.createRoot(container) : undefined;
+      const tree = jsx(bindings.Provider, { value: client }, jsx(Count));
+      if (root) root.render(tree);
+      else preact.render(tree, container);
+      clear.push(() => {
+        if (root) root.unmount();
+        else preact.render(null, container);
+        container.remove();
+      });
+      await until(() => expect(sinks).toHaveLength(1));
+      const received: number[] = [];
+      const loop = (async () => {
+        for await (const event of connect(make()).subscription(tick, 'tick') as AsyncIterable<number>)
+          received.push(event);
+      })();
+      await until(() => expect(sinks).toHaveLength(2));
+      // The same value twice is two events; the end is none.
+      for (const sink of sinks) {
+        sink.next({ data: { tick: 1 } });
+        sink.next({ data: { tick: 1 } });
+        sink.complete();
+      }
+      await loop;
+      expect(received).toEqual([1, 1]);
+      await until(() => expect(container.textContent).toBe('events: 2'));
+      await steady(() => expect(container.textContent).toBe('events: 2'));
     });
   });
 });

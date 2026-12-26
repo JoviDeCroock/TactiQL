@@ -249,15 +249,36 @@ function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, no
     const state = tagging.get(client);
     return !!state?.askedForMutation.has(operation.key) && READS.has(tagOf(operation)?.reason);
   };
+  // Each subscription's data as it last came (see `eventRepeated`), until its teardown.
+  const events = new Map<number, unknown>();
+  const repeated = (result: OperationResult) => (acts() ? eventRepeated(events, result) : result);
   return (operations$) => {
-    const shared = pipe(operations$, onPush(refill), share);
+    const shared = pipe(operations$, onPush(refill), onPush((operation) => operation.kind === 'teardown' && events.delete(operation.key)), share);
     const forwarded = forward(pipe(shared, filter((operation) => !refills.has(operation) && !waits(operation)), onPush(forwarding)));
     return pipe(
       merge([forwarded, pipe(shared, filter((operation) => refills.has(operation)), map(answer))]),
       filter((result) => !acts() || refilled.has(result) || !superseded(client, result)),
+      map(repeated),
       onPush(answered),
     );
   };
+}
+
+/**
+ * urql merges each payload of a subscription into the event before it: one with neither data nor
+ * errors, and the end of the stream (`hasNext: false`), come with that event's data, the same
+ * object. The runtime tells them from an event by it (`eventOf`, `completes`), which works on the
+ * document cache. Graphcache reads every event out of its store, a new object each time, so they
+ * are told apart here, before it: the end is marked (`tactiqlEnded`), and the empty payload has no data.
+ */
+function eventRepeated(events: Map<number, unknown>, result: OperationResult): OperationResult {
+  const { operation, data, error } = result;
+  if (operation.kind !== 'subscription') return result;
+  const last = events.get(operation.key);
+  events.set(operation.key, data);
+  if (error || data == null || data !== last) return result;
+  if (result.hasNext !== false) return { ...result, data: undefined };
+  return { ...result, operation: makeOperation(operation.kind, operation, { ...operation.context, tactiqlEnded: true } as never) };
 }
 
 /**

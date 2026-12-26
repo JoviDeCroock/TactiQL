@@ -275,8 +275,10 @@ export function observe<T>(source: unknown, push: (value: T) => void, end: () =>
  * `subscriptionExchange` ends a stream by handing out the last event again, merged with
  * `hasNext: false` (the same data object). It is not another event. A result with an
  * error is never only that: a last payload with errors and no data (`hasNext: false`)
- * comes merged with the previous event's data too, and its error ends the stream.
+ * comes merged with the previous event's data too, and its error ends the stream. A normalized
+ * cache makes a new object of the data: there the result is marked before it (see `eventRepeated`).
  */
 export function completes(result: OperationResult, previous: OperationResult | undefined): boolean {
-  return !result.error && result.hasNext === false && previous !== undefined && result.data === previous.data;
+  if (result.error || result.hasNext !== false || previous === undefined) return false;
+  return result.data === previous.data || (result.operation.context as { tactiqlEnded?: boolean }).tactiqlEnded === true;
 }
