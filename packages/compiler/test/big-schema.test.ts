@@ -165,7 +165,8 @@ describe('a schema of GitHub’s size', () => {
     async () => {
       const compiler = await Compiler.create(config);
       try {
-        const declared = declarationsIn(compiler.transform(join(root, 'src', 'shapes.ts'))!.code ?? '');
+        const { code, operations } = compiler.transform(join(root, 'src', 'shapes.ts'))!;
+        const declared = declarationsIn(code ?? '');
         const artifacts = measured(declared);
         expect(Object.keys(artifacts).sort()).toEqual(
           [
@@ -177,8 +178,11 @@ describe('a schema of GitHub’s size', () => {
         );
         // Bytes today, a ceiling: they may only go down.
         const over = Object.entries(BUDGET).flatMap(([name, budget]) => {
-          const measured =
-            artifacts[name === 'mutation' ? `shapes_act_${schema.mutation}Mutation` : `shapes_${name}Query`]!;
+          const operation = name === 'mutation' ? `shapes_act_${schema.mutation}Mutation` : `shapes_${name}Query`;
+          const measured = {
+            artifact: artifacts[operation]!,
+            document: operations.find((each) => each.name === operation)!.sent.length,
+          };
           return (['artifact', 'document'] as const)
             .filter((part) => measured[part] > budget[part])
             .map((part) => `${name} ${part}: ${measured[part]} B, budget ${budget[part]} B`);
@@ -195,8 +199,7 @@ describe('a schema of GitHub’s size', () => {
           'routes_IssuePageQuery',
         ]);
         for (const [name, budget] of Object.entries(ROUTES_BUDGET)) {
-          const bytes =
-            name === 'lists' ? (routes.get('$tactiqlTypes')?.length ?? 0) : held[`routes_${name}Query`]!.artifact;
+          const bytes = name === 'lists' ? (routes.get('$tactiqlTypes')?.length ?? 0) : held[`routes_${name}Query`]!;
           if (bytes > budget) over.push(`${name}: ${bytes} B, budget ${budget} B`);
         }
         expect(over).toEqual([]);
@@ -210,58 +213,14 @@ describe('a schema of GitHub’s size', () => {
 
 /**
  * Each artifact's bytes: its declaration, compact or not, with what it holds (a route's pages,
- * written compact inside it, `"pages":$tactiqlArtifact(...)`, is counted where it is written);
- * and its document's, the first object's own `document` (none for a feed whose pages are routes).
+ * written compact inside it, `"pages":$tactiqlArtifact(...)`, is counted where it is written).
  */
-function measured(declared: Map<string, string>): Record<string, { artifact: number; document: number }> {
+function measured(declared: Map<string, string>): Record<string, number> {
   return Object.fromEntries(
     [...declared]
       .filter(([name]) => name.startsWith('$tactiql_'))
-      .map(([name, text]) => {
-        const object = text.slice(text.indexOf('{'));
-        const document = topLevel(object.slice(0, closing(object) + 1), 'document');
-        return [
-          name.slice('$tactiql_'.length),
-          { artifact: text.length, document: typeof document === 'string' ? document.length : 0 },
-        ];
-      }),
+      .map(([name, text]) => [name.slice('$tactiql_'.length), text.length]),
   );
-}
-
-/**
- * The value of a key of the object `text` holds, read without parsing the object: a value can be
- * code, not JSON (a compact artifact inside it is a call), so each other value is skipped whole.
- */
-function topLevel(text: string, key: string): unknown {
-  let at = 1;
-  while (at < text.length - 1) {
-    if (text[at] === ',') at++;
-    const name = closingString(text, at);
-    const own = JSON.parse(text.slice(at, name + 1)) as string;
-    const start = name + 2;
-    // A string, a number or literal, or an object, list or call (to its closing parenthesis).
-    let end: number;
-    if (text[start] === '"') end = closingString(text, start);
-    else {
-      const open = text.slice(start).search(/[{[(,}]/);
-      end =
-        open < 0 || ',}'.includes(text[start + open]!)
-          ? start + Math.max(open, 0) - 1
-          : start + open + closing(text.slice(start + open));
-    }
-    if (own === key) return JSON.parse(text.slice(start, end + 1));
-    at = end + 1;
-  }
-  return undefined;
-}
-
-/** The closing quote of the JSON string that starts at `start`. */
-function closingString(text: string, start: number): number {
-  for (let end = start + 1; end < text.length; end++) {
-    if (text[end] === '\\') end++;
-    else if (text[end] === '"') return end;
-  }
-  return text.length - 1;
 }
 
 /** The end of the object, array or call that starts `text`: the index of its closing character. */
