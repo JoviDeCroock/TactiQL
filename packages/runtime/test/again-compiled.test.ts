@@ -17,16 +17,13 @@ import { window } from './dom.ts';
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const sdl = /* GraphQL */ `
-  directive @defer(label: String, if: Boolean! = true) on FRAGMENT_SPREAD | INLINE_FRAGMENT
   interface Node { id: ID! }
-  type Comment { id: ID! body: String! }
   type User implements Node { id: ID! name: String! }
-  type Todo implements Node { id: ID! text: String! note: String author: User! comments(first: Int): [Comment!]! }
+  type Todo implements Node { id: ID! text: String! note: String author: User! }
   type Query { node(id: ID!): Node todo(id: ID!): Todo todos: [Todo!]! }
   type Mutation { addTodo(text: String!): Todo! removeTodo(id: ID!): Todo setAuthor(id: ID!, name: String!): Todo }
 `;
-/** graphql-js's execute() refuses a schema that declares @defer. */
-const schema = buildSchema(sdl.replace(/^\s*directive @defer.*$/m, ''));
+const schema = buildSchema(sdl);
 
 const app = `import { QueryBoundary, errorsOf, isStale, refetch, startMutation, startQuery, temporaryId, type Todo } from './graphql';
 
@@ -112,13 +109,12 @@ function createServer() {
   ];
   const server = {
     todos: [
-      { id: 't1', text: 'one', author: users[0]!, comments: [] },
-      { id: 't2', text: 'two', author: users[1]!, comments: [] },
-    ] as { id: string; text: string; author: { id: string; name: string }; comments: unknown[] }[],
+      { id: 't1', text: 'one', author: users[0]! },
+      { id: 't2', text: 'two', author: users[1]! },
+    ] as { id: string; text: string; author: { id: string; name: string } }[],
     requests: [] as Request[],
     /** An answer waits on this after the server computed it. */
     hold: (_request: Request, _number: number): Promise<void> | undefined => undefined,
-    failAdd: false,
     /** Todos whose `note` fails (a field's error, with the rest of the data). */
     notesFail: new Set<string>(),
     client(cache: 'document cache' | 'Graphcache', options?: Parameters<typeof graphcache>[0]): Client {
@@ -143,8 +139,7 @@ function createServer() {
     todo: ({ id }: { id: string }) => server.todos.find((todo) => todo.id === id) ?? null,
     node: ({ id }: { id: string }) => server.todos.find((todo) => todo.id === id) ?? null,
     addTodo: ({ text }: { text: string }) => {
-      if (server.failAdd) throw new Error('Rejected');
-      const todo = { id: `n${++added}`, text, author: users[2]!, comments: [] };
+      const todo = { id: `n${++added}`, text, author: users[2]! };
       server.todos = [...server.todos, todo];
       return todo;
     },
@@ -360,16 +355,13 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
       async () => {
         const server = createServer();
         const client = server.client(cache);
-        const log = requestLog(client);
         const view = await mount(client, 'List');
         try {
           await until(() => expect(view.text()).toBe('one by Ada;two by Grace;'));
           await settle();
           await exports.handles.setAuthor('t1', 'Barbara');
           await until(() => expect(view.text()).toBe('one by Barbara;two by Grace;'));
-          await tasks(10);
         } finally {
-          log.stop();
           view.unmount();
         }
       },

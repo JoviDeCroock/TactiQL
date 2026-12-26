@@ -175,7 +175,7 @@ export function createServer(more = 0) {
     },
     toggle: ({ id }: { id: string }) => {
       const found = todos.find((each) => each.id === id);
-      if (!found || server.failToggle) throw new Error('Rejected');
+      if (!found) throw new Error('Rejected');
       found.done = !found.done;
       return todo(id);
     },
@@ -200,11 +200,6 @@ export function createServer(more = 0) {
   }>();
   const server = {
     requests: [] as Sent[],
-    failToggle: false,
-    /** The operations the server received from `from` on, in order. */
-    since(from: number): string[] {
-      return server.requests.slice(from).map((request) => request.operation);
-    },
     fetch: async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
       const body = JSON.parse(String(init?.body)) as {
         query: string;
