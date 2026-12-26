@@ -52,11 +52,11 @@ export function kindOf(diagnostic: Diagnostic, own: ReadonlySet<string>, scoped:
  * `previous`. One of `previous` that `next` has too (by `key`: a stage that found it where an
  * earlier one could not) is kept once, as `next` has it.
  */
-export function merged<T extends { kind: Kind }>(previous: readonly T[], next: readonly T[], stage: Stage, key?: (entry: T) => string): T[] {
+export function merged<T extends { kind: Kind }>(previous: readonly T[], next: readonly T[], stage: Stage, key: (entry: T) => string): T[] {
   const kinds = REPLACES[stage];
   const found = next.filter((entry) => kinds.includes(entry.kind));
-  const again = key ? new Set(found.map(key)) : new Set<string>();
-  return [...previous.filter((entry) => !kinds.includes(entry.kind) && !(key && again.has(key(entry)))), ...found];
+  const again = new Set(found.map(key));
+  return [...previous.filter((entry) => !kinds.includes(entry.kind) && !again.has(key(entry))), ...found];
 }
 
 /** What a stage adds to a file it did not check (a closed file the edited query reaches): nothing there is cleared. */

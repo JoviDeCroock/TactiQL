@@ -177,7 +177,7 @@ export async function impactCommand(
   const against = new Set<string>();
   const projects: { config: string; schema: string[] }[] = [];
   const sdls = new Map<string, string>();
-  let entries = new Map<string, Entry>();
+  const entries = new Map<string, Entry>();
   if (!manifestOnly) {
     const configs = options.projects.length ? options.projects : [undefined];
     const several = configs.length > 1 || options.manifests.length > 0;
@@ -219,9 +219,8 @@ export async function impactCommand(
       addSource(context, entries, source, several);
     }
   }
-  entries = new Map([...entries].sort(([, a], [, b]) => RANK[a.severity] - RANK[b.severity] || compareNames(a.impact.change.coordinate, b.impact.change.coordinate)));
 
-  const all = [...entries.values()];
+  const all = [...entries.values()].sort((a, b) => RANK[a.severity] - RANK[b.severity] || compareNames(a.impact.change.coordinate, b.impact.change.coordinate));
   const counts = { breaking: 0, unknown: 0, meaning: 0, deprecated: 0, safe: 0 };
   for (const entry of all) counts[entry.severity]++;
   const failing = all.some((entry) => FAILS[level].includes(entry.severity));

@@ -121,15 +121,15 @@ describe('stages', () => {
   const entry = (kind: Kind, code: string) => ({ kind, code });
 
   it('replace only the kinds each stage knows', () => {
+    const code = (each: { code: string }) => each.code;
     const previous = [entry('module', 'M'), entry('file', 'F'), entry('project', 'P')];
     const next = [entry('module', 'M2'), entry('file', 'F2'), entry('project', 'P2')];
-    expect(merged(previous, next, 'module').map((each) => each.code)).toEqual(['F', 'P', 'M2']);
-    expect(merged(previous, next, 'file').map((each) => each.code)).toEqual(['P', 'M2', 'F2']);
-    expect(merged(previous, next, 'full').map((each) => each.code)).toEqual(['M2', 'F2', 'P2']);
+    expect(merged(previous, next, 'module', code).map(code)).toEqual(['F', 'P', 'M2']);
+    expect(merged(previous, next, 'file', code).map(code)).toEqual(['P', 'M2', 'F2']);
+    expect(merged(previous, next, 'full', code).map(code)).toEqual(['M2', 'F2', 'P2']);
     // A stage that found nothing clears what it knows, and only that.
-    expect(merged(previous, [], 'module').map((each) => each.code)).toEqual(['F', 'P']);
+    expect(merged(previous, [], 'module', code).map(code)).toEqual(['F', 'P']);
     // One the whole check alone found, that a file stage now finds too: once, as the file stage has it.
-    const code = (each: { code: string }) => each.code;
     expect(merged([entry('project', 'X'), entry('file', 'F')], [entry('file', 'X')], 'file', code)).toEqual([
       entry('file', 'X'),
     ]);
