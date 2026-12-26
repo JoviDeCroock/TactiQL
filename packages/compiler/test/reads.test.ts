@@ -303,7 +303,9 @@ function boundsAsSnapshot(compiler: Compiler): { compared: number; bounded: numb
  * The questions on each backend. The fixture app and the todos example are each compiled once for all of them, which only
  * read them: the first questions are asked of a compiler that has checked nothing, the last after a whole check.
  */
-describe.each<BackendName>(['typescript', 'tsrs'])('reads on %s', (backend) => {
+// One backend: a report over analyses that soundness.test.ts, compiler.test.ts and fields.test.ts compare on both.
+const backend: BackendName = 'tsrs';
+describe('reads on tsrs', () => {
   const compilers = new Map<string, Promise<Compiler>>();
   /** The fixture app's or the todos example's compiler. */
   const compilerOf = (root: string): Promise<Compiler> => {

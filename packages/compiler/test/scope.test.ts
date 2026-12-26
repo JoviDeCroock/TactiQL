@@ -107,11 +107,14 @@ function functionsMissed(whole: Compiler, compiler: Compiler): string[] {
   return missed;
 }
 
-describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of the project, on %s', (backend) => {
-  describe.each([
-    ['app', app, 150],
-    ['soundness', soundness, 100],
-  ] as const)('%s', (_, root, minModules) => {
+// One backend for each project: what is tested is which modules a question is asked of, over analyses that
+// compiler.test.ts and soundness.test.ts compare on both.
+const PROJECTS: readonly (readonly [name: string, backend: BackendName, root: string, minModules: number])[] = [
+  ['app', 'typescript', app, 150],
+  ['soundness', 'tsrs', soundness, 100],
+];
+describe('questions about one part of the project', () => {
+  describe.each(PROJECTS)('%s, on %s', (_, backend, root, minModules) => {
     const config = resolveConfig({ root, schema: 'schema.graphql', backend });
     let whole: Compiler;
     let project: CheckResult;
@@ -173,9 +176,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
       expect(functionsMissed(whole, await textAndWalks())).toEqual([]);
     });
 
-    // One backend: what is tested is how the compiler answers from a check it holds, over analyses the tests above
-    // compare on both.
-    if (root === app && backend === 'typescript') {
+    if (root === app) {
       it(
         'says the same scope, finds the same operations and the same reads of every field once the compiler holds a whole check',
         async () => {
