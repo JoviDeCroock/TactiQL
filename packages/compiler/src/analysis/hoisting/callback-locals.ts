@@ -11,7 +11,8 @@ import { classifyWrite, writesOf } from '../bindings/assignments.ts';
 import { declarationOf } from '../checker-access.ts';
 import { isLoop } from '../places/run-order.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
-import { isFunctionBoundary, isFunctionLiteral, isWrapper } from '../syntax-helpers.ts';
+import { codes } from '../../diagnostics/diagnostics.ts';
+import { isFunctionBoundary, isFunctionLiteral, isWrapper, reportAt, textOf } from '../syntax-helpers.ts';
 
 /** The name around the call that `expression` reads and the callback of `api.query()` changes before it reads it. */
 export function changedInCallback(mod: ModuleAnalysis, expression: Ast.Node, callback: FnNode): Ast.Identifier | undefined {
@@ -32,6 +33,17 @@ export function changedInCallback(mod: ModuleAnalysis, expression: Ast.Node, cal
   };
   visit(expression);
   return found;
+}
+
+/** Reports an argument of `api.query()` that its callback changes first (TACTIQL1004); false when it changes none it reads. */
+export function saidChangedInCallback(mod: ModuleAnalysis, argument: Ast.Node, callback: FnNode, hint: string): boolean {
+  const changed = changedInCallback(mod, argument, callback);
+  if (!changed) return false;
+  reportAt(mod, 'error', codes.notHoistable, argument,
+    `"${textOf(mod, argument)}" must be known when api.query() is called, and the function given to api.query() changes "${changed.text}" before ` +
+    'it reads it, so the request would have the value of before the change. Compute the final value before api.query() ' +
+    `(const ${hint} = ...;) and pass that.`, { recipe: 'read-into-const' });
+  return true;
 }
 
 /** Where a callback assigns a name: in it, or by naming a function around the call that does (`const next = () => { n = 3; }`). */
