@@ -34,9 +34,8 @@ const HOOK = `import { startQuery } from './graphql';\nexport function useData()
  */
 const PLAIN_REQUESTS = 49.05;
 /**
- * The same modules, each importing a package that makes no form (lodash), in a program that has react-hook-form: 48.9, as
- * before the form rule (51.9 at 3c4b884a, where every module paid for it; 52.95 at b405c959, where every module that
- * imported a package did).
+ * The same modules, each importing a package that makes no form (lodash), in a program that has react-hook-form: 48.9.
+ * They pay nothing for the form rule; a module that does pay for it shows as about 52 or 53.
  */
 const FORMS_IN_PROGRAM_REQUESTS = 49;
 
@@ -235,7 +234,7 @@ export function page${i}() { return read({ todo: startQuery().todo({ id: 'x' })!
   });
 
   it('compiles calls of a method many classes of the project declare in time that does not grow with their number', async () => {
-    // The reviewer's perf-d programs: `count` classes with a `render(todo)` method and as many
+    // `count` classes with a `render(todo)` method and as many
     // unrelated ones with a `render()`, and 40 modules that each call one on an instance made
     // there (`new C7().render(todo)`). Which method runs is decided where the instance is made:
     // twice the classes must not take twice the time, nor ask the checker twice as often.
@@ -295,7 +294,7 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
   );
 
   it('asks the checker which implementations a type admits once, not at every call', async () => {
-    // The reviewer's perf-render programs: `count` classes implementing `Cell`, a list of one of
+    // `count` classes implementing `Cell`, a list of one of
     // each, and 40 modules that call `cell.render(todo)` on a parameter typed `Cell` with the
     // list's items. Every implementation runs at every call; which ones a `Cell` admits is asked
     // once, so twice the classes must not take twice the round trips at each of the 40 calls.
@@ -1271,7 +1270,7 @@ describe('what an edit costs a session', () => {
           made[name] = [...counts.values()].reduce((sum, count) => sum + count, 0);
         }
         console.log(`checker requests on ${backend} to write the snapshot, ${SMALL} features: ${JSON.stringify(made)}`);
-        // 19 and 56 on tsrs. (A mutation in the app made it analyse every module, for an index no operation asks: 2,500.)
+        // 19 and 56. (A mutation in the app made it analyse every module, for an index no operation asks: 2,500.)
         for (const count of Object.values(made)) expect(count).toBeLessThan(100);
       } finally {
         session.close();
