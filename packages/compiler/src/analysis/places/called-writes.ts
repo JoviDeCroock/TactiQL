@@ -2,11 +2,10 @@
  * What a call may write: through its arguments, through what they hold, by the functions it runs, and by code out of
  * sight.
  */
-import type { FieldSite, FnNode } from '../analysis-types.ts';
+import type { AddFieldSite, FnNode } from '../analysis-types.ts';
 import { LIST_NAMES } from '../analyze-tables.ts';
 import type { Ast } from '../../checker/backend.ts';
 import { ARRAY_CALLBACKS, ARRAY_MUTATORS, COLLECTION_MUTATORS, declaredInProject, OBJECT_MUTATORS, REFLECT_MUTATORS } from '../builtins.ts';
-import type { PropertyNames } from '../../checker/facts.ts';
 import { ANY_NAMES } from '../field-writes.ts';
 import { same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
@@ -28,7 +27,7 @@ export function callWrites(mod: ModuleAnalysis,
   site: Ast.Node | undefined,
   later: boolean,
   pending: Set<string>,
-  add: (names: PropertyNames, receiver: Ast.Node | undefined, at: Ast.Node, site: Ast.Node | undefined, later: boolean, extra?: Partial<FieldSite>) => void,
+  add: AddFieldSite,
   container?: Ast.Node,
 ): void {
   const k = mod.kind;
@@ -129,7 +128,7 @@ export function handedWrites(mod: ModuleAnalysis,
   site: Ast.Node | undefined,
   later: boolean,
   pending: Set<string>,
-  add: (names: PropertyNames, receiver: Ast.Node | undefined, at: Ast.Node, site: Ast.Node | undefined, later: boolean, extra?: Partial<FieldSite>) => void,
+  add: AddFieldSite,
 ): void {
   const summary = mod.host.fieldWritesFor(fn);
   for (const key of summary.pending ?? []) pending.add(key);
@@ -153,7 +152,7 @@ function runWrites(mod: ModuleAnalysis,
   site: Ast.Node | undefined,
   later: boolean,
   pending: Set<string>,
-  add: (names: PropertyNames, receiver: Ast.Node | undefined, at: Ast.Node, site: Ast.Node | undefined, later: boolean, extra?: Partial<FieldSite>) => void,
+  add: AddFieldSite,
   container?: Ast.Node,
 ): void {
   const k = mod.kind;
@@ -228,7 +227,7 @@ export function tagWrites(mod: ModuleAnalysis,
   site: Ast.Node | undefined,
   later: boolean,
   pending: Set<string>,
-  add: (names: PropertyNames, receiver: Ast.Node | undefined, at: Ast.Node, site: Ast.Node | undefined, later: boolean, extra?: Partial<FieldSite>) => void,
+  add: AddFieldSite,
   container?: Ast.Node,
 ): void {
   const k = mod.kind;
@@ -273,7 +272,7 @@ function unfollowedWrites(mod: ModuleAnalysis,
   given: readonly Ast.Node[],
   site: Ast.Node | undefined,
   later: boolean,
-  add: (names: PropertyNames, receiver: Ast.Node | undefined, at: Ast.Node, site: Ast.Node | undefined, later: boolean, extra?: Partial<FieldSite>) => void,
+  add: AddFieldSite,
   elements = false,
 ): void {
   const k = mod.kind;
