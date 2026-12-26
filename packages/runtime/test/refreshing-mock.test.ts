@@ -12,13 +12,21 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
 const bindings = await import('../src/react.ts');
 
-const table: SchemaTable = { roots: { query: 'Query' }, types: { Query: { todos: '[Todo!]!' }, Todo: { id: 'ID!', text: 'String!' } }, possibleTypes: {} };
+const table: SchemaTable = {
+  roots: { query: 'Query' },
+  types: { Query: { todos: '[Todo!]!' }, Todo: { id: 'ID!', text: 'String!' } },
+  possibleTypes: {},
+};
 
 const artifact: OperationArtifact = {
   kind: 'query',
@@ -28,7 +36,12 @@ const artifact: OperationArtifact = {
   typenames: ['Todo'],
 };
 /** `defineQuery((query) => query.todos({ limit: 5 }))`. */
-const openTodos: CompiledDefinition = { artifact, arity: 0, variables: () => [{ limit: 5 }, undefined], read: (data) => (data as { todos: Todo[] }).todos };
+const openTodos: CompiledDefinition = {
+  artifact,
+  arity: 0,
+  variables: () => [{ limit: 5 }, undefined],
+  read: (data) => (data as { todos: Todo[] }).todos,
+};
 
 interface Todo {
   id: string;
@@ -55,11 +68,19 @@ describe('isRefreshing on mockClient()', () => {
     function OpenTodos() {
       const data = bindings.startQuery(openTodos);
       refresh = () => bindings.refetch(data);
-      return jsx('p', null, `${(data as Todo[]).map((todo) => todo.text).join(',')}${bindings.isRefreshing(data) ? ' Updating' : ''}`);
+      return jsx(
+        'p',
+        null,
+        `${(data as Todo[]).map((todo) => todo.text).join(',')}${bindings.isRefreshing(data) ? ' Updating' : ''}`,
+      );
     }
     const container = document.createElement('div');
     document.body.appendChild(container);
-    const tree = jsx(bindings.Provider, { value: client }, jsx(react.Suspense, { fallback: 'Loading' }, jsx(OpenTodos, null)));
+    const tree = jsx(
+      bindings.Provider,
+      { value: client },
+      jsx(react.Suspense, { fallback: 'Loading' }, jsx(OpenTodos, null)),
+    );
     const root = reactDOM.createRoot(container as unknown as Element);
     root.render(tree);
     clear.push(() => root.unmount());

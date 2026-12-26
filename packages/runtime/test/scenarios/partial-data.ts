@@ -14,7 +14,9 @@ export function partialData(suite: ScenariosSuite): void {
     const server = createServer();
     server.partialFailure = true;
     start(server, h(Todos, { limit: 3 }));
-    await until(() => expect(view.text()).toBe('error: TodosQuery failed at todos.0.text: Text resolver failed (and 1 more error)'));
+    await until(() =>
+      expect(view.text()).toBe('error: TodosQuery failed at todos.0.text: Text resolver failed (and 1 more error)'),
+    );
   });
 
   // A response with neither data nor errors (`{ "data": null }`): never handed out as data.
@@ -76,11 +78,14 @@ export function partialData(suite: ScenariosSuite): void {
     expect(errorsOf(seen.query)).toEqual([]);
   });
 
-  it('a mutation that rejects with partial data refetches the queries of its types (urql\'s document cache)', async () => {
+  it("a mutation that rejects with partial data refetches the queries of its types (urql's document cache)", async () => {
     const server = createServer();
     server.mutationTextFailure = true;
     let remove!: () => Promise<unknown>;
-    const artifact = { ...removeMutation, document: 'mutation RemoveMutation($id: ID!) { removeTodo(id: $id) { __typename id text } }' };
+    const artifact = {
+      ...removeMutation,
+      document: 'mutation RemoveMutation($id: ID!) { removeTodo(id: $id) { __typename id text } }',
+    };
     function Remover() {
       const mutate = startMutation();
       remove = () => mutate(artifact, 'removeTodo', { id: 't1' });
@@ -98,7 +103,9 @@ export function partialData(suite: ScenariosSuite): void {
     const server = createServer();
     server.partialFailure = true;
     start(server, h(Feed, null));
-    await until(() => expect(view.text()).toBe(`error: Feed_feedPagesQuery failed at ${firstText}: Text resolver failed`));
+    await until(() =>
+      expect(view.text()).toBe(`error: Feed_feedPagesQuery failed at ${firstText}: Text resolver failed`),
+    );
   });
 
   it('a later page with partial data is a page that failed', async () => {
@@ -128,5 +135,4 @@ export function partialData(suite: ScenariosSuite): void {
     start(server, h(Feed, null));
     await until(() => expect(view.text()).toContain('error: Feed_feedPagesQuery failed: The server is down'));
   });
-
 }

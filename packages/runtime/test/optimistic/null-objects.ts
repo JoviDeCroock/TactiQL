@@ -13,9 +13,15 @@ import type { OptimisticSuite } from './suite.ts';
 export function nullObjects(suite: OptimisticSuite): void {
   const { h, startQuery, seen, Todos, Mutator, start, text } = suite;
   describe('a link set where the query has null, below an interface or union', () => {
-    const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+    const caches = [
+      ['document cache', () => cacheExchange],
+      ['Graphcache', () => graphcache()],
+    ] as const;
     const mentionLeads: OperationArtifact = {
-      ...query('LeadsQuery', 'query LeadsQuery { mentions(first: 10) { __typename ... on User { id name } ... on Team { id size lead { __typename id name } } } }'),
+      ...query(
+        'LeadsQuery',
+        'query LeadsQuery { mentions(first: 10) { __typename ... on User { id name } ... on Team { id size lead { __typename id name } } } }',
+      ),
       typenames: ['Team', 'User'],
       open: ['[Team]', '[User]'],
       nullable: {
@@ -25,22 +31,32 @@ export function nullObjects(suite: OptimisticSuite): void {
       },
     };
     const relatedLead: OperationArtifact = {
-      ...query('RelatedLeadQuery', 'query RelatedLeadQuery { todo(id: "t1") { __typename id related { __typename ... on User { id name } ... on Team { id size lead { __typename id name } } } } }'),
+      ...query(
+        'RelatedLeadQuery',
+        'query RelatedLeadQuery { todo(id: "t1") { __typename id related { __typename ... on User { id name } ... on Team { id size lead { __typename id name } } } } }',
+      ),
       typenames: ['Team', 'Todo', 'User'],
       reads: { Team: ['lead', 'size'], Todo: ['related'], User: ['name'] },
       nullable: {
-        'todo.related': { '|Team': { __typename: 0, id: 0, size: 0, lead: { __typename: 0, id: 0, name: 0 } }, '|User': { __typename: 0, id: 0, name: 0 } },
+        'todo.related': {
+          '|Team': { __typename: 0, id: 0, size: 0, lead: { __typename: 0, id: 0, name: 0 } },
+          '|User': { __typename: 0, id: 0, name: 0 },
+        },
         'todo.related|Team.lead': { __typename: 0, id: 0, name: 0 },
       },
     };
     const lead: OperationArtifact = {
-      ...mutation('LeadMutation', 'mutation LeadMutation($team: ID!, $user: ID) { lead(team: $team, user: $user) { __typename id size lead { __typename id name } } }'),
+      ...mutation(
+        'LeadMutation',
+        'mutation LeadMutation($team: ID!, $user: ID) { lead(team: $team, user: $user) { __typename id size lead { __typename id name } } }',
+      ),
       optimistic: { keys: { Team: ['id'] }, fields: { lead: { keys: { User: ['id'] } } } },
       typenames: ['Team', 'User'],
       entities: { Team: { keys: ['id'], fields: ['lead', 'size'] }, User: { keys: ['id'], fields: ['name'] } },
     };
     type Team = { __typename: string; size?: number; lead?: { name: string } | null };
-    const ledBy = (team: Team) => (team.__typename === 'Team' ? `team of ${team.size} led by ${team.lead?.name ?? '-'}` : '');
+    const ledBy = (team: Team) =>
+      team.__typename === 'Team' ? `team of ${team.size} led by ${team.lead?.name ?? '-'}` : '';
     function Leads() {
       const { mentions } = startQuery(mentionLeads) as unknown as { mentions: Team[] };
       return h('p', null, mentions.map(ledBy).join(' '));
@@ -51,8 +67,16 @@ export function nullObjects(suite: OptimisticSuite): void {
     }
     const team = () => ({ __typename: 'Team', id: 'g1', size: 3, lead: null });
     const places = [
-      ['an item of a list of a union', h(Leads, { key: 'leads' }), (server: ReturnType<typeof createServer>) => void (server.mentions = [team()])],
-      ['a link to a union', h(RelatedLead, { key: 'related' }), (server: ReturnType<typeof createServer>) => void (server.mentions = [(server.todos[0]!.related = team())])],
+      [
+        'an item of a list of a union',
+        h(Leads, { key: 'leads' }),
+        (server: ReturnType<typeof createServer>) => void (server.mentions = [team()]),
+      ],
+      [
+        'a link to a union',
+        h(RelatedLead, { key: 'related' }),
+        (server: ReturnType<typeof createServer>) => void (server.mentions = [(server.todos[0]!.related = team())]),
+      ],
     ] as const;
     for (const [cacheName, exchange] of caches) {
       for (const [place, view, fill] of places) {
@@ -63,7 +87,12 @@ export function nullObjects(suite: OptimisticSuite): void {
           server.hold = ({ operation }) => (operation === 'LeadMutation' ? answer.promise : undefined);
           start(server.client(exchange()), view, h(Mutator, { key: 'mutator' }));
           await until(() => expect(text()).toBe('team of 3 led by -'));
-          const done = seen.mutate(lead, 'lead', { team: 'g1', user: 'u1' }, { optimistic: { id: 'g1', lead: { id: 'u1', name: 'optimistic' } } });
+          const done = seen.mutate(
+            lead,
+            'lead',
+            { team: 'g1', user: 'u1' },
+            { optimistic: { id: 'g1', lead: { id: 'u1', name: 'optimistic' } } },
+          );
           try {
             await until(() => expect(text()).toBe('team of 3 led by optimistic'));
           } finally {
@@ -91,13 +120,19 @@ export function nullObjects(suite: OptimisticSuite): void {
       it(`${cacheName}, a link of an object: the result's link set over null shows with refetch: false`, async () => {
         const server = createServer();
         const authorQuery: OperationArtifact = {
-          ...query('AuthorQuery', 'query AuthorQuery { todo(id: "t1") { __typename id author { __typename id name } } }'),
+          ...query(
+            'AuthorQuery',
+            'query AuthorQuery { todo(id: "t1") { __typename id author { __typename id name } } }',
+          ),
           typenames: ['Todo', 'User'],
           reads: { Todo: ['author'], User: ['name'] },
           nullable: { 'todo.author': { __typename: 0, id: 0, name: 0 } },
         };
         const assign: OperationArtifact = {
-          ...mutation('AssignMutation', 'mutation AssignMutation($id: ID!, $author: ID) { assign(id: $id, author: $author) { __typename id author { __typename id name } } }'),
+          ...mutation(
+            'AssignMutation',
+            'mutation AssignMutation($id: ID!, $author: ID) { assign(id: $id, author: $author) { __typename id author { __typename id name } } }',
+          ),
           typenames: ['Todo', 'User'],
           entities: { Todo: { keys: ['id'], fields: ['author'] }, User: { keys: ['id'], fields: ['name'] } },
         };
@@ -133,9 +168,16 @@ export function nullObjects(suite: OptimisticSuite): void {
   // inserted: the value leaves the list and the list is not asked (the compiler names where the
   // result has the object, `inserted`).
   describe('an insert whose result has null in place of the object', () => {
-    const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+    const caches = [
+      ['document cache', () => cacheExchange],
+      ['Graphcache', () => graphcache()],
+    ] as const;
     const create: OperationArtifact = {
-      ...mutation('CreateMutation', 'mutation CreateMutation($text: String!) { createTodo(text: $text) { __typename errors todo { __typename id done } } }', false),
+      ...mutation(
+        'CreateMutation',
+        'mutation CreateMutation($text: String!) { createTodo(text: $text) { __typename errors todo { __typename id done } } }',
+        false,
+      ),
       typenames: ['CreatePayload', 'Todo'],
       entities: { Todo: { keys: ['id'], fields: ['done'] } },
       inserted: { Todo: [['createTodo', 'todo']] },
@@ -151,7 +193,18 @@ export function nullObjects(suite: OptimisticSuite): void {
           await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
           const from = server.requests.length;
           const id = temporaryId();
-          const done = seen.mutate(create, 'createTodo', { text: ' ' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } }, ...(refetch === false ? { refetch } : {}) });
+          const done = seen.mutate(
+            create,
+            'createTodo',
+            { text: ' ' },
+            {
+              insert: {
+                into: { parent: null, key: 'todos', type: 'Todo' },
+                value: { __typename: 'Todo', id, done: false },
+              },
+              ...(refetch === false ? { refetch } : {}),
+            },
+          );
           try {
             await until(() => expect(text()).toBe(`${id}:o t1:o t2:o t3:o t4:o t5:o`));
           } finally {
@@ -170,12 +223,29 @@ export function nullObjects(suite: OptimisticSuite): void {
           start(server.client(exchange()), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
           await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
           const from = server.requests.length;
-          await seen.mutate(create, 'createTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id: temporaryId(), done: false } }, ...(refetch === false ? { refetch } : {}) });
+          await seen.mutate(
+            create,
+            'createTodo',
+            { text: 'new' },
+            {
+              insert: {
+                into: { parent: null, key: 'todos', type: 'Todo' },
+                value: { __typename: 'Todo', id: temporaryId(), done: false },
+              },
+              ...(refetch === false ? { refetch } : {}),
+            },
+          );
           await until(() => expect(text()).toBe('t6:o t1:o t2:o t3:o t4:o t5:o'));
           if (refetch === false) {
             await sleep(30);
             expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['CreateMutation']);
-          } else await until(() => expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['CreateMutation', 'TodosQuery']));
+          } else
+            await until(() =>
+              expect(server.requests.slice(from).map((request) => request.operation)).toEqual([
+                'CreateMutation',
+                'TodosQuery',
+              ]),
+            );
         });
       }
     }

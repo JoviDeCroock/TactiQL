@@ -8,7 +8,17 @@ import { describe, expect, it } from 'vitest';
 import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import { toDocument, type OperationArtifact, type Pages } from '../../src/index.ts';
 import { lineOf, requestLog } from '../../src/testing.ts';
-import { type Connection, createServer, feedQuery, gate, mutation, query, show, sleep, todosQuery } from '../optimistic.ts';
+import {
+  type Connection,
+  createServer,
+  feedQuery,
+  gate,
+  mutation,
+  query,
+  show,
+  sleep,
+  todosQuery,
+} from '../optimistic.ts';
 import { until } from '../scenarios.ts';
 import type { OptimisticSuite } from './suite.ts';
 
@@ -26,11 +36,18 @@ export function askedAgain(suite: OptimisticSuite): void {
       reads: { Todo: ['author', 'text'], User: ['name'] },
     };
     const comment: OperationArtifact = {
-      ...mutation('CommentMutation', 'mutation CommentMutation($todo: ID!, $body: String!, $author: ID!) { comment(todo: $todo, body: $body, author: $author) { __typename id body author { __typename id } } }', false),
+      ...mutation(
+        'CommentMutation',
+        'mutation CommentMutation($todo: ID!, $body: String!, $author: ID!) { comment(todo: $todo, body: $body, author: $author) { __typename id body author { __typename id } } }',
+        false,
+      ),
       typenames: ['Comment', 'User'],
       entities: { Comment: { keys: ['id'], fields: ['author', 'body'] }, User: { keys: ['id'], fields: [] } },
     };
-    type Authored = { edges: { node: { id: string; author: { name: string } | null } }[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
+    type Authored = {
+      edges: { node: { id: string; author: { name: string } | null } }[];
+      pageInfo: { hasNextPage: boolean; endCursor: string | null };
+    };
     let authored: Pages<Authored> | undefined;
     function Feed() {
       const feed = startPages<Authored>(
@@ -40,11 +57,19 @@ export function askedAgain(suite: OptimisticSuite): void {
         (page) => ((page as Authored).pageInfo.hasNextPage ? (page as Authored).pageInfo.endCursor : null),
       );
       authored = feed;
-      return h('p', null, feed.pages.flatMap((page) => page.edges.map((edge) => `${edge.node.id}:${edge.node.author?.name ?? '-'}`)).join(' '));
+      return h(
+        'p',
+        null,
+        feed.pages
+          .flatMap((page) => page.edges.map((edge) => `${edge.node.id}:${edge.node.author?.name ?? '-'}`))
+          .join(' '),
+      );
     }
     /** Three loaded pages (t1 t2, t3 t4, t5), the todos by u1 and u2 in turn. */
     const threePages = async (server: ReturnType<typeof createServer>) => {
-      server.todos.forEach((todo, index) => (todo.author = { id: `u${(index % 2) + 1}`, name: `user u${(index % 2) + 1}` }));
+      server.todos.forEach(
+        (todo, index) => (todo.author = { id: `u${(index % 2) + 1}`, name: `user u${(index % 2) + 1}` }),
+      );
       const client = server.client(cacheExchange);
       const log = requestLog(client);
       start(client, h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
@@ -78,17 +103,28 @@ export function askedAgain(suite: OptimisticSuite): void {
       await seen.mutate(comment, 'comment', { todo: 't1', body: 'Agreed', author: 'u9' });
       await until(() => expect(server.requests.slice(from)).toHaveLength(4));
       await sleep(30);
-      expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['CommentMutation', ...Array(3).fill('Authored_feedPagesQuery')]);
-      expect(new Set(log.filter((entry) => entry.reason === 'mutation').map((entry) => entry.cause?.rule))).toEqual(new Set(['link to User from Todo (User only named by the result)']));
+      expect(server.requests.slice(from).map((request) => request.operation)).toEqual([
+        'CommentMutation',
+        ...Array(3).fill('Authored_feedPagesQuery'),
+      ]);
+      expect(new Set(log.filter((entry) => entry.reason === 'mutation').map((entry) => entry.cause?.rule))).toEqual(
+        new Set(['link to User from Todo (User only named by the result)']),
+      );
       log.stop();
     });
   });
 
   describe('a query sent while a mutation runs', () => {
-    const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+    const caches = [
+      ['document cache', () => cacheExchange],
+      ['Graphcache', () => graphcache()],
+    ] as const;
     const strict = (tree: unknown) => (view.StrictMode ? h(view.StrictMode, null, tree) : tree);
     const addTodo: OperationArtifact = {
-      ...mutation('AddTodoMutation', 'mutation AddTodoMutation($text: String!) { addTodo(text: $text) { __typename id done } }'),
+      ...mutation(
+        'AddTodoMutation',
+        'mutation AddTodoMutation($text: String!) { addTodo(text: $text) { __typename id done } }',
+      ),
       entities: { Todo: { keys: ['id'], fields: ['done'] } },
     };
     function Limited({ limit }: { limit: number }) {
@@ -110,75 +146,106 @@ export function askedAgain(suite: OptimisticSuite): void {
     // `raw`: the app sends the mutation past tactiql (`client.mutation`): it runs all the same.
     // `abandoned`: another one it sent before is let go of before its answer: it runs no more
     // (urql tears no mutation down, and drops its answer).
-    const ways = [[false, false], [true, false], [true, true]] as const;
+    const ways = [
+      [false, false],
+      [true, false],
+      [true, true],
+    ] as const;
     for (const [cacheName, exchange] of caches) {
-      for (const [shape, viewOf, size] of shapes) for (const [raw, abandoned] of ways) {
-        it(`${cacheName}: ${shape} answered after the mutation${raw ? ' (client.mutation)' : ''}${abandoned ? ', another let go of' : ''} shows the server's data`, async () => {
-          const server = createServer();
-          const answer = gate();
-          const next = gate();
-          const never = gate();
-          server.hold = ({ operation, variables }) => (variables.text === 'abandoned' ? never.promise : operation === 'AddTodoMutation' ? answer.promise : variables[size] === 2 ? next.promise : undefined);
-          const client = server.client(exchange());
-          const render = (count: number) => view.render(strict(app(client, [viewOf(count), h(Mutator, { key: 'mutator' })])));
-          const log = requestLog(client);
-          let added: Promise<unknown> | undefined;
-          try {
-            render(1);
-            await until(() => expect(text()).toBe('t1:o'));
-            if (abandoned) {
-              const sent = server.requests.length;
-              const letGo = client.mutation(addTodo.document!, { text: 'abandoned' }).subscribe(() => {});
-              await until(() => expect(server.requests.length).toBe(sent + 1));
-              letGo.unsubscribe();
-              never.release();
-              await sleep(20);
+      for (const [shape, viewOf, size] of shapes)
+        for (const [raw, abandoned] of ways) {
+          it(`${cacheName}: ${shape} answered after the mutation${raw ? ' (client.mutation)' : ''}${abandoned ? ', another let go of' : ''} shows the server's data`, async () => {
+            const server = createServer();
+            const answer = gate();
+            const next = gate();
+            const never = gate();
+            server.hold = ({ operation, variables }) =>
+              variables.text === 'abandoned'
+                ? never.promise
+                : operation === 'AddTodoMutation'
+                  ? answer.promise
+                  : variables[size] === 2
+                    ? next.promise
+                    : undefined;
+            const client = server.client(exchange());
+            const render = (count: number) =>
+              view.render(strict(app(client, [viewOf(count), h(Mutator, { key: 'mutator' })])));
+            const log = requestLog(client);
+            let added: Promise<unknown> | undefined;
+            try {
+              render(1);
+              await until(() => expect(text()).toBe('t1:o'));
+              if (abandoned) {
+                const sent = server.requests.length;
+                const letGo = client.mutation(addTodo.document!, { text: 'abandoned' }).subscribe(() => {});
+                await until(() => expect(server.requests.length).toBe(sent + 1));
+                letGo.unsubscribe();
+                never.release();
+                await sleep(20);
+              }
+              added = raw
+                ? client.mutation(addTodo.document!, { text: 'new' }).toPromise()
+                : seen.mutate(addTodo, 'addTodo', { text: 'new' }, { refetch: false });
+              render(2);
+              // React keeps the suspended tree in the document, hidden.
+              await until(() => expect(text()).toMatch(/Loading$/));
+              answer.release();
+              await added;
+              next.release();
+              // The one let go of ran on the server: its row is first but one.
+              const shown = abandoned ? 't7:o t6:o' : 't6:o t1:o';
+              await until(() => expect(text()).toBe(shown));
+              await sleep(30);
+              expect(text()).toBe(shown);
+              // Asked again once at most, and only where Graphcache lost the answer. Graphcache
+              // asks for the same request at that moment too, and urql sends one of the two (the
+              // later replaces the earlier in its queue): the request that goes out keeps the
+              // reason it was asked again for, whichever operation carries it (request-tags.test.ts
+              // pins that). Under React's Suspense the remounted hook sends the query's request
+              // again too: sent before the one asked again, urql drops that one (one is in
+              // flight), which depends on when React renders.
+              const lines = log.lines.join('\n');
+              // An entry for every request the server saw: `network`, `failed` when Graphcache's
+              // answer had no data, or `cancelled` when urql let go of it after it went out (the
+              // view that read it went away); and no answer from the network without a request.
+              const queries = server.requests.filter((request) => request.operation !== 'AddTodoMutation').length;
+              const sent = log.filter(
+                (entry) => (entry.outcome === 'network' || entry.outcome === 'failed') && entry.kind !== 'mutation',
+              );
+              expect(sent.length, lines).toBeLessThanOrEqual(queries);
+              expect(
+                sent.length + log.filter((entry) => entry.outcome === 'cancelled' && entry.kind !== 'mutation').length,
+                lines,
+              ).toBeGreaterThanOrEqual(queries);
+              // Every request the log shows has an outcome once the screen settled: one urql let go
+              // of (the view that read it went away) is `cancelled`, whichever operation it went out under.
+              expect(log.filter((entry) => entry.kind !== 'mutation' && !entry.outcome).map(lineOf), lines).toEqual([]);
+              const again = sent.filter(
+                (entry) => entry.reason === 'stale' && (entry.cause as { name: string }).name === 'empty',
+              );
+              if (cacheName !== 'Graphcache') expect(again.length, lines).toBe(0);
+              // Graphcache saw the one let go of answered: whether it loses an answer depends on when.
+              else if (abandoned) expect(again.length, lines).toBeLessThanOrEqual(1);
+              else if (shape === 'a feed')
+                expect(again.map(lineOf), lines).toEqual([
+                  expect.stringMatching(/^page Feed_feedPagesQuery \(stale: empty\) after \d+$/),
+                ]);
+              else if (view.react)
+                expect(again.map(lineOf), lines).toEqual(
+                  again.length ? [expect.stringMatching(/^query TodosQuery \(stale: empty\) after \d+$/)] : [],
+                );
+              else
+                expect(again.map(lineOf), lines).toEqual([
+                  expect.stringMatching(/^query TodosQuery \(stale: empty\) after \d+$/),
+                ]);
+            } finally {
+              log.stop();
+              answer.release();
+              next.release();
+              await added?.catch(() => {});
             }
-            added = raw ? client.mutation(addTodo.document!, { text: 'new' }).toPromise() : seen.mutate(addTodo, 'addTodo', { text: 'new' }, { refetch: false });
-            render(2);
-            // React keeps the suspended tree in the document, hidden.
-            await until(() => expect(text()).toMatch(/Loading$/));
-            answer.release();
-            await added;
-            next.release();
-            // The one let go of ran on the server: its row is first but one.
-            const shown = abandoned ? 't7:o t6:o' : 't6:o t1:o';
-            await until(() => expect(text()).toBe(shown));
-            await sleep(30);
-            expect(text()).toBe(shown);
-            // Asked again once at most, and only where Graphcache lost the answer. Graphcache
-            // asks for the same request at that moment too, and urql sends one of the two (the
-            // later replaces the earlier in its queue): the request that goes out keeps the
-            // reason it was asked again for, whichever operation carries it (request-tags.test.ts
-            // pins that). Under React's Suspense the remounted hook sends the query's request
-            // again too: sent before the one asked again, urql drops that one (one is in
-            // flight), which depends on when React renders.
-            const lines = log.lines.join('\n');
-            // An entry for every request the server saw: `network`, `failed` when Graphcache's
-            // answer had no data, or `cancelled` when urql let go of it after it went out (the
-            // view that read it went away); and no answer from the network without a request.
-            const queries = server.requests.filter((request) => request.operation !== 'AddTodoMutation').length;
-            const sent = log.filter((entry) => (entry.outcome === 'network' || entry.outcome === 'failed') && entry.kind !== 'mutation');
-            expect(sent.length, lines).toBeLessThanOrEqual(queries);
-            expect(sent.length + log.filter((entry) => entry.outcome === 'cancelled' && entry.kind !== 'mutation').length, lines).toBeGreaterThanOrEqual(queries);
-            // Every request the log shows has an outcome once the screen settled: one urql let go
-            // of (the view that read it went away) is `cancelled`, whichever operation it went out under.
-            expect(log.filter((entry) => entry.kind !== 'mutation' && !entry.outcome).map(lineOf), lines).toEqual([]);
-            const again = sent.filter((entry) => entry.reason === 'stale' && (entry.cause as { name: string }).name === 'empty');
-            if (cacheName !== 'Graphcache') expect(again.length, lines).toBe(0);
-            // Graphcache saw the one let go of answered: whether it loses an answer depends on when.
-            else if (abandoned) expect(again.length, lines).toBeLessThanOrEqual(1);
-            else if (shape === 'a feed') expect(again.map(lineOf), lines).toEqual([expect.stringMatching(/^page Feed_feedPagesQuery \(stale: empty\) after \d+$/)]);
-            else if (view.react) expect(again.map(lineOf), lines).toEqual(again.length ? [expect.stringMatching(/^query TodosQuery \(stale: empty\) after \d+$/)] : []);
-            else expect(again.map(lineOf), lines).toEqual([expect.stringMatching(/^query TodosQuery \(stale: empty\) after \d+$/)]);
-          } finally {
-            log.stop();
-            answer.release();
-            next.release();
-            await added?.catch(() => {});
-          }
-        });
-      }
+          });
+        }
     }
 
     // A request sent while a mutation ran and let go of before its answer (the view went
@@ -189,7 +256,8 @@ export function askedAgain(suite: OptimisticSuite): void {
         const server = createServer();
         const answer = gate();
         const next = gate();
-        server.hold = ({ operation, variables }) => (operation === 'AddTodoMutation' ? answer.promise : variables.after === 't1' ? next.promise : undefined);
+        server.hold = ({ operation, variables }) =>
+          operation === 'AddTodoMutation' ? answer.promise : variables.after === 't1' ? next.promise : undefined;
         const client = server.client(exchange());
         let feed: Pages<Connection> | undefined;
         function Listed() {
@@ -199,7 +267,11 @@ export function askedAgain(suite: OptimisticSuite): void {
             (data) => (data as { todoPages: Connection }).todoPages,
             (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : null),
           );
-          return h('p', null, `${show(feed.pages.flatMap((page) => page.edges.map((edge) => edge.node)))}${feed.error ? ' !' : ''}`);
+          return h(
+            'p',
+            null,
+            `${show(feed.pages.flatMap((page) => page.edges.map((edge) => edge.node)))}${feed.error ? ' !' : ''}`,
+          );
         }
         const render = (children: unknown[]) => view.render(strict(app(client, children)));
         const pageTwo = () => server.requests.filter((request) => request.variables.after === 't1').length;
@@ -228,7 +300,10 @@ export function askedAgain(suite: OptimisticSuite): void {
           log.stop();
           // Page two's requests may be asked again by the feed's own rules (page one changed
           // since the mutation): not as an empty answer of Graphcache's.
-          expect(log.filter((entry) => entry.reason === 'stale' && entry.cause?.name === 'empty').map(lineOf), log.lines.join('\n')).toEqual([]);
+          expect(
+            log.filter((entry) => entry.reason === 'stale' && entry.cause?.name === 'empty').map(lineOf),
+            log.lines.join('\n'),
+          ).toEqual([]);
         } finally {
           answer.release();
           next.release();
@@ -246,10 +321,23 @@ export function askedAgain(suite: OptimisticSuite): void {
       const next = gate();
       const again = gate();
       server.hold = ({ operation, variables, after }) =>
-        operation === 'AddTodoMutation' ? answer.promise : variables.first === 2 ? (after === 0 ? next.promise : again.promise) : undefined;
+        operation === 'AddTodoMutation'
+          ? answer.promise
+          : variables.first === 2
+            ? after === 0
+              ? next.promise
+              : again.promise
+            : undefined;
       const client = server.client(graphcache());
       const render = (count: number, readers = 1) =>
-        view.render(strict(app(client, [...Array.from({ length: readers }, (_, index) => h(Paged, { key: `view${index}`, first: count })), h(Mutator, { key: 'mutator' })])));
+        view.render(
+          strict(
+            app(client, [
+              ...Array.from({ length: readers }, (_, index) => h(Paged, { key: `view${index}`, first: count })),
+              h(Mutator, { key: 'mutator' }),
+            ]),
+          ),
+        );
       const log = requestLog(client);
       let added: Promise<unknown> | undefined;
       try {
@@ -257,13 +345,19 @@ export function askedAgain(suite: OptimisticSuite): void {
         await until(() => expect(text()).toBe('t1:o'));
         added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { refetch: false });
         render(2);
-        await until(() => expect(server.requests.some(({ variables, after }) => variables.first === 2 && after === 0)).toBe(true));
+        await until(() =>
+          expect(server.requests.some(({ variables, after }) => variables.first === 2 && after === 0)).toBe(true),
+        );
         answer.release();
         await added;
         next.release();
         // The empty answer is asked again; while that request is held, a second reader mounts.
-        await until(() => expect(server.requests.some(({ variables, after }) => variables.first === 2 && after === 1)).toBe(true));
-        const asked = log.find((entry) => entry.reason === 'stale' && (entry.cause as { name: string }).name === 'empty')!;
+        await until(() =>
+          expect(server.requests.some(({ variables, after }) => variables.first === 2 && after === 1)).toBe(true),
+        );
+        const asked = log.find(
+          (entry) => entry.reason === 'stale' && (entry.cause as { name: string }).name === 'empty',
+        )!;
         client.readQuery(toDocument(feedQuery), { first: 2, after: null }, { requestPolicy: 'cache-only' });
         again.release();
         await until(() => expect(text()).toBe('t6:o t1:o'));

@@ -49,7 +49,14 @@ interface Issue {
 export function createServer() {
   const server = {
     issues: new Map<string, Issue & { comments: Comment[] }>(
-      ['1', '2'].map((id) => [id, { id, title: `issue ${id}`, comments: Array.from({ length: 6 }, (_, index) => ({ id: `${id}c${index + 1}`, body: `${id}c${index + 1}` })) }]),
+      ['1', '2'].map((id) => [
+        id,
+        {
+          id,
+          title: `issue ${id}`,
+          comments: Array.from({ length: 6 }, (_, index) => ({ id: `${id}c${index + 1}`, body: `${id}c${index + 1}` })),
+        },
+      ]),
     ),
     requests: [] as { operation: string; variables: Record<string, unknown> }[],
     /** Requests matching this wait until `release()`. */
@@ -76,20 +83,35 @@ export function createServer() {
       server.held.splice(index, 1)[0]!.go();
     },
     client(cache: boolean | Exchange = true, before?: Exchange): Client {
-      const exchanges = [...(cache === false ? [] : [cache === true ? cacheExchange : cache]), ...(before ? [before] : []), fetchExchange];
+      const exchanges = [
+        ...(cache === false ? [] : [cache === true ? cacheExchange : cache]),
+        ...(before ? [before] : []),
+        fetchExchange,
+      ];
       return new Client({ url: 'http://localhost/graphql', exchanges, fetch, preferGetMethod: false });
     },
   };
-  const connection = (issue: Issue & { comments: Comment[] }, { first, after }: { first: number; after?: string | null }) => {
+  const connection = (
+    issue: Issue & { comments: Comment[] },
+    { first, after }: { first: number; after?: string | null },
+  ) => {
     const start = after ? issue.comments.findIndex((comment) => comment.id === after) + 1 : 0;
     const slice = issue.comments.slice(start, start + first);
     return {
       edges: slice.map((node) => ({ cursor: node.id, node })),
-      pageInfo: { hasNextPage: start + first < issue.comments.length, endCursor: slice.at(-1)?.id ?? null, hasPreviousPage: start > 0, startCursor: slice[0]?.id ?? null },
+      pageInfo: {
+        hasNextPage: start + first < issue.comments.length,
+        endCursor: slice.at(-1)?.id ?? null,
+        hasPreviousPage: start > 0,
+        startCursor: slice[0]?.id ?? null,
+      },
     };
   };
   /** The comments reversed, read from their end: a `{ previous }` feed's list (see mirror.ts). */
-  const history = (issue: Issue & { comments: Comment[] }, { last, before }: { last: number; before?: string | null }) => {
+  const history = (
+    issue: Issue & { comments: Comment[] },
+    { last, before }: { last: number; before?: string | null },
+  ) => {
     const list = [...issue.comments].reverse();
     const found = before ? list.findIndex((comment) => comment.id === before) : -1;
     const end = found < 0 ? list.length : found;
@@ -97,23 +119,30 @@ export function createServer() {
     const slice = list.slice(start, end);
     return {
       edges: slice.map((node) => ({ cursor: node.id, node })),
-      pageInfo: { hasNextPage: false, endCursor: slice.at(-1)?.id ?? null, hasPreviousPage: start > 0, startCursor: slice[0]?.id ?? null },
+      pageInfo: {
+        hasNextPage: false,
+        endCursor: slice.at(-1)?.id ?? null,
+        hasPreviousPage: start > 0,
+        startCursor: slice[0]?.id ?? null,
+      },
     };
   };
   const issueOf = (id: string) => {
     const issue = server.issues.get(id);
-    return issue && {
-      __typename: 'Issue',
-      id: issue.id,
-      title: issue.title,
-      comments: (args: { first: number; after?: string | null }) => connection(issue, args),
-      list: ({ offset, limit }: { offset: number; limit: number }) => issue.comments.slice(offset, offset + limit),
-      history: (args: { last: number; before?: string | null }) => history(issue, args),
-      tail: ({ skip, limit }: { skip: number; limit: number }) => {
-        const list = [...issue.comments].reverse();
-        return list.slice(Math.max(0, list.length - skip - limit), Math.max(0, list.length - skip));
-      },
-    };
+    return (
+      issue && {
+        __typename: 'Issue',
+        id: issue.id,
+        title: issue.title,
+        comments: (args: { first: number; after?: string | null }) => connection(issue, args),
+        list: ({ offset, limit }: { offset: number; limit: number }) => issue.comments.slice(offset, offset + limit),
+        history: (args: { last: number; before?: string | null }) => history(issue, args),
+        tail: ({ skip, limit }: { skip: number; limit: number }) => {
+          const list = [...issue.comments].reverse();
+          return list.slice(Math.max(0, list.length - skip - limit), Math.max(0, list.length - skip));
+        },
+      }
+    );
   };
   const rootValue = {
     issue: ({ id }: { id: string }) => issueOf(id),
@@ -124,8 +153,10 @@ export function createServer() {
       history: (args: { last: number; before?: string | null }) => history(server.issues.get(id)!, args),
     }),
     allComments: ({ id }: { id: string }) => server.issues.get(id)!.comments,
-    rootComments: ({ id, ...args }: { id: string; first: number; after?: string | null }) => connection(server.issues.get(id)!, args),
-    rootHistory: ({ id, ...args }: { id: string; last: number; before?: string | null }) => history(server.issues.get(id)!, args),
+    rootComments: ({ id, ...args }: { id: string; first: number; after?: string | null }) =>
+      connection(server.issues.get(id)!, args),
+    rootHistory: ({ id, ...args }: { id: string; last: number; before?: string | null }) =>
+      history(server.issues.get(id)!, args),
     addComment: ({ issueId, body }: { issueId: string; body: string }) => {
       const comment = { id: `${issueId}c${server.issues.get(issueId)!.comments.length + 1}`, body };
       if (server.addAt === 'end') server.issues.get(issueId)!.comments.push(comment);
@@ -151,14 +182,21 @@ export function createServer() {
     },
   };
   const fetch = async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
-    const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
+    const body = JSON.parse(String(init?.body)) as {
+      query: string;
+      operationName: string;
+      variables?: Record<string, unknown>;
+    };
     const variables = body.variables ?? {};
     server.requests.push({ operation: body.operationName, variables });
     server.arrived(body.operationName);
-    if (server.hold(body.operationName, variables)) await new Promise<void>((go) => server.held.push({ operation: body.operationName, go }));
+    if (server.hold(body.operationName, variables))
+      await new Promise<void>((go) => server.held.push({ operation: body.operationName, go }));
     else await new Promise((resolve) => setTimeout(resolve, 3));
-    if (body.query.trimStart().startsWith('mutation') && server.failMutations) return Response.json({ errors: [{ message: 'The mutation failed' }] });
-    if (!body.query.trimStart().startsWith('mutation') && server.emptyIf(body.operationName, variables)) return Response.json({ data: null });
+    if (body.query.trimStart().startsWith('mutation') && server.failMutations)
+      return Response.json({ errors: [{ message: 'The mutation failed' }] });
+    if (!body.query.trimStart().startsWith('mutation') && server.emptyIf(body.operationName, variables))
+      return Response.json({ data: null });
     if (!body.query.trimStart().startsWith('mutation') && server.fail > 0) {
       server.fail--;
       return Response.json({ errors: [{ message: 'The server is down' }] });
@@ -169,7 +207,8 @@ export function createServer() {
       rootValue,
       variableValues: variables,
       fieldResolver(source, args, context, info) {
-        if (info.fieldName === 'note' && server.failNoteFor === (source as Comment).id) throw new Error('note resolver failed');
+        if (info.fieldName === 'note' && server.failNoteFor === (source as Comment).id)
+          throw new Error('note resolver failed');
         const value = (source as Record<string, unknown>)[info.fieldName];
         return typeof value === 'function' ? value.call(source, args, context, info) : value;
       },
@@ -190,10 +229,14 @@ export const query = (name: string, document: string, more: Partial<OperationArt
   ...more,
 });
 
-export const CONNECTION = '{ __typename edges { __typename cursor node { __typename id body } } pageInfo { __typename hasNextPage endCursor } }';
+export const CONNECTION =
+  '{ __typename edges { __typename cursor node { __typename id body } } pageInfo { __typename hasNextPage endCursor } }';
 
 /** `startQuery().issue({ id })` with `<IssueComments issue={issue} />`: page one of the comments rides along. */
-export const issueQuery = query('IssueQuery', `query IssueQuery($id: ID!) { issue(id: $id) { __typename id title comments_k: comments(after: null, first: 2) ${CONNECTION} } }`);
+export const issueQuery = query(
+  'IssueQuery',
+  `query IssueQuery($id: ID!) { issue(id: $id) { __typename id title comments_k: comments(after: null, first: 2) ${CONNECTION} } }`,
+);
 
 /** The pages operation: the same page function under `node(id:)`. */
 export const pagesQuery = query(
@@ -203,7 +246,10 @@ export const pagesQuery = query(
 );
 
 /** An offset-paginated list: its next parameter does not change when items move. */
-export const listParent = query('ListQuery', 'query ListQuery($id: ID!) { issue(id: $id) { __typename id title list_k: list(limit: 2, offset: 0) { __typename id body } } }');
+export const listParent = query(
+  'ListQuery',
+  'query ListQuery($id: ID!) { issue(id: $id) { __typename id title list_k: list(limit: 2, offset: 0) { __typename id body } } }',
+);
 export const listPages = query(
   'IssueList_feedPagesQuery',
   'query IssueList_feedPagesQuery($offset: Int!, $id: ID!) { node(id: $id) { __typename ... on Issue { id list_k: list(limit: 2, offset: $offset) { __typename id body } } } }',
@@ -221,7 +267,8 @@ export const editComment: OperationArtifact = {
   kind: 'mutation',
   name: 'EditMutation',
   id: 'EditMutation',
-  document: 'mutation EditMutation($id: ID!, $body: String!) { editComment(id: $id, body: $body) { __typename id body } }',
+  document:
+    'mutation EditMutation($id: ID!, $body: String!) { editComment(id: $id, body: $body) { __typename id body } }',
   typenames: ['Comment'],
   entities: { Comment: { keys: ['id'], fields: ['body'] } },
   optimistic: { keys: { Comment: ['id'] } },
@@ -232,7 +279,8 @@ export const addComment: OperationArtifact = {
   kind: 'mutation',
   name: 'AddMutation',
   id: 'AddMutation',
-  document: 'mutation AddMutation($issueId: ID!, $body: String!) { addComment(issueId: $issueId, body: $body) { __typename id body } }',
+  document:
+    'mutation AddMutation($issueId: ID!, $body: String!) { addComment(issueId: $issueId, body: $body) { __typename id body } }',
   typenames: ['Comment'],
   entities: { Comment: { keys: ['id'], fields: ['body'] } },
 };
@@ -257,13 +305,23 @@ export const withListQuery = query(
  * document), and each query that selects its page one carries a route to it, with a pages
  * operation that walks the same path (`derivedRoutes` in the compiler's link.ts).
  */
-export const derivedFeed = { kind: 'query', name: 'Comments_feedPagesQuery', feed: { path: [], keys: ['id'], type: 'Issue', via: 'path' } } as unknown as OperationArtifact;
-const derivedPages = (name: string, path: string, field: string, variables: string) => query(
-  name,
-  `query ${name}($after: String${variables}) { ${path} { __typename id comments_k: comments(after: $after, first: 2) ${CONNECTION} } }`,
-  { feed: { path: [field], keys: ['id'], type: 'Issue', via: 'path' } },
+export const derivedFeed = {
+  kind: 'query',
+  name: 'Comments_feedPagesQuery',
+  feed: { path: [], keys: ['id'], type: 'Issue', via: 'path' },
+} as unknown as OperationArtifact;
+const derivedPages = (name: string, path: string, field: string, variables: string) =>
+  query(
+    name,
+    `query ${name}($after: String${variables}) { ${path} { __typename id comments_k: comments(after: $after, first: 2) ${CONNECTION} } }`,
+    { feed: { path: [field], keys: ['id'], type: 'Issue', via: 'path' } },
+  );
+const derivedIssuePages = derivedPages(
+  'DerivedIssue_Comments_feedPagesQuery',
+  'issue_k: issue(id: $id_)',
+  'issue_k',
+  ', $id_: ID!',
 );
-const derivedIssuePages = derivedPages('DerivedIssue_Comments_feedPagesQuery', 'issue_k: issue(id: $id_)', 'issue_k', ', $id_: ID!');
 export const derivedIssue = query(
   'DerivedIssueQuery',
   `query DerivedIssueQuery($id: ID!) { issue_k: issue(id: $id) { __typename id title comments_k: comments(after: null, first: 2) ${CONNECTION} } }`,
@@ -276,10 +334,12 @@ export const pairQuery = query(
   'PairQuery',
   `query PairQuery($left: ID!, $right: ID!) { left: issue(id: $left) { __typename id title comments_k: comments(after: null, first: 2) ${CONNECTION} } ` +
     `right: issue(id: $right) { __typename id title comments_k: comments(after: null, first: 2) ${CONNECTION} } }`,
-  { routes: [
-    { feed: derivedFeed.name, path: ['left'], bind: { left: 'left' }, pages: leftPages },
-    { feed: derivedFeed.name, path: ['right'], bind: { right: 'right' }, pages: rightPages },
-  ] },
+  {
+    routes: [
+      { feed: derivedFeed.name, path: ['left'], bind: { left: 'left' }, pages: leftPages },
+      { feed: derivedFeed.name, path: ['right'], bind: { right: 'right' }, pages: rightPages },
+    ],
+  },
 );
 /** A relation that moves: `current` is whichever issue the server says now. */
 const currentPages = derivedPages('Current_Comments_feedPagesQuery', 'current', 'current', '');
@@ -298,7 +358,16 @@ export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve
 
 /** The nested feeds' operations for the mirrored list (see mirror.ts): `history`, `tail`, `rootHistory`. */
 export const mirrorNested = mirrorWith([
-  [/(\b\w+: )?comments\(after: ([^,)]+), first: (\w+)\)/g, (alias, after, first) => `${alias ?? 'comments: '}history(before: ${after}, last: ${first})`],
-  [/(\b\w+: )?list\(limit: (\w+), offset: ([^,)]+)\)/g, (alias, limit, offset) => `${alias ?? 'list: '}tail(limit: ${limit}, skip: ${offset})`],
-  [/(\b\w+: )?rootComments\(id: (\$\w+), first: (\w+), after: ([^,)]+)\)/g, (alias, id, first, after) => `${alias ?? 'rootComments: '}rootHistory(id: ${id}, last: ${first}, before: ${after})`],
+  [
+    /(\b\w+: )?comments\(after: ([^,)]+), first: (\w+)\)/g,
+    (alias, after, first) => `${alias ?? 'comments: '}history(before: ${after}, last: ${first})`,
+  ],
+  [
+    /(\b\w+: )?list\(limit: (\w+), offset: ([^,)]+)\)/g,
+    (alias, limit, offset) => `${alias ?? 'list: '}tail(limit: ${limit}, skip: ${offset})`,
+  ],
+  [
+    /(\b\w+: )?rootComments\(id: (\$\w+), first: (\w+), after: ([^,)]+)\)/g,
+    (alias, id, first, after) => `${alias ?? 'rootComments: '}rootHistory(id: ${id}, last: ${first}, before: ${after})`,
+  ],
 ]);

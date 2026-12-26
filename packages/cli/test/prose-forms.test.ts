@@ -24,7 +24,8 @@ import { expect, it } from 'vitest';
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 /** What inline code names an option form: an option of a mutation, a subscription or the config, or an object by its type. */
-const FORM = /^\{?\s*(context|optimistic|patch|refetch|remove|insert|into|from|value|edge|at|pause)\??:\s|^\{\s*__typename:/;
+const FORM =
+  /^\{?\s*(context|optimistic|patch|refetch|remove|insert|into|from|value|edge|at|pause)\??:\s|^\{\s*__typename:/;
 /** Inline code that reads as a form and is not one: the request log's words for a reason (`refetch: retry`, `refetch: ['Ticket'] names Ticket`), a type (`{ value: Row }`). */
 const NOT_OPTIONS = new Set(['refetch: retry', "refetch: ['Ticket'] names Ticket", '{ value: Row }']);
 
@@ -96,8 +97,10 @@ const ANY = /^(\.\.\.|…)$/;
 function shape(raw: string): Shape {
   const text = raw.trim();
   if (ANY.test(text)) return { kind: 'any' };
-  if (text.startsWith('{') && closing(text, 0) === text.length - 1) return { kind: 'object', entries: split(text.slice(1, -1)).map(entry) };
-  if (text.startsWith('[') && closing(text, 0) === text.length - 1) return { kind: 'array', items: split(text.slice(1, -1)).map(shape) };
+  if (text.startsWith('{') && closing(text, 0) === text.length - 1)
+    return { kind: 'object', entries: split(text.slice(1, -1)).map(entry) };
+  if (text.startsWith('[') && closing(text, 0) === text.length - 1)
+    return { kind: 'array', items: split(text.slice(1, -1)).map(shape) };
   if (/^'[^']*'$|^"[^"]*"$/.test(text)) return { kind: 'string', text: text.slice(1, -1) };
   if (text === 'true' || text === 'false') return { kind: 'boolean', text };
   return { kind: 'expression', text: text.replace(/\s+/g, ' ') };
@@ -140,7 +143,9 @@ function covers(form: Shape, code: Shape): boolean {
   return form.entries.every((each) => {
     if ('spread' in each) return true;
     if ('other' in each) return false;
-    const found = entries.find((one) => 'key' in one && one.key === each.key) as Extract<Entry, { key: string }> | undefined;
+    const found = entries.find((one) => 'key' in one && one.key === each.key) as
+      | Extract<Entry, { key: string }>
+      | undefined;
     if (!found) return false;
     if ('shorthand' in each) return true;
     return covers(each.value, 'shorthand' in found ? { kind: 'expression', text: found.key } : found.value);
@@ -152,7 +157,8 @@ function parse(text: string): { key?: string; value: Shape } | undefined {
   const whole = shape(text);
   if (whole.kind === 'object' && whole.entries.length === 1) {
     const only = whole.entries[0]!;
-    if ('key' in only && only.key !== '__typename') return { key: only.key, value: 'shorthand' in only ? { kind: 'any' } : only.value };
+    if ('key' in only && only.key !== '__typename')
+      return { key: only.key, value: 'shorthand' in only ? { kind: 'any' } : only.value };
   }
   if (whole.kind === 'object') return { value: whole };
   const named = /^([\w$]+)\??\s*:\s*([\s\S]*)$/.exec(text.trim());
@@ -180,13 +186,25 @@ function shows(code: string, form: { key?: string; value: Shape }): boolean {
 
 /** The code of the blocks of some markdown that compile: ```ts and ```tsx without an info string. */
 const compiled = (markdown: string) =>
-  [...markdown.matchAll(/```(tsx|ts)([^\n]*)\n([\s\S]*?)```/g)].filter((block) => !block[2]!.trim()).map((block) => block[3]!).join('\n');
+  [...markdown.matchAll(/```(tsx|ts)([^\n]*)\n([\s\S]*?)```/g)]
+    .filter((block) => !block[2]!.trim())
+    .map((block) => block[3]!)
+    .join('\n');
 
 /** The README and every file of the guide, by `## ` section, with the code of the blocks that compile. */
-const files = ['README.md', ...readdirSync(join(repo, 'docs', 'guide')).filter((name) => name.endsWith('.md')).sort().map((name) => `docs/guide/${name}`)];
+const files = [
+  'README.md',
+  ...readdirSync(join(repo, 'docs', 'guide'))
+    .filter((name) => name.endsWith('.md'))
+    .sort()
+    .map((name) => `docs/guide/${name}`),
+];
 const texts = new Map(files.map((file) => [file, readFileSync(join(repo, file), 'utf8')]));
 const sections = files.flatMap((file) =>
-  texts.get(file)!.split(/\n(?=## )/).map((text) => ({ file, prose: text.replace(/```[\s\S]*?```/g, ''), code: compiled(text) })),
+  texts
+    .get(file)!
+    .split(/\n(?=## )/)
+    .map((text) => ({ file, prose: text.replace(/```[\s\S]*?```/g, ''), code: compiled(text) })),
 );
 const everywhere = sections.map((section) => section.code).join('\n');
 
@@ -195,7 +213,11 @@ function headingsOf(markdown: string): { anchor: string; level: number; at: numb
   const seen = new Map<string, number>();
   const unfenced = markdown.replace(/```[\s\S]*?```/g, (block) => ' '.repeat(block.length));
   return [...unfenced.matchAll(/^(#{1,6}) (.+)$/gm)].map((match) => {
-    const base = match[2]!.replace(/`/g, '').replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, '').toLowerCase().replace(/ /g, '-');
+    const base = match[2]!
+      .replace(/`/g, '')
+      .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, '')
+      .toLowerCase()
+      .replace(/ /g, '-');
     const count = seen.get(base) ?? 0;
     seen.set(base, count + 1);
     return { anchor: count ? `${base}-${count}` : base, level: match[1]!.length, at: match.index };
@@ -238,7 +260,9 @@ const found = sections.flatMap((section) =>
     .map((match) => ({
       ...section,
       text: match[1]!,
-      links: [...sentenceAt(section.prose, match.index).matchAll(/\]\(([^)\s]+)\)/g)].map((link) => linked(section.file, link[1]!)),
+      links: [...sentenceAt(section.prose, match.index).matchAll(/\]\(([^)\s]+)\)/g)].map((link) =>
+        linked(section.file, link[1]!),
+      ),
     })),
 );
 
@@ -300,7 +324,8 @@ it('shows each in a block that compiles, of its section or of one its sentence l
 });
 
 it('reads a form by its shape', () => {
-  const code = "mutation.addTodo({ text }, { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text }, at: 'end' }, refetch: false });";
+  const code =
+    "mutation.addTodo({ text }, { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text }, at: 'end' }, refetch: false });";
   const holds = (text: string) => shows(code, parse(text)!);
   expect(holds('refetch: false')).toBe(true);
   expect(holds("refetch: ['Todo']")).toBe(false);

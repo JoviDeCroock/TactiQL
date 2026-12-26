@@ -24,20 +24,27 @@ const names = readdirSync(examples).filter((name) => existsSync(join(examples, n
 
 /** The commands a README pastes the output of, with that output. */
 function pasted(readme: string): { args: string[]; text: string }[] {
-  return [...readme.matchAll(/<!-- \$ tactiql ([^\n]*?) -->\n```\w*\n([\s\S]*?)```/g)].map((match) => ({ args: match[1]!.split(' '), text: match[2]! }));
+  return [...readme.matchAll(/<!-- \$ tactiql ([^\n]*?) -->\n```\w*\n([\s\S]*?)```/g)].map((match) => ({
+    args: match[1]!.split(' '),
+    text: match[2]!,
+  }));
 }
 
 /** The `print --fixture` outputs a test module pastes, with the command's arguments. */
 function pastedFixtures(source: string): { args: string[]; text: string }[] {
-  return [...source.matchAll(/^\/\/ \$ tactiql (print --fixture [^\n]+)\n([\s\S]*?)\n\/\/ \(end of what it prints\)$/gm)]
-    .map((match) => ({ args: match[1]!.split(' '), text: match[2]! }));
+  return [
+    ...source.matchAll(/^\/\/ \$ tactiql (print --fixture [^\n]+)\n([\s\S]*?)\n\/\/ \(end of what it prints\)$/gm),
+  ].map((match) => ({ args: match[1]!.split(' '), text: match[2]! }));
 }
 
 /** Links to files, relative to the README: `path`, `path#L3`, `path#L3-L9`; not to the web, not to anchors alone. */
 function links(readme: string): { path: string; from?: number; to?: number }[] {
   return [...readme.matchAll(/\]\(([^)\s#]+)(?:#L(\d+)(?:-L(\d+))?)?\)/g)]
     .filter((match) => !/^[a-z]+:/.test(match[1]!))
-    .map((match) => ({ path: match[1]!, ...(match[2] ? { from: Number(match[2]), to: Number(match[3] ?? match[2]) } : {}) }));
+    .map((match) => ({
+      path: match[1]!,
+      ...(match[2] ? { from: Number(match[2]), to: Number(match[3] ?? match[2]) } : {}),
+    }));
 }
 
 function checkLinks(base: string, readme: string) {
@@ -61,20 +68,29 @@ describe.each(names)('examples/%s/README.md', (name) => {
 
   const testDir = join(root, 'test');
   const pastes = existsSync(testDir)
-    ? readdirSync(testDir).filter((file) => /\.tsx?$/.test(file)).flatMap((file) =>
-      pastedFixtures(readFileSync(join(testDir, file), 'utf8')).map((paste) => [`${paste.args.join(' ')} (test/${file})`, paste] as const))
+    ? readdirSync(testDir)
+        .filter((file) => /\.tsx?$/.test(file))
+        .flatMap((file) =>
+          pastedFixtures(readFileSync(join(testDir, file), 'utf8')).map(
+            (paste) => [`${paste.args.join(' ')} (test/${file})`, paste] as const,
+          ),
+        )
     : [];
-  if (pastes.length) it.each(pastes)('a test pastes what tactiql %s prints', async (_command, paste) => {
-    const result = await runCli(root, paste.args);
-    expect(result.stderr).toBe('');
-    expect(result.stdout.trimEnd()).toBe(paste.text.trimEnd());
-  });
+  if (pastes.length)
+    it.each(pastes)('a test pastes what tactiql %s prints', async (_command, paste) => {
+      const result = await runCli(root, paste.args);
+      expect(result.stderr).toBe('');
+      expect(result.stdout.trimEnd()).toBe(paste.text.trimEnd());
+    });
 
-  it.each(pasted(readme).map((block) => [block.args.join(' '), block] as const))('pastes what tactiql %s prints', async (_command, block) => {
-    const result = await runCli(root, block.args);
-    expect(result.stderr).toBe('');
-    expect(result.stdout.trimEnd()).toBe(block.text.trimEnd());
-  });
+  it.each(pasted(readme).map((block) => [block.args.join(' '), block] as const))(
+    'pastes what tactiql %s prints',
+    async (_command, block) => {
+      const result = await runCli(root, block.args);
+      expect(result.stderr).toBe('');
+      expect(result.stdout.trimEnd()).toBe(block.text.trimEnd());
+    },
+  );
 });
 
 it("the guide's examples table and feature index link to files that exist", () => {
@@ -86,9 +102,13 @@ it("the guide's examples table and feature index link to files that exist", () =
 });
 
 it("the CLI guide's tactiql usage output is the todos README's, which the README's test runs", () => {
-  const readme = pasted(readFileSync(join(examples, 'todos', 'README.md'), 'utf8')).find((block) => block.args.join(' ') === 'usage Todo');
+  const readme = pasted(readFileSync(join(examples, 'todos', 'README.md'), 'utf8')).find(
+    (block) => block.args.join(' ') === 'usage Todo',
+  );
   expect(readme, 'the todos README pastes tactiql usage Todo').toBeDefined();
-  const guide = /```\n\$ tactiql usage Todo\n([\s\S]*?)```/.exec(readFileSync(join(repo, 'docs', 'guide', 'cli.md'), 'utf8'));
+  const guide = /```\n\$ tactiql usage Todo\n([\s\S]*?)```/.exec(
+    readFileSync(join(repo, 'docs', 'guide', 'cli.md'), 'utf8'),
+  );
   expect(guide, 'docs/guide/cli.md shows tactiql usage Todo').not.toBeNull();
   expect(guide![1]).toBe(readme!.text);
 });

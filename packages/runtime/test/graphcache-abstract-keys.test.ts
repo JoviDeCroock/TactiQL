@@ -52,7 +52,10 @@ let document: string;
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'tactiql-actor-keys-'));
   mkdirSync(join(root, 'src'));
-  copyFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'compiler', 'test', 'fixtures', 'app', 'tsconfig.json'), join(root, 'tsconfig.json'));
+  copyFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'compiler', 'test', 'fixtures', 'app', 'tsconfig.json'),
+    join(root, 'tsconfig.json'),
+  );
   writeFileSync(join(root, 'schema.graphql'), SDL);
   writeFileSync(join(root, 'src', 'IssueAuthor.tsx'), component);
   const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
@@ -72,11 +75,19 @@ async function run(source: string) {
   vi.resetModules();
   const { normalizedCache: cacheExchange } = await import('../src/graphcache.ts');
   const code = generateGraphcacheModule(SchemaModel.fromSDL(SDL), { keyFields: ['id'], schema: false });
-  const { graphcache } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`);
+  const { graphcache } = await import(
+    `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`
+  );
   const client = new Client({
     url: 'http://localhost/graphql',
     preferGetMethod: false,
-    exchanges: [cacheExchange({ ...graphcache, resolvers: { Query: { node: (_: unknown, args: { id: string }) => ({ __typename: 'Bot', id: args.id }) } } }), fetchExchange],
+    exchanges: [
+      cacheExchange({
+        ...graphcache,
+        resolvers: { Query: { node: (_: unknown, args: { id: string }) => ({ __typename: 'Bot', id: args.id }) } },
+      }),
+      fetchExchange,
+    ],
     fetch: async (_url, init) => {
       const { query, variables } = JSON.parse(String(init!.body));
       return Response.json(await graphql({ schema: executable, source: query, variableValues: variables, rootValue }));
@@ -85,7 +96,13 @@ async function run(source: string) {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   try {
     const issue = await client.query(gql(source), { owner: 'urql-graphql', name: 'urql' }).toPromise();
-    const byId = await client.query(gql`query BotById { node(id: "b1") { __typename id ... on Actor { login } } }`, {}, { requestPolicy: 'cache-only' }).toPromise();
+    const byId = await client
+      .query(
+        gql`query BotById { node(id: "b1") { __typename id ... on Actor { login } } }`,
+        {},
+        { requestPolicy: 'cache-only' },
+      )
+      .toPromise();
     const invalidKey = warn.mock.calls.map((call) => String(call[0])).filter((message) => /Invalid key/.test(message));
     return { issue: issue.data, byId: byId.data, invalidKey };
   } finally {
@@ -95,7 +112,9 @@ async function run(source: string) {
 
 describe('Graphcache and an interface without id (GitHub: an issue whose author is a Bot)', () => {
   it('the document selects the key of every type the author can be', () => {
-    expect(document).toContain('    author {\n        __typename\n        login\n        ... on Node {\n          __typename\n          id\n        }\n        ... on User {');
+    expect(document).toContain(
+      '    author {\n        __typename\n        login\n        ... on Node {\n          __typename\n          id\n        }\n        ... on User {',
+    );
     expect(before()).not.toContain('... on Node');
   });
 

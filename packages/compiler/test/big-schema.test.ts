@@ -4,7 +4,18 @@
  * generations of the module, counted), and the bytes of the document and artifact of four small
  * operations at its abstract positions, and of a route's pages and a part's retry.
  */
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -75,10 +86,22 @@ beforeAll(() => {
   symlinkSync(join(import.meta.dirname, '..', '..', 'runtime'), join(root, 'node_modules', '@tactiql', 'runtime'));
   mkdirSync(join(root, 'src'));
   writeFileSync(join(root, 'schema.graphql'), schema.sdl);
-  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-    compilerOptions: { target: 'es2023', module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', strict: true, noEmit: true, skipLibCheck: true, types: [] },
-    include: ['src'],
-  }));
+  writeFileSync(
+    join(root, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        target: 'es2023',
+        module: 'esnext',
+        moduleResolution: 'bundler',
+        jsx: 'preserve',
+        strict: true,
+        noEmit: true,
+        skipLibCheck: true,
+        types: [],
+      },
+      include: ['src'],
+    }),
+  );
   writeFileSync(join(root, 'src', 'shapes.ts'), SHAPES);
   writeFileSync(join(root, 'src', 'routes.tsx'), ROUTES);
   config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' });
@@ -86,10 +109,16 @@ beforeAll(() => {
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 /** The work counted while `run` runs. */
-async function counted<T>(run: () => T | Promise<T>): Promise<{ result: T; schemaBuilds: number; generations: number }> {
+async function counted<T>(
+  run: () => T | Promise<T>,
+): Promise<{ result: T; schemaBuilds: number; generations: number }> {
   const before = { ...codegenWork };
   const result = await run();
-  return { result, schemaBuilds: codegenWork.schemaBuilds - before.schemaBuilds, generations: codegenWork.generations - before.generations };
+  return {
+    result,
+    schemaBuilds: codegenWork.schemaBuilds - before.schemaBuilds,
+    generations: codegenWork.generations - before.generations,
+  };
 }
 
 describe('a schema of GitHub’s size', () => {
@@ -102,71 +131,106 @@ describe('a schema of GitHub’s size', () => {
     const src = join(import.meta.dirname, '..', 'src');
     const modules = [...codegenModules().keys()].map((file) => relative(src, file).replaceAll('\\', '/'));
     expect(modules[0]).toBe('schema/codegen.ts');
-    expect(modules).toEqual(expect.arrayContaining(['schema/companions.ts', 'schema/directives.ts', 'analysis/optimistic.ts', 'diagnostics/registry-1000.ts', 'shared/nearest-names.ts', 'shared/source-text.ts']));
+    expect(modules).toEqual(
+      expect.arrayContaining([
+        'schema/companions.ts',
+        'schema/directives.ts',
+        'analysis/optimistic.ts',
+        'diagnostics/registry-1000.ts',
+        'shared/nearest-names.ts',
+        'shared/source-text.ts',
+      ]),
+    );
   });
 
-  it('a start builds the schema once and generates the module only when what it is made from, or the file, changed; a check does neither', async () => {
-    const first = await counted(() => Compiler.create(config));
-    expect([first.schemaBuilds, first.generations]).toEqual([1, 1]);
-    const checked = await counted(() => first.result.check());
-    expect([checked.schemaBuilds, checked.generations]).toEqual([0, 0]);
-    expect(checked.result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
-    first.result.close();
+  it(
+    'a start builds the schema once and generates the module only when what it is made from, or the file, changed; a check does neither',
+    async () => {
+      const first = await counted(() => Compiler.create(config));
+      expect([first.schemaBuilds, first.generations]).toEqual([1, 1]);
+      const checked = await counted(() => first.result.check());
+      expect([checked.schemaBuilds, checked.generations]).toEqual([0, 0]);
+      expect(checked.result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
+      first.result.close();
 
-    // The same schema, options and codegen, and the file as it was written: nothing to generate.
-    const again = await counted(() => Compiler.create(config));
-    expect([again.schemaBuilds, again.generations]).toEqual([1, 0]);
-    again.result.close();
+      // The same schema, options and codegen, and the file as it was written: nothing to generate.
+      const again = await counted(() => Compiler.create(config));
+      expect([again.schemaBuilds, again.generations]).toEqual([1, 0]);
+      again.result.close();
 
-    // A module edited by hand is generated again at the next start, and `tactiql codegen --check` always compares in full.
-    const written = readFileSync(config.output, 'utf8');
-    appendFileSync(config.output, '\nexport const edited = 1;\n');
-    expect(staleGeneratedFiles(config)).toEqual([config.output]);
-    const edited = await counted(() => Compiler.create(config));
-    expect([edited.schemaBuilds, edited.generations]).toEqual([1, 1]);
-    expect(readFileSync(config.output, 'utf8')).toBe(written);
-    edited.result.close();
+      // A module edited by hand is generated again at the next start, and `tactiql codegen --check` always compares in full.
+      const written = readFileSync(config.output, 'utf8');
+      appendFileSync(config.output, '\nexport const edited = 1;\n');
+      expect(staleGeneratedFiles(config)).toEqual([config.output]);
+      const edited = await counted(() => Compiler.create(config));
+      expect([edited.schemaBuilds, edited.generations]).toEqual([1, 1]);
+      expect(readFileSync(config.output, 'utf8')).toBe(written);
+      edited.result.close();
 
-    // Another schema is another module. Writing its record drops the record of a module that is gone.
-    const records = join(root, 'node_modules', '.cache', 'tactiql');
-    writeFileSync(join(records, 'gone.json'), JSON.stringify({ inputs: 'x', files: { [join(root, 'gone', 'graphql.ts')]: 'x' } }));
-    appendFileSync(join(root, 'schema.graphql'), '\ntype Extra {\n  name: String\n}\n');
-    const changed = await counted(() => Compiler.create(config));
-    expect([changed.schemaBuilds, changed.generations]).toEqual([1, 1]);
-    expect(readFileSync(config.output, 'utf8')).toContain('export type Extra = {');
-    expect(readdirSync(records)).toHaveLength(1);
-    expect(existsSync(join(records, 'gone.json'))).toBe(false);
-    changed.result.close();
-    writeFileSync(join(root, 'schema.graphql'), schema.sdl);
-  }, compileLimit(8));
+      // Another schema is another module. Writing its record drops the record of a module that is gone.
+      const records = join(root, 'node_modules', '.cache', 'tactiql');
+      writeFileSync(
+        join(records, 'gone.json'),
+        JSON.stringify({ inputs: 'x', files: { [join(root, 'gone', 'graphql.ts')]: 'x' } }),
+      );
+      appendFileSync(join(root, 'schema.graphql'), '\ntype Extra {\n  name: String\n}\n');
+      const changed = await counted(() => Compiler.create(config));
+      expect([changed.schemaBuilds, changed.generations]).toEqual([1, 1]);
+      expect(readFileSync(config.output, 'utf8')).toContain('export type Extra = {');
+      expect(readdirSync(records)).toHaveLength(1);
+      expect(existsSync(join(records, 'gone.json'))).toBe(false);
+      changed.result.close();
+      writeFileSync(join(root, 'schema.graphql'), schema.sdl);
+    },
+    compileLimit(8),
+  );
 
-  it('the document and artifact of an operation at an abstract position, and the module\'s lists of types, stay within their budget', async () => {
-    const compiler = await Compiler.create(config);
-    try {
-      const declared = declarationsIn(compiler.transform(join(root, 'src', 'shapes.ts'))!.code ?? '');
-      const artifacts = measured(declared);
-      expect(Object.keys(artifacts).sort()).toEqual([`shapes_act_${schema.mutation}Mutation`, 'shapes_nodeTitleQuery', 'shapes_timelineActorsQuery', 'shapes_timelineQuery'].sort());
-      // Bytes today, a ceiling: they may only go down.
-      const over = Object.entries(BUDGET).flatMap(([name, budget]) => {
-        const measured = artifacts[name === 'mutation' ? `shapes_act_${schema.mutation}Mutation` : `shapes_${name}Query`]!;
-        return (['artifact', 'document'] as const).filter((part) => measured[part] > budget[part]).map((part) => `${name} ${part}: ${measured[part]} B, budget ${budget[part]} B`);
-      });
-      const lists = declared.get('$tactiqlTypes')?.length ?? 0;
-      if (lists > LISTS_BUDGET) over.push(`lists: ${lists} B, budget ${LISTS_BUDGET} B`);
+  it(
+    "the document and artifact of an operation at an abstract position, and the module's lists of types, stay within their budget",
+    async () => {
+      const compiler = await Compiler.create(config);
+      try {
+        const declared = declarationsIn(compiler.transform(join(root, 'src', 'shapes.ts'))!.code ?? '');
+        const artifacts = measured(declared);
+        expect(Object.keys(artifacts).sort()).toEqual(
+          [
+            `shapes_act_${schema.mutation}Mutation`,
+            'shapes_nodeTitleQuery',
+            'shapes_timelineActorsQuery',
+            'shapes_timelineQuery',
+          ].sort(),
+        );
+        // Bytes today, a ceiling: they may only go down.
+        const over = Object.entries(BUDGET).flatMap(([name, budget]) => {
+          const measured =
+            artifacts[name === 'mutation' ? `shapes_act_${schema.mutation}Mutation` : `shapes_${name}Query`]!;
+          return (['artifact', 'document'] as const)
+            .filter((part) => measured[part] > budget[part])
+            .map((part) => `${name} ${part}: ${measured[part]} B, budget ${budget[part]} B`);
+        });
+        const lists = declared.get('$tactiqlTypes')?.length ?? 0;
+        if (lists > LISTS_BUDGET) over.push(`lists: ${lists} B, budget ${LISTS_BUDGET} B`);
 
-      // A route's pages and a part's retry are in the artifact of the query that holds them.
-      const routes = declarationsIn(compiler.transform(join(root, 'src', 'routes.tsx'))!.code ?? '');
-      const held = measured(routes);
-      expect(Object.keys(held).sort()).toEqual(['routes_BoardItems_feedPagesQuery', 'routes_BoardPageQuery', 'routes_IssuePageQuery']);
-      for (const [name, budget] of Object.entries(ROUTES_BUDGET)) {
-        const bytes = name === 'lists' ? routes.get('$tactiqlTypes')?.length ?? 0 : held[`routes_${name}Query`]!.artifact;
-        if (bytes > budget) over.push(`${name}: ${bytes} B, budget ${budget} B`);
+        // A route's pages and a part's retry are in the artifact of the query that holds them.
+        const routes = declarationsIn(compiler.transform(join(root, 'src', 'routes.tsx'))!.code ?? '');
+        const held = measured(routes);
+        expect(Object.keys(held).sort()).toEqual([
+          'routes_BoardItems_feedPagesQuery',
+          'routes_BoardPageQuery',
+          'routes_IssuePageQuery',
+        ]);
+        for (const [name, budget] of Object.entries(ROUTES_BUDGET)) {
+          const bytes =
+            name === 'lists' ? (routes.get('$tactiqlTypes')?.length ?? 0) : held[`routes_${name}Query`]!.artifact;
+          if (bytes > budget) over.push(`${name}: ${bytes} B, budget ${budget} B`);
+        }
+        expect(over).toEqual([]);
+      } finally {
+        compiler.close();
       }
-      expect(over).toEqual([]);
-    } finally {
-      compiler.close();
-    }
-  }, compileLimit(8));
+    },
+    compileLimit(8),
+  );
 });
 
 /**
@@ -175,11 +239,18 @@ describe('a schema of GitHub’s size', () => {
  * and its document's, the first object's own `document` (none for a feed whose pages are routes).
  */
 function measured(declared: Map<string, string>): Record<string, { artifact: number; document: number }> {
-  return Object.fromEntries([...declared].filter(([name]) => name.startsWith('$tactiql_')).map(([name, text]) => {
-    const object = text.slice(text.indexOf('{'));
-    const document = topLevel(object.slice(0, closing(object) + 1), 'document');
-    return [name.slice('$tactiql_'.length), { artifact: text.length, document: typeof document === 'string' ? document.length : 0 }];
-  }));
+  return Object.fromEntries(
+    [...declared]
+      .filter(([name]) => name.startsWith('$tactiql_'))
+      .map(([name, text]) => {
+        const object = text.slice(text.indexOf('{'));
+        const document = topLevel(object.slice(0, closing(object) + 1), 'document');
+        return [
+          name.slice('$tactiql_'.length),
+          { artifact: text.length, document: typeof document === 'string' ? document.length : 0 },
+        ];
+      }),
+  );
 }
 
 /**
@@ -198,7 +269,10 @@ function topLevel(text: string, key: string): unknown {
     if (text[start] === '"') end = closingString(text, start);
     else {
       const open = text.slice(start).search(/[{[(,}]/);
-      end = open < 0 || ',}'.includes(text[start + open]!) ? start + Math.max(open, 0) - 1 : start + open + closing(text.slice(start + open));
+      end =
+        open < 0 || ',}'.includes(text[start + open]!)
+          ? start + Math.max(open, 0) - 1
+          : start + open + closing(text.slice(start + open));
     }
     if (own === key) return JSON.parse(text.slice(start, end + 1));
     at = end + 1;
@@ -233,13 +307,15 @@ function closing(text: string): number {
 
 /** Each declaration compiled code adds (artifacts, compact or not, and the module's lists of types), by name, as its text. */
 function declarationsIn(code: string): Map<string, string> {
-  return new Map([...code.matchAll(/const (\$tactiql\w*) = /g)].map((match) => {
-    const start = match.index + match[0].length;
-    const value = code.slice(start);
-    // A compact artifact is a call: its value ends where the call's parentheses close.
-    const open = value.search(/[{[(]/);
-    return [match[1]!, code.slice(match.index, start + open + closing(value.slice(open)) + 1)] as const;
-  }));
+  return new Map(
+    [...code.matchAll(/const (\$tactiql\w*) = /g)].map((match) => {
+      const start = match.index + match[0].length;
+      const value = code.slice(start);
+      // A compact artifact is a call: its value ends where the call's parentheses close.
+      const open = value.search(/[{[(]/);
+      return [match[1]!, code.slice(match.index, start + open + closing(value.slice(open)) + 1)] as const;
+    }),
+  );
 }
 
 /**
@@ -256,12 +332,13 @@ function declarationsIn(code: string): Map<string, string> {
  * once for the 40 types that hold it (240 B when each wrote it). The mutation selects what the other queries read on the types it returns,
  * `actor { login }` included.
  */
-const BUDGET: Record<'nodeTitle' | 'timeline' | 'timelineActors' | 'mutation', { artifact: number; document: number }> = {
-  nodeTitle: { artifact: 449, document: 154 },
-  timeline: { artifact: 777, document: 299 },
-  timelineActors: { artifact: 11576, document: 9582 },
-  mutation: { artifact: 1602, document: 1019 },
-};
+const BUDGET: Record<'nodeTitle' | 'timeline' | 'timelineActors' | 'mutation', { artifact: number; document: number }> =
+  {
+    nodeTitle: { artifact: 449, document: 154 },
+    timeline: { artifact: 777, document: 299 },
+    timelineActors: { artifact: 11576, document: 9582 },
+    mutation: { artifact: 1602, document: 1019 },
+  };
 
 /** The module's lists of types (`$tactiqlTypes`), which its compact artifacts point at. */
 const LISTS_BUDGET = 8447;

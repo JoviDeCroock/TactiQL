@@ -16,13 +16,25 @@ import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { buildSchema, execute, parse } from 'graphql';
 import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
-import { Compiler, generateGraphcacheModule, mutationAsks, patchReaches, resolveConfig, SchemaModel, type LinkedOperation } from '../../compiler/src/index.ts';
+import {
+  Compiler,
+  generateGraphcacheModule,
+  mutationAsks,
+  patchReaches,
+  resolveConfig,
+  SchemaModel,
+  type LinkedOperation,
+} from '../../compiler/src/index.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
 import { quiet, until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 const { Suspense, createElement: h, act } = await import('react');
 const { createRoot } = await import('react-dom/client');
@@ -49,11 +61,20 @@ async function compile(out: string) {
     mkdirSync(out, { recursive: true });
     for (const file of ['graphql.ts', 'Accounts.tsx']) {
       const path = join(root, 'src', file);
-      const code = (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8');
-      const resolved = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
+      const code =
+        (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
+        readFileSync(path, 'utf8');
+      const resolved = code.replace(
+        /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
+        (_match, quote: string, entry: string | undefined) =>
+          `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
+      );
       writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
     }
-    writeFileSync(join(out, 'graphql.cache.ts'), generateGraphcacheModule(SchemaModel.fromSDL(sdl), { keyFields, schema: false }));
+    writeFileSync(
+      join(out, 'graphql.cache.ts'),
+      generateGraphcacheModule(SchemaModel.fromSDL(sdl), { keyFields, schema: false }),
+    );
     return result;
   } finally {
     compiler.close();
@@ -63,11 +84,19 @@ async function compile(out: string) {
 const out = join(scratch, 'app');
 const { diagnostics, operations } = await compile(out);
 const { Accounts } = (await import(pathToFileURL(join(out, 'Accounts.ts')).href)) as { Accounts: unknown };
-const generated = (await import(pathToFileURL(join(out, 'graphql.cache.ts')).href)) as { graphcache: Record<string, unknown> };
+const generated = (await import(pathToFileURL(join(out, 'graphql.cache.ts')).href)) as {
+  graphcache: Record<string, unknown>;
+};
 
 /** A server of the schema: two accounts and a ledger; a mutation's answer is held until the test releases it. */
 function createServer() {
-  const state = { accounts: [{ code: 'a1', name: 'first' }, { code: 'a2', name: 'second' }], ledger: { id: 'l1', code: 'L', total: 1 } };
+  const state = {
+    accounts: [
+      { code: 'a1', name: 'first' },
+      { code: 'a2', name: 'second' },
+    ],
+    ledger: { id: 'l1', code: 'L', total: 1 },
+  };
   const server = {
     fail: false,
     release: () => {},
@@ -77,7 +106,13 @@ function createServer() {
       server.held = new Promise<void>((resolve) => (server.release = resolve));
     },
     client(...exchanges: Exchange[]) {
-      return new Client({ url: 'http://localhost/graphql', exchanges: [...exchanges, fetchExchange], fetch, requestPolicy: 'cache-first', preferGetMethod: false });
+      return new Client({
+        url: 'http://localhost/graphql',
+        exchanges: [...exchanges, fetchExchange],
+        fetch,
+        requestPolicy: 'cache-first',
+        preferGetMethod: false,
+      });
     },
   };
   const schema = buildSchema(sdl);
@@ -98,9 +133,14 @@ function createServer() {
       const body = JSON.parse(String(init?.body)) as { query: string; variables?: Record<string, unknown> };
       const mutation = body.query.trimStart().startsWith('mutation');
       if (mutation) await server.held;
-      const result = mutation && server.fail
-        ? { errors: [{ message: 'The server is down' }] }
-        : JSON.parse(JSON.stringify(await execute({ schema, document: parse(body.query), rootValue, variableValues: body.variables ?? {} })));
+      const result =
+        mutation && server.fail
+          ? { errors: [{ message: 'The server is down' }] }
+          : JSON.parse(
+              JSON.stringify(
+                await execute({ schema, document: parse(body.query), rootValue, variableValues: body.variables ?? {} }),
+              ),
+            );
       return Response.json(result);
     } finally {
       server.flight--;
@@ -113,7 +153,10 @@ const caches: [string, () => Exchange[]][] = [
   ['document cache', () => [cacheExchange]],
   ['document cache, afterCacheExchange()', () => [cacheExchange, afterCacheExchange()]],
   ['Graphcache with the generated keys', () => [graphcache({ ...generated.graphcache })]],
-  ['Graphcache with the generated keys, afterCacheExchange()', () => [graphcache({ ...generated.graphcache }), afterCacheExchange()]],
+  [
+    'Graphcache with the generated keys, afterCacheExchange()',
+    () => [graphcache({ ...generated.graphcache }), afterCacheExchange()],
+  ],
 ];
 
 const before = 'a1:first a2:second | first | 1';
@@ -127,7 +170,15 @@ async function run(exchanges: Exchange[], call: 'rename' | 'bump', fails: boolea
   const screen = createRoot(container);
   const text = () => container.textContent ?? '';
   try {
-    await act(async () => screen.render(h(Provider, { value: client } as never, h(Suspense, { fallback: 'Loading' }, h(Accounts as never, { out: calls })))));
+    await act(async () =>
+      screen.render(
+        h(
+          Provider,
+          { value: client } as never,
+          h(Suspense, { fallback: 'Loading' }, h(Accounts as never, { out: calls })),
+        ),
+      ),
+    );
     await until(() => expect(text()).toBe(before));
     server.hold();
     server.fail = fails;
@@ -148,29 +199,50 @@ async function run(exchanges: Exchange[], call: 'rename' | 'bump', fails: boolea
 describe('a patch of types keyed by keyFields other than id', () => {
   it('compiles; a patch without the key field is refused; print says which queries it asks', () => {
     const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
-    expect(errors.map((diagnostic) => `${diagnostic.file.split('/').pop()} ${diagnostic.code}`)).toEqual(['Unkeyed.tsx TACTIQL1071']);
+    expect(errors.map((diagnostic) => `${diagnostic.file.split('/').pop()} ${diagnostic.code}`)).toEqual([
+      'Unkeyed.tsx TACTIQL1071',
+    ]);
     expect(errors[0]!.message).toContain('has no code');
     const queries = operations.filter((operation) => operation.kind === 'query');
-    const rename = operations.find((operation) => operation.name === 'Accounts_rename_renameMutation') as LinkedOperation;
+    const rename = operations.find(
+      (operation) => operation.name === 'Accounts_rename_renameMutation',
+    ) as LinkedOperation;
     expect(rename.patch).toEqual({ Account: ['name'] });
     // The patch writes Account.name, which the query shows: asked again for the server's value.
     const ask = (name: string) => {
       const operation = operations.find((each) => each.name === name) as LinkedOperation;
-      return mutationAsks(operation, queries, patchReaches(SchemaModel.fromSDL(sdl), operation.patch!, operation.entities, queries));
+      return mutationAsks(
+        operation,
+        queries,
+        patchReaches(SchemaModel.fromSDL(sdl), operation.patch!, operation.entities, queries),
+      );
     };
-    expect(ask('Accounts_rename_renameMutation')).toEqual([{ query: 'AccountsQuery', asked: 'yes', why: ['patch writes Account.name'] }]);
-    expect(ask('Accounts_bump_bumpMutation')).toEqual([{ query: 'AccountsQuery', asked: 'yes', why: ['patch writes Ledger.total'] }]);
+    expect(ask('Accounts_rename_renameMutation')).toEqual([
+      { query: 'AccountsQuery', asked: 'yes', why: ['patch writes Account.name'] },
+    ]);
+    expect(ask('Accounts_bump_bumpMutation')).toEqual([
+      { query: 'AccountsQuery', asked: 'yes', why: ['patch writes Ledger.total'] },
+    ]);
   });
 
   for (const [cacheName, exchanges] of caches) {
     it(`${cacheName}: an Account by its code shows the patch in the list and by key, and keeps it`, async () => {
-      expect(await run(exchanges(), 'rename', false)).toEqual({ held: 'a1:renamed a2:second | renamed | 1', now: 'a1:renamed a2:second | renamed | 1' });
+      expect(await run(exchanges(), 'rename', false)).toEqual({
+        held: 'a1:renamed a2:second | renamed | 1',
+        now: 'a1:renamed a2:second | renamed | 1',
+      });
     });
     it(`${cacheName}: a Ledger by its id and code shows the patch, and keeps it`, async () => {
-      expect(await run(exchanges(), 'bump', false)).toEqual({ held: 'a1:first a2:second | first | 9', now: 'a1:first a2:second | first | 9' });
+      expect(await run(exchanges(), 'bump', false)).toEqual({
+        held: 'a1:first a2:second | first | 9',
+        now: 'a1:first a2:second | first | 9',
+      });
     });
     it(`${cacheName}: a failed mutation takes the patch back`, async () => {
-      expect(await run(exchanges(), 'rename', true)).toEqual({ held: 'a1:renamed a2:second | renamed | 1', now: before });
+      expect(await run(exchanges(), 'rename', true)).toEqual({
+        held: 'a1:renamed a2:second | renamed | 1',
+        now: before,
+      });
     });
   }
 });

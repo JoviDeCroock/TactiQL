@@ -157,12 +157,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('inserting into a feed starte
     root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-feeds-')));
     mkdirSync(join(root, 'src'));
     writeFileSync(join(root, 'schema.graphql'), SDL);
-    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-      compilerOptions: {
-        target: 'es2023', module: 'esnext', jsx: 'preserve', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [],
-      },
-      include: ['src'],
-    }));
+    writeFileSync(
+      join(root, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          target: 'es2023',
+          module: 'esnext',
+          jsx: 'preserve',
+          moduleResolution: 'bundler',
+          strict: true,
+          noEmit: true,
+          skipLibCheck: true,
+          types: [],
+        },
+        include: ['src'],
+      }),
+    );
     copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     for (const [name, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', name), text);
     const config = resolveConfig({ root, schema: 'schema.graphql', backend });
@@ -174,24 +184,30 @@ describe.each<BackendName>(['typescript', 'tsrs'])('inserting into a feed starte
     rmSync(root, { recursive: true, force: true });
   });
 
-  const of = (file: string) => diagnostics.filter((diagnostic) => diagnostic.file.endsWith(`/${file}`))
-    .map((diagnostic) => `${diagnostic.line} ${diagnostic.severity} ${diagnostic.code}: ${diagnostic.message}`);
+  const of = (file: string) =>
+    diagnostics
+      .filter((diagnostic) => diagnostic.file.endsWith(`/${file}`))
+      .map((diagnostic) => `${diagnostic.line} ${diagnostic.severity} ${diagnostic.code}: ${diagnostic.message}`);
 
   it('checks the value against the feed it is handed as a prop', () => {
     expect(of('AddProp.tsx')).toEqual([
-      expect.stringMatching(/^6 error TACTIQL1129: The value addTodo\(\) inserts into feed has no "done", which .* reads on each Todo of that list/),
+      expect.stringMatching(
+        /^6 error TACTIQL1129: The value addTodo\(\) inserts into feed has no "done", which .* reads on each Todo of that list/,
+      ),
     ]);
   });
 
   it('checks the value against the feed a hook returns', () => {
     expect(of('AddHook.tsx')).toEqual([
-      expect.stringMatching(/^7 error TACTIQL1129: The value addTodo\(\) inserts into feed has no "done", which .* reads on each Todo of that list/),
+      expect.stringMatching(
+        /^7 error TACTIQL1129: The value addTodo\(\) inserts into feed has no "done", which .* reads on each Todo of that list/,
+      ),
     ]);
   });
 
   it('says in a note on the insert that a feed nothing in the project hands it is not checked', () => {
     expect(of('AddLoose.tsx')).toEqual([
-      '5 warning TACTIQL1276: The value addTodo() inserts into feed is not checked against what the feed\'s items read: the compiler cannot follow ' +
+      "5 warning TACTIQL1276: The value addTodo() inserts into feed is not checked against what the feed's items read: the compiler cannot follow " +
         'the feed to its startPages() past the parameter at AddLoose.tsx:3:26, which nothing in the project passes it. A field the items read ' +
         'that the value lacks is not reported, and the list would not show the new object until the server answers. Hand the feed down as a ' +
         'prop from the component that starts it, or start it in a hook this component calls.',
@@ -200,7 +216,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('inserting into a feed starte
 
   it('says in a note on the insert that a feed read from a context nothing provides is not checked, and to provide it', () => {
     expect(of('AddUnprovided.tsx')).toEqual([
-      '10 warning TACTIQL1276: The value addTodo() inserts into feed is not checked against what the feed\'s items read: the compiler cannot follow ' +
+      "10 warning TACTIQL1276: The value addTodo() inserts into feed is not checked against what the feed's items read: the compiler cannot follow " +
         'the feed to its startPages() past the context LostContext, which no component of the project provides. A field the items read ' +
         'that the value lacks is not reported, and the list would not show the new object until the server answers. Provide LostContext ' +
         'with the feed in the component that starts it (<LostContext value={feed}>), or start the feed in a hook this component calls.',
@@ -211,14 +227,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('inserting into a feed starte
 
   it('checks the value against the feeds it can follow, and says where it stopped', () => {
     expect(of('AddEither.tsx')).toEqual([
-      expect.stringMatching(/^6 warning TACTIQL1276: The value addTodo\(\) inserts into feed is checked only against the feeds the compiler can follow it to: the compiler cannot follow the feed to its startPages\(\) past "feeds\[0\]"\./),
-      expect.stringMatching(/^6 error TACTIQL1129: The value addTodo\(\) inserts into feed has no "done", which Screen_useFeed_pages \(Screen\.tsx:12\) reads/),
+      expect.stringMatching(
+        /^6 warning TACTIQL1276: The value addTodo\(\) inserts into feed is checked only against the feeds the compiler can follow it to: the compiler cannot follow the feed to its startPages\(\) past "feeds\[0\]"\./,
+      ),
+      expect.stringMatching(
+        /^6 error TACTIQL1129: The value addTodo\(\) inserts into feed has no "done", which Screen_useFeed_pages \(Screen\.tsx:12\) reads/,
+      ),
     ]);
   });
 
   it('checks the value against the feed a context holds, followed to the feed of its provider', () => {
     expect(of('AddContext.tsx')).toEqual([
-      expect.stringMatching(/^10 error TACTIQL1129: The value addTodo\(\) inserts into feed has no "done", which Screen_useFeed_pages \(Screen\.tsx:12\) reads on each Todo of that list/),
+      expect.stringMatching(
+        /^10 error TACTIQL1129: The value addTodo\(\) inserts into feed has no "done", which Screen_useFeed_pages \(Screen\.tsx:12\) reads on each Todo of that list/,
+      ),
     ]);
   });
 

@@ -61,7 +61,12 @@ export function feeds(suite: Suite): void {
       "
     `);
     // Offsets; a guard on the page parameter; an object as the page parameter.
-    expect(result.operations.slice(1, 4).map((operation) => operation.document).join('\n')).toMatchInlineSnapshot(`
+    expect(
+      result.operations
+        .slice(1, 4)
+        .map((operation) => operation.document)
+        .join('\n'),
+    ).toMatchInlineSnapshot(`
       "query Feed_Offsets_feedPagesQuery($offset: Int) {
         todos_dcffc55c: todos(limit: 10, offset: $offset) {
           __typename
@@ -196,7 +201,9 @@ export function feeds(suite: Suite): void {
     expect(body('pages/callers.tsx')).toContain(
       "startQuery($tactiql_pages_callers_RefreshableQuery, undefined, { requestPolicy: 'network-only' })",
     );
-    expect(body('pages/useFeed.ts')).toContain("startQuery($tactiql_useFeed_useViewerQuery, undefined, { requestPolicy: 'cache-and-network' })");
+    expect(body('pages/useFeed.ts')).toContain(
+      "startQuery($tactiql_useFeed_useViewerQuery, undefined, { requestPolicy: 'cache-and-network' })",
+    );
   });
 
   it('names the pages query in why', () => {
@@ -209,9 +216,12 @@ export function feeds(suite: Suite): void {
     ]);
   });
 
-  it('says a nested feed\'s source that may be missing is to be narrowed in a component, which compiles (TACTIQL1235)', () => {
+  it("says a nested feed's source that may be missing is to be narrowed in a component, which compiles (TACTIQL1235)", () => {
     const { diagnostics } = compiler.transform(file('pages/nullableSource.tsx'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['7:5 TACTIQL1235', '16:5 TACTIQL1235']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '7:5 TACTIQL1235',
+      '16:5 TACTIQL1235',
+    ]);
     expect(diagnostics[0]!.message).toBe(
       '"viewer" may be null (its type is User | null), and startPages() reads the list\'s first page from it and later pages by its key: ' +
         'while it is missing there is no list. Start the feed in a component rendered once it is there, {viewer && <Feed user={viewer} />}, ' +
@@ -220,12 +230,16 @@ export function feeds(suite: Suite): void {
     // What it says to write.
     const fixed = compiler.transform(file('pages/nullableSourceFixed.tsx'))!;
     expect(fixed.diagnostics).toEqual([]);
-    expect(fixed.operations.map((operation) => operation.name).sort()).toEqual(['nullableSourceFixed_Feed_feedPagesQuery', 'nullableSourceFixed_MaybeViewerQuery']);
+    expect(fixed.operations.map((operation) => operation.name).sort()).toEqual([
+      'nullableSourceFixed_Feed_feedPagesQuery',
+      'nullableSourceFixed_MaybeViewerQuery',
+    ]);
   });
 
   it('reports what startPages() and refetch() cannot compile', () => {
     const { diagnostics } = compiler.transform(file('pages/pagesErrors.tsx'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort()).toMatchInlineSnapshot(`
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort())
+      .toMatchInlineSnapshot(`
       [
         "15:22 TACTIQL1061",
         "28:14 TACTIQL1062",
@@ -240,8 +254,12 @@ export function feeds(suite: Suite): void {
       ]
     `);
     const message = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!.message;
-    expect(message('TACTIQL1004')).toMatchInlineSnapshot(`""limit" must be known when a page is requested, before the page function runs: use the page parameter ("offset"), values declared before startPages(), and property reads and the language's conversions of them (Number(x), text.trim()), without calling other functions or declaring variables in the page function."`);
-    expect(message('TACTIQL1066')).toMatchInlineSnapshot(`"refetch() takes what startQuery() or startPages() returned (or a hook returned of it), so that it knows which query to run again, and "todos as never" is something else: data read from a query, or data a component received. Pass the query itself; a child component that needs to refresh its parent's query takes an onRefresh prop: <TodoList todos={todos} onRefresh={() => refetch(query)} />."`);
+    expect(message('TACTIQL1004')).toMatchInlineSnapshot(
+      `""limit" must be known when a page is requested, before the page function runs: use the page parameter ("offset"), values declared before startPages(), and property reads and the language's conversions of them (Number(x), text.trim()), without calling other functions or declaring variables in the page function."`,
+    );
+    expect(message('TACTIQL1066')).toMatchInlineSnapshot(
+      `"refetch() takes what startQuery() or startPages() returned (or a hook returned of it), so that it knows which query to run again, and "todos as never" is something else: data read from a query, or data a component received. Pass the query itself; a child component that needs to refresh its parent's query takes an onRefresh prop: <TodoList todos={todos} onRefresh={() => refetch(query)} />."`,
+    );
     // Pages kept in state point to startPages().
     expect(message('TACTIQL1001')).toContain('Pages appended to state one after another are what startPages() is for');
     expect(message('TACTIQL1001')).toContain('which is not data of a query the compiler follows here');
@@ -531,7 +549,9 @@ export function feeds(suite: Suite): void {
     });
 
     it('passes the source and the page variables to startPages()', () => {
-      const calls = body('pages/nested.tsx').split('\n').filter((line) => line.includes('startPages($tactiql'));
+      const calls = body('pages/nested.tsx')
+        .split('\n')
+        .filter((line) => line.includes('startPages($tactiql'));
       expect(calls.join('\n')).toMatchInlineSnapshot(`
         "  const feed = startPages($tactiql_pages_nested_UserTodos_feedPagesQuery, ($tactiql_param: string | null = null) => [{ id: user.id, first: first, after: $tactiql_param }, $tactiql_param], user,
           return startPages($tactiql_pages_nested_useUserTodosPagesQuery, ($tactiql_param: string | null = null) => [{ id: user.id, after: $tactiql_param }, $tactiql_param], user,
@@ -542,7 +562,9 @@ export function feeds(suite: Suite): void {
 
     it('tells the runtime how to find the entity in a later page', () => {
       const { code } = compiler.transform(file('pages/nested.tsx'))!;
-      const feeds = [...code!.matchAll(/"name":"(pages_nested_\w+PagesQuery)".*?"feed":(\{[^}]*\})/g)].map(([, name, feed]) => `${name} ${feed}`);
+      const feeds = [...code!.matchAll(/"name":"(pages_nested_\w+PagesQuery)".*?"feed":(\{[^}]*\})/g)].map(
+        ([, name, feed]) => `${name} ${feed}`,
+      );
       expect(feeds).toMatchInlineSnapshot(`
         [
           "pages_nested_UserTodos_feedPagesQuery {"path":["node_ddac779b"],"keys":["id"],"type":"User","via":"node"}",
@@ -556,7 +578,9 @@ export function feeds(suite: Suite): void {
     it('tells the runtime where the lists of keyed objects are in the pages, outside lists', () => {
       const lists = (path: string) => {
         const { code } = compiler.transform(file(path))!;
-        return [...code!.matchAll(/"name":"(\w+PagesQuery)"[^;]*?"lists":(\[\[.*?\]\])/g)].map(([, name, found]) => `${name} ${found}`);
+        return [...code!.matchAll(/"name":"(\w+PagesQuery)"[^;]*?"lists":(\[\[.*?\]\])/g)].map(
+          ([, name, found]) => `${name} ${found}`,
+        );
       };
       expect([...lists('pages/nested.tsx'), ...lists('pages/Feed.tsx')]).toMatchInlineSnapshot(`
         [
@@ -575,7 +599,9 @@ export function feeds(suite: Suite): void {
 
     it('tells the runtime what a feed is paged by: the arguments down to its list, never stable after a mutation', () => {
       const { code } = compiler.transform(file('pages/Feed.tsx'))!;
-      const pagedBy = [...code!.matchAll(/"name":"(\w+PagesQuery)"[^;]*?"pagedBy":(\[.*?\])/g)].map(([, name, found]) => `${name} ${found}`);
+      const pagedBy = [...code!.matchAll(/"name":"(\w+PagesQuery)"[^;]*?"pagedBy":(\[.*?\])/g)].map(
+        ([, name, found]) => `${name} ${found}`,
+      );
       expect(pagedBy).toMatchInlineSnapshot(`
         [
           "Feed_feedPagesQuery ["after","first","status"]",
@@ -589,7 +615,9 @@ export function feeds(suite: Suite): void {
 
     it('tells the runtime the key fields of the objects in the pages, which a feed shows once each', () => {
       const { code } = compiler.transform(file('pages/nested.tsx'))!;
-      const keys = [...code!.matchAll(/"name":"(pages_nested_\w+PagesQuery)".*?"keys":(\{[^}]*\})/g)].map(([, name, keys]) => `${name} ${keys}`);
+      const keys = [...code!.matchAll(/"name":"(pages_nested_\w+PagesQuery)".*?"keys":(\{[^}]*\})/g)].map(
+        ([, name, keys]) => `${name} ${keys}`,
+      );
       expect(keys).toMatchInlineSnapshot(`
         [
           "pages_nested_UserTodos_feedPagesQuery {"Comment":["id"],"Todo":["id"],"User":["id"]}",
@@ -603,7 +631,11 @@ export function feeds(suite: Suite): void {
     it('notes both places for tactiql print, without changing the document sent', () => {
       const operations = compiler.transform(file('pages/nested.tsx'))!.operations;
       const notes = operations.flatMap((operation) =>
-        (operation.annotated ?? '').split('\n').filter((line) => line.includes('#')).map((line) => `${operation.name}: ${line.trim()}`));
+        (operation.annotated ?? '')
+          .split('\n')
+          .filter((line) => line.includes('#'))
+          .map((line) => `${operation.name}: ${line.trim()}`),
+      );
       expect(notes).toMatchInlineSnapshot(`
         [
           "pages_nested_UserTodos_feedPagesQuery: node_ddac779b: node(id: $id) {  # how pages_nested_UserTodos_feedPagesQuery finds its entity",
@@ -617,8 +649,13 @@ export function feeds(suite: Suite): void {
           "pages_nested_MineQuery: todoPages_de729563: todoPages(after: null, first: 3, status: OPEN) {  # first page of pages_nested_useUserTodosPagesQuery",
         ]
       `);
-      for (const operation of operations) expect(operation.annotated?.replace(/ {2}# .*$/gm, '') ?? operation.document).toBe(operation.document);
-      expect(operations.flatMap((operation) => (operation.feed ? [`${operation.name} ${JSON.stringify(operation.feed)}`] : []))).toMatchInlineSnapshot(`
+      for (const operation of operations)
+        expect(operation.annotated?.replace(/ {2}# .*$/gm, '') ?? operation.document).toBe(operation.document);
+      expect(
+        operations.flatMap((operation) =>
+          operation.feed ? [`${operation.name} ${JSON.stringify(operation.feed)}`] : [],
+        ),
+      ).toMatchInlineSnapshot(`
         [
           "pages_nested_UserTodos_feedPagesQuery {"type":"User","via":"node","parent":"pages_nested_UserTodos_user"}",
           "pages_nested_useUserTodosPagesQuery {"type":"User","via":"node","parent":"pages_nested_useUserTodos_user"}",
@@ -632,7 +669,8 @@ export function feeds(suite: Suite): void {
       const lines = readFileSync(file('pages/nested.tsx'), 'utf8').split('\n');
       const line = lines.findIndex((text) => text.includes('user.todoPages({ first, after })')) + 1;
       const result = why(compiler, file('pages/nested.tsx'), line, lines[line - 1]!.indexOf('user.todoPages') + 1)!;
-      expect(result.operations.map((inclusion) => [inclusion.operation.name, inclusion.path.join('.')])).toMatchInlineSnapshot(`
+      expect(result.operations.map((inclusion) => [inclusion.operation.name, inclusion.path.join('.')]))
+        .toMatchInlineSnapshot(`
         [
           [
             "pages_nested_UserTodos_feedPagesQuery",
@@ -653,7 +691,11 @@ export function feeds(suite: Suite): void {
     it('reports what a nested feed cannot compile', () => {
       const { diagnostics } = compiler.transform(file('pages/nestedErrors.tsx'))!;
       // One diagnostic for each mistake: no TACTIQL1001 for reads of a source that is not traced.
-      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`).sort()).toMatchInlineSnapshot(`
+      expect(
+        diagnostics
+          .map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`)
+          .sort(),
+      ).toMatchInlineSnapshot(`
         [
           "17:18 TACTIQL1166 refetchFrom must return the Board the list belongs to, read from the query it is given, and returns User. Read it by a root field: refetchFrom: (query) => query.board({ ... }).",
           "25:107 TACTIQL1167 "status" is not something the parent can supply, and the first page of this list is part of the parent's query: values the page function captures are what a fragment argument may be, props of Filtered, literals, or values every query computes for itself. A list filtered by local state is its own query: startPages((query, after = null) => …).",
@@ -704,23 +746,40 @@ export function feeds(suite: Suite): void {
         }
         "
       `);
-      expect(operation('derived_NamedBoard_DerivedTodos_feedPagesQuery').feed).toEqual({ type: 'Board', via: 'path', parent: 'derived_NamedBoardQuery', path: 'board(name: $name)' });
+      expect(operation('derived_NamedBoard_DerivedTodos_feedPagesQuery').feed).toEqual({
+        type: 'Board',
+        via: 'path',
+        parent: 'derived_NamedBoardQuery',
+        path: 'board(name: $name)',
+      });
       // A parent's variable named like one of the feed's is renamed, and bound to the parent's.
       const after = operation('derived_AfterBoard_DerivedTodos_feedPagesQuery');
-      expect(after.variables.map((variable) => `${variable.name}: ${variable.type}`)).toEqual(['after: String', 'after_: String!']);
+      expect(after.variables.map((variable) => `${variable.name}: ${variable.type}`)).toEqual([
+        'after: String',
+        'after_: String!',
+      ]);
       expect(after.document).toContain('board_0c9b8413: board(name: $after_)');
       // Nullable steps, and a type condition on the last one.
-      expect(operation('derived_ViewerBoard_DerivedTodos_feedPagesQuery').document).toContain('viewer {\n    __typename\n    board {\n      __typename\n      todoPages_2e050dfb');
-      expect(operation('derived_PinnedBoard_DerivedTodos_feedPagesQuery').document).toContain('pinned {\n    __typename\n    ... on Board {\n      __typename\n      todoPages_2e050dfb');
+      expect(operation('derived_ViewerBoard_DerivedTodos_feedPagesQuery').document).toContain(
+        'viewer {\n    __typename\n    board {\n      __typename\n      todoPages_2e050dfb',
+      );
+      expect(operation('derived_PinnedBoard_DerivedTodos_feedPagesQuery').document).toContain(
+        'pinned {\n    __typename\n    ... on Board {\n      __typename\n      todoPages_2e050dfb',
+      );
       expect(operation('derived_PinnedBoard_DerivedTodos_feedPagesQuery').feed?.path).toBe('pinned on Board');
       // Two occurrences in one query: a route each.
       expect(operation('derived_TwoBoards_1_DerivedTodos_feedPagesQuery').document).toContain('board(name: "a")');
       expect(operation('derived_TwoBoards_2_DerivedTodos_feedPagesQuery').document).toContain('board(name: "b")');
       // The parent's artifact carries its routes: the path, the pages operation and the variables it binds.
-      const artifact = (name: string) => JSON.parse(new RegExp(`const \\$tactiql_${name} = (\\{.*?\\});(?:const|import| )`).exec(result.code!)![1]!);
+      const artifact = (name: string) =>
+        JSON.parse(new RegExp(`const \\$tactiql_${name} = (\\{.*?\\});(?:const|import| )`).exec(result.code!)![1]!);
       const named = artifact('derived_NamedBoardQuery');
       expect(named.routes).toHaveLength(1);
-      expect(named.routes[0]).toMatchObject({ feed: 'derived_DerivedTodos_feedPagesQuery', path: ['board_023fdf6d'], bind: { name: 'name' } });
+      expect(named.routes[0]).toMatchObject({
+        feed: 'derived_DerivedTodos_feedPagesQuery',
+        path: ['board_023fdf6d'],
+        bind: { name: 'name' },
+      });
       expect(named.routes[0].pages).toMatchObject({
         name: 'derived_NamedBoard_DerivedTodos_feedPagesQuery',
         id: operation('derived_NamedBoard_DerivedTodos_feedPagesQuery').id,
@@ -728,13 +787,22 @@ export function feeds(suite: Suite): void {
         lists: [['board_023fdf6d', 'todoPages_2e050dfb', 'edges']],
       });
       expect(artifact('derived_AfterBoardQuery').routes[0].bind).toEqual({ after_: 'after' });
-      expect(artifact('derived_TwoBoardsQuery').routes.map((route: { path: string[] }) => route.path)).toEqual([['board_3f5b4dae'], ['board_16cde7cd']]);
-      expect(artifact('derived_DerivedTodos_feedPagesQuery')).toEqual({ kind: 'query', name: 'derived_DerivedTodos_feedPagesQuery', feed: { path: [], keys: [], type: 'Board', via: 'path' } });
+      expect(artifact('derived_TwoBoardsQuery').routes.map((route: { path: string[] }) => route.path)).toEqual([
+        ['board_3f5b4dae'],
+        ['board_16cde7cd'],
+      ]);
+      expect(artifact('derived_DerivedTodos_feedPagesQuery')).toEqual({
+        kind: 'query',
+        name: 'derived_DerivedTodos_feedPagesQuery',
+        feed: { path: [], keys: [], type: 'Board', via: 'path' },
+      });
       // The manifest has the routes' pages operations, and not the feed's own.
       const { manifest, operations, unsent } = compiler.check([file('derived/derived.tsx')]);
       expect(operation('derived_NamedBoard_DerivedTodos_feedPagesQuery').id in manifest).toBe(true);
       expect(operations.map((candidate) => candidate.name)).not.toContain('derived_DerivedTodos_feedPagesQuery');
-      expect(unsent.find((candidate) => candidate.name === 'derived_DerivedTodos_feedPagesQuery')?.sentBy.sort()).toEqual([
+      expect(
+        unsent.find((candidate) => candidate.name === 'derived_DerivedTodos_feedPagesQuery')?.sentBy.sort(),
+      ).toEqual([
         'derived_AfterBoard_DerivedTodos_feedPagesQuery',
         'derived_NamedBoard_DerivedTodos_feedPagesQuery',
         'derived_PinnedBoard_DerivedTodos_feedPagesQuery',
@@ -747,15 +815,27 @@ export function feeds(suite: Suite): void {
     it('reads later pages by the path in native fragment-arguments mode too', () => {
       const result = native.transform(file('derived/derived.tsx'))!;
       expect(result.diagnostics).toEqual([]);
-      const pages = result.operations.find((operation) => operation.name === 'derived_NamedBoard_DerivedTodos_feedPagesQuery')!;
+      const pages = result.operations.find(
+        (operation) => operation.name === 'derived_NamedBoard_DerivedTodos_feedPagesQuery',
+      )!;
       // The route's pages operation spreads no fragment: what the client sends is what is persisted.
       expect(pages.persistedDocument.trim()).toBe(pages.sent.trim());
-      expect(pages.document).toBe(compiler.transform(file('derived/derived.tsx'))!.operations.find((operation) => operation.name === pages.name)!.document);
+      expect(pages.document).toBe(
+        compiler.transform(file('derived/derived.tsx'))!.operations.find((operation) => operation.name === pages.name)!
+          .document,
+      );
     });
 
     it('reports a path the compiler cannot replay at the feed, naming the hop', () => {
       const { diagnostics } = compiler.transform(file('derived/derivedErrors.tsx'))!;
-      expect(diagnostics.map((diagnostic) => `${relative(root, diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`).sort()).toMatchInlineSnapshot(`
+      expect(
+        diagnostics
+          .map(
+            (diagnostic) =>
+              `${relative(root, diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`,
+          )
+          .sort(),
+      ).toMatchInlineSnapshot(`
         [
           "src/derived/derived.tsx:5:16 TACTIQL1165 Later pages of this list are read from Board again, and derivedErrors_ListedBoardsQuery reaches it by a path the compiler cannot replay: boards is a list, so the path does not say which item the entity is. Board does not implement Node with a node(id:) query field, and the config names no field for it. Add one to tactiql.config.ts, refetch: { Board: 'board' } (a Query field that returns Board and takes its key fields as arguments), or give the call one, { refetchFrom: (query) => query.board({ name: board.name }) }.",
           "src/derived/derived.tsx:5:16 TACTIQL1165 Later pages of this list are read from Board again, and derivedErrors_MaybeBoardQuery reaches it by a path the compiler cannot replay: the Board at board(name: $name) is read under @include or @skip, so the request may not have read it. Board does not implement Node with a node(id:) query field, and the config names no field for it. Add one to tactiql.config.ts, refetch: { Board: 'board' } (a Query field that returns Board and takes its key fields as arguments), or give the call one, { refetchFrom: (query) => query.board({ name: board.name }) }.",
@@ -763,7 +843,9 @@ export function feeds(suite: Suite): void {
         ]
       `);
       // The parent's query is named where it is.
-      expect(diagnostics[0]!.related?.map((related) => `${relative(root, related.file)}:${related.line} ${related.message}`)).toMatchInlineSnapshot(`
+      expect(
+        diagnostics[0]!.related?.map((related) => `${relative(root, related.file)}:${related.line} ${related.message}`),
+      ).toMatchInlineSnapshot(`
         [
           "src/derived/derivedErrors.tsx:6 derivedErrors_ListedBoardsQuery reaches the Board by boards",
         ]
@@ -782,7 +864,9 @@ export function feeds(suite: Suite): void {
       // A const that holds a root list read from query data is followed to its read, as insert.into's is.
       const local = compiler.transform(file('executors/removeFromErrors.tsx'))!;
       expect(local.diagnostics).toEqual([]);
-      expect(local.code).toMatch(/remove: \{ from: \{ parent: null, key: "todos_\w+", type: "Todo", args: \{"limit":10\} \}, value: todos\[index\]! \}/);
+      expect(local.code).toMatch(
+        /remove: \{ from: \{ parent: null, key: "todos_\w+", type: "Todo", args: \{"limit":10\} \}, value: todos\[index\]! \}/,
+      );
       expect(code!.match(/remove: \{ from: \{ feed: feed, type: "Todo", edge: "TodoEdge" \}/g)).toHaveLength(2);
       // The key fields of what is removed are selected where it is read.
       for (const name of ['removeFrom_UserTodosRemove_feedPagesQuery', 'removeFrom_RootTodosRemove_feedPagesQuery']) {
@@ -792,7 +876,9 @@ export function feeds(suite: Suite): void {
     });
 
     it("reads a type again through the config's refetch field", async () => {
-      const configured = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, refetch: { Board: 'board' } }));
+      const configured = await Compiler.create(
+        resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, refetch: { Board: 'board' } }),
+      );
       try {
         const result = configured.transform(file('pages/nestedErrors.tsx'))!;
         expect(result.diagnostics.filter((diagnostic) => diagnostic.line === 9)).toEqual([]);
@@ -819,8 +905,12 @@ export function feeds(suite: Suite): void {
       }
     });
 
-    it("rejects a config refetch field that does not fit the schema", async () => {
-      await expect(Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, refetch: { Board: 'boards' } }))).rejects.toThrowErrorMatchingInlineSnapshot(`[Error: tactiql: TACTIQL1171 the config's refetch does not fit the schema. refetch: { Board: 'boards' }: Query.boards returns a list, [Board!]!, not one Board. Each entry names a Query field that returns the type and takes its key fields as arguments.]`);
+    it('rejects a config refetch field that does not fit the schema', async () => {
+      await expect(
+        Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, refetch: { Board: 'boards' } })),
+      ).rejects.toThrowErrorMatchingInlineSnapshot(
+        `[Error: tactiql: TACTIQL1171 the config's refetch does not fit the schema. refetch: { Board: 'boards' }: Query.boards returns a list, [Board!]!, not one Board. Each entry names a Query field that returns the type and takes its key fields as arguments.]`,
+      );
     });
   });
 }

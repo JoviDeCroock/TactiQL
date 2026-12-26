@@ -49,7 +49,10 @@ describe('runnable', () => {
     ['tactiql printer, tactiql check-in', 'tactiql printer, tactiql check-in'],
     ['Never plain npx tactiql: it downloads', 'Never plain npx tactiql: it downloads'],
     // A sentence whose subject is the tool: the diff's title, a throw in tactiql itself.
-    ['tactiql diff against main (merge base 1a2b3c4d5): no operation changes.', 'tactiql diff against main (merge base 1a2b3c4d5): no operation changes.'],
+    [
+      'tactiql diff against main (merge base 1a2b3c4d5): no operation changes.',
+      'tactiql diff against main (merge base 1a2b3c4d5): no operation changes.',
+    ],
     ['tactiql check stopped on an error in tactiql itself', 'tactiql check stopped on an error in tactiql itself'],
     ['Run "tactiql diff" against the base', 'Run "yarn tactiql diff" against the base'],
   ])('%s', (text, written) => {

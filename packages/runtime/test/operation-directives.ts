@@ -4,8 +4,15 @@
  * in parts (`multipart/mixed`) and runs subscriptions (`forwardSubscription`).
  */
 import {
-  buildSchema, experimentalExecuteIncrementally, getOperationAST, parse, subscribe, valueFromAST,
-  type ExecutionResult, type GraphQLDirective, type OperationDefinitionNode,
+  buildSchema,
+  experimentalExecuteIncrementally,
+  getOperationAST,
+  parse,
+  subscribe,
+  valueFromAST,
+  type ExecutionResult,
+  type GraphQLDirective,
+  type OperationDefinitionNode,
 } from 'graphql';
 
 export const SDL = `
@@ -134,18 +141,35 @@ const titles: Record<string, string> = { p1: 'Kettle', p2: 'Teapot' };
 /** Prices by country: what the server answers depends on the @inContext it was sent. */
 const price = (country: string | undefined, id: string) => `${country ?? 'default'} ${id === 'p1' ? 10 : 20}`;
 
-export interface Sent { operation: string; variables: Record<string, unknown>; country: string | undefined }
+export interface Sent {
+  operation: string;
+  variables: Record<string, unknown>;
+  country: string | undefined;
+}
 
 const inContext = schema.getDirective('inContext') as GraphQLDirective;
 /** The country an operation's @inContext reads, with these variables. */
-function countryOf(operation: OperationDefinitionNode | null | undefined, variables: Record<string, unknown> | undefined): string | undefined {
+function countryOf(
+  operation: OperationDefinitionNode | null | undefined,
+  variables: Record<string, unknown> | undefined,
+): string | undefined {
   const node = operation?.directives?.find((directive) => directive.name.value === 'inContext');
   const argument = node?.arguments?.find((each) => each.name.value === 'country');
-  return argument ? (valueFromAST(argument.value, inContext.args.find((arg) => arg.name === 'country')!.type, variables) as string | undefined) : undefined;
+  return argument
+    ? (valueFromAST(argument.value, inContext.args.find((arg) => arg.name === 'country')!.type, variables) as
+        | string
+        | undefined)
+    : undefined;
 }
 
 /** A product as the server answers it in a country; its reviews fail when `fails()` says so. */
-function productIn(country: string | undefined, id: string, fails: () => boolean = () => false, names: Record<string, string> = titles, priced = price) {
+function productIn(
+  country: string | undefined,
+  id: string,
+  fails: () => boolean = () => false,
+  names: Record<string, string> = titles,
+  priced = price,
+) {
   if (!names[id]) return null;
   const reviews = ({ offset }: { offset?: number }) => {
     if (fails()) throw new Error(`the reviews of ${id} failed`);
@@ -163,11 +187,20 @@ function productIn(country: string | undefined, id: string, fails: () => boolean
  * `<Later>`'s part) in the request of that number (from 0). A rename is kept (`names`); `hold(request)`
  * keeps the response of that request until the promise it returns settles.
  */
-export function server(options: { failReviews?: (request: number) => boolean; hold?: (request: number, operation: string) => Promise<void> | undefined } = {}) {
+export function server(
+  options: {
+    failReviews?: (request: number) => boolean;
+    hold?: (request: number, operation: string) => Promise<void> | undefined;
+  } = {},
+) {
   const sent: Sent[] = [];
   const names = { ...titles };
   const fetch = async (_url: RequestInfo | URL, init?: RequestInit) => {
-    const body = JSON.parse(String(init?.body)) as { query: string; variables?: Record<string, unknown>; operationName?: string };
+    const body = JSON.parse(String(init?.body)) as {
+      query: string;
+      variables?: Record<string, unknown>;
+      operationName?: string;
+    };
     const document = parse(body.query);
     const operation = getOperationAST(document, body.operationName);
     const country = countryOf(operation, body.variables);
@@ -182,24 +215,37 @@ export function server(options: { failReviews?: (request: number) => boolean; ho
       products: ({ first, after }: { first: number; after?: string | null }) => {
         const start = after ? ids.indexOf(after) + 1 : 0;
         const slice = ids.slice(start, start + first);
-        return { edges: slice.map((id) => ({ cursor: id, node: product(id) })), pageInfo: { hasNextPage: start + first < ids.length, endCursor: slice.at(-1) ?? null } };
+        return {
+          edges: slice.map((id) => ({ cursor: id, node: product(id) })),
+          pageInfo: { hasNextPage: start + first < ids.length, endCursor: slice.at(-1) ?? null },
+        };
       },
       rename: ({ id, title }: { id: string; title: string }) => {
         if (names[id]) names[id] = title;
         return product(id);
       },
     };
-    const result = await experimentalExecuteIncrementally({ schema, document, rootValue, variableValues: body.variables, operationName: body.operationName });
+    const result = await experimentalExecuteIncrementally({
+      schema,
+      document,
+      rootValue,
+      variableValues: body.variables,
+      operationName: body.operationName,
+    });
     if (!('initialResult' in result)) return Response.json(result);
     // In parts, as servers write them: each payload followed by the boundary.
     const encoder = new TextEncoder();
     let count = 0;
-    const part = (payload: unknown) => encoder.encode(`${count++ === 0 ? '---' : ''}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n${JSON.stringify(payload)}\r\n---`);
+    const part = (payload: unknown) =>
+      encoder.encode(
+        `${count++ === 0 ? '---' : ''}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n${JSON.stringify(payload)}\r\n---`,
+      );
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         void (async () => {
           controller.enqueue(part(result.initialResult));
-          for await (const payload of result.subsequentResults as AsyncIterable<unknown>) controller.enqueue(part(payload));
+          for await (const payload of result.subsequentResults as AsyncIterable<unknown>)
+            controller.enqueue(part(payload));
           controller.enqueue(encoder.encode('--\r\n'));
           controller.close();
         })().catch((error: unknown) => controller.error(error));
@@ -228,7 +274,12 @@ export function subscriptions(options: { priced?: typeof price; names?: Record<s
         const priceChanged = async function* ({ id }: { id: string }) {
           yield { priceChanged: productIn(country, id, undefined, options.names ?? titles, options.priced ?? price) };
         };
-        const result = await subscribe({ schema, document, variableValues: request.variables, rootValue: { priceChanged } });
+        const result = await subscribe({
+          schema,
+          document,
+          variableValues: request.variables,
+          rootValue: { priceChanged },
+        });
         if (!(Symbol.asyncIterator in result)) return void (closed || observer.next(result));
         for await (const event of result) if (!closed) observer.next(event);
         if (!closed) observer.complete();

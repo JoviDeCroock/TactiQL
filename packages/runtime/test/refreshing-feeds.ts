@@ -21,7 +21,8 @@ const feedQuery: OperationArtifact = {
   kind: 'query',
   name: 'RefreshingFeedQuery',
   id: 'refreshing-feed',
-  document: 'query RefreshingFeedQuery($offset: Int!, $limit: Int!) { todoList(offset: $offset, limit: $limit) { __typename id text } }',
+  document:
+    'query RefreshingFeedQuery($offset: Int!, $limit: Int!) { todoList(offset: $offset, limit: $limit) { __typename id text } }',
   typenames: ['Todo'],
 };
 
@@ -30,7 +31,8 @@ const renameMutation: OperationArtifact = {
   kind: 'mutation',
   name: 'RenameMutation',
   id: 'rename',
-  document: 'mutation RenameMutation($id: ID!, $text: String!) { renameTodo(id: $id, text: $text) { __typename id text } }',
+  document:
+    'mutation RenameMutation($id: ID!, $text: String!) { renameTodo(id: $id, text: $text) { __typename id text } }',
 };
 
 /** Removes a todo: its result names the type, and the document cache asks again for the queries that hold one. */
@@ -53,13 +55,25 @@ export function refreshingFeedScenarios(view: Omit<View, 'reset'>, bindings: Bin
 
   /** Two todos a page; `[loading]`, `[stale]` and `[refreshing]` as the feed and the helpers say. */
   function List({ options }: { options?: object }) {
-    const feed = startPages(feedQuery, (offset = 0) => [{ offset, limit: 2 }, offset], (query: unknown) => (query as { todoList: Row[] }).todoList,
-      (page: Row[], offset = 0) => (page.length === 2 ? (offset as number) + 2 : null), options);
+    const feed = startPages(
+      feedQuery,
+      (offset = 0) => [{ offset, limit: 2 }, offset],
+      (query: unknown) => (query as { todoList: Row[] }).todoList,
+      (page: Row[], offset = 0) => (page.length === 2 ? (offset as number) + 2 : null),
+      options,
+    );
     seen.feed = feed;
     const refreshing = isRefreshing(feed);
     renders.push(refreshing);
     const flags = `${feed.loading ? ' [loading]' : ''}${isStale(feed) ? ' [stale]' : ''}${refreshing ? ' [refreshing]' : ''}`;
-    return h('p', null, `list: ${feed.pages.flat().map((row) => row.text).join(',')}${flags};`);
+    return h(
+      'p',
+      null,
+      `list: ${feed.pages
+        .flat()
+        .map((row) => row.text)
+        .join(',')}${flags};`,
+    );
   }
   function Mutator() {
     seen.mutate = startMutation();
@@ -78,7 +92,13 @@ export function refreshingFeedScenarios(view: Omit<View, 'reset'>, bindings: Bin
   });
 
   const start = (client: Client, options?: object) => {
-    view.render(h(bindings.Provider, { value: client }, h(Boundary, null, h(Suspense, { fallback: h('p', null, 'Loading') }, h(List, { options }), h(Mutator, null)))));
+    view.render(
+      h(
+        bindings.Provider,
+        { value: client },
+        h(Boundary, null, h(Suspense, { fallback: h('p', null, 'Loading') }, h(List, { options }), h(Mutator, null))),
+      ),
+    );
     return requestLog(client);
   };
   const shown = async (expected: string) => {
@@ -91,7 +111,8 @@ export function refreshingFeedScenarios(view: Omit<View, 'reset'>, bindings: Bin
    */
   const holding = (server: ReturnType<typeof createServer>) => {
     const state = { held: undefined as ReturnType<typeof gate> | undefined, holds: 0 };
-    server.hold = (_number, variables) => ('offset' in variables && state.held ? (state.holds++, state.held.promise) : undefined);
+    server.hold = (_number, variables) =>
+      'offset' in variables && state.held ? (state.holds++, state.held.promise) : undefined;
     return state;
   };
   const caches = [
@@ -101,28 +122,31 @@ export function refreshingFeedScenarios(view: Omit<View, 'reset'>, bindings: Bin
   // Which page request counts as a refresh, by cache, is the ledger's (reasons.ts): the same code
   // under React's binding and Preact's. Those cases run once, with React. Preact runs the feed's
   // render as a refresh starts and ends (refetch(feed), loadMore(), a poll) under the document cache.
-  const ledger = view.react ? it : Object.assign(() => {}, { each: () => () => {} }) as unknown as typeof it;
+  const ledger = view.react ? it : (Object.assign(() => {}, { each: () => () => {} }) as unknown as typeof it);
 
-  it.each(view.react ? caches : caches.slice(0, 1))('is true while refetch(feed) asks its pages again, and loadMore() is feed.loading, never isRefreshing (%s)', async (_name, cache) => {
-    const server = createServer(5);
-    const hold = holding(server);
-    start(server.client(cache === true ? true : graphcache()));
-    await shown('list: t1,t2;');
-    hold.held = gate();
-    const more = seen.feed!.loadMore();
-    await until(() => expect(view.text()).toBe('list: t1,t2 [loading];'));
-    hold.held.release();
-    await more;
-    await shown('list: t1,t2,t3,t4;');
-    expect(renders.filter(Boolean)).toEqual([]);
-    hold.held = gate();
-    server.todos[0]!.text = 'one';
-    const again = bindings.refetch(seen.feed);
-    await until(() => expect(view.text()).toBe('list: t1,t2,t3,t4 [refreshing];'));
-    hold.held.release();
-    await again;
-    await until(() => expect(view.text()).toBe('list: one,t2,t3,t4;'));
-  });
+  it.each(view.react ? caches : caches.slice(0, 1))(
+    'is true while refetch(feed) asks its pages again, and loadMore() is feed.loading, never isRefreshing (%s)',
+    async (_name, cache) => {
+      const server = createServer(5);
+      const hold = holding(server);
+      start(server.client(cache === true ? true : graphcache()));
+      await shown('list: t1,t2;');
+      hold.held = gate();
+      const more = seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('list: t1,t2 [loading];'));
+      hold.held.release();
+      await more;
+      await shown('list: t1,t2,t3,t4;');
+      expect(renders.filter(Boolean)).toEqual([]);
+      hold.held = gate();
+      server.todos[0]!.text = 'one';
+      const again = bindings.refetch(seen.feed);
+      await until(() => expect(view.text()).toBe('list: t1,t2,t3,t4 [refreshing];'));
+      hold.held.release();
+      await again;
+      await until(() => expect(view.text()).toBe('list: one,t2,t3,t4;'));
+    },
+  );
 
   ledger('is true while a mutation asks the pages again by the type the result has (the document cache)', async () => {
     const server = createServer(5);
@@ -133,7 +157,9 @@ export function refreshingFeedScenarios(view: Omit<View, 'reset'>, bindings: Bin
     log.clear();
     const removed = seen.mutate(removeMutation, 'removeTodo', { id: 't1' });
     await until(() => expect(view.text()).toBe('list: t1,t2 [refreshing];'));
-    expect(log.filter((entry) => entry.kind === 'page' || entry.kind === 'query').map((entry) => entry.reason)).toContain('mutation');
+    expect(
+      log.filter((entry) => entry.kind === 'page' || entry.kind === 'query').map((entry) => entry.reason),
+    ).toContain('mutation');
     hold.held.release();
     await removed;
     await until(() => expect(view.text()).toBe('list: t2,t3;'));
@@ -152,18 +178,21 @@ export function refreshingFeedScenarios(view: Omit<View, 'reset'>, bindings: Bin
     expect(renders.filter(Boolean)).toEqual([]);
   });
 
-  it.each(view.react ? caches : caches.slice(0, 1))('is never true for a poll of the feed (%s)', async (_name, cache) => {
-    const server = createServer(5);
-    const hold = holding(server);
-    start(server.client(cache === true ? true : graphcache()), { pollInterval: 30 });
-    await shown('list: t1,t2;');
-    hold.held = gate();
-    server.todos[0]!.text = 'one';
-    // A poll is held (one sent before the hold was set may be it: no other goes out while it is on its way).
-    await until(() => expect(hold.holds).toBeGreaterThan(0));
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    hold.held.release();
-    await until(() => expect(view.text()).toBe('list: one,t2;'));
-    expect(renders.filter(Boolean)).toEqual([]);
-  });
+  it.each(view.react ? caches : caches.slice(0, 1))(
+    'is never true for a poll of the feed (%s)',
+    async (_name, cache) => {
+      const server = createServer(5);
+      const hold = holding(server);
+      start(server.client(cache === true ? true : graphcache()), { pollInterval: 30 });
+      await shown('list: t1,t2;');
+      hold.held = gate();
+      server.todos[0]!.text = 'one';
+      // A poll is held (one sent before the hold was set may be it: no other goes out while it is on its way).
+      await until(() => expect(hold.holds).toBeGreaterThan(0));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      hold.held.release();
+      await until(() => expect(view.text()).toBe('list: one,t2;'));
+      expect(renders.filter(Boolean)).toEqual([]);
+    },
+  );
 }

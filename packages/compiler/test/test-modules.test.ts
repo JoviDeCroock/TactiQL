@@ -10,7 +10,19 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { isTestModule, TEST_GLOBS } from '../src/project/config.ts';
-import { Compiler, hoverAt, lensesIn, readsAt, registry, resolveConfig, why, whyFile, writeSchemaModule, type BackendName, type TactiqlConfig } from '../src/index.ts';
+import {
+  Compiler,
+  hoverAt,
+  lensesIn,
+  readsAt,
+  registry,
+  resolveConfig,
+  why,
+  whyFile,
+  writeSchemaModule,
+  type BackendName,
+  type TactiqlConfig,
+} from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -20,7 +32,17 @@ const scratch = join(here, '.scratch');
 
 it("the default tests: test and spec files, __tests__ and __mocks__ anywhere, the project's test, tests and e2e folders, stories", () => {
   const config = { root: '/p', tests: [...TEST_GLOBS] };
-  const tests = ['src/Todo.test.tsx', 'src/a/b.spec.ts', 'src/__tests__/x.ts', 'src/__mocks__/api.ts', 'test/setup.ts', 'tests/x.tsx', 'e2e/next.test.ts', 'e2e/fixtures/page.tsx', 'src/Todo.stories.tsx'];
+  const tests = [
+    'src/Todo.test.tsx',
+    'src/a/b.spec.ts',
+    'src/__tests__/x.ts',
+    'src/__mocks__/api.ts',
+    'test/setup.ts',
+    'tests/x.tsx',
+    'e2e/next.test.ts',
+    'e2e/fixtures/page.tsx',
+    'src/Todo.stories.tsx',
+  ];
   // A folder of the app that is named like one is the app's: a Next.js route `src/app/e2e/`, `src/test/` pages.
   const app = ['src/Todo.tsx', 'src/app/e2e/page.tsx', 'src/app/test/page.tsx', 'src/tests.ts', 'src/latest.ts'];
   expect(tests.filter((file) => !isTestModule(config, `/p/${file}`))).toEqual([]);
@@ -154,13 +176,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
 
   /** The app without a test module, whose manifest the tests below compare theirs with: compiled once. */
   let appOnly: Promise<ReturnType<Compiler['check']>> | undefined;
-  const appCheck = () => appOnly ??= create(APP).then(({ compiler }) => {
-    try {
-      return compiler.check();
-    } finally {
-      compiler.close();
-    }
-  });
+  const appCheck = () =>
+    (appOnly ??= create(APP).then(({ compiler }) => {
+      try {
+        return compiler.check();
+      } finally {
+        compiler.close();
+      }
+    }));
 
   const byName = (result: ReturnType<Compiler['check']>) =>
     Object.fromEntries(result.operations.map((operation) => [operation.name, operation]));
@@ -180,10 +203,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
     const both = await create({ ...APP, 'page.test.tsx': SAME });
     try {
       const after = both.compiler.check();
-      expect(after.diagnostics.map((diagnostic) => diagnostic.message)).toEqual(before.diagnostics.map((diagnostic) => diagnostic.message));
+      expect(after.diagnostics.map((diagnostic) => diagnostic.message)).toEqual(
+        before.diagnostics.map((diagnostic) => diagnostic.message),
+      );
       expect(after.manifest).toEqual(before.manifest);
       // why: a test's read, which the app fetches.
-      expect(whyAt(both.compiler, join(both.root, 'src', 'page.test.tsx'), 'author?.name')).toEqual([{ operation: 'queries_todoQuery', test: { fetched: true } }]);
+      expect(whyAt(both.compiler, join(both.root, 'src', 'page.test.tsx'), 'author?.name')).toEqual([
+        { operation: 'queries_todoQuery', test: { fetched: true } },
+      ]);
       const todo = after.operations.find((operation) => operation.name === 'queries_todoQuery')!;
       expect(todo.leftOut).toEqual([{ name: 'page_run_todo', file: join(both.root, 'src', 'page.test.tsx') }]);
     } finally {
@@ -197,7 +224,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
     try {
       const result = compiler.check();
       expect(result.manifest).toEqual(before.manifest);
-      const documents = Object.values(byName(result)).map((operation) => operation.document).join('\n');
+      const documents = Object.values(byName(result))
+        .map((operation) => operation.document)
+        .join('\n');
       expect(documents).not.toMatch(/\b(done|tags|comments)\b/);
 
       const found = errors(result);
@@ -205,14 +234,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
       const at = (diagnostic: (typeof found)[number]) => text.slice(diagnostic.start, diagnostic.end);
       expect(found.map((diagnostic) => diagnostic.file)).toEqual(found.map(() => join(root, 'src', 'page.test.tsx')));
       const messages = found.map((diagnostic) => `${at(diagnostic)}: ${diagnostic.message}`).join('\n');
-      for (const field of ['done', 'tags', 'comments']) expect(messages).toMatch(new RegExp(`\\b${field}\\b[^\\n]*which the app does not fetch`));
+      for (const field of ['done', 'tags', 'comments'])
+        expect(messages).toMatch(new RegExp(`\\b${field}\\b[^\\n]*which the app does not fetch`));
       expect(messages).toMatch(/a test cannot add to what the app fetches/);
       expect(messages).toMatch(/queries_todoQuery|todo/);
       for (const diagnostic of found) expect(diagnostic.help ?? '').toMatch(/startQuery|api\.query|query\(/);
 
-      expect(whyAt(compiler, join(root, 'src', 'page.test.tsx'), 'one?.done')).toEqual([{ operation: 'queries_todoQuery', test: { fetched: false } }]);
+      expect(whyAt(compiler, join(root, 'src', 'page.test.tsx'), 'one?.done')).toEqual([
+        { operation: 'queries_todoQuery', test: { fetched: false } },
+      ]);
       // The app's own reads are not a test's.
-      expect(whyAt(compiler, join(root, 'src', 'TodoPage.tsx'), 'data.text')).toEqual([{ operation: 'queries_todoQuery', test: undefined }]);
+      expect(whyAt(compiler, join(root, 'src', 'TodoPage.tsx'), 'data.text')).toEqual([
+        { operation: 'queries_todoQuery', test: undefined },
+      ]);
 
       // The app's own modules have nothing to say about it.
       expect(errors(result).filter((diagnostic) => !diagnostic.file.endsWith('.test.tsx'))).toEqual([]);
@@ -230,18 +264,33 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
       const fresh = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
       try {
         held.check();
-        const reads = (compiler: Compiler) => Object.keys(files).flatMap((name) => (whyFile(compiler, join(root, 'src', name)) ?? [])
-          .flatMap((result) => result.read ? [{ name, file: join(root, 'src', name), start: result.read.start, why: JSON.stringify(result) }] : []));
+        const reads = (compiler: Compiler) =>
+          Object.keys(files).flatMap((name) =>
+            (whyFile(compiler, join(root, 'src', name)) ?? []).flatMap((result) =>
+              result.read
+                ? [{ name, file: join(root, 'src', name), start: result.read.start, why: JSON.stringify(result) }]
+                : [],
+            ),
+          );
         // Why, the hover of every read and each module's lenses first: the fresh compiler's walk the held one's check
         // replaces. Then readsAt, which checks the whole project. (`tactiql at` is these.)
         const answers = (compiler: Compiler) => {
-          const each = reads(compiler).map((read) => `${read.name} ${read.why} ${JSON.stringify(hoverAt(compiler, read.file, read.start))}`);
-          const lenses = Object.keys(files).map((name) => JSON.stringify(lensesIn(compiler, join(root, 'src', name), { operations: true })));
-          return [...each, ...lenses, ...reads(compiler).map((read) => JSON.stringify(readsAt(compiler, read.file, read.start)))];
+          const each = reads(compiler).map(
+            (read) => `${read.name} ${read.why} ${JSON.stringify(hoverAt(compiler, read.file, read.start))}`,
+          );
+          const lenses = Object.keys(files).map((name) =>
+            JSON.stringify(lensesIn(compiler, join(root, 'src', name), { operations: true })),
+          );
+          return [
+            ...each,
+            ...lenses,
+            ...reads(compiler).map((read) => JSON.stringify(readsAt(compiler, read.file, read.start))),
+          ];
         };
         const expected = answers(fresh);
         const text = expected.join('\n');
-        for (const field of ['done', 'tags']) expect(text).toMatch(new RegExp(`"field":"${field}"[^\\n]*"fetched":false`));
+        for (const field of ['done', 'tags'])
+          expect(text).toMatch(new RegExp(`"field":"${field}"[^\\n]*"fetched":false`));
         expect(text).toMatch(/__tests__\/Tags\.tsx {"file[^\n]*"test":{"fetched":true}/);
         expect(answers(held)).toEqual(expected);
       } finally {
@@ -254,9 +303,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
   it("TACTIQL1320's recipes, applied, leave nothing to report and fetch what the test reads", async () => {
     const query = recipe('query-in-test');
     const app = recipe('read-in-app');
-    const before = await create({ 'TodoPage.tsx': RECIPE_APP(app.before), 'TodoPage.test.ts': RECIPE_TEST(query.before) });
-    const inTest = await create({ 'TodoPage.tsx': RECIPE_APP(app.before), 'TodoPage.test.ts': RECIPE_TEST(query.after) });
-    const inApp = await create({ 'TodoPage.tsx': RECIPE_APP(app.after), 'TodoPage.test.ts': RECIPE_TEST(query.before) });
+    const before = await create({
+      'TodoPage.tsx': RECIPE_APP(app.before),
+      'TodoPage.test.ts': RECIPE_TEST(query.before),
+    });
+    const inTest = await create({
+      'TodoPage.tsx': RECIPE_APP(app.before),
+      'TodoPage.test.ts': RECIPE_TEST(query.after),
+    });
+    const inApp = await create({
+      'TodoPage.tsx': RECIPE_APP(app.after),
+      'TodoPage.test.ts': RECIPE_TEST(query.before),
+    });
     try {
       const all = before.compiler.check();
       const reported = errors(all);
@@ -268,12 +326,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
       expect(own.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
       const tests = own.operations.filter((operation) => operation.test);
       expect(tests.map((operation) => operation.document).join('\n')).toMatch(/\bdone\b/);
-      expect(Object.keys(own.manifest)).toEqual(own.operations.filter((operation) => !operation.test).map((operation) => operation.id));
+      expect(Object.keys(own.manifest)).toEqual(
+        own.operations.filter((operation) => !operation.test).map((operation) => operation.id),
+      );
 
       // Read in the app: the app's document has it, and the test reads it there.
       const shown = inApp.compiler.check();
       expect(shown.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
-      expect(shown.operations.find((operation) => operation.name === 'TodoPage_todoByIdQuery')?.document).toMatch(/\bdone\b/);
+      expect(shown.operations.find((operation) => operation.name === 'TodoPage_todoByIdQuery')?.document).toMatch(
+        /\bdone\b/,
+      );
     } finally {
       for (const each of [before, inTest, inApp]) each.compiler.close();
     }
@@ -288,7 +350,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
       expect(own[0]!.test).toBe(true);
       expect(own[0]!.document).toMatch(/note\(locale: "en"\)|note\(locale: \$/);
       expect(Object.keys(result.manifest)).not.toContain(own[0]!.id);
-      expect(result.operations.filter((operation) => !operation.test).map((operation) => operation.id).sort()).toEqual(Object.keys(result.manifest).sort());
+      expect(
+        result.operations
+          .filter((operation) => !operation.test)
+          .map((operation) => operation.id)
+          .sort(),
+      ).toEqual(Object.keys(result.manifest).sort());
       expect(errors(result)).toEqual([]);
     } finally {
       compiler.close();

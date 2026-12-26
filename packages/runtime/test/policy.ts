@@ -32,7 +32,8 @@ const guardedQuery: OperationArtifact = {
   kind: 'query',
   name: 'GuardedQuery',
   id: 'guarded',
-  document: 'query GuardedQuery($show: Boolean!, $limit: Int) { todos(limit: $limit) @include(if: $show) { __typename id text } }',
+  document:
+    'query GuardedQuery($show: Boolean!, $limit: Int) { todos(limit: $limit) @include(if: $show) { __typename id text } }',
   typenames: ['Todo'],
   skip: { root: 'Query', unless: [['show']] },
   guards: ['show'],
@@ -70,7 +71,8 @@ const pricesQuery: OperationArtifact = {
   kind: 'query',
   name: 'PricesQuery',
   id: 'prices',
-  document: 'query PricesQuery($currency: String) { todos(limit: 3) { __typename id text price(currency: $currency) } }',
+  document:
+    'query PricesQuery($currency: String) { todos(limit: 3) { __typename id text price(currency: $currency) } }',
   typenames: ['Todo'],
 };
 
@@ -91,7 +93,11 @@ export interface PolicyBindings extends Bindings {
 
 export function policyScenarios(view: View, bindings: PolicyBindings): void {
   const { h, Suspense, Boundary } = view;
-  const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object, options?: object) => Record<string, unknown>;
+  const startQuery = bindings.startQuery as (
+    artifact: OperationArtifact,
+    variables?: object,
+    options?: object,
+  ) => Record<string, unknown>;
   const startPages = bindings.startPages as <T>(
     artifact: OperationArtifact,
     variables: PageVariables,
@@ -103,7 +109,11 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
   const useAction = bindings.useAction as <A extends unknown[], R>(
     action: (...args: A) => Promise<R>,
   ) => readonly [(...args: A) => Promise<R | undefined>, boolean, Error | undefined];
-  const startMutation = bindings.startMutation as () => (artifact: OperationArtifact, field: string, variables: object) => Promise<unknown>;
+  const startMutation = bindings.startMutation as () => (
+    artifact: OperationArtifact,
+    field: string,
+    variables: object,
+  ) => Promise<unknown>;
   const { refetch, QueryBoundary } = bindings;
 
   let fallbacks = 0;
@@ -113,7 +123,13 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
   };
   const app = (client: Client, child: unknown) =>
     h(bindings.Provider, { value: client }, h(Boundary, null, h(Suspense, { fallback: h(Loading, null) }, child)));
-  const seen: { query?: unknown; feed?: Pages<unknown>; retry?: () => void; run?: (...args: never[]) => Promise<unknown>; stale: boolean[] } = { stale: [] };
+  const seen: {
+    query?: unknown;
+    feed?: Pages<unknown>;
+    retry?: () => void;
+    run?: (...args: never[]) => Promise<unknown>;
+    stale: boolean[];
+  } = { stale: [] };
 
   function Todos(props: { limit: number; options?: object }) {
     const query = startQuery(todosQuery, { limit: props.limit }, props.options);
@@ -236,7 +252,8 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
     const server = createServer();
     server.delay = () => 20;
     const client = server.client();
-    const tree = (show: boolean, limit = 2) => app(client, h(Guarded, { show, limit, options: { keepPrevious: true } }));
+    const tree = (show: boolean, limit = 2) =>
+      app(client, h(Guarded, { show, limit, options: { keepPrevious: true } }));
     view.render(tree(false));
     await until(() => expect(view.text()).toBe('hidden Query 1'));
     const before = fallbacks;
@@ -316,7 +333,10 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
       const before = server.requests.length;
       // A tick while hidden sends nothing and sets no timer: becoming visible resumes the poll.
       ticks.fire();
-      expect({ requests: server.requests.length - before, timers: ticks.pending() }).toEqual({ requests: 0, timers: 0 });
+      expect({ requests: server.requests.length - before, timers: ticks.pending() }).toEqual({
+        requests: 0,
+        timers: 0,
+      });
       ticks.advance(interval);
       Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
       document.dispatchEvent(new window.Event('visibilitychange') as unknown as Event);
@@ -371,7 +391,11 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
       // What the compiler writes where the query starts: the context read as a variable.
       const query = startQuery(pricesQuery, { currency: useContext(Currency) }, { keepPrevious: true });
       seen.stale.push(isStale(query));
-      return h('ul', null, ...(query.todos as (Todo & { price: string })[]).map((todo) => h(Price, { key: todo.id, todo })));
+      return h(
+        'ul',
+        null,
+        ...(query.todos as (Todo & { price: string })[]).map((todo) => h(Price, { key: todo.id, todo })),
+      );
     }
     // The owner is an element made outside `Settings`: only the context re-renders it.
     view.render(app(client, h(Settings, null, h(Prices, null))));
@@ -503,10 +527,20 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
   it('cache-and-network does not fetch again what server rendering restored, and does on a later mount', async () => {
     const server = createServer();
     const rendering = ssrExchange({ isClient: false });
-    const serverClient = new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, rendering, fetchExchange], fetch: server.fetch, preferGetMethod: false });
+    const serverClient = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [cacheExchange, rendering, fetchExchange],
+      fetch: server.fetch,
+      preferGetMethod: false,
+    });
     await serverClient.query(toDocument(todosQuery), { limit: 2 }).toPromise();
     const restored = ssrExchange({ isClient: true, initialState: rendering.extractData() });
-    const client = new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, restored, fetchExchange], fetch: server.fetch, preferGetMethod: false });
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [cacheExchange, restored, fetchExchange],
+      fetch: server.fetch,
+      preferGetMethod: false,
+    });
     server.requests.length = 0;
     const options = { requestPolicy: 'cache-and-network' };
     view.render(app(client, h(Todos, { key: 'a', limit: 2, options })));

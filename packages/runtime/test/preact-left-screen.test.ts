@@ -6,7 +6,11 @@ import { leftScreenScenarios } from './left-screen.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 
 const { Component, h, render } = await import('preact');
@@ -23,7 +27,9 @@ class Boundary extends Component<{ children?: unknown }, { error: Error | undefi
   override render() {
     // A hand-written boundary: a click on its button resets it.
     const reset = () => this.setState({ error: undefined });
-    return this.state.error ? h('p', null, h('button', { 'data-reset': '', onClick: reset }, `error: ${this.state.error.message}`)) : (this.props.children as never);
+    return this.state.error
+      ? h('p', null, h('button', { 'data-reset': '', onClick: reset }, `error: ${this.state.error.message}`))
+      : (this.props.children as never);
   }
 }
 

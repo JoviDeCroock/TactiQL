@@ -29,7 +29,8 @@ export function writeScaledApp(root: string, features = 60, { leafSites = 0 }: {
   mkdirSync(join(root, 'src'), { recursive: true });
   copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
   copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
-  for (const name of ['react.d.ts', 'jsx.d.ts', 'runtime.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
+  for (const name of ['react.d.ts', 'jsx.d.ts', 'runtime.d.ts'])
+    copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
   writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql' }, null, 2) + '\n');
   let modules = 0;
   const write = (path: string, text: string) => {
@@ -39,63 +40,89 @@ export function writeScaledApp(root: string, features = 60, { leafSites = 0 }: {
   };
 
   // Shared modules: leaf components every feature spreads, the viewer's context and hook.
-  write('shared/Avatar.tsx', `import type { User } from '../graphql';
+  write(
+    'shared/Avatar.tsx',
+    `import type { User } from '../graphql';
 export function Avatar({ user, size }: { user: User; size: number }) {
   return <img src={user.avatar({ size })} alt={user.name} />;
 }
 export function AvatarLarge({ user }: { user: User }) {
   return <figure><Avatar user={user} size={96} /><figcaption>{user.name}</figcaption></figure>;
 }
-`);
-  write('shared/Comment.tsx', `import type { Comment } from '../graphql';
+`,
+  );
+  write(
+    'shared/Comment.tsx',
+    `import type { Comment } from '../graphql';
 import { Avatar } from './Avatar';
 export function CommentView({ comment }: { comment: Comment }) {
   return <p><Avatar user={comment.author} size={16} /> {comment.body}</p>;
 }
-`);
-  write('shared/Badge.tsx', `import type { Todo } from '../graphql';
+`,
+  );
+  write(
+    'shared/Badge.tsx',
+    `import type { Todo } from '../graphql';
 export function Badge({ todo }: { todo: Todo }) {
   return <span>{todo.done ? 'done' : 'open'} {todo.tags.length}</span>;
 }
 export function Tags({ todo }: { todo: Todo }) {
   return <ul>{todo.tags.map((tag) => <li key={tag}>{tag}</li>)}</ul>;
 }
-`);
-  write('shared/viewer.ts', `import type { User } from '../graphql';
+`,
+  );
+  write(
+    'shared/viewer.ts',
+    `import type { User } from '../graphql';
 export const ViewerContext = createContext<User | null>(null);
-`);
+`,
+  );
   // The viewer is provided once, by the layout every page is rendered in, with a query of its own.
-  write('shared/Layout.tsx', `import { startQuery } from '../graphql';
+  write(
+    'shared/Layout.tsx',
+    `import { startQuery } from '../graphql';
 import { ViewerContext } from './viewer';
 export function Layout({ children }: { children?: unknown }) {
   const viewer = startQuery().viewer;
   return <ViewerContext value={viewer}><main>{children}</main></ViewerContext>;
 }
-`);
-  write('shared/useViewer.ts', `import { startQuery } from '../graphql';
+`,
+  );
+  write(
+    'shared/useViewer.ts',
+    `import { startQuery } from '../graphql';
 export function useViewer() {
   return startQuery().viewer;
 }
-`);
-  write('shared/format.ts', `export const short = (text: string) => text.trim().slice(0, 80);
+`,
+  );
+  write(
+    'shared/format.ts',
+    `export const short = (text: string) => text.trim().slice(0, 80);
 export const plural = (n: number, word: string) => \`\${n} \${word}\${n === 1 ? '' : 's'}\`;
 export function clamp(n: number, low: number, high: number) {
   return Math.max(low, Math.min(high, n));
 }
-`);
+`,
+  );
 
   if (leafSites) {
-    write('shared/Leaf.tsx', `import type { User } from '../graphql';
+    write(
+      'shared/Leaf.tsx',
+      `import type { User } from '../graphql';
 export function Leaf({ user, size }: { user: User; size: number }) {
   return <b title={user.avatar({ size })}>{user.name}</b>;
 }
-`);
+`,
+    );
   }
 
   for (let i = 0; i < features; i++) {
     const next = (i + 1) % features;
     const leaf = i < leafSites;
-    write(`f${i}/Item${i}.tsx`, `import type { Todo, User } from '../graphql';
+    write(
+      `f${i}/Item${i}.tsx`,
+      `import type { Todo, User } from '../graphql';
 import { Avatar } from '../shared/Avatar';${leaf ? `\nimport { Leaf } from '../shared/Leaf';` : ''}
 import { Badge, Tags } from '../shared/Badge';
 import { CommentView } from '../shared/Comment';
@@ -135,8 +162,11 @@ export function Item${i}({ todo, details, onSelect }: { todo: Todo; details: boo
     </li>
   );
 }
-`);
-    write(`f${i}/List${i}.tsx`, `import type { Todo } from '../graphql';
+`,
+    );
+    write(
+      `f${i}/List${i}.tsx`,
+      `import type { Todo } from '../graphql';
 import { plural } from '../shared/format';
 import { Item${i} } from './Item${i}';
 
@@ -162,8 +192,11 @@ export function List${i}({ todos, details, onPick }: { todos: readonly Todo[]; d
     </section>
   );
 }
-`);
-    write(`f${i}/use${i}.ts`, `import { startQuery } from '../graphql';
+`,
+    );
+    write(
+      `f${i}/use${i}.ts`,
+      `import { startQuery } from '../graphql';
 export function useTodo${i}(id: string) {
   return startQuery().todo({ id });
 }
@@ -173,8 +206,11 @@ export function useOpen${i}(limit: number) {
 export function useBoard${i}() {
   return startQuery().board({ name: 'f${i}' });
 }
-`);
-    write(`f${i}/Page${i}.tsx`, `import { startMutation, startQuery } from '../graphql';
+`,
+    );
+    write(
+      `f${i}/Page${i}.tsx`,
+      `import { startMutation, startQuery } from '../graphql';
 import { AvatarLarge } from '../shared/Avatar';
 import { clamp } from '../shared/format';
 import { useViewer } from '../shared/useViewer';
@@ -215,18 +251,28 @@ export function Page${i}(props: { limit: number; details: boolean; pinned: strin
     </>
   );
 }
-`);
-    write(`f${i}/util${i}.ts`, `export const label${i} = (text: string) => \`f${i}: \${text}\`;
-${Array.from({ length: 6 }, (_, k) => `export function helper${i}_${k}(values: readonly number[]): number[] {
+`,
+    );
+    write(
+      `f${i}/util${i}.ts`,
+      `export const label${i} = (text: string) => \`f${i}: \${text}\`;
+${Array.from(
+  { length: 6 },
+  (_, k) => `export function helper${i}_${k}(values: readonly number[]): number[] {
   return values.filter((value) => value % ${k + 2} === 0).map((value) => value * ${k + 1});
-}`).join('\n')}
-`);
+}`,
+).join('\n')}
+`,
+    );
   }
   return modules;
 }
 
 if (import.meta.main) {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { features: { type: 'string', default: '60' } } });
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: { features: { type: 'string', default: '60' } },
+  });
   const root = resolve(positionals[0] ?? 'scaled-app');
   const modules = writeScaledApp(root, Number(values.features));
   console.log(`Wrote ${modules} modules to ${root}`);

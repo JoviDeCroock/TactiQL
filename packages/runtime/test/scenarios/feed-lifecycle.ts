@@ -26,7 +26,9 @@ export function feedLifecycle(suite: ScenariosSuite): void {
     await seen.feed!.retry();
     await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
     expect(seen.feed!.error).toBeUndefined();
-    expect(log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.variables.after])).toEqual([['page', 't2']]);
+    expect(
+      log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.variables.after]),
+    ).toEqual([['page', 't2']]);
     log.stop();
     view.unmount();
   });
@@ -58,7 +60,11 @@ export function feedLifecycle(suite: ScenariosSuite): void {
     await seen.feed!.retry();
     await until(() => expect(view.text()).toBe('t2,t3,t4,t5 +'));
     expect(seen.feed!.error).toBeUndefined();
-    expect(log.filter((entry) => entry.cause?.name === 'retry' && entry.outcome === 'network').map((entry) => entry.variables.offset)).toEqual([2]);
+    expect(
+      log
+        .filter((entry) => entry.cause?.name === 'retry' && entry.outcome === 'network')
+        .map((entry) => entry.variables.offset),
+    ).toEqual([2]);
     log.stop();
   });
 
@@ -82,10 +88,18 @@ export function feedLifecycle(suite: ScenariosSuite): void {
         listQuery,
         (offset = 0) => [{ offset, limit: 2 }, offset],
         (query) => (query as { todoList: Todo[] }).todoList,
-        (page, offset) => ((page as Todo[]).length === 2 && (offset as number) + 2 < cap ? (offset as number) + 2 : undefined),
+        (page, offset) =>
+          (page as Todo[]).length === 2 && (offset as number) + 2 < cap ? (offset as number) + 2 : undefined,
       );
       seen.feed = feed as Pages<unknown>;
-      return h('p', null, `${feed.pages.flat().map((todo) => todo.text).join(',')}${feed.hasMore ? ' +' : ''}`);
+      return h(
+        'p',
+        null,
+        `${feed.pages
+          .flat()
+          .map((todo) => todo.text)
+          .join(',')}${feed.hasMore ? ' +' : ''}`,
+      );
     }
     const client = start(server, h(CappedList, { cap: 6 }));
     await until(() => expect(view.text()).toBe('t1,t2 +'));
@@ -94,7 +108,6 @@ export function feedLifecycle(suite: ScenariosSuite): void {
     view.render(app(client, h(CappedList, { cap: 2 })));
     await until(() => expect(view.text()).toBe('t1,t2'));
   });
-
 
   it('settles an outstanding load on unmount', async () => {
     const server = createServer();
@@ -111,7 +124,7 @@ export function feedLifecycle(suite: ScenariosSuite): void {
     const server = createServer();
     start(server, h(Feed, null));
     await until(() => expect(view.text()).toBe('t1,t2 +'));
-    server.delay = (_number, vars) => vars.after === 't2' ? 100 : 10;
+    server.delay = (_number, vars) => (vars.after === 't2' ? 100 : 10);
     const pending = seen.feed!.loadMore();
     await until(() => expect(view.text()).toBe('t1,t2 + …'));
     server.todos.shift();
@@ -160,16 +173,17 @@ export function feedLifecycle(suite: ScenariosSuite): void {
     }
   }
 
-  if (view.StrictMode) it('keeps pages mounted and refetchable under React StrictMode', async () => {
-    const server = createServer();
-    start(server, h(view.StrictMode, null, h(Feed, null)));
-    await until(() => expect(view.text()).toBe('t1,t2 +'));
-    await seen.feed!.loadMore();
-    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
-    server.revise('!');
-    await refetch(seen.feed);
-    await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4! +'));
-  });
+  if (view.StrictMode)
+    it('keeps pages mounted and refetchable under React StrictMode', async () => {
+      const server = createServer();
+      start(server, h(view.StrictMode, null, h(Feed, null)));
+      await until(() => expect(view.text()).toBe('t1,t2 +'));
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+      server.revise('!');
+      await refetch(seen.feed);
+      await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4! +'));
+    });
 
   it('waits for the fresh feed result using cache-and-network', async () => {
     const server = createServer();
@@ -192,122 +206,137 @@ export function feedLifecycle(suite: ScenariosSuite): void {
     expect(server.requests.map(({ variables }) => variables.after)).toEqual([null, 't2']);
   });
 
-  if (view.transition) it('refetches the query currently committed during a pending React transition', async () => {
-    const server = createServer();
-    const client = start(server, h(Todos, { limit: 2 }));
-    await until(() => expect(view.text()).toBe('t1,t2'));
-    const current = seen.query;
-    server.requests.length = 0;
-    server.delay = (_number, vars) => (vars.limit === 3 ? 200 : 10);
-    view.transition!(() => view.render(app(client, h(Todos, { limit: 3 }))));
-    await until(() => expect(server.requests.map(({ variables }) => variables.limit)).toEqual([3]));
-    expect(view.text()).toBe('t1,t2');
-    await refetch(current);
-    expect(server.requests.map(({ variables }) => variables.limit)).toEqual([3, 2]);
-  });
+  if (view.transition)
+    it('refetches the query currently committed during a pending React transition', async () => {
+      const server = createServer();
+      const client = start(server, h(Todos, { limit: 2 }));
+      await until(() => expect(view.text()).toBe('t1,t2'));
+      const current = seen.query;
+      server.requests.length = 0;
+      server.delay = (_number, vars) => (vars.limit === 3 ? 200 : 10);
+      view.transition!(() => view.render(app(client, h(Todos, { limit: 3 }))));
+      await until(() => expect(server.requests.map(({ variables }) => variables.limit)).toEqual([3]));
+      expect(view.text()).toBe('t1,t2');
+      await refetch(current);
+      expect(server.requests.map(({ variables }) => variables.limit)).toEqual([3, 2]);
+    });
 
-  if (view.transition) it('refetches the feed currently committed during a pending React transition', async () => {
-    const server = createServer();
-    const client = start(server, h(Feed, { prefix: 't' }));
-    await until(() => expect(view.text()).toBe('t1,t2 +'));
-    const current = seen.feed!;
-    server.requests.length = 0;
-    server.delay = (_number, vars) => vars.prefix === 't1' ? 200 : 10;
-    view.transition!(() => view.render(app(client, h(Feed, { prefix: 't1' }))));
-    await until(() => expect(server.requests.map(({ variables }) => variables.prefix)).toEqual(['t1']));
-    expect(view.text()).toBe('t1,t2 +');
-    await refetch(current);
-    expect(server.requests.map(({ variables }) => variables.prefix)).toEqual(['t1', 't']);
-  });
+  if (view.transition)
+    it('refetches the feed currently committed during a pending React transition', async () => {
+      const server = createServer();
+      const client = start(server, h(Feed, { prefix: 't' }));
+      await until(() => expect(view.text()).toBe('t1,t2 +'));
+      const current = seen.feed!;
+      server.requests.length = 0;
+      server.delay = (_number, vars) => (vars.prefix === 't1' ? 200 : 10);
+      view.transition!(() => view.render(app(client, h(Feed, { prefix: 't1' }))));
+      await until(() => expect(server.requests.map(({ variables }) => variables.prefix)).toEqual(['t1']));
+      expect(view.text()).toBe('t1,t2 +');
+      await refetch(current);
+      expect(server.requests.map(({ variables }) => variables.prefix)).toEqual(['t1', 't']);
+    });
 
   // The transition changes only what the second callback captures, so the feed stays the
   // same; the callbacks of the render that has not committed must not reach it.
-  if (view.transition) it('refetches a feed with the callbacks committed while a transition changing them is pending', async () => {
-    const server = createServer();
-    const client = server.client();
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
-    let ready = false;
-    let narrowRenders = 0;
-    function Sibling({ narrow }: { narrow: boolean }) {
-      if (narrow && !ready) throw held;
-      return null;
-    }
-    function Capped({ narrow }: { narrow: boolean }) {
-      if (narrow) narrowRenders++;
-      const feed = startPages<Todo[]>(
-        listQuery,
-        (offset = 0) => [{ offset, limit: 2 }, offset],
-        (query) => (query as { todoList: Todo[] }).todoList,
-        (page, offset) => (!narrow && (page as Todo[]).length === 2 ? (offset as number) + 2 : undefined),
-      );
-      seen.feed = feed as Pages<unknown>;
-      return h('p', null, feed.pages.flat().map((todo) => todo.text).join(','));
-    }
-    const tree = (narrow: boolean) => app(client, [h(Capped, { key: 'feed', narrow }), h(Sibling, { key: 'sibling', narrow })]);
-    view.render(tree(false));
-    await until(() => expect(view.text()).toBe('t1,t2'));
-    await seen.feed!.loadMore();
-    await until(() => expect(view.text()).toBe('t1,t2,t3,t4'));
-    const committed = seen.feed;
-    server.requests.length = 0;
-    view.transition!(() => view.render(tree(true)));
-    await until(() => expect(narrowRenders).toBeGreaterThan(0));
-    expect(view.text()).toBe('t1,t2,t3,t4');
-    server.revise('!');
-    try {
-      await refetch(committed);
-      await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4!'));
-      expect(server.requests.map(({ variables }) => variables.offset)).toEqual([0, 2]);
-    } finally {
-      ready = true;
-      release();
-    }
-    // Once the transition commits, its callback cuts the list after the first page.
-    await until(() => expect(view.text()).toBe('t1!,t2!'));
-  });
+  if (view.transition)
+    it('refetches a feed with the callbacks committed while a transition changing them is pending', async () => {
+      const server = createServer();
+      const client = server.client();
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let ready = false;
+      let narrowRenders = 0;
+      function Sibling({ narrow }: { narrow: boolean }) {
+        if (narrow && !ready) throw held;
+        return null;
+      }
+      function Capped({ narrow }: { narrow: boolean }) {
+        if (narrow) narrowRenders++;
+        const feed = startPages<Todo[]>(
+          listQuery,
+          (offset = 0) => [{ offset, limit: 2 }, offset],
+          (query) => (query as { todoList: Todo[] }).todoList,
+          (page, offset) => (!narrow && (page as Todo[]).length === 2 ? (offset as number) + 2 : undefined),
+        );
+        seen.feed = feed as Pages<unknown>;
+        return h(
+          'p',
+          null,
+          feed.pages
+            .flat()
+            .map((todo) => todo.text)
+            .join(','),
+        );
+      }
+      const tree = (narrow: boolean) =>
+        app(client, [h(Capped, { key: 'feed', narrow }), h(Sibling, { key: 'sibling', narrow })]);
+      view.render(tree(false));
+      await until(() => expect(view.text()).toBe('t1,t2'));
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4'));
+      const committed = seen.feed;
+      server.requests.length = 0;
+      view.transition!(() => view.render(tree(true)));
+      await until(() => expect(narrowRenders).toBeGreaterThan(0));
+      expect(view.text()).toBe('t1,t2,t3,t4');
+      server.revise('!');
+      try {
+        await refetch(committed);
+        await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4!'));
+        expect(server.requests.map(({ variables }) => variables.offset)).toEqual([0, 2]);
+      } finally {
+        ready = true;
+        release();
+      }
+      // Once the transition commits, its callback cuts the list after the first page.
+      await until(() => expect(view.text()).toBe('t1!,t2!'));
+    });
 
   // `partial` is the committed render's: a transition that renders the feed with
   // `partial: true` and does not commit (a sibling suspends) leaves a refetch's answer with
   // errors a failure (the refetch rejects), the pages on screen kept.
-  if (view.transition) it("a feed's partial option is the committed render's while a transition changing it is pending", async () => {
-    const server = createServer();
-    const client = server.client();
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
-    let ready = false;
-    let partialRenders = 0;
-    // Its text says when the transition committed: the render with `partial: true` is on screen.
-    function Sibling({ partial }: { partial: boolean }) {
-      if (partial && !ready) throw held;
-      return partial ? h('i', null, ' (partial)') : null;
-    }
-    function Partial({ partial }: { partial: boolean }) {
-      if (partial) partialRenders++;
-      return h(Feed, { partial });
-    }
-    const tree = (partial: boolean) => app(client, [h(Partial, { key: 'feed', partial }), h(Sibling, { key: 'sibling', partial })]);
-    view.render(tree(false));
-    await until(() => expect(view.text()).toBe('t1,t2 +'));
-    const committed = seen.feed;
-    view.transition!(() => view.render(tree(true)));
-    await until(() => expect(partialRenders).toBeGreaterThan(0));
-    server.partialFailure = true;
-    const log = requestLog(client);
-    try {
-      await expect(refetch(committed)).rejects.toThrow();
-      // The answer (with its error) is in, and the transition is still pending: the pages stay.
-      await until(() => expect(log.map((entry) => [entry.reason, entry.outcome])).toEqual([['refetch', 'network']]));
-      expect({ text: view.text(), partialRenders: partialRenders > 0 }).toEqual({ text: 't1,t2 +', partialRenders: true });
-    } finally {
-      log.stop();
-      ready = true;
-      release();
-    }
-    // Committed, it holds: the answer's data shows with its errors.
-    await until(() => expect(view.text()).toBe('t1,t2 + (partial)'));
-    await refetch(seen.feed);
-    await until(() => expect(view.text()).toBe(',t2 + (partial)'));
-  });
-
+  if (view.transition)
+    it("a feed's partial option is the committed render's while a transition changing it is pending", async () => {
+      const server = createServer();
+      const client = server.client();
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let ready = false;
+      let partialRenders = 0;
+      // Its text says when the transition committed: the render with `partial: true` is on screen.
+      function Sibling({ partial }: { partial: boolean }) {
+        if (partial && !ready) throw held;
+        return partial ? h('i', null, ' (partial)') : null;
+      }
+      function Partial({ partial }: { partial: boolean }) {
+        if (partial) partialRenders++;
+        return h(Feed, { partial });
+      }
+      const tree = (partial: boolean) =>
+        app(client, [h(Partial, { key: 'feed', partial }), h(Sibling, { key: 'sibling', partial })]);
+      view.render(tree(false));
+      await until(() => expect(view.text()).toBe('t1,t2 +'));
+      const committed = seen.feed;
+      view.transition!(() => view.render(tree(true)));
+      await until(() => expect(partialRenders).toBeGreaterThan(0));
+      server.partialFailure = true;
+      const log = requestLog(client);
+      try {
+        await expect(refetch(committed)).rejects.toThrow();
+        // The answer (with its error) is in, and the transition is still pending: the pages stay.
+        await until(() => expect(log.map((entry) => [entry.reason, entry.outcome])).toEqual([['refetch', 'network']]));
+        expect({ text: view.text(), partialRenders: partialRenders > 0 }).toEqual({
+          text: 't1,t2 +',
+          partialRenders: true,
+        });
+      } finally {
+        log.stop();
+        ready = true;
+        release();
+      }
+      // Committed, it holds: the answer's data shows with its errors.
+      await until(() => expect(view.text()).toBe('t1,t2 + (partial)'));
+      await refetch(seen.feed);
+      await until(() => expect(view.text()).toBe(',t2 + (partial)'));
+    });
 }

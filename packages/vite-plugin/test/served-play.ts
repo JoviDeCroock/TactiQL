@@ -6,7 +6,16 @@
 import type { BuildMode } from '@tactiql/compiler';
 import { join } from 'node:path';
 import { lookUntil } from '../../../vitest.shared.ts';
-import { type Cold, cold, differences, digestOfCold, manifestDifferences, type Served, snapshotDifferences, stamps } from './served-reference.ts';
+import {
+  type Cold,
+  cold,
+  differences,
+  digestOfCold,
+  manifestDifferences,
+  type Served,
+  snapshotDifferences,
+  stamps,
+} from './served-reference.ts';
 import type { Scenario, StepOptions } from './served-scenarios.ts';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -62,7 +71,8 @@ export async function play(scenario: Scenario, root: string, live: Live, mode: B
     const failed = [...reference.modules.values()].some((text) => /^(ERROR|THROWS)/.test(text));
     const written = live.manifest?.();
     if (written !== null && live.manifest && !failed) lines.push(...manifestDifferences(written, reference.manifest));
-    if (live.snapshot && reference.snapshot !== undefined && !failed) lines.push(...snapshotDifferences(live.snapshot(), reference.snapshot));
+    if (live.snapshot && reference.snapshot !== undefined && !failed)
+      lines.push(...snapshotDifferences(live.snapshot(), reference.snapshot));
     return lines;
   };
   const step = async (label: string, options: StepOptions = {}, reportsBefore?: number) => {
@@ -77,11 +87,15 @@ export async function play(scenario: Scenario, root: string, live: Live, mode: B
     if (!keepsLast) {
       const now = await cold(root, mode);
       // A step that changes nothing would test nothing.
-      if (last && !options.same && digestOfCold(now) === digestOfCold(last)) lines.push('(the step changes nothing a cold build compiles)');
+      if (last && !options.same && digestOfCold(now) === digestOfCold(last))
+        lines.push('(the step changes nothing a cold build compiles)');
       last = now;
     }
     // How many changes the watcher reported: whether two saves landed in one poll round.
-    const reports = reportsBefore === undefined || !live.reports ? '' : ` (the watcher reported ${live.reports() - reportsBefore} changes)`;
+    const reports =
+      reportsBefore === undefined || !live.reports
+        ? ''
+        : ` (the watcher reported ${live.reports() - reportsBefore} changes)`;
     if (lines.length) failures.push(`${scenario.name} / ${label}${reports}:\n    ${lines.join('\n    ')}`);
   };
   await step('(start)');
@@ -94,7 +108,9 @@ export async function play(scenario: Scenario, root: string, live: Live, mode: B
     const after = stamps(root);
     // The tool is not told of an unreported step: what it serves is not compared.
     if (options?.unreported) continue;
-    await live.after?.([...new Set([...before.keys(), ...after.keys()])].filter((file) => before.get(file) !== after.get(file)));
+    await live.after?.(
+      [...new Set([...before.keys(), ...after.keys()])].filter((file) => before.get(file) !== after.get(file)),
+    );
     await step(label, options, reportsBefore);
     // What a watcher serves stayed behind: said now, with what it reported, before the test's own limit ends it.
     if (live.reports && failures.length) break;

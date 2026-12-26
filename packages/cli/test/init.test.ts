@@ -3,7 +3,16 @@
  * leaves to the app, and that running it again or with --dry-run writes nothing.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -37,15 +46,32 @@ type Book {
 function urqlApp(name: string, files: Record<string, string> = {}): string {
   const dir = join(scratch, name);
   const all: Record<string, string> = {
-    'package.json': JSON.stringify({
-      name,
-      private: true,
-      type: 'module',
-      dependencies: { '@urql/core': '^6.0.4', urql: '^5.0.5', react: '^19.0.0', 'react-dom': '^19.0.0', '@tactiql/runtime': '*' },
-      devDependencies: { '@tactiql/cli': '*', '@tactiql/compiler': '*', '@tactiql/vite-plugin': '*', typescript: '~5.9.3', vite: '^8.0.0' },
-    }, null, 2),
+    'package.json': JSON.stringify(
+      {
+        name,
+        private: true,
+        type: 'module',
+        dependencies: {
+          '@urql/core': '^6.0.4',
+          urql: '^5.0.5',
+          react: '^19.0.0',
+          'react-dom': '^19.0.0',
+          '@tactiql/runtime': '*',
+        },
+        devDependencies: {
+          '@tactiql/cli': '*',
+          '@tactiql/compiler': '*',
+          '@tactiql/vite-plugin': '*',
+          typescript: '~5.9.3',
+          vite: '^8.0.0',
+        },
+      },
+      null,
+      2,
+    ),
     'schema.graphql': SCHEMA,
-    'tsconfig.json': '{\n  "files": [],\n  "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }]\n}\n',
+    'tsconfig.json':
+      '{\n  "files": [],\n  "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }]\n}\n',
     'tsconfig.app.json': `{
   "compilerOptions": {
     /* Bundler mode */
@@ -61,10 +87,14 @@ function urqlApp(name: string, files: Record<string, string> = {}): string {
   "include": ["src"]
 }
 `,
-    'tsconfig.node.json': '{ "compilerOptions": { "module": "ESNext", "moduleResolution": "bundler", "noEmit": true }, "include": ["vite.config.ts"] }\n',
-    'vite.config.ts': "import react from '@vitejs/plugin-react';\nimport { defineConfig } from 'vite';\n\nexport default defineConfig({\n  plugins: [react()],\n});\n",
-    'src/client.ts': "import { cacheExchange, Client, fetchExchange } from 'urql';\n\nexport const client = new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange] });\n",
-    'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport { Provider } from 'urql';\nimport { App } from './App';\nimport { client } from './client';\n\ncreateRoot(document.getElementById('root')!).render(\n  <Provider value={client}>\n    <App />\n  </Provider>,\n);\n",
+    'tsconfig.node.json':
+      '{ "compilerOptions": { "module": "ESNext", "moduleResolution": "bundler", "noEmit": true }, "include": ["vite.config.ts"] }\n',
+    'vite.config.ts':
+      "import react from '@vitejs/plugin-react';\nimport { defineConfig } from 'vite';\n\nexport default defineConfig({\n  plugins: [react()],\n});\n",
+    'src/client.ts':
+      "import { cacheExchange, Client, fetchExchange } from 'urql';\n\nexport const client = new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange] });\n",
+    'src/main.tsx':
+      "import { createRoot } from 'react-dom/client';\nimport { Provider } from 'urql';\nimport { App } from './App';\nimport { client } from './client';\n\ncreateRoot(document.getElementById('root')!).render(\n  <Provider value={client}>\n    <App />\n  </Provider>,\n);\n",
     'src/App.tsx': 'export function App() {\n  return <main />;\n}\n',
     ...files,
   };
@@ -109,8 +139,12 @@ describe('tactiql init in an app that uses urql', () => {
     expect(stderr).toBe('');
     expect(status).toBe(0);
     expect(stdout).toContain('- Schema: schema.graphql (found in the project).');
-    expect(stdout).toContain('- tsconfig: tsconfig.app.json (tsconfig.json only references it; it includes src/graphql.ts).');
-    expect(stdout).toContain("- urql: the app renders urql's Provider in src/main.tsx with the client of src/client.ts. TactiQL screens run under it as it is");
+    expect(stdout).toContain(
+      '- tsconfig: tsconfig.app.json (tsconfig.json only references it; it includes src/graphql.ts).',
+    );
+    expect(stdout).toContain(
+      "- urql: the app renders urql's Provider in src/main.tsx with the client of src/client.ts. TactiQL screens run under it as it is",
+    );
     expect(stdout).toContain('no second client is added.');
     expect(stdout).toContain('- Vite: added tactiql() first in the plugins of vite.config.ts, and its import.');
     expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).toContain("  tsconfig: 'tsconfig.app.json',\n");
@@ -121,10 +155,14 @@ describe('tactiql init in an app that uses urql', () => {
     // The app's own files are left as they are; no second client.
     expect(readFileSync(join(dir, 'src/client.ts'), 'utf8')).toContain('new Client(');
     expect(readFileSync(join(dir, 'tsconfig.json'), 'utf8')).toContain('"files": []');
-    expect(stdout).toContain('Wrote tactiql.config.ts\nWrote src/graphql.ts\nWrote src/graphql.testing.ts\nWrote src/QueryRoot.tsx\nEdited vite.config.ts\n');
+    expect(stdout).toContain(
+      'Wrote tactiql.config.ts\nWrote src/graphql.ts\nWrote src/graphql.testing.ts\nWrote src/QueryRoot.tsx\nEdited vite.config.ts\n',
+    );
 
     // The first component, on the schema's first query field: it compiles as it is.
-    expect(stdout).toContain('Write a component, src/Books.tsx, and render it under your urql Provider, inside <QueryRoot>:');
+    expect(stdout).toContain(
+      'Write a component, src/Books.tsx, and render it under your urql Provider, inside <QueryRoot>:',
+    );
     const json = (await init(dir, '--json', '--dry-run')).json;
     expect(json.component.code).toBe(
       "import { startQuery } from './graphql';\n\nexport function Books() {\n  const query = startQuery();\n  const books = query.books;\n" +
@@ -136,8 +174,11 @@ describe('tactiql init in an app that uses urql', () => {
     expect(check.status).toBe(0);
   });
 
-  it('prints a component with the first field\'s required arguments as props', async () => {
-    const dir = urqlApp('args', { 'schema.graphql': 'type Query { book(id: ID!, lang: String = "en"): Book }\ntype Book { id: ID! title: String! }\n' });
+  it("prints a component with the first field's required arguments as props", async () => {
+    const dir = urqlApp('args', {
+      'schema.graphql':
+        'type Query { book(id: ID!, lang: String = "en"): Book }\ntype Book { id: ID! title: String! }\n',
+    });
     const json = (await init(dir, '--json')).json;
     expect(json.component.code).toBe(
       "import { startQuery } from './graphql';\n\nexport function BookView({ id }: { id: string }) {\n  const query = startQuery();\n  const book = query.book({ id });\n" +
@@ -150,8 +191,13 @@ describe('tactiql init in an app that uses urql', () => {
   it('prefers a field the user renders without inventing a value: an object with no required argument, then one with plain props, then any', async () => {
     const book = 'type Book { id: ID! title: String! }\n';
     const named = async (query: string) => {
-      const code = (await init(urqlApp(`first-${query.length}`, { 'schema.graphql': `type Query { ${query} }\n${book}` }), '--json')).json.component.code as string;
-      return code.match(/export function (\w+)\((.*)\) \{/)!.slice(1).join(' ');
+      const code = (
+        await init(urqlApp(`first-${query.length}`, { 'schema.graphql': `type Query { ${query} }\n${book}` }), '--json')
+      ).json.component.code as string;
+      return code
+        .match(/export function (\w+)\((.*)\) \{/)!
+        .slice(1)
+        .join(' ');
     };
     expect(await named('version: String! book(id: ID!): Book books: [Book!]!')).toBe('Books ');
     expect(await named('version: String! book(id: ID!): Book')).toBe('BookView { id }: { id: string }');
@@ -178,28 +224,36 @@ describe('tactiql init in an app that uses urql', () => {
     expect((await runCli(dir, ['check'])).status).toBe(0);
   });
 
-  it.each([['books', 'book'], ['entities', 'entity'], ['addresses', 'address'], ['boxes', 'box'], ['matches', 'match'], ['days', 'day'], ['class', 'item'], ['data', 'item']])(
-    'the item of a list named %s is %s',
-    (name, item) => expect(singular(name)).toBe(item),
-  );
+  it.each([
+    ['books', 'book'],
+    ['entities', 'entity'],
+    ['addresses', 'address'],
+    ['boxes', 'box'],
+    ['matches', 'match'],
+    ['days', 'day'],
+    ['class', 'item'],
+    ['data', 'item'],
+  ])('the item of a list named %s is %s', (name, item) => expect(singular(name)).toBe(item));
 
   it.each([
     ["import { cacheExchange } from '@urql/exchange-graphcache';", true],
-    ["import {\n  cacheExchange,\n} from \"@urql/exchange-graphcache\";", true],
+    ['import {\n  cacheExchange,\n} from "@urql/exchange-graphcache";', true],
     ["import * as graphcache from '@urql/exchange-graphcache';", true],
     ["export * from '@urql/exchange-graphcache/extras';", true],
     ["const { cacheExchange } = await import('@urql/exchange-graphcache');", true],
     ["const { cacheExchange } = require('@urql/exchange-graphcache');", true],
     ["import { a } from 'a'; // the document cache\nimport { cacheExchange } from '@urql/exchange-graphcache';", true],
     ["import { normalizedCache } from '@tactiql/runtime/graphcache';", true],
-    ["// Consider @urql/exchange-graphcache if we need offline support.", false],
+    ['// Consider @urql/exchange-graphcache if we need offline support.', false],
     ["// import { cacheExchange } from '@urql/exchange-graphcache';", false],
     ["/*\nimport { cacheExchange } from '@urql/exchange-graphcache';\n*/", false],
     ["import type { Cache } from '@urql/exchange-graphcache';", false],
     ["const hint = 'see @urql/exchange-graphcache';", false],
-  ])('finds Graphcache in an app by its imports: %s is %s', (text, found) => expect(importsGraphcache(text)).toBe(found));
+  ])('finds Graphcache in an app by its imports: %s is %s', (text, found) =>
+    expect(importsGraphcache(text)).toBe(found),
+  );
 
-  it('a Next.js app: the next steps show one api per request naming the visitor\'s session', async () => {
+  it("a Next.js app: the next steps show one api per request naming the visitor's session", async () => {
     const dir = urqlApp('next-app');
     const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
     manifest.dependencies.next = '^15.0.0';
@@ -222,13 +276,20 @@ describe('tactiql init in an app that uses urql', () => {
     const { status, stdout } = await init(dir);
     expect(status).toBe(0);
     // No lockfile above the app: npm's form.
-    expect(stdout).toContain('Install the runtime the generated module imports: "npm install @tactiql/runtime" (the version of tactiql).');
+    expect(stdout).toContain(
+      'Install the runtime the generated module imports: "npm install @tactiql/runtime" (the version of tactiql).',
+    );
     expect((await init(urqlApp('with-runtime'), '--dry-run')).stdout).not.toContain('Install the runtime');
-    writeFileSync(join(dir, 'src', 'App.tsx'), "import { startQuery } from './graphql';\n\nexport function App() {\n  return <main>{startQuery().books.map((book) => <p key={book.id}>{book.title}</p>)}</main>;\n}\n");
+    writeFileSync(
+      join(dir, 'src', 'App.tsx'),
+      "import { startQuery } from './graphql';\n\nexport function App() {\n  return <main>{startQuery().books.map((book) => <p key={book.id}>{book.title}</p>)}</main>;\n}\n",
+    );
     const check = await runCli(dir, ['check']);
     expect(check.status).toBe(1);
     expect(check.stdout + check.stderr).toContain('TACTIQL1353');
-    expect(check.stdout + check.stderr).toContain('Note: @tactiql/runtime is not a dependency of package.json, the package of src/graphql.ts, which imports it: run "npm install @tactiql/runtime" there.');
+    expect(check.stdout + check.stderr).toContain(
+      'Note: @tactiql/runtime is not a dependency of package.json, the package of src/graphql.ts, which imports it: run "npm install @tactiql/runtime" there.',
+    );
   });
 
   it('run again, writes nothing', async () => {
@@ -247,16 +308,25 @@ describe('tactiql init in an app that uses urql', () => {
   // ESLint (9 and 10, default settings) reports the generated module's /* eslint-disable */ as
   // unused: create-vite's config gets the generated files in its globalIgnores.
   it('adds the generated files to the globalIgnores of the ESLint config, or says to', async () => {
-    const config = "import js from '@eslint/js'\nimport { defineConfig, globalIgnores } from 'eslint/config'\n\nexport default defineConfig([\n  globalIgnores(['dist']),\n  { files: ['**/*.{ts,tsx}'], extends: [js.configs.recommended] },\n])\n";
+    const config =
+      "import js from '@eslint/js'\nimport { defineConfig, globalIgnores } from 'eslint/config'\n\nexport default defineConfig([\n  globalIgnores(['dist']),\n  { files: ['**/*.{ts,tsx}'], extends: [js.configs.recommended] },\n])\n";
     const dir = urqlApp('eslint', { 'eslint.config.js': config });
     const first = await init(dir);
     expect(first.status).toBe(0);
-    expect(first.stdout).toContain('- ESLint: added src/graphql.ts and src/graphql.testing.ts (generated) to the globalIgnores of eslint.config.js.');
-    expect(readFileSync(join(dir, 'eslint.config.js'), 'utf8')).toBe(config.replace("globalIgnores(['dist'])", "globalIgnores(['dist', 'src/graphql.ts', 'src/graphql.testing.ts'])"));
-    expect((await init(dir)).stdout).toContain('- ESLint: eslint.config.js already ignores src/graphql.ts and src/graphql.testing.ts.');
+    expect(first.stdout).toContain(
+      '- ESLint: added src/graphql.ts and src/graphql.testing.ts (generated) to the globalIgnores of eslint.config.js.',
+    );
+    expect(readFileSync(join(dir, 'eslint.config.js'), 'utf8')).toBe(
+      config.replace("globalIgnores(['dist'])", "globalIgnores(['dist', 'src/graphql.ts', 'src/graphql.testing.ts'])"),
+    );
+    expect((await init(dir)).stdout).toContain(
+      '- ESLint: eslint.config.js already ignores src/graphql.ts and src/graphql.testing.ts.',
+    );
 
     const other = urqlApp('eslint-other', { 'eslint.config.mjs': 'export default [{ rules: {} }];\n' });
-    expect((await init(other)).stdout).toContain('- ESLint: eslint.config.mjs not edited (it has no globalIgnores([...])). Add src/graphql.ts and src/graphql.testing.ts to its ignores (generated).');
+    expect((await init(other)).stdout).toContain(
+      '- ESLint: eslint.config.mjs not edited (it has no globalIgnores([...])). Add src/graphql.ts and src/graphql.testing.ts to its ignores (generated).',
+    );
     expect(readFileSync(join(other, 'eslint.config.mjs'), 'utf8')).toBe('export default [{ rules: {} }];\n');
   });
 
@@ -265,16 +335,28 @@ describe('tactiql init in an app that uses urql', () => {
     const app = (name: string, baseUrl: string) => {
       const dir = urqlApp(name);
       const path = join(dir, 'tsconfig.app.json');
-      writeFileSync(path, readFileSync(path, 'utf8').replace('"compilerOptions": {', `"compilerOptions": {\n    "baseUrl": "${baseUrl}",`));
+      writeFileSync(
+        path,
+        readFileSync(path, 'utf8').replace(
+          '"compilerOptions": {',
+          `"compilerOptions": {\n    "baseUrl": "${baseUrl}",`,
+        ),
+      );
       return dir;
     };
     const src = app('base-url-src', 'src');
     const said = (await init(src, '--dry-run')).stdout;
-    expect(said).toContain('- tsconfig: tsconfig.app.json sets "baseUrl", which TypeScript 7 dropped: tactiql does not follow an import through it');
-    expect(said).toContain('"paths": { "*": ["./src/*"] } in its place (TypeScript 6\'s replacement), which tactiql follows. With "baseUrl", or that "paths" entry, src/graphql.ts takes the place of the graphql package');
+    expect(said).toContain(
+      '- tsconfig: tsconfig.app.json sets "baseUrl", which TypeScript 7 dropped: tactiql does not follow an import through it',
+    );
+    expect(said).toContain(
+      '"paths": { "*": ["./src/*"] } in its place (TypeScript 6\'s replacement), which tactiql follows. With "baseUrl", or that "paths" entry, src/graphql.ts takes the place of the graphql package',
+    );
     const root = app('base-url-root', '.');
     const rootSaid = (await init(root, '--dry-run')).stdout;
-    expect(rootSaid).toContain('"paths": { "*": ["./*"] } in its place (TypeScript 6\'s replacement), which tactiql follows.\n');
+    expect(rootSaid).toContain(
+      '"paths": { "*": ["./*"] } in its place (TypeScript 6\'s replacement), which tactiql follows.\n',
+    );
     expect((await init(urqlApp('base-url-none'), '--dry-run')).stdout).not.toContain('baseUrl');
   });
 
@@ -284,18 +366,25 @@ describe('tactiql init in an app that uses urql', () => {
     const dry = await init(dir, '--dry-run');
     expect(dry.status).toBe(0);
     expect(dry.stdout).toMatch(/^Dry run: nothing is written\.\n/);
-    expect(dry.stdout).toContain('- Config: would write tactiql.config.ts (schema, output src/graphql.ts, tsconfig tsconfig.app.json).');
+    expect(dry.stdout).toContain(
+      '- Config: would write tactiql.config.ts (schema, output src/graphql.ts, tsconfig tsconfig.app.json).',
+    );
     expect(dry.stdout).toContain('Would write src/graphql.ts\n');
     expect(dry.stdout).toContain('Would edit vite.config.ts\n');
     expect(snapshot(dir)).toEqual(before);
     // The same decisions as the run that writes them.
     const run = await init(dir);
-    const decisions = (text: string) => text.split('\n').filter((line) => line.startsWith('- ')).map((line) => line.replace(/would write|would add/g, (verb) => (verb === 'would add' ? 'added' : 'wrote')));
+    const decisions = (text: string) =>
+      text
+        .split('\n')
+        .filter((line) => line.startsWith('- '))
+        .map((line) => line.replace(/would write|would add/g, (verb) => (verb === 'would add' ? 'added' : 'wrote')));
     expect(decisions(run.stdout)).toEqual(decisions(dry.stdout));
   });
 
   it('leaves a Vite config it cannot edit safely to the app, and prints the two lines', async () => {
-    const config = "import react from '@vitejs/plugin-react';\nimport { defineConfig } from 'vite';\n\nexport default defineConfig(({ mode }) => ({\n" +
+    const config =
+      "import react from '@vitejs/plugin-react';\nimport { defineConfig } from 'vite';\n\nexport default defineConfig(({ mode }) => ({\n" +
       "  plugins: mode === 'test' ? [react()] : [react(), inspect()],\n}));\n";
     const dir = urqlApp('vite-manual', { 'vite.config.ts': config });
     const { status, stdout } = await init(dir);
@@ -304,7 +393,8 @@ describe('tactiql init in an app that uses urql', () => {
       "- Vite: vite.config.ts not edited (it has no plugins: [...] array). Add these two lines yourself:\n      import tactiql from '@tactiql/vite-plugin';\n      plugins: [tactiql(), react()]  // tactiql() first",
     );
     expect(readFileSync(join(dir, 'vite.config.ts'), 'utf8')).toBe(config);
-    const two = "import react from '@vitejs/plugin-react';\nexport default { plugins: [react()], worker: { plugins: [] } };\n";
+    const two =
+      "import react from '@vitejs/plugin-react';\nexport default { plugins: [react()], worker: { plugins: [] } };\n";
     const other = urqlApp('vite-two', { 'vite.config.ts': two });
     expect((await init(other)).stdout).toContain('- Vite: vite.config.ts not edited (it has 2 plugins arrays).');
     expect(readFileSync(join(other, 'vite.config.ts'), 'utf8')).toBe(two);
@@ -337,14 +427,20 @@ describe('tactiql init --schema <url>', () => {
         let body = '';
         for await (const chunk of req) body += chunk;
         if (req.headers.authorization !== `Bearer ${TOKEN}`) {
-          res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ errors: [{ message: 'Unauthorized' }] }));
+          res
+            .writeHead(401, { 'content-type': 'application/json' })
+            .end(JSON.stringify({ errors: [{ message: 'Unauthorized' }] }));
           return;
         }
         const { query } = JSON.parse(body);
         const result = await graphql.graphql({ schema, source: query });
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result));
       } catch (error) {
-        res.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ errors: [{ message: `the test's server threw: ${String((error as Error)?.message ?? error)}` }] }));
+        res.writeHead(500, { 'content-type': 'application/json' }).end(
+          JSON.stringify({
+            errors: [{ message: `the test's server threw: ${String((error as Error)?.message ?? error)}` }],
+          }),
+        );
       }
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -353,9 +449,15 @@ describe('tactiql init --schema <url>', () => {
   afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
   /** Async: the endpoint is served by this process. */
-  function initAsync(dir: string, ...args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  function initAsync(
+    dir: string,
+    ...args: string[]
+  ): Promise<{ status: number | null; stdout: string; stderr: string }> {
     return new Promise((resolve) => {
-      const child = spawn(process.execPath, [bin, 'init', ...args], { cwd: dir, env: { ...process.env, NO_COLOR: '1' } });
+      const child = spawn(process.execPath, [bin, 'init', ...args], {
+        cwd: dir,
+        env: { ...process.env, NO_COLOR: '1' },
+      });
       let stdout = '';
       let stderr = '';
       child.stdout.on('data', (data) => (stdout += data));
@@ -369,12 +471,22 @@ describe('tactiql init --schema <url>', () => {
     spawnSync('rm', [join(dir, 'schema.graphql')]);
     const refused = await initAsync(dir, '--schema', url);
     expect(refused.status).toBe(2);
-    expect(refused.stderr).toContain(`tactiql: introspecting ${url} failed: Unauthorized. If the endpoint needs a header, pass it: --header "Authorization: Bearer $TOKEN"`);
+    expect(refused.stderr).toContain(
+      `tactiql: introspecting ${url} failed: Unauthorized. If the endpoint needs a header, pass it: --header "Authorization: Bearer $TOKEN"`,
+    );
 
-    const { status, stdout, stderr } = await initAsync(dir, '--schema', url, '--header', `Authorization: Bearer ${TOKEN}`);
+    const { status, stdout, stderr } = await initAsync(
+      dir,
+      '--schema',
+      url,
+      '--header',
+      `Authorization: Bearer ${TOKEN}`,
+    );
     expect(stderr).toBe('');
     expect(status).toBe(0);
-    expect(stdout).toContain(`- Schema: introspected ${url} with 1 header(s) from the command line, written nowhere; wrote its SDL to schema.graphql.`);
+    expect(stdout).toContain(
+      `- Schema: introspected ${url} with 1 header(s) from the command line, written nowhere; wrote its SDL to schema.graphql.`,
+    );
     const sdl = readFileSync(join(dir, 'schema.graphql'), 'utf8');
     expect(sdl).toContain('type Book {\n  id: ID!\n  title: String!\n  year: Int\n}');
     expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).toContain("schema: 'schema.graphql'");
@@ -391,7 +503,14 @@ describe('tactiql init --schema <url>', () => {
     const dir = urqlApp('endpoint-dry');
     spawnSync('rm', [join(dir, 'schema.graphql')]);
     const before = snapshot(dir);
-    const { status, stdout } = await initAsync(dir, '--schema', url, '--header', `Authorization: Bearer ${TOKEN}`, '--dry-run');
+    const { status, stdout } = await initAsync(
+      dir,
+      '--schema',
+      url,
+      '--header',
+      `Authorization: Bearer ${TOKEN}`,
+      '--dry-run',
+    );
     expect(status).toBe(0);
     expect(stdout).toContain('would write its SDL to schema.graphql');
     expect(stdout).toContain('Would write schema.graphql\n');

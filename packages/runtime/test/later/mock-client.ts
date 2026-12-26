@@ -26,7 +26,10 @@ export function mockClientParts(suite: LaterSuite): void {
     it('no new syntax: a part whose fields are promises comes once they settle, after the rest', async () => {
       reset();
       const comments = gate<{ id: string; body: string }[]>();
-      const client = mockClientOf(table, fixture(() => comments.promise));
+      const client = mockClientOf(
+        table,
+        fixture(() => comments.promise),
+      );
       const log = requestLog(client);
       view.render(page(client));
       await until(() => expect(view.text()).toBe('first;viewer me;Loading comments…'));
@@ -39,7 +42,15 @@ export function mockClientParts(suite: LaterSuite): void {
     it('{ defer: false } never splits: the page shows when every field settled, <Later> never pending', async () => {
       reset();
       const comments = gate<{ id: string; body: string }[]>();
-      view.render(page(mockClientOf(table, fixture(() => comments.promise), { defer: false })));
+      view.render(
+        page(
+          mockClientOf(
+            table,
+            fixture(() => comments.promise),
+            { defer: false },
+          ),
+        ),
+      );
       await until(() => expect(view.text()).toBe('loading page'));
       comments.release([{ id: 'c1', body: 'hello' }]);
       await until(() => expect(view.text()).toBe('first;viewer me;hello'));
@@ -48,8 +59,19 @@ export function mockClientParts(suite: LaterSuite): void {
 
     it('a field that throws fails its part: its <Later> shows the fallback with the error, the rest stays', async () => {
       reset();
-      view.render(page(mockClientOf(table, fixture(() => { throw new Error('no comments today'); }))));
-      await until(() => expect(view.text()).toBe('first;viewer me;failed: TodoPageQuery failed at todo.comments: no comments today'));
+      view.render(
+        page(
+          mockClientOf(
+            table,
+            fixture(() => {
+              throw new Error('no comments today');
+            }),
+          ),
+        ),
+      );
+      await until(() =>
+        expect(view.text()).toBe('first;viewer me;failed: TodoPageQuery failed at todo.comments: no comments today'),
+      );
     });
 
     it("a part's retry asked alone is answered from the query's fixture: no fixture of the field it is asked by", async () => {
@@ -59,19 +81,29 @@ export function mockClientParts(suite: LaterSuite): void {
         query: {
           viewer: { id: 'u1', name: 'me' },
           // Only the query's own field: the retry's `todo(id:)` is answered as the query reaches the part's object.
-          todo: ({ id }: { id: string }) => ({ id, text: 'first', note: null, comments: () => {
-            if (fail) throw new Error('no comments today');
-            return [{ id: 'c1', body: 'hello' }];
-          } }),
+          todo: ({ id }: { id: string }) => ({
+            id,
+            text: 'first',
+            note: null,
+            comments: () => {
+              if (fail) throw new Error('no comments today');
+              return [{ id: 'c1', body: 'hello' }];
+            },
+          }),
         },
       });
       const log = requestLog(client);
       view.render(page(client, 't1', { artifact: todoPageAlone }));
-      await until(() => expect(view.text()).toBe('first;viewer me;failed: TodoPageQuery failed at todo.comments: no comments today'));
+      await until(() =>
+        expect(view.text()).toBe('first;viewer me;failed: TodoPageQuery failed at todo.comments: no comments today'),
+      );
       fail = false;
       click();
       await until(() => expect(view.text()).toBe('first;viewer me;hello'));
-      expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'query TodoPage_Comments_retry (part: TodoPage_Comments)']);
+      expect(log.sent).toEqual([
+        'query TodoPageQuery (mount)',
+        'query TodoPage_Comments_retry (part: TodoPage_Comments)',
+      ]);
       log.stop();
     });
   });

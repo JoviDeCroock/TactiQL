@@ -6,7 +6,11 @@ import type { OperationArtifact } from '../src/index.ts';
 // react-dom decides whether it can use the DOM when it loads, so the window comes first.
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -49,7 +53,9 @@ function createTestClient(respond: (variables: Record<string, unknown>) => Execu
                 try {
                   result = respond(stream.variables ?? {});
                 } catch (error) {
-                  result = { errors: [{ message: `the test's respond threw: ${String((error as Error)?.message ?? error)}` }] } as never;
+                  result = {
+                    errors: [{ message: `the test's respond threw: ${String((error as Error)?.message ?? error)}` }],
+                  } as never;
                 }
                 sink.next(result);
                 sink.complete();
@@ -109,10 +115,14 @@ describe('startSubscription (React)', () => {
   it('returns the latest event, and never one of a previous set of variables', async () => {
     const { client, open } = createTestClient();
     const seen: unknown[] = [];
-    const update = await mount(client, ({ listId }: { listId: string }) => {
-      const executor = startSubscription() as (...args: unknown[]) => unknown;
-      seen.push(executor(subscription, 'todoAdded', { listId }));
-    }, { listId: 'a' });
+    const update = await mount(
+      client,
+      ({ listId }: { listId: string }) => {
+        const executor = startSubscription() as (...args: unknown[]) => unknown;
+        seen.push(executor(subscription, 'todoAdded', { listId }));
+      },
+      { listId: 'a' },
+    );
 
     expect(seen.at(-1)).toBeUndefined();
     expect(open()).toHaveLength(1);
@@ -132,10 +142,19 @@ describe('startSubscription (React)', () => {
   it('folds events with a reducer, starting over when the variables change', async () => {
     const { client, open } = createTestClient();
     const seen: unknown[] = [];
-    const update = await mount(client, ({ listId }: { listId: string }) => {
-      const executor = startSubscription() as (...args: unknown[]) => unknown;
-      seen.push(executor(subscription, 'todoAdded', { listId }, (ids: string[] = [], todo: { id: string }) => [...ids, todo.id]));
-    }, { listId: 'a' });
+    const update = await mount(
+      client,
+      ({ listId }: { listId: string }) => {
+        const executor = startSubscription() as (...args: unknown[]) => unknown;
+        seen.push(
+          executor(subscription, 'todoAdded', { listId }, (ids: string[] = [], todo: { id: string }) => [
+            ...ids,
+            todo.id,
+          ]),
+        );
+      },
+      { listId: 'a' },
+    );
 
     await act(async () => open()[0]!.next(event('1')));
     await act(async () => open()[0]!.next(event('2')));
@@ -150,10 +169,19 @@ describe('startSubscription (React)', () => {
   it('folds each event once when the stream completes', async () => {
     const { client, open } = createTestClient();
     const seen: unknown[] = [];
-    await mount(client, () => {
-      const executor = startSubscription() as (...args: unknown[]) => unknown;
-      seen.push(executor(subscription, 'todoAdded', { listId: 'a' }, (ids: string[] = [], todo: { id: string }) => [...ids, todo.id]));
-    }, {});
+    await mount(
+      client,
+      () => {
+        const executor = startSubscription() as (...args: unknown[]) => unknown;
+        seen.push(
+          executor(subscription, 'todoAdded', { listId: 'a' }, (ids: string[] = [], todo: { id: string }) => [
+            ...ids,
+            todo.id,
+          ]),
+        );
+      },
+      {},
+    );
     const stream = open()[0]!;
     await act(async () => stream.next(event('7')));
     await act(async () => stream.complete());
@@ -165,10 +193,19 @@ describe('startSubscription (React)', () => {
     const { client, open, streams } = createTestClient();
     const seen: unknown[] = [];
     const fold = (ids: string[] = [], todo: { id: string }) => [...ids, todo.id];
-    const update = await mount<{ listId: string; pause?: boolean }>(client, ({ listId, pause }) => {
-      const executor = startSubscription() as (...args: unknown[]) => unknown;
-      seen.push(reducer ? executor(subscription, 'todoAdded', { listId }, fold, { pause }) : executor(subscription, 'todoAdded', { listId }, { pause }));
-    }, { listId: 'a' }, strict);
+    const update = await mount<{ listId: string; pause?: boolean }>(
+      client,
+      ({ listId, pause }) => {
+        const executor = startSubscription() as (...args: unknown[]) => unknown;
+        seen.push(
+          reducer
+            ? executor(subscription, 'todoAdded', { listId }, fold, { pause })
+            : executor(subscription, 'todoAdded', { listId }, { pause }),
+        );
+      },
+      { listId: 'a' },
+      strict,
+    );
     const latest = () => (reducer ? seen.at(-1) : (seen.at(-1) as { id: string } | undefined)?.id);
     return { update, open, streams, seen, latest };
   };
@@ -239,10 +276,14 @@ describe('startSubscription (React)', () => {
   it('does not subscribe while paused', async () => {
     const { client, open } = createTestClient();
     const seen: unknown[] = [];
-    const update = await mount(client, ({ pause }: { pause: boolean }) => {
-      const executor = startSubscription() as (...args: unknown[]) => unknown;
-      seen.push(executor(subscription, 'todoAdded', { listId: 'a' }, { pause }));
-    }, { pause: true });
+    const update = await mount(
+      client,
+      ({ pause }: { pause: boolean }) => {
+        const executor = startSubscription() as (...args: unknown[]) => unknown;
+        seen.push(executor(subscription, 'todoAdded', { listId: 'a' }, { pause }));
+      },
+      { pause: true },
+    );
 
     expect(open()).toHaveLength(0);
     await update({ pause: false });
@@ -274,7 +315,9 @@ describe('startSubscription (React)', () => {
     const consoleError = console.error;
     console.error = () => {};
     try {
-      await act(async () => root.render(createElement(Provider, { value: client }, createElement(Boundary, null, createElement(Probe)))));
+      await act(async () =>
+        root.render(createElement(Provider, { value: client }, createElement(Boundary, null, createElement(Probe)))),
+      );
       await act(async () => open()[0]!.next({ errors: [{ message: 'Nope' }] } as never));
     } finally {
       console.error = consoleError;
@@ -316,13 +359,19 @@ describe('startMutation (React)', () => {
     const { client } = createTestClient();
     let executor: Record<string, unknown> & ((...args: unknown[]) => unknown) = undefined as never;
     let subscriptionExecutor: Record<string, unknown> = undefined as never;
-    await mount(client, () => {
-      executor = startMutation() as never;
-      subscriptionExecutor = startSubscription() as never;
-    }, {});
+    await mount(
+      client,
+      () => {
+        executor = startMutation() as never;
+        subscriptionExecutor = startSubscription() as never;
+      },
+      {},
+    );
     expect(() => executor.addTodo).toThrow('tactiql: startMutation() reached the runtime without being compiled.');
     expect(() => executor()).toThrow('tactiql: startMutation() reached the runtime without being compiled.');
-    expect(() => subscriptionExecutor.todoAdded).toThrow('tactiql: startSubscription() reached the runtime without being compiled.');
+    expect(() => subscriptionExecutor.todoAdded).toThrow(
+      'tactiql: startSubscription() reached the runtime without being compiled.',
+    );
     // Tools that probe values (promises, serializers) are left alone.
     expect(executor.then).toBeUndefined();
   });

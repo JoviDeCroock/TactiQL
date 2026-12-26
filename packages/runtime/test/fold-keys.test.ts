@@ -20,7 +20,11 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -58,9 +62,17 @@ function createServer() {
     requests: [] as string[],
     answers: [] as unknown[],
     fetch: async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
-      const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
+      const body = JSON.parse(String(init?.body)) as {
+        query: string;
+        operationName: string;
+        variables?: Record<string, unknown>;
+      };
       server.requests.push(body.operationName);
-      const result = JSON.parse(JSON.stringify(await execute({ schema, document: parse(body.query), rootValue, variableValues: body.variables })));
+      const result = JSON.parse(
+        JSON.stringify(
+          await execute({ schema, document: parse(body.query), rootValue, variableValues: body.variables }),
+        ),
+      );
       server.answers.push(result.data);
       return Response.json(result);
     },
@@ -78,49 +90,102 @@ describe.each([
     const before = process.env.TACTIQL_PRINT_REPEATS;
     if (repeats) process.env.TACTIQL_PRINT_REPEATS = '1';
     try {
-      return (built = await build(`fold-keys-${repeats ? 'repeats' : 'folded'}`, 'react', sdl, { 'App.tsx': app }, 'App.tsx', { graphcache: true }));
+      return (built = await build(
+        `fold-keys-${repeats ? 'repeats' : 'folded'}`,
+        'react',
+        sdl,
+        { 'App.tsx': app },
+        'App.tsx',
+        { graphcache: true },
+      ));
     } finally {
       if (before === undefined) delete process.env.TACTIQL_PRINT_REPEATS;
       else process.env.TACTIQL_PRINT_REPEATS = before;
     }
   };
 
-  it(`${repeats ? 'writes' : 'leaves out'} the fragments that only repeat the key; the mutation's entities have every keyed member`, async () => {
-    const { compiled } = await project();
-    const app = compiled['App.tsx']!;
-    expect(app).toContain('... on Issue {\\n      __typename\\n      title\\n    }');
-    for (const type of ['Bot', 'User']) expect(app.includes(`... on ${type} {`)).toBe(repeats);
-    const entities = /"entities":(\{.*?\}\})\}/.exec(app)![1]!;
-    expect(Object.keys(JSON.parse(entities)).sort()).toEqual(['User']);
-  }, compileLimit(2));
+  it(
+    `${repeats ? 'writes' : 'leaves out'} the fragments that only repeat the key; the mutation's entities have every keyed member`,
+    async () => {
+      const { compiled } = await project();
+      const app = compiled['App.tsx']!;
+      expect(app).toContain('... on Issue {\\n      __typename\\n      title\\n    }');
+      for (const type of ['Bot', 'User']) expect(app.includes(`... on ${type} {`)).toBe(repeats);
+      const entities = /"entities":(\{.*?\}\})\}/.exec(app)![1]!;
+      expect(Object.keys(JSON.parse(entities)).sort()).toEqual(['User']);
+    },
+    compileLimit(2),
+  );
 
   describe.each(['document cache', 'Graphcache'] as const)('%s', (cache) => {
-    it('a User comes with its key: stored as an object of its own, and a mutation\'s result for it is patched on screen', async () => {
-      const { exports } = await project();
-      const server = createServer();
-      // Where Graphcache's store links the query's node, before the mutation's result is written: the User's key, not an object inside the query.
-      let linked: unknown;
-      const updates = { Mutation: { renameUser: (_result: unknown, _args: unknown, store: any) => void (linked ??= store.resolve('Query', 'node', { id: 'u1' })) } };
-      const exchange = cache === 'Graphcache' ? graphcache({ ...exports.graphcache, updates, logger: () => {} }) : documentCache;
-      const client = new Client({ url: 'http://127.0.0.1:9/graphql', exchanges: [exchange, afterCacheExchange(), fetchExchange], fetch: server.fetch as never, preferGetMethod: false });
-      const log = requestLog(client);
-      const view = await viewOf('react', window as never);
-      const { Provider, QueryBoundary } = view.bindings;
-      view.render(view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading;', fallback: (error: Error) => `failed: ${error.message};` }, view.h(exports.Shown, { id: 'u1' }))));
-      try {
-        await until(() => expect(view.text()).toBe('User u1;'));
-        expect(server.answers[0]).toEqual({ node_ddac779b: { __typename: 'User', id: 'u1' } });
-        await until(() => expect(log.map((entry) => [entry.reason, entry.outcome])).toEqual([['mount', 'cache'], ['mount', 'network'], ['mount', 'cache']]));
-        expect(await exports.handles.rename!('u1', 'Grace')).toBe('u1');
-        // Patched: the screen's query is not asked again.
-        await until(() => expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['App_ShownQuery', 'App_rename_renameUserMutation']));
-        await until(() => expect(log.every((entry) => entry.outcome || entry.operation === 'App_ShownQuery')).toBe(true));
-        if (cache === 'document cache') expect(log.find((entry) => entry.kind === 'mutation')?.skipped?.map((one) => one.rule) ?? [], JSON.stringify(log, null, 1)).toEqual(['patched']);
-        else expect(linked).toBe('User:u1');
-      } finally {
-        log.stop();
-        view.unmount();
-      }
-    }, compileLimit(2));
+    it(
+      "a User comes with its key: stored as an object of its own, and a mutation's result for it is patched on screen",
+      async () => {
+        const { exports } = await project();
+        const server = createServer();
+        // Where Graphcache's store links the query's node, before the mutation's result is written: the User's key, not an object inside the query.
+        let linked: unknown;
+        const updates = {
+          Mutation: {
+            renameUser: (_result: unknown, _args: unknown, store: any) =>
+              void (linked ??= store.resolve('Query', 'node', { id: 'u1' })),
+          },
+        };
+        const exchange =
+          cache === 'Graphcache' ? graphcache({ ...exports.graphcache, updates, logger: () => {} }) : documentCache;
+        const client = new Client({
+          url: 'http://127.0.0.1:9/graphql',
+          exchanges: [exchange, afterCacheExchange(), fetchExchange],
+          fetch: server.fetch as never,
+          preferGetMethod: false,
+        });
+        const log = requestLog(client);
+        const view = await viewOf('react', window as never);
+        const { Provider, QueryBoundary } = view.bindings;
+        view.render(
+          view.h(
+            Provider,
+            { value: client },
+            view.h(
+              QueryBoundary,
+              { pending: 'loading;', fallback: (error: Error) => `failed: ${error.message};` },
+              view.h(exports.Shown, { id: 'u1' }),
+            ),
+          ),
+        );
+        try {
+          await until(() => expect(view.text()).toBe('User u1;'));
+          expect(server.answers[0]).toEqual({ node_ddac779b: { __typename: 'User', id: 'u1' } });
+          await until(() =>
+            expect(log.map((entry) => [entry.reason, entry.outcome])).toEqual([
+              ['mount', 'cache'],
+              ['mount', 'network'],
+              ['mount', 'cache'],
+            ]),
+          );
+          expect(await exports.handles.rename!('u1', 'Grace')).toBe('u1');
+          // Patched: the screen's query is not asked again.
+          await until(() =>
+            expect(server.requests, JSON.stringify(log, null, 1)).toEqual([
+              'App_ShownQuery',
+              'App_rename_renameUserMutation',
+            ]),
+          );
+          await until(() =>
+            expect(log.every((entry) => entry.outcome || entry.operation === 'App_ShownQuery')).toBe(true),
+          );
+          if (cache === 'document cache')
+            expect(
+              log.find((entry) => entry.kind === 'mutation')?.skipped?.map((one) => one.rule) ?? [],
+              JSON.stringify(log, null, 1),
+            ).toEqual(['patched']);
+          else expect(linked).toBe('User:u1');
+        } finally {
+          log.stop();
+          view.unmount();
+        }
+      },
+      compileLimit(2),
+    );
   });
 });

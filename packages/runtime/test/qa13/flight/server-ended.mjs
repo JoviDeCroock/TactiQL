@@ -38,7 +38,11 @@ else {
 }
 
 function Comments({ todo }) {
-  return createElement('ul', null, ...todo.comments.map((comment) => createElement('li', { key: comment.id }, comment.body)));
+  return createElement(
+    'ul',
+    null,
+    ...todo.comments.map((comment) => createElement('li', { key: comment.id }, comment.body)),
+  );
 }
 
 async function Page() {
@@ -52,14 +56,26 @@ async function Page() {
     createElement(Later, {
       pending: createElement('p', null, 'Loading comments…'),
       fallback: createElement('p', null, 'Could not load the comments.'),
-      $parts: [{ label: 'TodoPage_Comments', of: data.todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }],
+      $parts: [
+        {
+          label: 'TodoPage_Comments',
+          of: data.todo,
+          has: [
+            ['comments', '*', 'body'],
+            ['comments', '*', 'id'],
+          ],
+        },
+      ],
       children: createElement(Comments, { todo: data.todo }),
     }),
     createElement(LiveComments, { id: 't1' }),
   );
 }
 
-const manifest = new Proxy({}, { get: (_, id) => ({ id: String(id).split('#')[0], chunks: [], name: String(id).split('#')[1] }) });
+const manifest = new Proxy(
+  {},
+  { get: (_, id) => ({ id: String(id).split('#')[0], chunks: [], name: String(id).split('#')[1] }) },
+);
 let released = false;
 let pieces = [];
 let watchdog;
@@ -74,7 +90,9 @@ const flushed = () => {
     cut.release();
     if (mode === 'never') setTimeout(() => render.abort(new Error('the visitor left')), 50);
     watchdog = setTimeout(() => {
-      process.stdout.write(JSON.stringify({ hung: true, requests: server.requests.length, aborted: server.aborted.length }) + '\n');
+      process.stdout.write(
+        JSON.stringify({ hung: true, requests: server.requests.length, aborted: server.aborted.length }) + '\n',
+      );
       process.exit(0);
     }, 3000);
   }
@@ -89,12 +107,16 @@ const out = new Writable({
     clearTimeout(watchdog);
     // A moment for what the end of the render lets go of.
     setTimeout(() => {
-      process.stdout.write(JSON.stringify({ ended: true, requests: server.requests.length, aborted: server.aborted.length }) + '\n');
+      process.stdout.write(
+        JSON.stringify({ ended: true, requests: server.requests.length, aborted: server.aborted.length }) + '\n',
+      );
       callback();
       process.exit(0);
     }, 200);
   },
 });
 Object.assign(out, { flush: flushed });
-render = renderToPipeableStream(createElement(Page), manifest, { onError: (error) => void process.stdout.write(JSON.stringify({ error: String(error?.message ?? error) }) + '\n') });
+render = renderToPipeableStream(createElement(Page), manifest, {
+  onError: (error) => void process.stdout.write(JSON.stringify({ error: String(error?.message ?? error) }) + '\n'),
+});
 render.pipe(out);

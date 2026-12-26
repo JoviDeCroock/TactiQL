@@ -18,7 +18,16 @@ export function LiveComments({ id }) {
     createElement(Later, {
       pending: createElement('i', null, 'live pending'),
       fallback: (error) => `live failed: ${error.message}`,
-      $parts: [{ label: 'TodoPage_Comments', of: data.todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }],
+      $parts: [
+        {
+          label: 'TodoPage_Comments',
+          of: data.todo,
+          has: [
+            ['comments', '*', 'body'],
+            ['comments', '*', 'id'],
+          ],
+        },
+      ],
       children: createElement(List, { todo: data.todo }),
     }),
   );

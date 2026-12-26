@@ -4,7 +4,16 @@
  * from the operation's own variables, the snapshot's signature shows them, and a config the
  * schema does not fit stops `tactiql check` with what the schema has.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -25,7 +34,10 @@ function project(name: string, operationDirectives: Record<string, string[]>): s
   copyFileSync(join(app, 'tsconfig.json'), join(root, 'tsconfig.json'));
   for (const file of ['jsx.d.ts', 'modules.d.ts']) copyFileSync(join(app, 'src', file), join(root, 'src', file));
   copyFileSync(join(fixture, 'src', 'directives', 'writes.tsx'), join(root, 'src', 'writes.tsx'));
-  writeFileSync(join(root, 'src', 'writes.tsx'), readFileSync(join(root, 'src', 'writes.tsx'), 'utf8').replace("'../graphql'", "'./graphql'"));
+  writeFileSync(
+    join(root, 'src', 'writes.tsx'),
+    readFileSync(join(root, 'src', 'writes.tsx'), 'utf8').replace("'../graphql'", "'./graphql'"),
+  );
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name, private: true }));
   // The runtime, which the generated module imports its types from (without it: TACTIQL1353).
   mkdirSync(join(root, 'node_modules', '@tactiql'), { recursive: true });
@@ -47,24 +59,35 @@ describe('operation directives at the command line', () => {
     expect(print.status).toBe(0);
     expect(print.stdout).toContain(
       '# $id: ID! = id\n' +
-      '# $inContext_country: CountryCode = directives.inContext.country, from connect({ directives }) (the config\'s operationDirectives)\n' +
-      '# $shop_id: ID! = directives.shop.id, from connect({ directives }) (the config\'s operationDirectives)\n');
-    expect(print.stdout).toContain('mutation writes_rename_renameMutation($id: ID!, $inContext_country: CountryCode, $shop_id: ID!) @inContext(country: $inContext_country) @shop(id: $shop_id) {');
+        "# $inContext_country: CountryCode = directives.inContext.country, from connect({ directives }) (the config's operationDirectives)\n" +
+        "# $shop_id: ID! = directives.shop.id, from connect({ directives }) (the config's operationDirectives)\n",
+    );
+    expect(print.stdout).toContain(
+      'mutation writes_rename_renameMutation($id: ID!, $inContext_country: CountryCode, $shop_id: ID!) @inContext(country: $inContext_country) @shop(id: $shop_id) {',
+    );
     // A subscription: only the directive declared on SUBSCRIPTION.
     expect((await tactiql(root, 'print', 'priceChangedSubscription')).stdout).toContain(
-      '# $id: ID! = id\n# $shop_id: ID! = directives.shop.id, from connect({ directives }) (the config\'s operationDirectives)\n# typenames: Money, Product\n' +
-      'subscription writes_Rename_priceChangedSubscription($id: ID!, $shop_id: ID!) @shop(id: $shop_id) {');
+      "# $id: ID! = id\n# $shop_id: ID! = directives.shop.id, from connect({ directives }) (the config's operationDirectives)\n# typenames: Money, Product\n" +
+        'subscription writes_Rename_priceChangedSubscription($id: ID!, $shop_id: ID!) @shop(id: $shop_id) {',
+    );
 
     const json = JSON.parse((await tactiql(root, 'print', 'renameMutation', '--json')).stdout);
     expect(json.operations[0].variables.map((variable: { name: string }) => variable.name)).toEqual(['id']);
     expect(json.operations[0].directiveVariables).toEqual([
-      { name: 'inContext_country', directive: 'inContext', argument: 'country', type: 'CountryCode', from: 'directives.inContext.country' },
+      {
+        name: 'inContext_country',
+        directive: 'inContext',
+        argument: 'country',
+        type: 'CountryCode',
+        from: 'directives.inContext.country',
+      },
       { name: 'shop_id', directive: 'shop', argument: 'id', type: 'ID!', from: 'directives.shop.id' },
     ]);
 
     expect((await tactiql(root, 'codegen', '--snapshot')).status).toBe(0);
     expect(readFileSync(join(root, 'tactiql.operations.graphql'), 'utf8')).toContain(
-      'mutation writes_rename_renameMutation($id: ID!, $inContext_country: CountryCode, $shop_id: ID!) @inContext(country: $inContext_country) @shop(id: $shop_id) {');
+      'mutation writes_rename_renameMutation($id: ID!, $inContext_country: CountryCode, $shop_id: ID!) @inContext(country: $inContext_country) @shop(id: $shop_id) {',
+    );
   });
 
   it('a config the schema does not fit stops the command, saying what the schema has', async () => {
@@ -73,11 +96,13 @@ describe('operation directives at the command line', () => {
     expect(check.status).not.toBe(0);
     expect(check.stderr).toContain(
       'tactiql: the config\'s operationDirectives names @inContxt, which the schema does not declare (the nearest is "inContext"). ' +
-      'The schema\'s operation directives: @inContext (QUERY, MUTATION), @shop (QUERY, MUTATION, SUBSCRIPTION).');
+        "The schema's operation directives: @inContext (QUERY, MUTATION), @shop (QUERY, MUTATION, SUBSCRIPTION).",
+    );
     const missing = project('missing', { shop: [] });
     const result = await tactiql(missing, 'codegen');
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain(
-      'tactiql: @shop requires id (ID!), which the config\'s operationDirectives.shop does not name: an operation without it is invalid. Name it: operationDirectives: { shop: [\'id\'] }.');
+      "tactiql: @shop requires id (ID!), which the config's operationDirectives.shop does not name: an operation without it is invalid. Name it: operationDirectives: { shop: ['id'] }.",
+    );
   });
 });

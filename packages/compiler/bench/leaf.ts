@@ -36,7 +36,9 @@ const cpu = () => {
 /** Counts checker requests and module analyses from here on. */
 function count(compiler: Compiler): { requests: number; analyses: number } {
   const counter = { requests: 0, analyses: 0 };
-  const transport = (compiler as unknown as { api: { client: { transport: Record<string, (...args: unknown[]) => unknown> } } }).api?.client?.transport;
+  const transport = (
+    compiler as unknown as { api: { client: { transport: Record<string, (...args: unknown[]) => unknown> } } }
+  ).api?.client?.transport;
   for (const name of ['requestSync', 'requestBinarySync']) {
     if (!transport?.[name]) continue;
     const send = transport[name]!.bind(transport);
@@ -67,7 +69,12 @@ function recompile(compiler: Compiler, file: string, run: number): Row {
   const wall = performance.now();
   const used = cpu();
   const result = compiler.transform(file);
-  const row = { requests: counter.requests, analyses: counter.analyses, cpuMs: Math.round(cpu() - used), wallMs: Math.round(performance.now() - wall) };
+  const row = {
+    requests: counter.requests,
+    analyses: counter.analyses,
+    cpuMs: Math.round(cpu() - used),
+    wallMs: Math.round(performance.now() - wall),
+  };
   if (result?.diagnostics.length) throw new Error(JSON.stringify(result.diagnostics));
   return row;
 }
@@ -95,6 +102,8 @@ for (const sites of values.sites.split(',').map(Number)) {
 if (values.json) process.stdout.write(JSON.stringify({ features, backend, rows }, null, 2) + '\n');
 else {
   console.log(`a compile after an edit of it, ${features} features, ${backend}`);
-  const show = (row: Row) => `${String(row.requests).padStart(6)} requests ${String(row.analyses).padStart(4)} analyses ${String(row.cpuMs).padStart(6)}ms cpu ${String(row.wallMs).padStart(6)}ms wall`;
-  for (const row of rows) console.log(`  ${String(row.sites).padStart(3)} sites  leaf: ${show(row.leaf)}   site: ${show(row.site)}`);
+  const show = (row: Row) =>
+    `${String(row.requests).padStart(6)} requests ${String(row.analyses).padStart(4)} analyses ${String(row.cpuMs).padStart(6)}ms cpu ${String(row.wallMs).padStart(6)}ms wall`;
+  for (const row of rows)
+    console.log(`  ${String(row.sites).padStart(3)} sites  leaf: ${show(row.leaf)}   site: ${show(row.site)}`);
 }

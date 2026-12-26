@@ -8,7 +8,15 @@
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { frameworks, mount, sleep } from './framework-views.ts';
-import { addComment, commentCountQuery, helpdeskServer, openCountQuery, patched, setStatus, ticketQuery } from './helpdesk.ts';
+import {
+  addComment,
+  commentCountQuery,
+  helpdeskServer,
+  openCountQuery,
+  patched,
+  setStatus,
+  ticketQuery,
+} from './helpdesk.ts';
 import { gate } from './optimistic.ts';
 import { until } from './scenarios.ts';
 import { lineOf, requestLog } from '../src/testing.ts';
@@ -22,7 +30,10 @@ afterEach(() => {
 let run = 94000;
 
 describe.each(frameworks)('patch, later mounts: %s', (framework) => {
-  describe.each([['document cache', undefined], ['Graphcache', () => graphcache()]] as const)('%s', (_name, cache) => {
+  describe.each([
+    ['document cache', undefined],
+    ['Graphcache', () => graphcache()],
+  ] as const)('%s', (_name, cache) => {
     function setup() {
       const view = mount(framework);
       clear.push(view.unmount);
@@ -32,11 +43,17 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       const mine = ++run;
       const { h } = view;
       function CommentCount() {
-        const ticket = view.bindings.startQuery(commentCountQuery, { id: 't1', run: mine }).ticket as { commentCount: number };
+        const ticket = view.bindings.startQuery(commentCountQuery, { id: 't1', run: mine }).ticket as {
+          commentCount: number;
+        };
         return h('p', null, `count: ${ticket.commentCount};`);
       }
       function OpenCount({ at = mine }: { at?: number }) {
-        return h('p', null, `open: ${view.bindings.startQuery(openCountQuery, { run: at }, { keepPrevious: true }).openCount};`);
+        return h(
+          'p',
+          null,
+          `open: ${view.bindings.startQuery(openCountQuery, { run: at }, { keepPrevious: true }).openCount};`,
+        );
       }
       function Ticket() {
         const ticket = view.bindings.startQuery(ticketQuery, { id: 't1', run: mine }).ticket as { status: string };
@@ -51,7 +68,8 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
         const held = gate();
         const before = server.hold;
         let count = 0;
-        server.hold = (request) => (request.operation === operation && ++count === nth ? held.promise : before(request));
+        server.hold = (request) =>
+          request.operation === operation && ++count === nth ? held.promise : before(request);
         return held;
       };
       const log = requestLog(client);
@@ -66,7 +84,12 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       await until(() => expect(view.text()).toBe('open: 2;'));
       show(h(Ticket, { key: 't' }));
       await until(() => expect(view.text()).toBe('status: OPEN;'));
-      await seen.mutate(patched(setStatus), 'setStatus', { id: 't1', status: 'CLOSED' }, { patch: { __typename: 'Query', openCount: 1 } });
+      await seen.mutate(
+        patched(setStatus),
+        'setStatus',
+        { id: 't1', status: 'CLOSED' },
+        { patch: { __typename: 'Query', openCount: 1 } },
+      );
       await until(() => expect(view.text()).toBe('status: CLOSED;'));
       await sleep(40);
       // Back to route A.
@@ -83,7 +106,12 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       show(h(OpenCount, { key: 'o' }));
       await until(() => expect(view.text()).toBe('open: 2;'));
       server.fail = (request) => request.operation === 'OpenCountQuery';
-      await seen.mutate(patched(setStatus), 'setStatus', { id: 't1', status: 'CLOSED' }, { patch: { __typename: 'Query', openCount: 1 } });
+      await seen.mutate(
+        patched(setStatus),
+        'setStatus',
+        { id: 't1', status: 'CLOSED' },
+        { patch: { __typename: 'Query', openCount: 1 } },
+      );
       await until(() => expect(asked()).toBe(2));
       await sleep(60);
       expect(view.text()).toBe('open: 1;');
@@ -104,7 +132,12 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       await until(() => expect(view.text()).toBe('count: 1;'));
       show(h(Ticket, { key: 't' }));
       await until(() => expect(view.text()).toBe('status: OPEN;'));
-      await seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'second' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } });
+      await seen.mutate(
+        patched(addComment),
+        'addComment',
+        { ticket: 't1', text: 'second' },
+        { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } },
+      );
       await sleep(40);
       show(h(CommentCount, { key: 'c' }));
       await until(() => expect(view.text()).toBe('count: 2;'));
@@ -121,7 +154,12 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       await until(() => expect(view.text()).toBe('status: OPEN;'));
       // Comments came on the server meanwhile (3), and the patch's count is a guess that is wrong (5).
       server.tickets[0]!.comments = ['c1', 'c2', 'c3'];
-      await seen.mutate(patched(setStatus), 'setStatus', { id: 't1', status: 'CLOSED' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 5 } });
+      await seen.mutate(
+        patched(setStatus),
+        'setStatus',
+        { id: 't1', status: 'CLOSED' },
+        { patch: { __typename: 'Ticket', id: 't1', commentCount: 5 } },
+      );
       await until(() => expect(view.text()).toBe('status: CLOSED;'));
       await sleep(40);
       show(h(CommentCount, { key: 'c' }));
@@ -148,8 +186,15 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       await until(() => expect(view.text()).toBe('status: OPEN;'));
       show(h(CommentCount, { key: 'c' }));
       await until(() => expect(view.text()).toBe('count: 1;'));
-      await seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'second' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } });
-      await until(() => expect(server.requests.filter((request) => request.operation === 'CommentCountQuery')).toHaveLength(2));
+      await seen.mutate(
+        patched(addComment),
+        'addComment',
+        { ticket: 't1', text: 'second' },
+        { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } },
+      );
+      await until(() =>
+        expect(server.requests.filter((request) => request.operation === 'CommentCountQuery')).toHaveLength(2),
+      );
       // The ticket's status: nothing the patch wrote. Its cached answer is as new as before.
       show(h(Ticket, { key: 't' }));
       await until(() => expect(view.text()).toBe('status: OPEN;'));
@@ -166,13 +211,22 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       // The next variables' answer is computed now (open: 2) and held.
       const held = holding('OpenCountQuery', 2);
       show(h(OpenCount, { key: 'o', at: mine + 1000 }));
-      await until(() => expect(server.requests.filter((request) => request.operation === 'OpenCountQuery')).toHaveLength(2));
+      await until(() =>
+        expect(server.requests.filter((request) => request.operation === 'OpenCountQuery')).toHaveLength(2),
+      );
       // `refetch: false`: nothing asks the new variables again; the patch holds them until newer data.
-      await seen.mutate(patched(setStatus), 'setStatus', { id: 't1', status: 'CLOSED' }, { patch: { __typename: 'Query', openCount: 1 }, refetch: false });
+      await seen.mutate(
+        patched(setStatus),
+        'setStatus',
+        { id: 't1', status: 'CLOSED' },
+        { patch: { __typename: 'Query', openCount: 1 }, refetch: false },
+      );
       await until(() => expect(view.text()).toBe('open: 1;'));
       // What the screen shows from here on: every node added (a fallback shown for a moment
       // only is seen too), and the text, sampled.
-      const observer = new (globalThis.window as unknown as { MutationObserver: typeof MutationObserver }).MutationObserver((records) => {
+      const observer = new (
+        globalThis.window as unknown as { MutationObserver: typeof MutationObserver }
+      ).MutationObserver((records) => {
         for (const each of records) for (const node of each.addedNodes) texts.push(node.textContent ?? '');
       });
       observer.observe(document.body, { childList: true, subtree: true, characterData: true });
@@ -187,7 +241,9 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       }
       expect(view.text()).toBe('open: 1;');
       // Nor the boundary's fallback over the data on screen while the answer from before is asked again.
-      expect(texts.filter((text) => text !== 'open: 1;' && text !== 'open: 1' && text !== ';' && text !== '')).toEqual([]);
+      expect(texts.filter((text) => text !== 'open: 1;' && text !== 'open: 1' && text !== ';' && text !== '')).toEqual(
+        [],
+      );
     });
 
     it("two mutations patch the same field; the first fails while the second runs: the second's value shows, then the server's", async () => {
@@ -197,8 +253,18 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       const heldA = holding('AddComment', 1);
       const heldB = holding('AddComment', 2);
       server.fail = (request) => request.operation === 'AddComment' && request.variables.text === 'A';
-      const a = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'A' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } });
-      const b = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'B' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 3 } });
+      const a = seen.mutate(
+        patched(addComment),
+        'addComment',
+        { ticket: 't1', text: 'A' },
+        { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } },
+      );
+      const b = seen.mutate(
+        patched(addComment),
+        'addComment',
+        { ticket: 't1', text: 'B' },
+        { patch: { __typename: 'Ticket', id: 't1', commentCount: 3 } },
+      );
       await until(() => expect(view.text()).toBe('count: 3;'));
       heldA.release();
       await expect(a).rejects.toThrow();
@@ -218,8 +284,18 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       const heldB = holding('AddComment', 2);
       server.fail = (request) => request.operation === 'AddComment' && request.variables.text === 'B';
       // The first guess differs from the answer, so seeing it cannot pass the check for the refetch.
-      const a = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'A' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 4 } });
-      const b = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'B' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 3 } });
+      const a = seen.mutate(
+        patched(addComment),
+        'addComment',
+        { ticket: 't1', text: 'A' },
+        { patch: { __typename: 'Ticket', id: 't1', commentCount: 4 } },
+      );
+      const b = seen.mutate(
+        patched(addComment),
+        'addComment',
+        { ticket: 't1', text: 'B' },
+        { patch: { __typename: 'Ticket', id: 't1', commentCount: 3 } },
+      );
       await until(() => expect(view.text()).toBe('count: 3;'));
       heldB.release();
       await expect(b).rejects.toThrow();
@@ -236,8 +312,18 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       await until(() => expect(view.text()).toBe('count: 1;'));
       const heldB = holding('AddComment', 2);
       server.fail = (request) => request.operation === 'AddComment' && request.variables.text === 'B';
-      const a = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'A' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 4 } });
-      const b = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'B' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 3 } });
+      const a = seen.mutate(
+        patched(addComment),
+        'addComment',
+        { ticket: 't1', text: 'A' },
+        { patch: { __typename: 'Ticket', id: 't1', commentCount: 4 } },
+      );
+      const b = seen.mutate(
+        patched(addComment),
+        'addComment',
+        { ticket: 't1', text: 'B' },
+        { patch: { __typename: 'Ticket', id: 't1', commentCount: 3 } },
+      );
       await a;
       // A request while B's patch of the same field runs would settle nothing: none is sent.
       await until(() => expect(view.text()).toBe('count: 3;'));
@@ -255,7 +341,12 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       show(h(CommentCount, { key: 'c' }));
       await until(() => expect(view.text()).toBe('count: 1;'));
       const before = server.requests.length;
-      await seen.mutate(patched(addComment), 'addComment', { ticket: 't2', text: 'x' }, { patch: { __typename: 'Ticket', id: 'nope', commentCount: 9 } });
+      await seen.mutate(
+        patched(addComment),
+        'addComment',
+        { ticket: 't2', text: 'x' },
+        { patch: { __typename: 'Ticket', id: 'nope', commentCount: 9 } },
+      );
       await sleep(80);
       expect(view.text()).toBe('count: 1;');
       expect(server.requests.slice(before).map((each) => each.operation)).toEqual(['AddComment']);
@@ -264,15 +355,28 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
   });
 });
 
-describe.each([['document cache', undefined], ['Graphcache', () => graphcache()]] as const)('patch, api.mutation with nothing mounted (a server, a script): %s', (_name, cache) => {
+describe.each([
+  ['document cache', undefined],
+  ['Graphcache', () => graphcache()],
+] as const)('patch, api.mutation with nothing mounted (a server, a script): %s', (_name, cache) => {
   it('a cache-first fetch after a patched mutation is not answered with the value from before it', async () => {
     const server = helpdeskServer();
     const client = server.client(cache?.());
     const api = connect(client);
     const mine = ++run;
-    const count = { arity: 1, artifact: commentCountQuery, variables: (given: unknown) => [given as Record<string, unknown>, given] as [Record<string, unknown>, unknown], read: (data: unknown) => (data as { ticket: { commentCount: number } }).ticket.commentCount };
+    const count = {
+      arity: 1,
+      artifact: commentCountQuery,
+      variables: (given: unknown) => [given as Record<string, unknown>, given] as [Record<string, unknown>, unknown],
+      read: (data: unknown) => (data as { ticket: { commentCount: number } }).ticket.commentCount,
+    };
     expect(await api.fetch(count, { id: 't1', run: mine })).toBe(1);
-    await api.mutation(patched(addComment), 'addComment', { ticket: 't1', text: 'second' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } });
+    await api.mutation(
+      patched(addComment),
+      'addComment',
+      { ticket: 't1', text: 'second' },
+      { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } },
+    );
     const after = await api.fetch(count, { id: 't1', run: mine }, { requestPolicy: 'cache-first' });
     expect(after).toBe(2);
   });

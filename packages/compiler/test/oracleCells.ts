@@ -36,7 +36,14 @@ export interface Kind {
 }
 
 export const kinds: Kind[] = [
-  { name: 'reads', a: 'todo.text', b: 'String(todo.done)', fn: '(todo: Todo) => string', use: (v) => v, expect: [/\btext\b/, /\bdone\b/] },
+  {
+    name: 'reads',
+    a: 'todo.text',
+    b: 'String(todo.done)',
+    fn: '(todo: Todo) => string',
+    use: (v) => v,
+    expect: [/\btext\b/, /\bdone\b/],
+  },
   {
     name: 'returns',
     a: 'todo.author',
@@ -46,7 +53,7 @@ export const kinds: Kind[] = [
     // A's author under the todo, B's under its comment: both with their name.
     expect: [/\bcomments\b[^}]*\bauthor\b[^}]*\bname\b/, /\bauthor\b[^]*\bauthor\b/],
   },
-  ];
+];
 
 /** `refs`: the candidates by name (components, `componentCells`), with their type; otherwise function literals of `kind`. */
 export function containersFor(kind: Kind, refs?: { A: string; B: string; fn: string }): Container[] {
@@ -54,53 +61,136 @@ export function containersFor(kind: Kind, refs?: { A: string; B: string; fn: str
   const B = refs?.B ?? `(todo: Todo) => ${kind.b}`;
   const fn = refs?.fn ?? kind.fn;
   return [
-  { name: 'object', defs: `const box = { a: ${A}, b: ${B} };`, one: `box[flag ? 'a' : 'b']`, all: 'Object.values(box)', entries: 'Object.entries(box)' },
-  { name: 'array', defs: `const list = [${A}, ${B}];`, one: 'list[flag ? 0 : 1]!', all: 'list', own: 'list', entries: 'list.entries()' },
-  { name: 'map', defs: `const map = new Map([['a', ${A}], ['b', ${B}]]);`, one: "map.get(flag ? 'a' : 'b')!", all: 'map.values()', own: 'map', entries: 'map.entries()' },
-  { name: 'set', defs: `const set = new Set([${A}, ${B}]);`, one: '[...set][flag ? 0 : 1]!', all: 'set', own: 'set', entries: 'set.entries()' },
-  { name: 'generator', defs: `function* both() { yield ${A}; yield ${B}; }`, one: '[...both()][flag ? 0 : 1]!', all: 'both()' },
-  {
-    name: 'iterable',
-    defs: `class Pair { *[Symbol.iterator]() { yield ${A}; yield ${B}; } }`,
-    one: '[...new Pair()][flag ? 0 : 1]!',
-    all: 'new Pair()',
-  },
-  {
-    name: 'destructuredParam',
-    defs: `function choose({ a, b }: { a: ${fn}; b: ${fn} }, flag: boolean) { return flag ? a : b; }`,
-    one: `choose({ a: ${A}, b: ${B} }, flag)`,
-  },
-  { name: 'eitherObject', defs: `const oa = { read: ${A} };\nconst ob = { read: ${B} };`, one: '(flag ? oa : ob).read' },
-  { name: 'returns', defs: `function pick(flag: boolean) {\n  if (flag) return ${A};\n  return ${B};\n}`, one: 'pick(flag)', all: '[pick(true), pick(false)]' },
-  { name: 'returnsHeld', defs: `function pickHeld(flag: boolean) {\n  const held = [${A}, ${B}];\n  return held[flag ? 0 : 1]!;\n}`, one: 'pickHeld(flag)' },
-  { name: 'reassigned', defs: '', one: `(() => {\n    let read = ${A};\n    if (flag) read = ${B};\n    return read;\n  })()` },
-  { name: 'generic', defs: `function same<F>(read: F): F { return read; }\nconst fa = ${A};\nconst fb = ${B};`, one: 'same(flag ? fa : fb)' },
-  {
-    name: 'class',
-    defs: `abstract class Shown { abstract show(todo: Todo): ReturnType<${kind.fn}>; }\nclass ShowText extends Shown { show(todo: Todo) { return ${kind.a}; } }\nclass ShowDone extends Shown { show(todo: Todo) { return ${kind.b}; } }\nconst shown: Shown[] = [new ShowText(), new ShowDone()];`,
-    one: '(flag ? new ShowText() : new ShowDone() as Shown).show',
-    all: 'shown.map((each) => each.show)',
-  },
-  { name: 'factory', defs: `const makeA = () => ${A};\nconst makeB = () => ${B};`, one: '(flag ? makeA : makeB)()', all: '[makeA(), makeB()]' },
-  { name: 'conditional', defs: `const fa = ${A};\nconst fb = ${B};`, one: '(flag ? fa : fb)', all: '[flag ? fa : fb]' },
-  {
-    name: 'default',
-    defs: `const fb = ${B};\nfunction orText(read: ${fn} = ${A}) { return read; }`,
-    one: 'orText(flag ? undefined : fb)',
-    all: '[orText(), orText(fb)]',
-  },
-  // Through a function typed any: on purpose, an import that does not resolve, a name its module does not export, a
-  // package declared without types (`untypedModules`). What comes back is any, whatever it holds.
-  { name: 'anyTyped', defs: 'const passAny: any = (value: unknown) => value;', one: `passAny(flag ? ${A} : ${B})`, all: `passAny([${A}, ${B}])` },
-  { name: 'unresolved', defs: "import { passOn } from './qa-nowhere';", one: `passOn(flag ? ${A} : ${B})`, all: `passOn([${A}, ${B}])` },
-  { name: 'noExport', defs: "import { qaPassOn } from '../graphql';", one: `qaPassOn(flag ? ${A} : ${B})`, all: `qaPassOn([${A}, ${B}])` },
-  { name: 'untypedPackage', defs: "import { passOn } from 'qa-untyped';", one: `passOn(flag ? ${A} : ${B})`, all: `passOn([${A}, ${B}])` },
-  {
-    name: 'prototype',
-    defs: `class Shows { show(todo: Todo) { return ${kind.a}; } }\nexport function patch() { Shows.prototype.show = ${B}; }`,
-    one: 'new Shows().show',
-    all: '[new Shows().show]',
-  },
+    {
+      name: 'object',
+      defs: `const box = { a: ${A}, b: ${B} };`,
+      one: `box[flag ? 'a' : 'b']`,
+      all: 'Object.values(box)',
+      entries: 'Object.entries(box)',
+    },
+    {
+      name: 'array',
+      defs: `const list = [${A}, ${B}];`,
+      one: 'list[flag ? 0 : 1]!',
+      all: 'list',
+      own: 'list',
+      entries: 'list.entries()',
+    },
+    {
+      name: 'map',
+      defs: `const map = new Map([['a', ${A}], ['b', ${B}]]);`,
+      one: "map.get(flag ? 'a' : 'b')!",
+      all: 'map.values()',
+      own: 'map',
+      entries: 'map.entries()',
+    },
+    {
+      name: 'set',
+      defs: `const set = new Set([${A}, ${B}]);`,
+      one: '[...set][flag ? 0 : 1]!',
+      all: 'set',
+      own: 'set',
+      entries: 'set.entries()',
+    },
+    {
+      name: 'generator',
+      defs: `function* both() { yield ${A}; yield ${B}; }`,
+      one: '[...both()][flag ? 0 : 1]!',
+      all: 'both()',
+    },
+    {
+      name: 'iterable',
+      defs: `class Pair { *[Symbol.iterator]() { yield ${A}; yield ${B}; } }`,
+      one: '[...new Pair()][flag ? 0 : 1]!',
+      all: 'new Pair()',
+    },
+    {
+      name: 'destructuredParam',
+      defs: `function choose({ a, b }: { a: ${fn}; b: ${fn} }, flag: boolean) { return flag ? a : b; }`,
+      one: `choose({ a: ${A}, b: ${B} }, flag)`,
+    },
+    {
+      name: 'eitherObject',
+      defs: `const oa = { read: ${A} };\nconst ob = { read: ${B} };`,
+      one: '(flag ? oa : ob).read',
+    },
+    {
+      name: 'returns',
+      defs: `function pick(flag: boolean) {\n  if (flag) return ${A};\n  return ${B};\n}`,
+      one: 'pick(flag)',
+      all: '[pick(true), pick(false)]',
+    },
+    {
+      name: 'returnsHeld',
+      defs: `function pickHeld(flag: boolean) {\n  const held = [${A}, ${B}];\n  return held[flag ? 0 : 1]!;\n}`,
+      one: 'pickHeld(flag)',
+    },
+    {
+      name: 'reassigned',
+      defs: '',
+      one: `(() => {\n    let read = ${A};\n    if (flag) read = ${B};\n    return read;\n  })()`,
+    },
+    {
+      name: 'generic',
+      defs: `function same<F>(read: F): F { return read; }\nconst fa = ${A};\nconst fb = ${B};`,
+      one: 'same(flag ? fa : fb)',
+    },
+    {
+      name: 'class',
+      defs: `abstract class Shown { abstract show(todo: Todo): ReturnType<${kind.fn}>; }\nclass ShowText extends Shown { show(todo: Todo) { return ${kind.a}; } }\nclass ShowDone extends Shown { show(todo: Todo) { return ${kind.b}; } }\nconst shown: Shown[] = [new ShowText(), new ShowDone()];`,
+      one: '(flag ? new ShowText() : new ShowDone() as Shown).show',
+      all: 'shown.map((each) => each.show)',
+    },
+    {
+      name: 'factory',
+      defs: `const makeA = () => ${A};\nconst makeB = () => ${B};`,
+      one: '(flag ? makeA : makeB)()',
+      all: '[makeA(), makeB()]',
+    },
+    {
+      name: 'conditional',
+      defs: `const fa = ${A};\nconst fb = ${B};`,
+      one: '(flag ? fa : fb)',
+      all: '[flag ? fa : fb]',
+    },
+    {
+      name: 'default',
+      defs: `const fb = ${B};\nfunction orText(read: ${fn} = ${A}) { return read; }`,
+      one: 'orText(flag ? undefined : fb)',
+      all: '[orText(), orText(fb)]',
+    },
+    // Through a function typed any: on purpose, an import that does not resolve, a name its module does not export, a
+    // package declared without types (`untypedModules`). What comes back is any, whatever it holds.
+    {
+      name: 'anyTyped',
+      defs: 'const passAny: any = (value: unknown) => value;',
+      one: `passAny(flag ? ${A} : ${B})`,
+      all: `passAny([${A}, ${B}])`,
+    },
+    {
+      name: 'unresolved',
+      defs: "import { passOn } from './qa-nowhere';",
+      one: `passOn(flag ? ${A} : ${B})`,
+      all: `passOn([${A}, ${B}])`,
+    },
+    {
+      name: 'noExport',
+      defs: "import { qaPassOn } from '../graphql';",
+      one: `qaPassOn(flag ? ${A} : ${B})`,
+      all: `qaPassOn([${A}, ${B}])`,
+    },
+    {
+      name: 'untypedPackage',
+      defs: "import { passOn } from 'qa-untyped';",
+      one: `passOn(flag ? ${A} : ${B})`,
+      all: `passOn([${A}, ${B}])`,
+    },
+    {
+      name: 'prototype',
+      defs: `class Shows { show(todo: Todo) { return ${kind.a}; } }\nexport function patch() { Shows.prototype.show = ${B}; }`,
+      one: 'new Shows().show',
+      all: '[new Shows().show]',
+    },
   ];
 }
 
@@ -134,19 +224,41 @@ export function throughCells(): Cell[] {
     { name: 'call', body: `const v = keep.call(undefined, todo);\n  ${read('v')}` },
     { name: 'construct', body: `const v = new keep(todo);\n  ${read('v')}` },
     { name: 'inline', body: 'return [keep(todo).text, keep(todo).done];' },
-    { name: 'givenBack', body: 'const out: unknown[] = [];\n  keep(todo, (t: Todo) => out.push(t.text, t.done));\n  return out;' },
-    { name: 'givenBackAny', body: 'const out: unknown[] = [];\n  keep(todo, (t: any) => out.push(t.text, t.done));\n  return out;' },
-    { name: 'givenBackNamed', defs: 'const out: unknown[] = [];\nfunction note(t: Todo) {\n  out.push(t.text, t.done);\n}', body: 'keep(todo, note);\n  return out;' },
+    {
+      name: 'givenBack',
+      body: 'const out: unknown[] = [];\n  keep(todo, (t: Todo) => out.push(t.text, t.done));\n  return out;',
+    },
+    {
+      name: 'givenBackAny',
+      body: 'const out: unknown[] = [];\n  keep(todo, (t: any) => out.push(t.text, t.done));\n  return out;',
+    },
+    {
+      name: 'givenBackNamed',
+      defs: 'const out: unknown[] = [];\nfunction note(t: Todo) {\n  out.push(t.text, t.done);\n}',
+      body: 'keep(todo, note);\n  return out;',
+    },
     { name: 'awaited', async: true, body: `const v = await keep(todo);\n  ${read('v')}` },
-    { name: 'hook', defs: 'function useKept() {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n  return keep(() => todo);\n}', body: `const v = useKept();\n  ${read('v')}`, own: true },
-    { name: 'helper', defs: 'function kept(todo: Todo) {\n  return keep(todo);\n}', body: `const v = kept(todo);\n  ${read('v')}` },
+    {
+      name: 'hook',
+      defs: 'function useKept() {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n  return keep(() => todo);\n}',
+      body: `const v = useKept();\n  ${read('v')}`,
+      own: true,
+    },
+    {
+      name: 'helper',
+      defs: 'function kept(todo: Todo) {\n  return keep(todo);\n}',
+      body: `const v = kept(todo);\n  ${read('v')}`,
+    },
   ];
-  return forms.flatMap((form) => shapes.map((shape) => {
-    const start = shape.own ? '' : '  const todo = startQuery().todos({ limit: 1 })[0]!;\n';
-    const source = `import { startQuery, type Todo } from '../graphql';\n${form.defs}\n${shape.defs ?? ''}\n\n` +
-      `export ${shape.async ? 'async ' : ''}function Cell() {\n${start}  ${shape.body}\n}\n`;
-    return { name: `through_${form.name}_${shape.name}`, kind: through, source };
-  }));
+  return forms.flatMap((form) =>
+    shapes.map((shape) => {
+      const start = shape.own ? '' : '  const todo = startQuery().todos({ limit: 1 })[0]!;\n';
+      const source =
+        `import { startQuery, type Todo } from '../graphql';\n${form.defs}\n${shape.defs ?? ''}\n\n` +
+        `export ${shape.async ? 'async ' : ''}function Cell() {\n${start}  ${shape.body}\n}\n`;
+      return { name: `through_${form.name}_${shape.name}`, kind: through, source };
+    }),
+  );
 }
 
 export interface Way {
@@ -166,7 +278,10 @@ export const ways: Way[] = [
   { name: 'spread', body: (c, u) => c.all && `return [...${c.all}].map((read) => ${u('read(todo)')});` },
   { name: 'arrayFrom', body: (c, u) => c.all && `return Array.from(${c.all}).map((read) => ${u('read(todo)')});` },
   { name: 'next', body: (c, u) => c.all && `return ${u(`[...${c.all}][Symbol.iterator]().next().value!(todo)`)};` },
-  { name: 'iteratorNext', body: (c, u) => c.all && `const it = (${c.all})[Symbol.iterator]();\n  return ${u('it.next().value!(todo)')};` },
+  {
+    name: 'iteratorNext',
+    body: (c, u) => c.all && `const it = (${c.all})[Symbol.iterator]();\n  return ${u('it.next().value!(todo)')};`,
+  },
   { name: 'forEach', body: (c, u) => c.all && `[...${c.all}].forEach((read) => ${u('read(todo)')});` },
   { name: 'ownForEach', body: (c, u) => c.own && `${c.own}.forEach((read) => ${u('read(todo)')});` },
   { name: 'entries', body: (c, u) => c.entries && `for (const [, read] of ${c.entries}) ${u('read(todo)')};` },
@@ -174,15 +289,24 @@ export const ways: Way[] = [
   { name: 'bind', body: (c, u) => `return ${u(`(${c.one}).bind(undefined)(todo)`)};` },
   { name: 'optional', body: (c, u) => `return ${u(`(${c.one})?.(todo)`)};` },
   { name: 'held', body: (c, u) => `const holder = { read: ${c.one} };\n  return ${u('holder.read(todo)')};` },
-  { name: 'helper', defs: (fn) => `function apply(read: ${fn}, todo: Todo) { return read(todo); }`, body: (c, u) => `return ${u(`apply(${c.one}, todo)`)};` },
+  {
+    name: 'helper',
+    defs: (fn) => `function apply(read: ${fn}, todo: Todo) { return read(todo); }`,
+    body: (c, u) => `return ${u(`apply(${c.one}, todo)`)};`,
+  },
   { name: 'returned', body: (c, u) => `const chosen = () => ${c.one};\n  return ${u('chosen()(todo)')};` },
-  { name: 'returnedGiven', defs: (fn) => `function given(read: ${fn}) { return read; }`, body: (c, u) => `return ${u(`given(${c.one})(todo)`)};` },
+  {
+    name: 'returnedGiven',
+    defs: (fn) => `function given(read: ${fn}) { return read; }`,
+    body: (c, u) => `return ${u(`given(${c.one})(todo)`)};`,
+  },
   // A tagged template: a call of its tag with the strings, then each substitution (QA12 #1).
   {
     name: 'tagged',
-    body: (c, u) => `const read = ${c.one};\n  const tag = (_strings: TemplateStringsArray, given: Todo) => read(given);\n  return ${u('tag`${todo}`')};`,
+    body: (c, u) =>
+      `const read = ${c.one};\n  const tag = (_strings: TemplateStringsArray, given: Todo) => read(given);\n  return ${u('tag`${todo}`')};`,
   },
-  ];
+];
 
 export interface Cell {
   name: string;
@@ -193,12 +317,18 @@ export interface Cell {
 }
 
 export function cells(only?: readonly string[]): Cell[] {
-  return kinds.filter((kind) => !only?.length || only.includes(kind.name)).flatMap((kind) => containersFor(kind).flatMap((c) => ways.flatMap((w) => {
-    const body = w.body(c, kind.use);
-    if (body === undefined) return [];
-    const source = `import { startQuery, type Todo, type User } from '../graphql';\n\n${c.defs}\n${w.defs?.(kind.fn) ?? ''}\n\nexport function Cell(flag: boolean) {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n  ${body}\n}\n`;
-    return [{ name: `${kind.name}_${c.name}_${w.name}`, kind, source }];
-  })));
+  return kinds
+    .filter((kind) => !only?.length || only.includes(kind.name))
+    .flatMap((kind) =>
+      containersFor(kind).flatMap((c) =>
+        ways.flatMap((w) => {
+          const body = w.body(c, kind.use);
+          if (body === undefined) return [];
+          const source = `import { startQuery, type Todo, type User } from '../graphql';\n\n${c.defs}\n${w.defs?.(kind.fn) ?? ''}\n\nexport function Cell(flag: boolean) {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n  ${body}\n}\n`;
+          return [{ name: `${kind.name}_${c.name}_${w.name}`, kind, source }];
+        }),
+      ),
+    );
 }
 
 /**
@@ -252,12 +382,14 @@ const throwPlaces: { name: string; defs: (k: ThrowKind) => string; body: string 
   { name: 'helper', defs: (k) => `function helper(value: ${k.type}) {\n  ${k.code}\n}`, body: 'helper(value);' },
   {
     name: 'default',
-    defs: (k) => `function helper(value: ${k.type}) {\n  ${k.code}\n  return 0;\n}\nfunction withDefault(value: ${k.type}, done = helper(value)) {\n  return done;\n}`,
+    defs: (k) =>
+      `function helper(value: ${k.type}) {\n  ${k.code}\n  return 0;\n}\nfunction withDefault(value: ${k.type}, done = helper(value)) {\n  return done;\n}`,
     body: 'withDefault(value);',
   },
   {
     name: 'ring',
-    defs: (k) => `function ringA(value: ${k.type}, depth: number): void {\n  if (depth > 0) ringB(value, depth - 1);\n  else {\n    ${k.code}\n  }\n}\nfunction ringB(value: ${k.type}, depth: number): void {\n  ringA(value, depth);\n}`,
+    defs: (k) =>
+      `function ringA(value: ${k.type}, depth: number): void {\n  if (depth > 0) ringB(value, depth - 1);\n  else {\n    ${k.code}\n  }\n}\nfunction ringB(value: ${k.type}, depth: number): void {\n  ringA(value, depth);\n}`,
     body: 'ringA(value, 1);',
   },
 ];
@@ -266,13 +398,23 @@ export const throwing: Kind = { name: 'throwing', a: '', b: '', fn: '', use: (v)
 export const quiet: Kind = { name: 'quiet', a: '', b: '', fn: '', use: (v) => v, expect: [] };
 
 export function throwCells(): Cell[] {
-  return ([[throwing, throwingKinds], [quiet, quietKinds]] as const).flatMap(([kind, list]) => list.flatMap((k) => throwPlaces.map((place) => ({
-    name: `${kind.name}_${k.name}_${place.name}`,
-    kind,
-    source: `import { startQuery } from '../graphql';\n\n${place.defs(k)}\n\n` +
-      `export function Cell(value: ${k.type}, divisor: bigint) {\n  const q = startQuery();\n  ${place.body.replace('CODE', k.code)}\n` +
-      '  return q.todos({ limit: 1n / divisor > 0n ? 1 : 2 }).length;\n}\n',
-  }))));
+  return (
+    [
+      [throwing, throwingKinds],
+      [quiet, quietKinds],
+    ] as const
+  ).flatMap(([kind, list]) =>
+    list.flatMap((k) =>
+      throwPlaces.map((place) => ({
+        name: `${kind.name}_${k.name}_${place.name}`,
+        kind,
+        source:
+          `import { startQuery } from '../graphql';\n\n${place.defs(k)}\n\n` +
+          `export function Cell(value: ${k.type}, divisor: bigint) {\n  const q = startQuery();\n  ${place.body.replace('CODE', k.code)}\n` +
+          '  return q.todos({ limit: 1n / divisor > 0n ? 1 : 2 }).length;\n}\n',
+      })),
+    ),
+  );
 }
 
 /**
@@ -291,18 +433,21 @@ export const writes: Kind = {
 };
 
 export function writeCells(): Cell[] {
-  return containersFor(writes).flatMap((c) => ways.flatMap((w) => {
-    const body = w.body(c, writes.use);
-    if (body === undefined) return [];
-    // The way runs the writer on `target` (its `todo`), and goes on: the read comes after.
-    const runs = body.replace(/(^|\n  )return /g, '$1void ').replace(/\btodo\b/g, 'target');
-    return ['n', 'm'].map((name) => ({
-      name: `writes_${c.name}_${w.name}_${name}`,
-      kind: writes,
-      source: `import { startQuery, type Todo, type User } from '../graphql';\n\ntype Box = Todo & { n: number; m: number };\n${c.defs}\n${w.defs?.(writes.fn) ?? ''}\n\n` +
-        `export function Cell(flag: boolean, target: Box) {\n  const q = startQuery();\n  ${runs}\n  return q.todos({ limit: target.${name} }).length;\n}\n`,
-    }));
-  }));
+  return containersFor(writes).flatMap((c) =>
+    ways.flatMap((w) => {
+      const body = w.body(c, writes.use);
+      if (body === undefined) return [];
+      // The way runs the writer on `target` (its `todo`), and goes on: the read comes after.
+      const runs = body.replace(/(^|\n  )return /g, '$1void ').replace(/\btodo\b/g, 'target');
+      return ['n', 'm'].map((name) => ({
+        name: `writes_${c.name}_${w.name}_${name}`,
+        kind: writes,
+        source:
+          `import { startQuery, type Todo, type User } from '../graphql';\n\ntype Box = Todo & { n: number; m: number };\n${c.defs}\n${w.defs?.(writes.fn) ?? ''}\n\n` +
+          `export function Cell(flag: boolean, target: Box) {\n  const q = startQuery();\n  ${runs}\n  return q.todos({ limit: target.${name} }).length;\n}\n`,
+      }));
+    }),
+  );
 }
 
 /**
@@ -313,12 +458,21 @@ export function writeCells(): Cell[] {
  * as a member (`<holder.Read />`), through a component it is handed to. Its document (or the one `startQuery(todo)` makes)
  * must have both reads, or the compiler must refuse it.
  */
-export const renders: Kind = { name: 'renders', a: 'todo.text', b: 'String(todo.done)', fn: 'typeof A', use: (v) => v, expect: [/\btext\b/, /\bdone\b/] };
+export const renders: Kind = {
+  name: 'renders',
+  a: 'todo.text',
+  b: 'String(todo.done)',
+  fn: 'typeof A',
+  use: (v) => v,
+  expect: [/\btext\b/, /\bdone\b/],
+};
 
 /** The modules `lazy()` loads in `componentCells`, beside the cells. */
 export const componentModules: Record<string, string> = {
-  'readerText.tsx': "import type { Todo } from '../graphql';\nexport default function ReaderText({ todo }: { todo: Todo }) {\n  return <span>{todo.text}</span>;\n}\n",
-  'readerDone.tsx': "import type { Todo } from '../graphql';\nexport default function ReaderDone({ todo }: { todo: Todo }) {\n  return <span>{String(todo.done)}</span>;\n}\n",
+  'readerText.tsx':
+    "import type { Todo } from '../graphql';\nexport default function ReaderText({ todo }: { todo: Todo }) {\n  return <span>{todo.text}</span>;\n}\n",
+  'readerDone.tsx':
+    "import type { Todo } from '../graphql';\nexport default function ReaderDone({ todo }: { todo: Todo }) {\n  return <span>{String(todo.done)}</span>;\n}\n",
 };
 
 interface Reader {
@@ -333,49 +487,106 @@ const component = (name: string, read: string, make = (fn: string) => fn) =>
 
 export const readers: Reader[] = [
   { name: 'plain', defs: `${component('A', renders.a)}\n${component('B', renders.b)}` },
-  { name: 'memo', defs: `${component('A', renders.a, (fn) => `memo(${fn})`)}\n${component('B', renders.b, (fn) => `memo(${fn})`)}` },
+  {
+    name: 'memo',
+    defs: `${component('A', renders.a, (fn) => `memo(${fn})`)}\n${component('B', renders.b, (fn) => `memo(${fn})`)}`,
+  },
   {
     name: 'forwardRef',
-    defs: ['A', 'B'].map((name) => `const ${name} = forwardRef(({ todo }: { todo: Todo }, ref: unknown) => <span ref={ref}>{${name === 'A' ? renders.a : renders.b}}</span>);`).join('\n'),
+    defs: ['A', 'B']
+      .map(
+        (name) =>
+          `const ${name} = forwardRef(({ todo }: { todo: Todo }, ref: unknown) => <span ref={ref}>{${name === 'A' ? renders.a : renders.b}}</span>);`,
+      )
+      .join('\n'),
   },
-  { name: 'lazy', defs: "const A = lazy(() => import('./readerText'));\nconst B = lazy(() => import('./readerDone'));" },
+  {
+    name: 'lazy',
+    defs: "const A = lazy(() => import('./readerText'));\nconst B = lazy(() => import('./readerDone'));",
+  },
   {
     name: 'context',
-    defs: 'const Shown = createContext<Todo | null>(null);\n' +
+    defs:
+      'const Shown = createContext<Todo | null>(null);\n' +
       `function A() {\n  const todo = useContext(Shown)!;\n  return <span>{${renders.a}}</span>;\n}\n` +
       `function B() {\n  const todo = useContext(Shown)!;\n  return <span>{${renders.b}}</span>;\n}`,
     element: (tag) => `<Shown.Provider value={todo}><${tag} /></Shown.Provider>`,
   },
-  { name: 'later', defs: `${component('A', renders.a)}\n${component('B', renders.b)}`, element: (tag) => `<Later pending="…"><${tag} todo={todo} /></Later>` },
+  {
+    name: 'later',
+    defs: `${component('A', renders.a)}\n${component('B', renders.b)}`,
+    element: (tag) => `<Later pending="…"><${tag} todo={todo} /></Later>`,
+  },
   {
     name: 'again',
-    defs: ['A', 'B'].map((name) => `function ${name}({ todo }: { todo: Todo }) {\n  const more = startQuery(todo);\n  return <span>{${name === 'A' ? 'more.text' : 'String(more.done)'}}</span>;\n}`).join('\n'),
+    defs: ['A', 'B']
+      .map(
+        (name) =>
+          `function ${name}({ todo }: { todo: Todo }) {\n  const more = startQuery(todo);\n  return <span>{${name === 'A' ? 'more.text' : 'String(more.done)'}}</span>;\n}`,
+      )
+      .join('\n'),
   },
 ];
 
-export const renderWays: { name: string; defs?: (element: (tag: string) => string) => string; body(c: Container, element: (tag: string) => string): string | undefined }[] = [
+export const renderWays: {
+  name: string;
+  defs?: (element: (tag: string) => string) => string;
+  body(c: Container, element: (tag: string) => string): string | undefined;
+}[] = [
   { name: 'direct', body: (c, element) => `const Read = ${c.one};\n  return ${element('Read')};` },
   { name: 'each', body: (c, element) => c.all && `return [...${c.all}].map((Read) => ${element('Read')});` },
   { name: 'member', body: (c, element) => `const holder = { Read: ${c.one} };\n  return ${element('holder.Read')};` },
-  { name: 'handed', defs: (element) => `function Show({ Read, todo }: { Read: typeof A; todo: Todo }) {\n  return ${element('Read')};\n}`, body: (c) => `return <Show Read={${c.one}} todo={todo} />;` },
+  {
+    name: 'handed',
+    defs: (element) =>
+      `function Show({ Read, todo }: { Read: typeof A; todo: Todo }) {\n  return ${element('Read')};\n}`,
+    body: (c) => `return <Show Read={${c.one}} todo={todo} />;`,
+  },
 ];
 
 /** Containers whose candidates are values (not methods written with the reads): those a component can be held in. */
-const COMPONENT_CONTAINERS = new Set(['object', 'array', 'map', 'set', 'generator', 'iterable', 'destructuredParam', 'eitherObject', 'returns', 'returnsHeld', 'reassigned', 'generic', 'factory', 'conditional', 'default', 'anyTyped', 'unresolved', 'noExport', 'untypedPackage']);
+const COMPONENT_CONTAINERS = new Set([
+  'object',
+  'array',
+  'map',
+  'set',
+  'generator',
+  'iterable',
+  'destructuredParam',
+  'eitherObject',
+  'returns',
+  'returnsHeld',
+  'reassigned',
+  'generic',
+  'factory',
+  'conditional',
+  'default',
+  'anyTyped',
+  'unresolved',
+  'noExport',
+  'untypedPackage',
+]);
 
 export function componentCells(): Cell[] {
-  const containers = containersFor(renders, { A: 'A', B: 'B', fn: 'typeof A' }).filter((c) => COMPONENT_CONTAINERS.has(c.name));
+  const containers = containersFor(renders, { A: 'A', B: 'B', fn: 'typeof A' }).filter((c) =>
+    COMPONENT_CONTAINERS.has(c.name),
+  );
   return readers.flatMap((reader) => {
     const element = reader.element ?? ((tag: string) => `<${tag} todo={todo} />`);
-    return containers.flatMap((c) => renderWays.flatMap((way) => {
-      const body = way.body(c, element);
-      if (body === undefined) return [];
-      const source = "import { Later, startQuery, type Todo } from '../graphql';\n" +
-        "import { createContext, forwardRef, lazy, memo, useContext } from 'react';\n\n" +
-        `${reader.defs}\n${c.defs}\n${way.defs?.(element) ?? ''}\n\n` +
-        `export function Cell({ flag }: { flag: boolean }) {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n  ${body}\n}\n`;
-      return [{ name: `renders_${reader.name}_${c.name}_${way.name}`, kind: renders, source, extension: 'tsx' as const }];
-    }));
+    return containers.flatMap((c) =>
+      renderWays.flatMap((way) => {
+        const body = way.body(c, element);
+        if (body === undefined) return [];
+        const source =
+          "import { Later, startQuery, type Todo } from '../graphql';\n" +
+          "import { createContext, forwardRef, lazy, memo, useContext } from 'react';\n\n" +
+          `${reader.defs}\n${c.defs}\n${way.defs?.(element) ?? ''}\n\n` +
+          `export function Cell({ flag }: { flag: boolean }) {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n  ${body}\n}\n`;
+        return [
+          { name: `renders_${reader.name}_${c.name}_${way.name}`, kind: renders, source, extension: 'tsx' as const },
+        ];
+      }),
+    );
   });
 }
 
@@ -385,35 +596,83 @@ export function componentCells(): Cell[] {
  * `.then` or `['then']`, the result's `author { name }` is selected; read off the promise itself it is undefined at run
  * time, so TACTIQL1350 refuses it. No cell may compile with neither.
  */
-export const promised: Kind = { name: 'promise', a: '', b: '', fn: '', use: (v) => v, expect: [/\bauthor\b[^}]*\bname\b/] };
+export const promised: Kind = {
+  name: 'promise',
+  a: '',
+  b: '',
+  fn: '',
+  use: (v) => v,
+  expect: [/\bauthor\b[^}]*\bname\b/],
+};
 
 export function promiseCells(): (Cell & { awaited: boolean })[] {
   const holders = [
     { name: 'call', promise: 'mutation.addTodo({ text })' },
     { name: 'const', defs: 'const pending = mutation.addTodo({ text });', promise: 'pending' },
     { name: 'returned', defs: 'const send = () => mutation.addTodo({ text });', promise: 'send()' },
-    { name: 'returnedBlock', defs: 'function send() {\n    return mutation.addTodo({ text });\n  }', promise: 'send()' },
+    {
+      name: 'returnedBlock',
+      defs: 'function send() {\n    return mutation.addTodo({ text });\n  }',
+      promise: 'send()',
+    },
     { name: 'conditional', promise: "(flag ? mutation.addTodo({ text }) : mutation.addTodo({ text: 'other' }))" },
     { name: 'asserted', promise: '(mutation.addTodo({ text }) as Promise<Todo>)' },
     { name: 'all', promise: 'Promise.all([mutation.addTodo({ text })])', index: '[0]!' },
   ];
   const reads = [
-    { name: 'member', awaited: false, body: (p: string, i: string) => `// @ts-expect-error: read off the promise\n  return ${p}${i}.author?.name;` },
-    { name: 'bracket', awaited: false, body: (p: string, i: string) => `// @ts-expect-error: read off the promise\n  return ${p}${i}['author']?.name;` },
-    { name: 'pattern', awaited: false, body: (p: string, i: string) => i ? `// @ts-expect-error: read off the promise\n  const [{ author }] = ${p};\n  return author?.name;` : `// @ts-expect-error: read off the promise\n  const { author } = ${p};\n  return author?.name;` },
+    {
+      name: 'member',
+      awaited: false,
+      body: (p: string, i: string) => `// @ts-expect-error: read off the promise\n  return ${p}${i}.author?.name;`,
+    },
+    {
+      name: 'bracket',
+      awaited: false,
+      body: (p: string, i: string) => `// @ts-expect-error: read off the promise\n  return ${p}${i}['author']?.name;`,
+    },
+    {
+      name: 'pattern',
+      awaited: false,
+      body: (p: string, i: string) =>
+        i
+          ? `// @ts-expect-error: read off the promise\n  const [{ author }] = ${p};\n  return author?.name;`
+          : `// @ts-expect-error: read off the promise\n  const { author } = ${p};\n  return author?.name;`,
+    },
     { name: 'awaited', awaited: true, body: (p: string, i: string) => `return (await ${p})${i}.author?.name;` },
-    { name: 'separate', awaited: true, body: (p: string, i: string) => `const result = await ${p};\n  return result${i}.author?.name;` },
-    { name: 'awaitedPattern', awaited: true, body: (p: string, i: string) => i ? `const [{ author }] = await ${p};\n  return author?.name;` : `const { author } = await ${p};\n  return author?.name;` },
-    { name: 'then', awaited: true, body: (p: string, i: string) => `return ${p}.then((result) => result${i}.author?.name);` },
-    { name: 'bracketThen', awaited: true, body: (p: string, i: string) => `return ${p}['then']((result) => result${i}.author?.name);` },
+    {
+      name: 'separate',
+      awaited: true,
+      body: (p: string, i: string) => `const result = await ${p};\n  return result${i}.author?.name;`,
+    },
+    {
+      name: 'awaitedPattern',
+      awaited: true,
+      body: (p: string, i: string) =>
+        i
+          ? `const [{ author }] = await ${p};\n  return author?.name;`
+          : `const { author } = await ${p};\n  return author?.name;`,
+    },
+    {
+      name: 'then',
+      awaited: true,
+      body: (p: string, i: string) => `return ${p}.then((result) => result${i}.author?.name);`,
+    },
+    {
+      name: 'bracketThen',
+      awaited: true,
+      body: (p: string, i: string) => `return ${p}['then']((result) => result${i}.author?.name);`,
+    },
   ];
-  return holders.flatMap((holder) => reads.map((read) => ({
-    name: `promise_${holder.name}_${read.name}`,
-    kind: promised,
-    awaited: read.awaited,
-    source: "import { startMutation, type Todo } from '../graphql';\n\n" +
-      `export async function Cell(flag: boolean, text: string) {\n  const mutation = startMutation();\n  ${holder.defs ? `${holder.defs}\n  ` : ''}${read.body(holder.promise, holder.index ?? '')}\n}\n`,
-  })));
+  return holders.flatMap((holder) =>
+    reads.map((read) => ({
+      name: `promise_${holder.name}_${read.name}`,
+      kind: promised,
+      awaited: read.awaited,
+      source:
+        "import { startMutation, type Todo } from '../graphql';\n\n" +
+        `export async function Cell(flag: boolean, text: string) {\n  const mutation = startMutation();\n  ${holder.defs ? `${holder.defs}\n  ` : ''}${read.body(holder.promise, holder.index ?? '')}\n}\n`,
+    })),
+  );
 }
 
 /**
@@ -438,19 +697,22 @@ export function againCells(): Cell[] {
     { name: 'conditional', object: '(flag ? todo : holder.todo)' },
     { name: 'nullish', object: '(other ?? todo)' },
   ];
-  const props = '{ todo, todos, other, holder, flag }: { todo: Todo; todos: Todo[]; other: Todo | null; holder: { todo: Todo }; flag: boolean }';
+  const props =
+    '{ todo, todos, other, holder, flag }: { todo: Todo; todos: Todo[]; other: Todo | null; holder: { todo: Todo }; flag: boolean }';
   const cells: Cell[] = forms.map((form: { name: string; object: string; defs?: string }) => ({
     name: `again_${form.name}`,
     kind: asked,
     extension: 'tsx',
-    source: "import { startQuery, type Todo } from '../graphql';\n\n" +
+    source:
+      "import { startQuery, type Todo } from '../graphql';\n\n" +
       `export function Cell(${props}) {\n  ${form.defs ? `${form.defs}\n  ` : ''}const more = startQuery(${form.object});\n  return <span>{more.text}{String(more.done)}</span>;\n}\n`,
   }));
   cells.push({
     name: 'again_union',
     kind: { ...asked, expect: [/on Todo[^}]*\btext\b/, /on User[^}]*\bname\b/] },
     extension: 'tsx',
-    source: "import { startQuery, type SearchResult } from '../graphql';\n\n" +
+    source:
+      "import { startQuery, type SearchResult } from '../graphql';\n\n" +
       "export function Cell({ item }: { item: SearchResult }) {\n  const more = startQuery(item);\n  return <span>{more.__typename === 'Todo' ? more.text : more.name}</span>;\n}\n",
   });
   return cells;
@@ -486,47 +748,97 @@ export const copyTransforms: { name: string; before?: string; copy: string }[] =
 
 /** How the place the copy goes types it: the fields it reads of Todo, or Todo with what the copy adds. */
 const rowTypes = [
-  { name: 'picked', scalar: "Pick<Todo, 'text' | 'done'> & { extra?: number }", nested: "Pick<Todo, 'text' | 'author'> & { extra?: number }" },
+  {
+    name: 'picked',
+    scalar: "Pick<Todo, 'text' | 'done'> & { extra?: number }",
+    nested: "Pick<Todo, 'text' | 'author'> & { extra?: number }",
+  },
   { name: 'whole', scalar: 'Todo & { extra?: number }', nested: 'Todo & { extra?: number }' },
 ];
-const readsOf = { scalar: (read: string) => `${read}.text}{String(${read}.done)`, nested: (read: string) => `${read}.text}{${read}.author?.name` };
+const readsOf = {
+  scalar: (read: string) => `${read}.text}{String(${read}.done)`,
+  nested: (read: string) => `${read}.text}{${read}.author?.name`,
+};
 
 /** Where the copy goes: `defs` beside the cell, `body` given the copy's expression (and the statements that make it). */
-export const handings: { name: string; defs: (shows: (read: string) => string) => string; body: (copy: string, before: string, shows: (read: string) => string) => string }[] = [
-  { name: 'jsxProp', defs: (shows) => `function Show({ todo }: { todo: Row }) {\n  return ${shows('todo')};\n}`, body: (copy) => `return <Show todo={${copy}} />;` },
-  { name: 'jsxPropMemo', defs: (shows) => `const Show = memo(function Show({ todo }: { todo: Row }) {\n  return ${shows('todo')};\n});`, body: (copy) => `return <Show todo={${copy}} />;` },
-  { name: 'jsxSpread', defs: (shows) => `function Show(props: Row) {\n  return ${shows('props')};\n}`, body: (copy) => `return <Show {...${copy}} />;` },
-  { name: 'children', defs: (shows) => `function Show({ children }: { children: Row }) {\n  return ${shows('children')};\n}`, body: (copy) => `return <Show>{${copy}}</Show>;` },
+export const handings: {
+  name: string;
+  defs: (shows: (read: string) => string) => string;
+  body: (copy: string, before: string, shows: (read: string) => string) => string;
+}[] = [
+  {
+    name: 'jsxProp',
+    defs: (shows) => `function Show({ todo }: { todo: Row }) {\n  return ${shows('todo')};\n}`,
+    body: (copy) => `return <Show todo={${copy}} />;`,
+  },
+  {
+    name: 'jsxPropMemo',
+    defs: (shows) => `const Show = memo(function Show({ todo }: { todo: Row }) {\n  return ${shows('todo')};\n});`,
+    body: (copy) => `return <Show todo={${copy}} />;`,
+  },
+  {
+    name: 'jsxSpread',
+    defs: (shows) => `function Show(props: Row) {\n  return ${shows('props')};\n}`,
+    body: (copy) => `return <Show {...${copy}} />;`,
+  },
+  {
+    name: 'children',
+    defs: (shows) => `function Show({ children }: { children: Row }) {\n  return ${shows('children')};\n}`,
+    body: (copy) => `return <Show>{${copy}}</Show>;`,
+  },
   {
     name: 'context',
-    defs: (shows) => `const Shown = createContext<Row | null>(null);\nfunction Show() {\n  const row = useContext(Shown)!;\n  return ${shows('row')};\n}`,
+    defs: (shows) =>
+      `const Shown = createContext<Row | null>(null);\nfunction Show() {\n  const row = useContext(Shown)!;\n  return ${shows('row')};\n}`,
     body: (copy) => `return <Shown.Provider value={${copy}}><Show /></Shown.Provider>;`,
   },
-  { name: 'call', defs: (shows) => `function show(row: Row) {\n  return ${shows('row')};\n}`, body: (copy) => `return show(${copy});` },
-  { name: 'componentCalled', defs: (shows) => `function Show({ todo }: { todo: Row }) {\n  return ${shows('todo')};\n}`, body: (copy) => `return Show({ todo: ${copy} });` },
+  {
+    name: 'call',
+    defs: (shows) => `function show(row: Row) {\n  return ${shows('row')};\n}`,
+    body: (copy) => `return show(${copy});`,
+  },
+  {
+    name: 'componentCalled',
+    defs: (shows) => `function Show({ todo }: { todo: Row }) {\n  return ${shows('todo')};\n}`,
+    body: (copy) => `return Show({ todo: ${copy} });`,
+  },
   {
     name: 'returned',
     defs: () => '',
-    body: (copy, before, shows) => `const give = (todo: Todo, todos: readonly Todo[]): Row => {\n    void todos;\n    ${before}\n    return ${copy};\n  };\n  const row = give(todo, todos);\n  return ${shows('row')};`,
+    body: (copy, before, shows) =>
+      `const give = (todo: Todo, todos: readonly Todo[]): Row => {\n    void todos;\n    ${before}\n    return ${copy};\n  };\n  const row = give(todo, todos);\n  return ${shows('row')};`,
   },
   {
     name: 'hook',
     defs: () => '',
-    body: (copy, before, shows) => `const row = useRow(todo, todos);\n  return ${shows('row')};\n}\nfunction useRow(todo: Todo, todos: readonly Todo[]): Row {\n  void todos;\n  ${before}\n  return ${copy};`,
+    body: (copy, before, shows) =>
+      `const row = useRow(todo, todos);\n  return ${shows('row')};\n}\nfunction useRow(todo: Todo, todos: readonly Todo[]): Row {\n  void todos;\n  ${before}\n  return ${copy};`,
   },
 ];
 
 export function copyCells(): Cell[] {
-  return (['scalar', 'nested'] as const).flatMap((read) => rowTypes.flatMap((rowType) => copyTransforms.flatMap((transform) =>
-    (transform.name === 'none' ? [false] : [false, true]).flatMap((held) => handings.map((handing) => {
-      const shows = (of: string) => `<span>{${readsOf[read](of)}}</span>`;
-      const inside = handing.name === 'returned' || handing.name === 'hook';
-      const before = [transform.before ?? '', held ? `const copy = ${transform.copy};` : ''].filter(Boolean).join('\n  ');
-      const copy = held ? 'copy' : transform.copy;
-      const body = inside ? handing.body(copy, before, shows) : `${before ? `${before}\n  ` : ''}${handing.body(copy, '', shows)}`;
-      const source = "import { startQuery, type Todo } from '../graphql';\nimport { createContext, memo, useContext } from 'react';\n\n" +
-        `type Row = ${rowType[read]};\n${handing.defs(shows)}\n\nexport function Cell({ flag }: { flag: boolean }) {\n  void flag;\n  const todos = startQuery().todos({ limit: 1 });\n  const todo = todos[0]!;\n  ${body}\n}\n`;
-      const name = `copies_${read}_${rowType.name}_${transform.name}${held ? 'Held' : ''}_${handing.name}`;
-      return { name, kind: read === 'scalar' ? copies : nestedCopies, source, extension: 'tsx' as const };
-    })))));
+  return (['scalar', 'nested'] as const).flatMap((read) =>
+    rowTypes.flatMap((rowType) =>
+      copyTransforms.flatMap((transform) =>
+        (transform.name === 'none' ? [false] : [false, true]).flatMap((held) =>
+          handings.map((handing) => {
+            const shows = (of: string) => `<span>{${readsOf[read](of)}}</span>`;
+            const inside = handing.name === 'returned' || handing.name === 'hook';
+            const before = [transform.before ?? '', held ? `const copy = ${transform.copy};` : '']
+              .filter(Boolean)
+              .join('\n  ');
+            const copy = held ? 'copy' : transform.copy;
+            const body = inside
+              ? handing.body(copy, before, shows)
+              : `${before ? `${before}\n  ` : ''}${handing.body(copy, '', shows)}`;
+            const source =
+              "import { startQuery, type Todo } from '../graphql';\nimport { createContext, memo, useContext } from 'react';\n\n" +
+              `type Row = ${rowType[read]};\n${handing.defs(shows)}\n\nexport function Cell({ flag }: { flag: boolean }) {\n  void flag;\n  const todos = startQuery().todos({ limit: 1 });\n  const todo = todos[0]!;\n  ${body}\n}\n`;
+            const name = `copies_${read}_${rowType.name}_${transform.name}${held ? 'Held' : ''}_${handing.name}`;
+            return { name, kind: read === 'scalar' ? copies : nestedCopies, source, extension: 'tsx' as const };
+          }),
+        ),
+      ),
+    ),
+  );
 }

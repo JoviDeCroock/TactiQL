@@ -3,7 +3,18 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { buildSchema, getNamedType, getNullableType, isEnumType, isListType, isNonNullType, parse, type FieldNode, type GraphQLOutputType, type OperationDefinitionNode } from 'graphql';
+import {
+  buildSchema,
+  getNamedType,
+  getNullableType,
+  isEnumType,
+  isListType,
+  isNonNullType,
+  parse,
+  type FieldNode,
+  type GraphQLOutputType,
+  type OperationDefinitionNode,
+} from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { tscDiagnostics } from '../../../vitest.shared.ts';
 import { verifyArguments } from '../../runtime/src/guard.ts';
@@ -25,7 +36,8 @@ function fragments(compiler: Compiler, files = compiler.sourceFiles()): Fragment
   for (const file of files) {
     const analysis = compiler.analyze(file);
     if (!analysis) continue;
-    for (const fragment of analysis.fragments.values()) if (!fragment.consumer && analysis.ownerOf(fragment).function) out.push(fragment);
+    for (const fragment of analysis.fragments.values())
+      if (!fragment.consumer && analysis.ownerOf(fragment).function) out.push(fragment);
   }
   return out;
 }
@@ -38,25 +50,35 @@ function fragments(compiler: Compiler, files = compiler.sourceFiles()): Fragment
 function missing(compiler: Compiler, fragment: FragmentIR, data: unknown): string[] {
   const { schema } = compiler;
   const problems: string[] = [];
-  const scalarType = (name: string) => (Object.hasOwn(compiler.config.scalars, name) ? compiler.config.scalars[name]! : 'unknown');
+  const scalarType = (name: string) =>
+    Object.hasOwn(compiler.config.scalars, name) ? compiler.config.scalars[name]! : 'unknown';
   const leaf = (type: GraphQLOutputType, value: unknown, path: string) => {
     const named = getNamedType(type);
-    const expected = isEnumType(named) || named.name === 'String' || named.name === 'ID'
-      ? 'string'
-      : named.name === 'Int' || named.name === 'Float'
-        ? 'number'
-        : named.name === 'Boolean'
-          ? 'boolean'
-          : ['string', 'number', 'boolean'].find((primitive) => scalarType(named.name) === primitive);
+    const expected =
+      isEnumType(named) || named.name === 'String' || named.name === 'ID'
+        ? 'string'
+        : named.name === 'Int' || named.name === 'Float'
+          ? 'number'
+          : named.name === 'Boolean'
+            ? 'boolean'
+            : ['string', 'number', 'boolean'].find((primitive) => scalarType(named.name) === primitive);
     if (expected && typeof value !== expected) problems.push(`${path}: ${JSON.stringify(value)} is not a ${expected}`);
     // A custom scalar configured as an object type, a class or a list is a value of it.
     const configured = scalarType(named.name).trim();
     const instance = ({ Date, URL, RegExp, Map, Set } as Record<string, Function>)[configured];
     if (instance && !(value instanceof instance)) problems.push(`${path}: ${String(value)} is not a ${configured}`);
-    if (/^\{/.test(configured) && (typeof value !== 'object' || value === null)) problems.push(`${path}: ${JSON.stringify(value)} is not an object`);
-    if (/\[\]$/.test(configured) && !Array.isArray(value)) problems.push(`${path}: ${JSON.stringify(value)} is not a list`);
+    if (/^\{/.test(configured) && (typeof value !== 'object' || value === null))
+      problems.push(`${path}: ${JSON.stringify(value)} is not an object`);
+    if (/\[\]$/.test(configured) && !Array.isArray(value))
+      problems.push(`${path}: ${JSON.stringify(value)} is not a list`);
   };
-  const value = (type: GraphQLOutputType, current: unknown, path: string, set: SelectionSet | undefined, ancestors: readonly string[]): void => {
+  const value = (
+    type: GraphQLOutputType,
+    current: unknown,
+    path: string,
+    set: SelectionSet | undefined,
+    ancestors: readonly string[],
+  ): void => {
     if (current === null || current === undefined) {
       if (isNonNullType(type)) problems.push(`${path}: null at a non-null position`);
       return;
@@ -76,13 +98,15 @@ function missing(compiler: Compiler, fragment: FragmentIR, data: unknown): strin
     let typename = set.type;
     if (schema.isAbstract(set.type)) {
       typename = record.__typename as string;
-      if (!schema.possibleTypes(set.type).includes(typename)) problems.push(`${path}.__typename: ${JSON.stringify(typename)} is not an object type of ${set.type}`);
+      if (!schema.possibleTypes(set.type).includes(typename))
+        problems.push(`${path}.__typename: ${JSON.stringify(typename)} is not an object type of ${set.type}`);
     }
     const applies = (condition: string) => condition === typename || schema.possibleTypes(condition).includes(typename);
     for (const field of set.fields.values()) {
       const at = `${path}.${field.name}`;
       if (field.name === '__typename') {
-        if (record.__typename !== typename) problems.push(`${at}: ${JSON.stringify(record.__typename)}, not ${typename}`);
+        if (record.__typename !== typename)
+          problems.push(`${at}: ${JSON.stringify(record.__typename)}, not ${typename}`);
         continue;
       }
       const definition = schema.field(set.type, field.name) ?? schema.field(typename, field.name);
@@ -92,7 +116,13 @@ function missing(compiler: Compiler, fragment: FragmentIR, data: unknown): strin
         continue;
       }
       const raw = record[field.name];
-      value(definition.type, typeof raw === 'function' ? (raw as (args: object) => unknown)({}) : raw, at, field.set, ancestors);
+      value(
+        definition.type,
+        typeof raw === 'function' ? (raw as (args: object) => unknown)({}) : raw,
+        at,
+        field.set,
+        ancestors,
+      );
     }
     for (const [condition, inline] of set.inline) if (applies(condition)) object(inline, current, path, ancestors);
     for (const spread of set.spreads.values()) {
@@ -111,7 +141,10 @@ function printFixtures(compiler: Compiler, files = compiler.sourceFiles()) {
 
 function unanswered(compiler: Compiler, printed = printFixtures(compiler)) {
   const failures: Record<string, string[]> = {};
-  for (const { fragment, fixture: { code, list = 0 } } of printed) {
+  for (const {
+    fragment,
+    fixture: { code, list = 0 },
+  } of printed) {
     let problems: string[];
     try {
       // Unwrapped: the walk reads the object as written, not through the proxy of mock() or a signal around it.
@@ -137,7 +170,6 @@ function unanswered(compiler: Compiler, printed = printFixtures(compiler)) {
   return failures;
 }
 
-
 /**
  * A fixture is printed from the analysis (its fragments and their owners) and the schema, without asking the checker:
  * on one backend. The analysis on the other is held to the same selections by the tests that compile on both
@@ -151,10 +183,20 @@ const backend: BackendName = 'typescript';
  * exported function (a prop of a component), checked by one `tsc`. `root` holds the
  * project's tsconfig.json; the module is written to `dir`, a directory inside it.
  */
-function typeErrors(compiler: Compiler, printed: ReturnType<typeof printFixtures>, root: string, dir: string): { checked: number; errors: string[] } {
+function typeErrors(
+  compiler: Compiler,
+  printed: ReturnType<typeof printFixtures>,
+  root: string,
+  dir: string,
+): { checked: number; errors: string[] } {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
-  const path = (file: string) => JSON.stringify(relative(dir, file).replaceAll('\\', '/').replace(/\.tsx?$/, ''));
+  const path = (file: string) =>
+    JSON.stringify(
+      relative(dir, file)
+        .replaceAll('\\', '/')
+        .replace(/\.tsx?$/, ''),
+    );
   const modules = new Map<string, string>();
   const types = new Set<string>();
   const lines: string[] = [];
@@ -163,12 +205,23 @@ function typeErrors(compiler: Compiler, printed: ReturnType<typeof printFixtures
     const analysis = compiler.analyze(fragment.file)!;
     if (analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue;
     // Each object type a value of an interface or union can be printed as (`--type User`), each as printed.
-    const variants = [first, ...(first.types ?? []).map((type) => fixtureOf(compiler, fragment, { type })).filter((each) => each.code !== first.code)];
+    const variants = [
+      first,
+      ...(first.types ?? [])
+        .map((type) => fixtureOf(compiler, fragment, { type }))
+        .filter((each) => each.code !== first.code),
+    ];
     const owner = analysis.ownerOf(fragment);
     const source = analysis.sourceText;
-    const exported = !owner.calledBy && !!owner.function && new RegExp(`export\\s+(?:default\\s+)?(?:async\\s+)?(?:function|const)\\s+${owner.function}\\b`).test(source);
+    const exported =
+      !owner.calledBy &&
+      !!owner.function &&
+      new RegExp(`export\\s+(?:default\\s+)?(?:async\\s+)?(?:function|const)\\s+${owner.function}\\b`).test(source);
     // A default export (`export default function LazyDetails`, a module lazy() loads) is the module's `default`.
-    const key = owner.function && new RegExp(`export\\s+default\\s+(?:async\\s+)?function\\s+${owner.function}\\b`).test(source) ? 'default' : owner.function;
+    const key =
+      owner.function && new RegExp(`export\\s+default\\s+(?:async\\s+)?function\\s+${owner.function}\\b`).test(source)
+        ? 'default'
+        : owner.function;
     for (const fixture of variants) {
       for (const match of fixture.code.matchAll(/mock<(\w+)>/g)) types.add(match[1]!);
       let check = '';
@@ -178,7 +231,9 @@ function typeErrors(compiler: Compiler, printed: ReturnType<typeof printFixtures
         const parameter = `Parameter<typeof ${module}[${JSON.stringify(key)}], ${fixture.parameter.index}>`;
         check = fixture.parameter.property === undefined ? ` satisfies ${parameter}` : '';
         if (fixture.parameter.property !== undefined) {
-          lines.push(`export const f${lines.length} = { ${JSON.stringify(fixture.parameter.property)}: ${fixture.code} } satisfies Partial<NonNullable<${parameter}>>;`);
+          lines.push(
+            `export const f${lines.length} = { ${JSON.stringify(fixture.parameter.property)}: ${fixture.code} } satisfies Partial<NonNullable<${parameter}>>;`,
+          );
           continue;
         }
       }
@@ -197,14 +252,21 @@ function typeErrors(compiler: Compiler, printed: ReturnType<typeof printFixtures
   writeFileSync(join(dir, 'check.tsx'), text);
   writeFileSync(
     join(dir, 'tsconfig.json'),
-    JSON.stringify({ extends: relative(dir, join(root, 'tsconfig.json')), compilerOptions: { noEmit: true, allowImportingTsExtensions: true }, include: ['check.tsx'] }),
+    JSON.stringify({
+      extends: relative(dir, join(root, 'tsconfig.json')),
+      compilerOptions: { noEmit: true, allowImportingTsExtensions: true },
+      include: ['check.tsx'],
+    }),
   );
   const output = tscDiagnostics(dir, ['-p', join(dir, 'tsconfig.json')]);
   // Only the printed fixtures: the project's own modules may hold type errors on purpose.
-  const errors = output.split('\n').filter((line) => line.startsWith('check.tsx')).map((line) => {
-    const at = Number(/^check\.tsx\((\d+),/.exec(line)?.[1]);
-    return `${line}\n  ${text.split('\n')[at - 1]?.slice(0, 400)}`;
-  });
+  const errors = output
+    .split('\n')
+    .filter((line) => line.startsWith('check.tsx'))
+    .map((line) => {
+      const at = Number(/^check\.tsx\((\d+),/.exec(line)?.[1]);
+      return `${line}\n  ${text.split('\n')[at - 1]?.slice(0, 400)}`;
+    });
   rmSync(dir, { recursive: true, force: true });
   return { checked: lines.length, errors };
 }
@@ -213,19 +275,36 @@ function typeErrors(compiler: Compiler, printed: ReturnType<typeof printFixtures
  * Whether `fn` of a module starts an operation: one of the module's operations starts inside its fragment's function, or
  * it calls a function of the module that does (`useTwice` calling `useConditional(...)`), found by name in its text.
  */
-function startsOperation(compiler: Compiler, module: string, fn: string, seen: ReadonlySet<string> = new Set()): boolean {
+function startsOperation(
+  compiler: Compiler,
+  module: string,
+  fn: string,
+  seen: ReadonlySet<string> = new Set(),
+): boolean {
   const analysis = compiler.analyze(module);
   if (!analysis) return false;
-  const ranges = [...analysis.fragments.values()].filter((fragment) => fragment.name.includes(`_${fn}_`) && !fragment.consumer);
-  if (analysis.operations.some((operation) => ranges.some((range) => operation.start >= range.start && operation.start < range.end))) return true;
+  const ranges = [...analysis.fragments.values()].filter(
+    (fragment) => fragment.name.includes(`_${fn}_`) && !fragment.consumer,
+  );
+  if (
+    analysis.operations.some((operation) =>
+      ranges.some((range) => operation.start >= range.start && operation.start < range.end),
+    )
+  )
+    return true;
   const text = readFileSync(module, 'utf8');
   const at = text.search(new RegExp(`\\bfunction ${fn}\\b`));
   if (at < 0) return false;
   const next = text.slice(at + 1).search(/\n(?:export )?(?:async )?function /);
   const body = text.slice(at, next < 0 ? undefined : at + 1 + next);
   const callees = new Set([...body.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map((match) => match[1]!));
-  return [...callees].some((callee) => callee !== fn && !seen.has(callee) && new RegExp(`\\bfunction ${callee}\\b`).test(text) &&
-    startsOperation(compiler, module, callee, new Set([...seen, fn])));
+  return [...callees].some(
+    (callee) =>
+      callee !== fn &&
+      !seen.has(callee) &&
+      new RegExp(`\\bfunction ${callee}\\b`).test(text) &&
+      startsOperation(compiler, module, callee, new Set([...seen, fn])),
+  );
 }
 
 /**
@@ -236,17 +315,25 @@ function startsOperation(compiler: Compiler, module: string, fn: string, seen: R
 function runnable(compiler: Compiler, root: string) {
   const out: { module: string; fn: string; fixtures: string[] }[] = [];
   const starts: string[] = [];
-  const modules = (readdirSync(join(root, 'src'), { recursive: true }) as string[]).filter((name) => name.endsWith('.ts') && !name.endsWith('.d.ts'));
+  const modules = (readdirSync(join(root, 'src'), { recursive: true }) as string[]).filter(
+    (name) => name.endsWith('.ts') && !name.endsWith('.d.ts'),
+  );
   for (const name of modules) {
     const module = join(root, 'src', name);
     const text = readFileSync(module, 'utf8');
     // One module runs: its only imports are the generated module's types.
-    if ([...text.matchAll(/^import\s+(?!type\b)[^;]*from\s*'([^']+)'/gm)].some((match) => !/graphql$/.test(match[1]!))) continue;
+    if ([...text.matchAll(/^import\s+(?!type\b)[^;]*from\s*'([^']+)'/gm)].some((match) => !/graphql$/.test(match[1]!)))
+      continue;
     for (const [, fn, params] of text.matchAll(/^export function (\w+)\(([^)]*)\)/gm)) {
-      const names = params!.split(',').map((param) => /^\s*(\w+)\s*:/.exec(param)?.[1]).filter((param) => param !== undefined || params!.trim());
+      const names = params!
+        .split(',')
+        .map((param) => /^\s*(\w+)\s*:/.exec(param)?.[1])
+        .filter((param) => param !== undefined || params!.trim());
       if (!names.length || names.some((param) => param === undefined)) continue;
       const printed = fixturesOf(compiler, fn!).filter((fixture) => fixture.file === module);
-      const fixtures = names.map((param) => printed.find((fixture) => fixture.fragment.endsWith(`_${fn}_${param}`))?.code);
+      const fixtures = names.map(
+        (param) => printed.find((fixture) => fixture.fragment.endsWith(`_${fn}_${param}`))?.code,
+      );
       if (!fixtures.every((code) => code !== undefined)) continue;
       // Code that starts an operation is no plain code, given schema data or not (startQuery(todo), which reads its object
       // again by its key; startPages(user, ...)): its compiled call needs the runtime, and soundness.test.ts runs it there.
@@ -278,7 +365,14 @@ function runFailures(compiler: Compiler, root: string): { functions: string[]; s
       throw new Error('starts an operation');
     };
     try {
-      const run = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, `${source}\nreturn ${fn};`);
+      const run = new Function(
+        'startQuery',
+        'startMutation',
+        'startSubscription',
+        'startPages',
+        verifyName,
+        `${source}\nreturn ${fn};`,
+      );
       run(refuse, refuse, refuse, refuse, verifyArguments)(...fixtures.map(evaluate));
     } catch (error) {
       failures.push(`${basename(module)} ${fn}(${fixtures.join(', ')}): ${(error as Error).message}`);
@@ -335,30 +429,50 @@ describe('printed fixtures', () => {
   );
 
   it('print a fragment spread at two paths at both, and a value of an interface or union as one object type, with its fields', () => {
-    const printed = (name: string, type?: string) => fixturesOf(compiler, name, { type }).map((fixture) => fixture.code);
+    const printed = (name: string, type?: string) =>
+      fixturesOf(compiler, name, { type }).map((fixture) => fixture.code);
     expect(printed('Repeat')).toEqual(["mock<Todo>({ author: { todos: [{ text: 'text' }] }, text: 'text' })"]);
-    expect(printed('Union')).toEqual(["mock<SearchResult>({ __typename: 'Todo' /* or User: --type User */, text: 'text' })"]);
-    expect(printed('Union', 'User')).toEqual(["mock<SearchResult>({ __typename: 'User' /* or Todo: --type Todo */, name: 'name' })"]);
-    expect(printed('Interface', 'User')).toEqual(["mock<Node>({ __typename: 'User' /* or Comment, Todo: --type <Name> */, name: 'name' })"]);
+    expect(printed('Union')).toEqual([
+      "mock<SearchResult>({ __typename: 'Todo' /* or User: --type User */, text: 'text' })",
+    ]);
+    expect(printed('Union', 'User')).toEqual([
+      "mock<SearchResult>({ __typename: 'User' /* or Todo: --type Todo */, name: 'name' })",
+    ]);
+    expect(printed('Interface', 'User')).toEqual([
+      "mock<Node>({ __typename: 'User' /* or Comment, Todo: --type <Name> */, name: 'name' })",
+    ]);
     expect(fixturesOf(compiler, 'Interface')[0]!.types).toEqual(['Comment', 'Todo', 'User']);
     expect(fixturesOf(compiler, 'Repeat')[0]!.types).toBeUndefined();
   });
 
   it('print a list parameter as a list, fold a callback written in the component into the data it gets, and narrow as a child does', () => {
-    const printed = (name: string) => fixturesOf(compiler, name).map(({ code, parameter, list }) => ({ code, parameter, list }));
+    const printed = (name: string) =>
+      fixturesOf(compiler, name).map(({ code, parameter, list }) => ({ code, parameter, list }));
     // What the callback reads (`author.name`) is part of `todos`, which is a list; the callback has no fixture of its own.
     expect(printed('Rows')).toEqual([
-      { code: "[mock<Todo>({ text: 'text', author: { name: 'name' } })]", parameter: { index: 0, property: 'todos' }, list: 1 },
+      {
+        code: "[mock<Todo>({ text: 'text', author: { name: 'name' } })]",
+        parameter: { index: 0, property: 'todos' },
+        list: 1,
+      },
     ]);
-    expect(printed('MaybeRows')).toEqual([{ code: "[mock<Todo>({ done: false })]", parameter: { index: 0, property: 'todos' }, list: 1 }]);
-    expect(printed('Grid')).toEqual([{ code: "[[mock<Todo>({ text: 'text' })]]", parameter: { index: 0, property: 'rows' }, list: 2 }]);
+    expect(printed('MaybeRows')).toEqual([
+      { code: '[mock<Todo>({ done: false })]', parameter: { index: 0, property: 'todos' }, list: 1 },
+    ]);
+    expect(printed('Grid')).toEqual([
+      { code: "[[mock<Todo>({ text: 'text' })]]", parameter: { index: 0, property: 'rows' }, list: 2 },
+    ]);
     expect(printed('Plain')).toEqual([
       { code: "[mock<Comment>({ body: 'body' })]", parameter: { index: 1, property: 'items' }, list: 1 },
       { code: "[mock<Todo>({ text: 'text' })]", parameter: { index: 0 }, list: 1 },
     ]);
     // The first type Result narrows to is Todo, whose field the child reads; also for a list handed on whole.
-    expect(printed('Result')[0]!.code).toBe("mock<SearchResult>({ __typename: 'Todo' /* or User: --type User */, text: 'text' })");
-    expect(printed('Results')[0]!.code).toBe("[mock<SearchResult>({ __typename: 'Todo' /* or User: --type User */, text: 'text' })]");
+    expect(printed('Result')[0]!.code).toBe(
+      "mock<SearchResult>({ __typename: 'Todo' /* or User: --type User */, text: 'text' })",
+    );
+    expect(printed('Results')[0]!.code).toBe(
+      "[mock<SearchResult>({ __typename: 'Todo' /* or User: --type User */, text: 'text' })]",
+    );
   });
 
   it('run each function of plain TypeScript that receives only schema data on the fixtures printed for it', () => {
@@ -388,7 +502,12 @@ describe('printed fixtures of the soundness fixtures', () => {
   it('run each function of plain TypeScript that receives only schema data on the fixtures printed for it', () => {
     const { starts, failures } = runFailures(compiler, own);
     // Left out: hooks given schema data that start an operation (soundness.test.ts runs them, with the runtime).
-    expect(starts).toEqual(['againCoverage.ts useNarrowed', 'againCoverage.ts useTwice', 'againUnion.ts useLabel', 'feedContextFeeds.ts useUserFeed']);
+    expect(starts).toEqual([
+      'againCoverage.ts useNarrowed',
+      'againCoverage.ts useTwice',
+      'againUnion.ts useLabel',
+      'feedContextFeeds.ts useUserFeed',
+    ]);
     expect(failures).toEqual([]);
   });
 });
@@ -401,7 +520,9 @@ describe('printed fixtures of readers of live queries', () => {
   let compiler: Compiler;
   const live = join(here, 'fixtures', 'live');
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root: live, schema: 'schema.graphql', backend, keyFields: false, signals: true }));
+    compiler = await Compiler.create(
+      resolveConfig({ root: live, schema: 'schema.graphql', backend, keyFields: false, signals: true }),
+    );
   });
   afterAll(() => compiler.close());
 
@@ -420,7 +541,10 @@ describe('printed fixtures of readers of live queries', () => {
     const partsOf = (file: string, fn: string, consumer: string) => {
       const analysis = compiler.analyze(file)!;
       return [...analysis.fragments.values()].flatMap((fragment) => {
-        const live = fragment.consumer === consumer && analysis.ownerOf(fragment).function === fn ? analysis.liveFixtureOf(fragment) : undefined;
+        const live =
+          fragment.consumer === consumer && analysis.ownerOf(fragment).function === fn
+            ? analysis.liveFixtureOf(fragment)
+            : undefined;
         return live ? [{ fragment, path: live.path }] : [];
       });
     };
@@ -430,12 +554,19 @@ describe('printed fixtures of readers of live queries', () => {
         if (!call) continue;
         const consumer = compiler.analyze(printed.file)!.fragments.get(printed.fragment)!.consumer!;
         const data = new Function('mock', `return ${stripTypeScriptTypes(`(${call[2]!})`)}`)((value: unknown) => value);
-        const parts = [{ file: printed.file, component: fn }, ...(printed.readers ?? [])].flatMap((reader) => partsOf(reader.file, reader.component, consumer));
+        const parts = [{ file: printed.file, component: fn }, ...(printed.readers ?? [])].flatMap((reader) =>
+          partsOf(reader.file, reader.component, consumer),
+        );
         for (const { fragment, path } of parts) {
           checked++;
           // A list is the definition's list (a feed's pages): each item answers the fragment.
-          const at = (item: unknown) => path.reduce<unknown>((value, key) => (value as Record<string, unknown>)?.[key], item);
-          const problems = (Array.isArray(data) ? data : [data]).map(at).flatMap((item) => (Array.isArray(item) ? item : [item]).flatMap((each) => missing(compiler, fragment, each)));
+          const at = (item: unknown) =>
+            path.reduce<unknown>((value, key) => (value as Record<string, unknown>)?.[key], item);
+          const problems = (Array.isArray(data) ? data : [data])
+            .map(at)
+            .flatMap((item) =>
+              (Array.isArray(item) ? item : [item]).flatMap((each) => missing(compiler, fragment, each)),
+            );
           if (problems.length) failures[`${fragment.name} ${printed.code}`] = problems;
         }
       }
@@ -449,10 +580,15 @@ describe('printed fixtures of readers of live queries', () => {
     expect(dashboard).toMatchObject({
       fragment: 'dashboard_Dashboard_dashboard_todo',
       code: "mockLive(dashboard, { todo: mock<Todo>({ text: 'text', done: false }), me: mock<User>({ name: 'name' }) })",
-      readers: [{ component: 'Greeting', file: join(live, 'src', 'dashboard.tsx') }, { component: 'Done', file: join(live, 'src', 'dashboard.tsx') }],
+      readers: [
+        { component: 'Greeting', file: join(live, 'src', 'dashboard.tsx') },
+        { component: 'Done', file: join(live, 'src', 'dashboard.tsx') },
+      ],
     });
     // A member a function reads nothing of is a mock all the same: mockLive() takes all of what the definition returns.
-    expect(fixturesOf(compiler, 'Greeting').map((fixture) => fixture.code)).toEqual(["mockLive(dashboard, { me: mock<User>({ name: 'name' }), todo: mock<Todo>({}) })"]);
+    expect(fixturesOf(compiler, 'Greeting').map((fixture) => fixture.code)).toEqual([
+      "mockLive(dashboard, { me: mock<User>({ name: 'name' }), todo: mock<Todo>({}) })",
+    ]);
   });
 });
 
@@ -460,9 +596,23 @@ describe('printed fixtures of custom scalars', () => {
   let root: string;
   let compiler: Compiler;
   const scalars = {
-    Stamp: 'string', Count: 'number', Flag: 'boolean', Big: 'bigint', When: 'Date', Json: 'unknown', Tags: 'string[]', Level: "'low' | 'high'", Opaque: 'MyType',
-    Money: '{ amount: number; currency: string; note?: string }', Meta: '{ readonly kind: "a" | "b"; tags: string[]; at: { when: Date }; [key: string]: unknown }',
-    Link: 'URL', Pattern: 'RegExp', Index: 'Map<string, number>', Bag: 'ReadonlySet<string>', Shape: '{ a: 1 } | { b: 2 }', Pair: '[number, string]',
+    Stamp: 'string',
+    Count: 'number',
+    Flag: 'boolean',
+    Big: 'bigint',
+    When: 'Date',
+    Json: 'unknown',
+    Tags: 'string[]',
+    Level: "'low' | 'high'",
+    Opaque: 'MyType',
+    Money: '{ amount: number; currency: string; note?: string }',
+    Meta: '{ readonly kind: "a" | "b"; tags: string[]; at: { when: Date }; [key: string]: unknown }',
+    Link: 'URL',
+    Pattern: 'RegExp',
+    Index: 'Map<string, number>',
+    Bag: 'ReadonlySet<string>',
+    Shape: '{ a: 1 } | { b: 2 }',
+    Pair: '[number, string]',
   };
 
   beforeAll(async () => {
@@ -498,9 +648,13 @@ describe('printed fixtures of custom scalars', () => {
     );
     // A type the compiler cannot make a value of is a value the fixture needs, and says so.
     expect(fixture!.needs).toEqual(['opaque: a Opaque, configured as MyType']);
-    expect(missing(compiler, fragments(compiler).find((fragment) => fragment.name.endsWith('EventCard_item'))!, evaluate(fixture!.code))).toEqual([
-      'Event.opaque: null at a non-null position',
-    ]);
+    expect(
+      missing(
+        compiler,
+        fragments(compiler).find((fragment) => fragment.name.endsWith('EventCard_item'))!,
+        evaluate(fixture!.code),
+      ),
+    ).toEqual(['Event.opaque: null at a non-null position']);
   });
 
   it('print object types, classes and collections as values of them, which mock() hands out as they are', () => {
@@ -512,26 +666,40 @@ describe('printed fixtures of custom scalars', () => {
     );
     expect(fixture!.needs).toBeUndefined();
     const values = evaluate(fixture!.code) as Record<string, unknown>;
-    expect(missing(compiler, fragments(compiler).find((fragment) => fragment.name.endsWith('Values_item'))!, values)).toEqual([]);
+    expect(
+      missing(
+        compiler,
+        fragments(compiler).find((fragment) => fragment.name.endsWith('Values_item'))!,
+        values,
+      ),
+    ).toEqual([]);
     // Read as the component does: a member the scalar object leaves out is undefined, not an error.
     expect((values.money as { note?: string }).note).toBeUndefined();
     const money = { amount: 1, currency: 'EUR' };
     expect(mock<{ money: typeof money }>({ money }, { scalars: ['money'] }).money).toBe(money);
     // Without the option it is taken for schema data, whose missing fields throw.
-    expect(() => (mock<{ money: typeof money & { note?: string } }>({ money }).money.note)).toThrow(/has no "note"/);
+    expect(() => mock<{ money: typeof money & { note?: string } }>({ money }).money.note).toThrow(/has no "note"/);
   });
 });
 
 describe('printed fixtures of fields with arguments', () => {
   it('show how to answer per value with a test of what the field is given: a list holds the value the code sends', () => {
-    const schema = buildSchema('enum State { OPEN CLOSED }\ntype Item { id: ID! }\n' +
-      'type Query { items(states: [State!], ids: [ID!]!, nested: [[Int!]], first: Int, state: State): [Item!]! }');
+    const schema = buildSchema(
+      'enum State { OPEN CLOSED }\ntype Item { id: ID! }\n' +
+        'type Query { items(states: [State!], ids: [ID!]!, nested: [[Int!]], first: Int, state: State): [Item!]! }',
+    );
     const field = schema.getQueryType()!.getFields().items!;
-    const operation = parse('query($s: State!, $id: ID!, $n: Int!, $f: Int) { items(states: [$s], ids: [$id], nested: [[$n]], first: $f, state: $s) { id } }');
+    const operation = parse(
+      'query($s: State!, $id: ID!, $n: Int!, $f: Int) { items(states: [$s], ids: [$id], nested: [[$n]], first: $f, state: $s) { id } }',
+    );
     const selection = (operation.definitions[0] as OperationDefinitionNode).selectionSet.selections[0] as FieldNode;
     const args = argumentsOf({} as Collecting, field.args, selection.arguments!, undefined)!;
     expect(Object.fromEntries(args.params)).toEqual({
-      states: "states?.includes('CLOSED')", ids: "ids?.includes('2')", nested: 'nested?.length', first: 'first === 2', state: "state === 'CLOSED'",
+      states: "states?.includes('CLOSED')",
+      ids: "ids?.includes('2')",
+      nested: 'nested?.length',
+      first: 'first === 2',
+      state: "state === 'CLOSED'",
     });
   });
 });

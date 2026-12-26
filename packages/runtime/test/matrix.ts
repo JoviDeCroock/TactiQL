@@ -22,27 +22,46 @@ const query: OperationArtifact = {
     fragment ReviewFields on User { name nick pets { __typename id label } }`,
 };
 const secondQuery: OperationArtifact = {
-  ...query, name: 'SecondReviewQuery', id: 'second-review-query',
-  document: query.document!.replace('query ReviewQuery', 'query SecondReviewQuery')
+  ...query,
+  name: 'SecondReviewQuery',
+  id: 'second-review-query',
+  document: query.document!.replace('query ReviewQuery', 'query SecondReviewQuery'),
 };
 const skipQuery: OperationArtifact = {
-  ...query, id: 'review-skip', name: 'ReviewSkip',
-  document: query.document!.replace('query ReviewQuery($id: ID!)', 'query ReviewSkip($id: ID!, $show: Boolean!)').replace('user(id: $id)', 'user(id: $id) @include(if: $show)'),
-  skip: { root: 'Query', unless: [['show']] }, guards: ['show'],
+  ...query,
+  id: 'review-skip',
+  name: 'ReviewSkip',
+  document: query
+    .document!.replace('query ReviewQuery($id: ID!)', 'query ReviewSkip($id: ID!, $show: Boolean!)')
+    .replace('user(id: $id)', 'user(id: $id) @include(if: $show)'),
+  skip: { root: 'Query', unless: [['show']] },
+  guards: ['show'],
 };
 const feedQuery: OperationArtifact = {
-  ...query, name: 'ReviewFeedQuery', id: 'review-feed',
-  document: query.document!.replace('query ReviewQuery', 'query ReviewFeedQuery')
+  ...query,
+  name: 'ReviewFeedQuery',
+  id: 'review-feed',
+  document: query.document!.replace('query ReviewQuery', 'query ReviewFeedQuery'),
 };
-const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const healthy = (id: string, nick: string | null = 'ok') => ({
-  data: { user_12345678: { __typename: 'User', id, name: id, nick, pets: [{ __typename: 'Pet', id: 'pet-' + id, label: 'pet' }] } }
+  data: {
+    user_12345678: {
+      __typename: 'User',
+      id,
+      name: id,
+      nick,
+      pets: [{ __typename: 'Pet', id: 'pet-' + id, label: 'pet' }],
+    },
+  },
 });
 const partial = (id: string) => ({
   ...healthy(id, null),
-  errors: [{ message: 'bad nick', path: ['user_12345678', 'nick'] }]
+  errors: [{ message: 'bad nick', path: ['user_12345678', 'nick'] }],
 });
-const networkError = () => { throw new Error('offline'); };
+const networkError = () => {
+  throw new Error('offline');
+};
 
 export function matrixScenarios(view: View, bindings: any) {
   const { h, StrictMode, transition } = view;
@@ -51,7 +70,7 @@ export function matrixScenarios(view: View, bindings: any) {
   // A test of `connect(client)` alone renders nothing: it runs once, with the Preact scenarios.
   const apiOnly = view.react ? () => {} : it;
 
-  describe.each(['document', 'graphcache', 'none'])('%s cache', cache => {
+  describe.each(['document', 'graphcache', 'none'])('%s cache', (cache) => {
     function server(cachePolicy?: any, ssr?: any) {
       const requests: string[] = [];
       /** Requests the server answered (or failed). */
@@ -59,7 +78,12 @@ export function matrixScenarios(view: View, bindings: any) {
       const operations: string[] = [];
       const responses: Record<string, (id: string) => unknown | Promise<unknown>> = {};
       // The app's own client: afterCacheExchange() right after the cache, as one with Graphcache takes it.
-      const exchanges = cache === 'document' ? [cacheExchange, afterCacheExchange()] : cache === 'graphcache' ? [graphcache({}), afterCacheExchange()] : [];
+      const exchanges =
+        cache === 'document'
+          ? [cacheExchange, afterCacheExchange()]
+          : cache === 'graphcache'
+            ? [graphcache({}), afterCacheExchange()]
+            : [];
       const client = new Client({
         url: 'http://localhost/graphql',
         preferGetMethod: false,
@@ -77,7 +101,7 @@ export function matrixScenarios(view: View, bindings: any) {
           } finally {
             answered.count++;
           }
-        }
+        },
       });
       return { requests, answered, operations, responses, client };
     }
@@ -85,21 +109,45 @@ export function matrixScenarios(view: View, bindings: any) {
     let last: any;
     function Screen({ id, options, artifact = query }: any) {
       last = bindings.startQuery(artifact, { id }, options);
-      return h('span', null, `${last.user_12345678?.name}:${last.user_12345678?.nick}:${bindings.errorsOf(last).map((e: any) => e.path?.join('.')).join(',')}:${bindings.isStale(last)}`);
+      return h(
+        'span',
+        null,
+        `${last.user_12345678?.name}:${last.user_12345678?.nick}:${bindings
+          .errorsOf(last)
+          .map((e: any) => e.path?.join('.'))
+          .join(',')}:${bindings.isStale(last)}`,
+      );
     }
     function Feed({ id, options }: any) {
-      last = bindings.startPages(feedQuery, () => [{ id }, null], (result: any) => result.user_12345678, () => null, options);
-      return h('span', null, `${last.pages[0]?.name}:${last.pages[0]?.nick}:${bindings.errorsOf(last).map((e: any) => e.path?.join('.')).join(',')}:${bindings.isStale(last)}`);
+      last = bindings.startPages(
+        feedQuery,
+        () => [{ id }, null],
+        (result: any) => result.user_12345678,
+        () => null,
+        options,
+      );
+      return h(
+        'span',
+        null,
+        `${last.pages[0]?.name}:${last.pages[0]?.nick}:${bindings
+          .errorsOf(last)
+          .map((e: any) => e.path?.join('.'))
+          .join(',')}:${bindings.isStale(last)}`,
+      );
     }
     const bounded = (client: Client, child: unknown, strict = false) => {
-      const app = h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, {
-        pending: 'loading',
-        fallback(error: Error, reload: () => void) {
-          retry = reload;
-          return error.name + ' ' + error.message;
-        },
-        children: child
-      }));
+      const app = h(
+        bindings.Provider,
+        { value: client },
+        h(bindings.QueryBoundary, {
+          pending: 'loading',
+          fallback(error: Error, reload: () => void) {
+            retry = reload;
+            return error.name + ' ' + error.message;
+          },
+          children: child,
+        }),
+      );
       return strict && StrictMode ? h(StrictMode, null, app) : app;
     };
 
@@ -130,14 +178,19 @@ export function matrixScenarios(view: View, bindings: any) {
       // The answer waits for the test: the screen loads first, whatever the machine's load.
       let answer!: () => void;
       const answered = new Promise<void>((resolve) => (answer = resolve));
-      responses.A = async () => (await answered, {
-        data: { user_12345678: null },
-        errors: [{ message: 'bad label', path: ['user_12345678', 'pets', 0, 'label'] }]
-      });
+      responses.A = async () => (
+        await answered,
+        {
+          data: { user_12345678: null },
+          errors: [{ message: 'bad label', path: ['user_12345678', 'pets', 0, 'label'] }],
+        }
+      );
       view.render(bounded(client, h(Screen, { id: 'A', options: { partial: allowPartial } })));
       await until(() => expect(requests).toEqual(['A']));
       answer();
-      const expected = allowPartial ? 'undefined:undefined:user.pets.0.label:false' : 'QueryError ReviewQuery failed at user.pets.0.label: bad label';
+      const expected = allowPartial
+        ? 'undefined:undefined:user.pets.0.label:false'
+        : 'QueryError ReviewQuery failed at user.pets.0.label: bad label';
       await until(() => expect(view.text()).toBe(expected));
       // Asked once: the null-bubbled answer is the query's result, not a reason to ask again.
       expect(requests).toEqual(['A']);
@@ -148,11 +201,14 @@ export function matrixScenarios(view: View, bindings: any) {
       const { client, responses } = server();
       responses.A = () => ({
         data: { user_12345678: null },
-        errors: [{ message: 'bad label', path: ['user_12345678', 'pets', 0, 'label'] }]
+        errors: [{ message: 'bad label', path: ['user_12345678', 'pets', 0, 'label'] }],
       });
       view.render(bounded(client, h(Screen, { id: 'A' })));
       try {
-        await until(() => expect(view.text()).toContain('QueryError ReviewQuery failed at user.pets.0.label: bad label'), 600);
+        await until(
+          () => expect(view.text()).toContain('QueryError ReviewQuery failed at user.pets.0.label: bad label'),
+          600,
+        );
       } catch {
         if (StrictMode) throw new Error('React first-mount control did not reach the error boundary');
       }
@@ -165,7 +221,12 @@ export function matrixScenarios(view: View, bindings: any) {
       const { client, responses } = server();
       responses.A = partial;
       const api = connect(client);
-      const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678 };
+      const def = {
+        artifact: query,
+        arity: 1,
+        variables: (id: string) => [{ id }, id],
+        read: (root: any) => root.user_12345678,
+      };
       await expect(api.fetch(def as never, 'A' as never)).rejects.toThrow('bad nick');
       const states: any[] = [];
       const stop = api.watch(def as never, 'A' as never, (state: unknown) => states.push(state));
@@ -178,7 +239,7 @@ export function matrixScenarios(view: View, bindings: any) {
       responses.A = partial;
       view.render(bounded(client, h(Screen, { id: 'A', options: { partial: true } })));
       await until(() => expect(view.text()).toBe('A:null:user.nick:false'));
-      responses.A = id => healthy(id, null);
+      responses.A = (id) => healthy(id, null);
       await bindings.refetch(last);
       await until(() => expect(view.text()).toBe('A:null::false'));
     });
@@ -190,7 +251,7 @@ export function matrixScenarios(view: View, bindings: any) {
       await until(() => expect(view.text()).toBe('A:null:user.nick:false'));
       expect(last.hasMore).toBe(false);
       await last.loadMore();
-      responses.A = id => healthy(id, null);
+      responses.A = (id) => healthy(id, null);
       await bindings.refetch(last);
       await until(() => expect(view.text()).toBe('A:null::false'));
     });
@@ -208,7 +269,9 @@ export function matrixScenarios(view: View, bindings: any) {
       const { client, responses, requests } = server();
       responses.A = () => ({ data: null });
       view.render(bounded(client, h(Screen, { id: 'A' })));
-      await until(() => expect(view.text()).toBe('QueryError ReviewQuery failed: The response has neither data nor errors.'));
+      await until(() =>
+        expect(view.text()).toBe('QueryError ReviewQuery failed: The response has neither data nor errors.'),
+      );
       responses.A = healthy;
       retry!();
       await until(() => expect(view.text()).toBe('A:ok::false'));
@@ -232,22 +295,27 @@ export function matrixScenarios(view: View, bindings: any) {
       responses.A = networkError;
       responses.B = networkError;
       let retryInner: () => void;
-      const Inner = () => h(bindings.QueryBoundary, {
-        pending: 'inner loading',
-        fallback: (error: Error, next: () => void) => { retryInner = next; return 'inner error'; },
-        children: h(Screen, { id: 'B', artifact: secondQuery })
-      });
-      const Outer = () => h(bindings.QueryBoundary, {
-        pending: 'left loading',
-        fallback: () => 'left error',
-        children: h(Screen, { id: 'A' })
-      });
+      const Inner = () =>
+        h(bindings.QueryBoundary, {
+          pending: 'inner loading',
+          fallback: (error: Error, next: () => void) => {
+            retryInner = next;
+            return 'inner error';
+          },
+          children: h(Screen, { id: 'B', artifact: secondQuery }),
+        });
+      const Outer = () =>
+        h(bindings.QueryBoundary, {
+          pending: 'left loading',
+          fallback: () => 'left error',
+          children: h(Screen, { id: 'A' }),
+        });
       view.render(bounded(client, [h(Outer, { key: 'a' }), h(Inner, { key: 'b' })]));
       await until(() => expect(view.text()).toBe('left errorinner error'));
       responses.B = healthy;
       retryInner!();
       await until(() => expect(view.text()).toBe('left errorB:ok::false'));
-      expect(requests.filter(id => id === 'A')).toEqual(['A']);
+      expect(requests.filter((id) => id === 'A')).toEqual(['A']);
     });
 
     it('variable change failure surfaces after a stale render', async () => {
@@ -256,9 +324,10 @@ export function matrixScenarios(view: View, bindings: any) {
       const tree = (id: string) => bounded(client, h(Screen, { id, options: { keepPrevious: true } }), true);
       view.render(tree('A'));
       await until(() => expect(view.text()).toBe('A:ok::false'));
-      if (transition) transition(() => view.render(tree('B'))); else view.render(tree('B'));
+      if (transition) transition(() => view.render(tree('B')));
+      else view.render(tree('B'));
       await until(() => expect(view.text()).toContain('QueryError ReviewQuery failed: offline'));
-      expect(requests.filter(id => id === 'B')).toEqual(['B']);
+      expect(requests.filter((id) => id === 'B')).toEqual(['B']);
     });
 
     it('a query changes from A to B and back while B is pending', async () => {
@@ -267,7 +336,7 @@ export function matrixScenarios(view: View, bindings: any) {
       view.render(tree('A'));
       await until(() => expect(view.text()).toBe('A:ok::false'));
       const heldB = gate();
-      responses.B = async id => (await heldB.promise, healthy(id));
+      responses.B = async (id) => (await heldB.promise, healthy(id));
       view.render(tree('B'));
       await until(() => expect(view.text()).toBe('A:ok::true'));
       view.render(tree('A'));
@@ -281,7 +350,12 @@ export function matrixScenarios(view: View, bindings: any) {
 
     it('isStale reports that an object returned by a definition is being retained', async () => {
       const { client, responses, requests } = server();
-      const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678 };
+      const def = {
+        artifact: query,
+        arity: 1,
+        variables: (id: string) => [{ id }, id],
+        read: (root: any) => root.user_12345678,
+      };
       function Definition({ id }: { id: string }) {
         const value = bindings.startQuery(def, id, { keepPrevious: true });
         return value.name + ':' + bindings.isStale(value);
@@ -291,7 +365,7 @@ export function matrixScenarios(view: View, bindings: any) {
       await until(() => expect(view.text()).toBe('A:false'));
       // B's answer is held until the test has looked: A's data is kept, and stale.
       const held = gate();
-      responses.B = async id => (await held.promise, healthy(id));
+      responses.B = async (id) => (await held.promise, healthy(id));
       view.render(tree('B'));
       await until(() => expect(requests).toContain('B'));
       await wait(10);
@@ -302,7 +376,10 @@ export function matrixScenarios(view: View, bindings: any) {
 
     it('polling and a manual refetch share at most one network request', async () => {
       const { client, responses, requests } = server();
-      responses.A = async id => { await wait(65); return healthy(id); };
+      responses.A = async (id) => {
+        await wait(65);
+        return healthy(id);
+      };
       view.render(bounded(client, h(Screen, { id: 'A', options: { pollInterval: 25, keepPrevious: true } })));
       await until(() => expect(view.text()).toBe('A:ok::false'));
       await until(() => expect(requests.length).toBeGreaterThanOrEqual(2));
@@ -330,7 +407,7 @@ export function matrixScenarios(view: View, bindings: any) {
     // helpers take the handle declared with the call, whatever the definition returns.
     it.each([
       ['a string', (root: any) => root.user_12345678.name, 'A'],
-      ['null', (root: any) => (root.user_12345678.nick ?? null), 'null'],
+      ['null', (root: any) => root.user_12345678.nick ?? null, 'null'],
       ['an array of strings', (root: any) => [root.user_12345678.name, root.user_12345678.id], 'A,A'],
     ])('errorsOf, isStale and refetch work on a definition that returns %s', async (_, read, shown) => {
       const { client, responses, requests, answered } = server();
@@ -339,7 +416,16 @@ export function matrixScenarios(view: View, bindings: any) {
       function Definition({ id }: { id: string }) {
         handle = {};
         const value = bindings.startQuery(def, id, { partial: true }, handle);
-        return String(value) + ':' + bindings.errorsOf(handle).map((error: any) => error.message).join(',') + ':' + bindings.isStale(handle);
+        return (
+          String(value) +
+          ':' +
+          bindings
+            .errorsOf(handle)
+            .map((error: any) => error.message)
+            .join(',') +
+          ':' +
+          bindings.isStale(handle)
+        );
       }
       responses.A = partial;
       view.render(bounded(client, h(Definition, { id: 'A' })));
@@ -361,78 +447,106 @@ export function matrixScenarios(view: View, bindings: any) {
     // Graphcache's own, when it asks again for a partial read). The refetch shares it, also
     // where urql would send one more (when the key has a result to hand out again, React's
     // document cache): it takes the answer of that request, given after the call.
-    it.skipIf(cache === 'none')('a refetch while a request for its data is on its way takes an answer given after the call', async () => {
-      const { client, responses, requests } = server();
-      const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678.name };
-      let handle: object;
-      function Definition({ id }: { id: string }) {
-        handle = {};
-        const value = bindings.startQuery(def, id, { partial: true }, handle);
-        return String(value) + ':' + bindings.errorsOf(handle).map((error: any) => error.message).join(',');
-      }
-      let release!: () => void;
-      const held = new Promise<void>((resolve) => (release = resolve));
-      responses.A = partial;
-      const log = requestLog(client);
-      try {
-        view.render(bounded(client, h(Definition, { id: 'A' })));
-        await until(() => expect(view.text()).toBe('A:bad nick'));
-        // Graphcache may ask a partial read again by itself (as the first answer passes, before it
-        // shows): once the client has the answer of every request sent, nothing is on its way (urql
-        // would hand a request of the key on its way to the query below instead of sending it, its
-        // answer not held).
-        await until(() => expect(log.filter((entry) => entry.outcome === 'network').length).toBe(requests.length));
-        // Every request from now on waits, and its answer says so.
-        responses.A = async (id) => {
-          await held;
-          return { ...partial(id), errors: [{ message: 'held nick', path: ['user_12345678', 'nick'] }] };
+    it.skipIf(cache === 'none')(
+      'a refetch while a request for its data is on its way takes an answer given after the call',
+      async () => {
+        const { client, responses, requests } = server();
+        const def = {
+          artifact: query,
+          arity: 1,
+          variables: (id: string) => [{ id }, id],
+          read: (root: any) => root.user_12345678.name,
         };
-        const sent = requests.length;
-        void client.query(toDocument(query), { id: 'A' }, { requestPolicy: 'network-only' }).toPromise();
-        await until(() => expect(requests.length).toBeGreaterThan(sent));
-        const before = requests.length;
-        const refreshed = bindings.refetch(handle!);
-        await wait(0);
-        release();
-        await expect(refreshed).rejects.toThrow('held nick');
-        // It took the answer of the request on its way: nothing more was sent.
-        expect(requests.length).toBe(before);
-      } finally {
-        log.stop();
-        release();
-      }
-    });
+        let handle: object;
+        function Definition({ id }: { id: string }) {
+          handle = {};
+          const value = bindings.startQuery(def, id, { partial: true }, handle);
+          return (
+            String(value) +
+            ':' +
+            bindings
+              .errorsOf(handle)
+              .map((error: any) => error.message)
+              .join(',')
+          );
+        }
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        responses.A = partial;
+        const log = requestLog(client);
+        try {
+          view.render(bounded(client, h(Definition, { id: 'A' })));
+          await until(() => expect(view.text()).toBe('A:bad nick'));
+          // Graphcache may ask a partial read again by itself (as the first answer passes, before it
+          // shows): once the client has the answer of every request sent, nothing is on its way (urql
+          // would hand a request of the key on its way to the query below instead of sending it, its
+          // answer not held).
+          await until(() => expect(log.filter((entry) => entry.outcome === 'network').length).toBe(requests.length));
+          // Every request from now on waits, and its answer says so.
+          responses.A = async (id) => {
+            await held;
+            return { ...partial(id), errors: [{ message: 'held nick', path: ['user_12345678', 'nick'] }] };
+          };
+          const sent = requests.length;
+          void client.query(toDocument(query), { id: 'A' }, { requestPolicy: 'network-only' }).toPromise();
+          await until(() => expect(requests.length).toBeGreaterThan(sent));
+          const before = requests.length;
+          const refreshed = bindings.refetch(handle!);
+          await wait(0);
+          release();
+          await expect(refreshed).rejects.toThrow('held nick');
+          // It took the answer of the request on its way: nothing more was sent.
+          expect(requests.length).toBe(before);
+        } finally {
+          log.stop();
+          release();
+        }
+      },
+    );
 
     // Forced: another query's answer moves the user the screen reads to one whose fields the
     // cache lacks. Graphcache asks the screen's query again by itself, misses inside its loop
     // guard and sends nothing (urql handed the last result out again as stale): tactiql asks it
     // once, the request the cache meant to send, and the screen shows the server's data.
-    it.skipIf(cache !== 'graphcache').each([['a component', false], ["a feed's page", true]] as const)(
-      "%s whose query the cache's own dropped ask left waiting is asked once",
-      async (_, feed) => {
-        const { client, responses, operations } = server();
-        const moved: OperationArtifact = { ...query, id: 'moved', name: 'MovedQuery', document: 'query MovedQuery($id: ID!) { user_12345678: user(id: $id) { __typename id } }' };
-        view.render(bounded(client, feed ? h(Feed, { id: 'A' }) : h(Screen, { id: 'A' })));
-        await until(() => expect(view.text()).toBe('A:ok::false'));
-        // The server's user for A is B now.
-        responses.A = () => healthy('B');
-        await client.query(toDocument(moved), { id: 'A' }, { requestPolicy: 'network-only' }).toPromise();
-        await until(() => expect(view.text()).toBe('B:ok::false'));
-        const asked = feed ? 'ReviewFeedQuery' : 'ReviewQuery';
-        expect(operations).toEqual([asked, 'MovedQuery', asked]);
-      },
-    );
+    it.skipIf(cache !== 'graphcache').each([
+      ['a component', false],
+      ["a feed's page", true],
+    ] as const)("%s whose query the cache's own dropped ask left waiting is asked once", async (_, feed) => {
+      const { client, responses, operations } = server();
+      const moved: OperationArtifact = {
+        ...query,
+        id: 'moved',
+        name: 'MovedQuery',
+        document: 'query MovedQuery($id: ID!) { user_12345678: user(id: $id) { __typename id } }',
+      };
+      view.render(bounded(client, feed ? h(Feed, { id: 'A' }) : h(Screen, { id: 'A' })));
+      await until(() => expect(view.text()).toBe('A:ok::false'));
+      // The server's user for A is B now.
+      responses.A = () => healthy('B');
+      await client.query(toDocument(moved), { id: 'A' }, { requestPolicy: 'network-only' }).toPromise();
+      await until(() => expect(view.text()).toBe('B:ok::false'));
+      const asked = feed ? 'ReviewFeedQuery' : 'ReviewQuery';
+      expect(operations).toEqual([asked, 'MovedQuery', asked]);
+    });
 
     // Forced: refetch(feed) while a request for its page is on its way (a fetch elsewhere, the
     // cache asking again): the refresh shares it, as refetch(query) does, and sends nothing.
     // With the page's subscription open (urql handed its result out again as stale: the page
     // waits for that request), and before it opens (Preact opens it after a frame: the refresh
     // waits for it, then finds the request on its way).
-    it.skipIf(cache === 'none').each([['open', true], ['not open yet', false]])('refetch(feed) while a request for its page is on its way shares it (subscription %s)', async (_, opened) => {
+    it.skipIf(cache === 'none').each([
+      ['open', true],
+      ['not open yet', false],
+    ])('refetch(feed) while a request for its page is on its way shares it (subscription %s)', async (_, opened) => {
       const { client, responses, requests } = server();
       // Operations open by key (urql tears a key's down when its last reader leaves).
       const open = new Set<number>();
-      const watching = pipe(client.operations$, subscribe((operation) => void (operation.kind === 'teardown' ? open.delete(operation.key) : open.add(operation.key))));
+      const watching = pipe(
+        client.operations$,
+        subscribe(
+          (operation) => void (operation.kind === 'teardown' ? open.delete(operation.key) : open.add(operation.key)),
+        ),
+      );
       const frames = opened ? undefined : view.frames?.();
       const key = createRequest(toDocument(feedQuery), { id: 'A' }).key;
       const held = gate();
@@ -450,7 +564,10 @@ export function matrixScenarios(view: View, bindings: any) {
         const feed = last;
         responses.A = async (id) => (await held.promise, healthy(id, 'held'));
         const sent = requests.length;
-        other = pipe(client.query(toDocument(feedQuery), { id: 'A' }, { requestPolicy: 'network-only' }), subscribe(() => {}));
+        other = pipe(
+          client.query(toDocument(feedQuery), { id: 'A' }, { requestPolicy: 'network-only' }),
+          subscribe(() => {}),
+        );
         await until(() => expect(requests.length).toBe(sent + 1));
         const refreshed = bindings.refetch(feed);
         // Preact runs the feed's effects as the frame is painted: the feed is active now.
@@ -472,7 +589,12 @@ export function matrixScenarios(view: View, bindings: any) {
     // next refetch asks, and does not wait for it.
     it('a refetch after one answered with neither data nor errors asks itself', async () => {
       const { client, responses, requests } = server();
-      const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678.name };
+      const def = {
+        artifact: query,
+        arity: 1,
+        variables: (id: string) => [{ id }, id],
+        read: (root: any) => root.user_12345678.name,
+      };
       let handle: object;
       function Definition({ id }: { id: string }) {
         handle = {};
@@ -493,7 +615,12 @@ export function matrixScenarios(view: View, bindings: any) {
     // and urql tears it down): the refetch asks itself, and takes that answer.
     it.skipIf(cache === 'none')('a refetch whose request on its way is let go of asks itself', async () => {
       const { client, responses, requests } = server();
-      const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678.name };
+      const def = {
+        artifact: query,
+        arity: 1,
+        variables: (id: string) => [{ id }, id],
+        read: (root: any) => root.user_12345678.name,
+      };
       let handle: object;
       function Definition({ id }: { id: string }) {
         handle = {};
@@ -507,7 +634,9 @@ export function matrixScenarios(view: View, bindings: any) {
         view.unmount();
         responses.A = async (id) => (await held.promise, healthy(id, 'held'));
         const sent = requests.length;
-        const reader = client.query(toDocument(query), { id: 'A' }, { requestPolicy: 'network-only' }).subscribe(() => {});
+        const reader = client
+          .query(toDocument(query), { id: 'A' }, { requestPolicy: 'network-only' })
+          .subscribe(() => {});
         await until(() => expect(requests.length).toBe(sent + 1));
         const refreshed = bindings.refetch(handle!);
         await wait(0);
@@ -524,7 +653,12 @@ export function matrixScenarios(view: View, bindings: any) {
 
     it('isStale of a handle is true while keepPrevious keeps a scalar of the previous argument', async () => {
       const { client, responses, requests } = server();
-      const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678.name };
+      const def = {
+        artifact: query,
+        arity: 1,
+        variables: (id: string) => [{ id }, id],
+        read: (root: any) => root.user_12345678.name,
+      };
       function Definition({ id }: { id: string }) {
         const handle = {};
         const value = bindings.startQuery(def, id, { keepPrevious: true }, handle);
@@ -547,8 +681,12 @@ export function matrixScenarios(view: View, bindings: any) {
     it('a hand-written boundary can recover on a remount after the failure hold', async () => {
       const { client, responses, requests } = server();
       responses.A = networkError;
-      const tree = (key: string) => h(bindings.Provider, { value: client },
-        h(view.Boundary, { key }, h(view.Suspense, { fallback: 'loading' }, h(Screen, { id: 'A' }))));
+      const tree = (key: string) =>
+        h(
+          bindings.Provider,
+          { value: client },
+          h(view.Boundary, { key }, h(view.Suspense, { fallback: 'loading' }, h(Screen, { id: 'A' }))),
+        );
       view.render(tree('first'));
       await until(() => expect(view.text()).toBe('error: ReviewQuery failed: offline'));
       expect(requests).toEqual(['A']);
@@ -568,7 +706,7 @@ export function matrixScenarios(view: View, bindings: any) {
       view.render(tree('A'));
       await until(() => expect(view.text()).toBe('A:ok::false'));
       const heldB = gate();
-      responses.B = async id => (await heldB.promise, healthy(id));
+      responses.B = async (id) => (await heldB.promise, healthy(id));
       view.render(tree('B'));
       await until(() => expect(view.text()).toBe('A:ok::true'));
       view.render(tree('A'));
@@ -583,8 +721,13 @@ export function matrixScenarios(view: View, bindings: any) {
     it('skipped feeds have no pages or requests, and refetch resolves', async () => {
       const { client, requests } = server();
       function ConditionalFeed({ show }: { show: boolean }) {
-        last = bindings.startPages(skipQuery, () => [{ id: 'A', show }, null],
-          (value: any) => show ? value.user_12345678 : null, () => null, { keepPrevious: true });
+        last = bindings.startPages(
+          skipQuery,
+          () => [{ id: 'A', show }, null],
+          (value: any) => (show ? value.user_12345678 : null),
+          () => null,
+          { keepPrevious: true },
+        );
         return last.pages.map((item: any) => item.name).join(',') || 'empty';
       }
       const tree = (show: boolean) => bounded(client, h(ConditionalFeed, { show }));
@@ -697,7 +840,12 @@ export function matrixScenarios(view: View, bindings: any) {
     it.skipIf(cache === 'none')('a cache read of a request that failed leaves api.watch with the failure', async () => {
       const { client, responses } = server();
       responses.A = networkError;
-      const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678.name };
+      const def = {
+        artifact: query,
+        arity: 1,
+        variables: (id: string) => [{ id }, id],
+        read: (root: any) => root.user_12345678.name,
+      };
       const states: any[] = [];
       const stop = connect(client).watch(def as never, 'A' as never, (state: any) => states.push(state));
       await until(() => expect(states.at(-1)?.error?.message).toBe('[Network] offline'));
@@ -812,7 +960,13 @@ export function matrixScenarios(view: View, bindings: any) {
     apiOnly('skipped definition preload, fetch and watch send nothing', async () => {
       const { client, requests } = server();
       const api = connect(client);
-      const def = { __tactiql: true, artifact: skipQuery, arity: 1, variables: (show: boolean) => [{ id: 'A', show }, show], read: (root: any, show: boolean) => show ? root.user_12345678 : null };
+      const def = {
+        __tactiql: true,
+        artifact: skipQuery,
+        arity: 1,
+        variables: (show: boolean) => [{ id: 'A', show }, show],
+        read: (root: any, show: boolean) => (show ? root.user_12345678 : null),
+      };
       await api.preload(def as never, false as never);
       expect(await api.fetch(def as never, false as never)).toBeNull();
       const states: unknown[] = [];
@@ -831,7 +985,9 @@ export function matrixScenarios(view: View, bindings: any) {
     function Action() {
       const [action, pending, lastError] = bindings.useAction((value: string) => {
         if (value === 'bad') throw error;
-        return new Promise(resolve => { finish = resolve; });
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
       });
       run = action;
       return `${pending}:${lastError?.message ?? ''}`;
@@ -869,15 +1025,20 @@ export function matrixScenarios(view: View, bindings: any) {
   it('useAction never rejects even when the thrown value is an object without a string conversion', async () => {
     let run: () => Promise<unknown>;
     function Action() {
-      const [invoke, pending] = bindings.useAction(() => { throw Object.create(null); });
+      const [invoke, pending] = bindings.useAction(() => {
+        throw Object.create(null);
+      });
       run = invoke;
       return pending ? 'pending' : 'idle';
     }
     view.render(h(Action, null));
     await until(() => expect(view.text()).toBe('idle'));
     let result = 'resolved';
-    try { await run!(); }
-    catch (error) { result = (error as Error).message; }
+    try {
+      await run!();
+    } catch (error) {
+      result = (error as Error).message;
+    }
     await wait(60);
     expect({ result, view: view.text() }).toEqual({ result: 'resolved', view: 'idle' });
   });

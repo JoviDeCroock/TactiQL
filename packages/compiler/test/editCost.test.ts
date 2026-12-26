@@ -98,7 +98,8 @@ describe.each<BackendName>(['typescript'])('what an edit costs, on %s', (backend
     }
   };
   /** `tactiql diff` of the whole project against the base. */
-  const whole = () => diffSnapshots(parseSnapshot(base), snapshotOf(compiler, compiler.check().operations), namesakesIn(compiler));
+  const whole = () =>
+    diffSnapshots(parseSnapshot(base), snapshotOf(compiler, compiler.check().operations), namesakesIn(compiler));
 
   beforeAll(async () => {
     mkdirSync(scratch, { recursive: true });
@@ -106,7 +107,8 @@ describe.each<BackendName>(['typescript'])('what an edit costs, on %s', (backend
     copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
     copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
     mkdirSync(join(root, 'src'));
-    for (const name of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
+    for (const name of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts'])
+      copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
     copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     for (const [name, text] of Object.entries(APP)) writeFileSync(path(name), text);
     const config = resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' });
@@ -139,7 +141,8 @@ describe.each<BackendName>(['typescript'])('what an edit costs, on %s', (backend
       }
       const own = operation.changes.filter((change) => !decidedElsewhere(change));
       expect(entry.changes).toEqual(own);
-      if (entry.kind === 'query') expect(entry.lines).toEqual(own.length || operation.id ? operationLines({ ...operation, changes: own }) : []);
+      if (entry.kind === 'query')
+        expect(entry.lines).toEqual(own.length || operation.id ? operationLines({ ...operation, changes: own }) : []);
       expect(entry).toMatchObject({ partial: true, note: NOT_COUNTED });
     }
   };
@@ -148,11 +151,17 @@ describe.each<BackendName>(['typescript'])('what an edit costs, on %s', (backend
     edit(replace('List.tsx', 'limit: 50', 'limit: 20'));
     const first = firstStage('List.tsx');
     // In tactiql diff's words, the persisted id with them.
-    expect(first.map((entry) => [entry.operation, entry.status, entry.lines])).toEqual([['ListQuery', 'changed', [
-      'ListQuery   src/List.tsx:5',
-      '  ~ todos(limit: 50) → todos(limit: 20)   up to 50 → 20',
-      expect.stringMatching(/^ {2}persisted id {2}\w{12} → \w{12}$/),
-    ]]]);
+    expect(first.map((entry) => [entry.operation, entry.status, entry.lines])).toEqual([
+      [
+        'ListQuery',
+        'changed',
+        [
+          'ListQuery   src/List.tsx:5',
+          '  ~ todos(limit: 50) → todos(limit: 20)   up to 50 → 20',
+          expect.stringMatching(/^ {2}persisted id {2}\w{12} → \w{12}$/),
+        ],
+      ],
+    ]);
     agrees(first, true);
     agrees(editCost(compiler, path('List.tsx'), base, { operations: true })!, false);
   });
@@ -161,24 +170,39 @@ describe.each<BackendName>(['typescript'])('what an edit costs, on %s', (backend
     edit(replace('Row.tsx', '{todo.text}', "{todo.text}{todo.done ? ' ✓' : ''}"));
     expect(firstStage('Row.tsx')).toEqual([]);
     const second = editCost(compiler, path('Row.tsx'), base, { operations: true })!;
-    expect(second.map((entry) => [entry.operation, entry.status, entry.lines])).toEqual([['ListQuery', 'changed', [
-      'ListQuery   src/List.tsx:5',
-      '  + done   per item of todos(limit: 50)',
-      '      read at src/Row.tsx:4 · from src/List.tsx:6 `todo`',
-      expect.stringMatching(/^ {2}persisted id /),
-    ]]]);
+    expect(second.map((entry) => [entry.operation, entry.status, entry.lines])).toEqual([
+      [
+        'ListQuery',
+        'changed',
+        [
+          'ListQuery   src/List.tsx:5',
+          '  + done   per item of todos(limit: 50)',
+          '      read at src/Row.tsx:4 · from src/List.tsx:6 `todo`',
+          expect.stringMatching(/^ {2}persisted id /),
+        ],
+      ],
+    ]);
     agrees(second, false);
   });
 
   it('leaves what a mutation asks again after it to the second stage, and says so', () => {
     edit(replace('Add.tsx', "mutation.addTodo({ text: 'x' })", "mutation.addTodo({ text: 'x' }, { refetch: false })"));
     const first = firstStage('Add.tsx');
-    expect(first.map((entry) => [entry.operation, entry.lines, entry.partial, entry.note])).toEqual([['Add_addTodoMutation', [], true, NOT_COUNTED]]);
+    expect(first.map((entry) => [entry.operation, entry.lines, entry.partial, entry.note])).toEqual([
+      ['Add_addTodoMutation', [], true, NOT_COUNTED],
+    ]);
     const second = editCost(compiler, path('Add.tsx'), base, { operations: true })!;
-    expect(second.map((entry) => [entry.operation, entry.status, entry.lines, entry.partial])).toEqual([['Add_addTodoMutation', 'changed', [
-      'Add_addTodoMutation (mutation)   src/Add.tsx:5',
-      '  ~ ListQuery is not asked again after it now: refetch: false (was asked again: list of Todo)',
-    ], undefined]]);
+    expect(second.map((entry) => [entry.operation, entry.status, entry.lines, entry.partial])).toEqual([
+      [
+        'Add_addTodoMutation',
+        'changed',
+        [
+          'Add_addTodoMutation (mutation)   src/Add.tsx:5',
+          '  ~ ListQuery is not asked again after it now: refetch: false (was asked again: list of Todo)',
+        ],
+        undefined,
+      ],
+    ]);
     agrees(second, false);
   });
 
@@ -186,22 +210,31 @@ describe.each<BackendName>(['typescript'])('what an edit costs, on %s', (backend
     edit(replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1>{todo?.text} ({todo?.comments({ first: 2 }).length})</h1>'));
     const first = firstStage('Page.tsx');
     agrees(first, true);
-    expect(first.map((entry) => [entry.operation, entry.lines])).toEqual([['PageQuery', [
-      'PageQuery   src/Page.tsx:4',
-      '  + comments(first: 2) { id }   up to 2 · in todo(id: $id)',
-      '      read at src/Page.tsx:5',
-      expect.stringMatching(/^ {2}persisted id /),
-    ]]]);
+    expect(first.map((entry) => [entry.operation, entry.lines])).toEqual([
+      [
+        'PageQuery',
+        [
+          'PageQuery   src/Page.tsx:4',
+          '  + comments(first: 2) { id }   up to 2 · in todo(id: $id)',
+          '      read at src/Page.tsx:5',
+          expect.stringMatching(/^ {2}persisted id /),
+        ],
+      ],
+    ]);
     const second = editCost(compiler, path('Page.tsx'), base, { operations: true })!;
     // The mutation in another module: it asks the page again now, and its response no longer selects the page's text.
     expect(second.map((entry) => [entry.operation, entry.status, entry.lines])).toEqual([
       ['PageQuery', 'changed', first[0]!.lines],
-      ['Add_addTodoMutation', 'changed', [
-        'Add_addTodoMutation (mutation)   src/Add.tsx:5',
-        '  ~ PageQuery is asked again after it: when it holds the todo: reads Todo.comments(first:), reads Todo.text (was patched)',
-        '  - text   in addTodo(text: "x")',
-        expect.stringMatching(/^ {2}persisted id /),
-      ]],
+      [
+        'Add_addTodoMutation',
+        'changed',
+        [
+          'Add_addTodoMutation (mutation)   src/Add.tsx:5',
+          '  ~ PageQuery is asked again after it: when it holds the todo: reads Todo.comments(first:), reads Todo.text (was patched)',
+          '  - text   in addTodo(text: "x")',
+          expect.stringMatching(/^ {2}persisted id /),
+        ],
+      ],
     ]);
     agrees(second, false);
     expect([...compiler.textReads().unattributed.keys()]).toEqual([]);
@@ -224,7 +257,9 @@ describe.each<BackendName>(['typescript'])('what an edit costs, on %s', (backend
       const after = counted();
       // Then a lookup, also of another module.
       expect(editCost(compiler, path('Row.tsx'), base, { operations: true })).toEqual(first);
-      expect(editCost(compiler, path('Page.tsx'), base, { operations: true })).toEqual([expect.objectContaining({ operation: 'PageQuery', status: 'unchanged' })]);
+      expect(editCost(compiler, path('Page.tsx'), base, { operations: true })).toEqual([
+        expect.objectContaining({ operation: 'PageQuery', status: 'unchanged' }),
+      ]);
       expect(counted()).toEqual(after);
     } finally {
       compiler.check = check;
@@ -235,6 +270,8 @@ describe.each<BackendName>(['typescript'])('what an edit costs, on %s', (backend
   it('makes every operation of a project without a committed snapshot a new request', () => {
     edit({});
     // The whole request is the cost.
-    expect(firstStage('List.tsx', '').map((entry) => [entry.operation, entry.status, entry.lines[1]])).toEqual([['ListQuery', 'added', '  new request: todos(limit: 50) { id text }']]);
+    expect(firstStage('List.tsx', '').map((entry) => [entry.operation, entry.status, entry.lines[1]])).toEqual([
+      ['ListQuery', 'added', '  new request: todos(limit: 50) { id text }'],
+    ]);
   });
 });

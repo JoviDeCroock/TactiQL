@@ -88,21 +88,28 @@ describe('isRefreshing in the generated module and the compiler', () => {
 
   it('reads nothing: the query is the same with it and without it', () => {
     const { operations, diagnostics } = transform('Page.tsx');
-    const document = (name: string) => operations.find((operation) => operation.name === name)!.document.replace(new RegExp(name, 'g'), '');
+    const document = (name: string) =>
+      operations.find((operation) => operation.name === name)!.document.replace(new RegExp(name, 'g'), '');
     expect(document('PageQuery')).toBe(document('Page_PlainQuery'));
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.slice(0, 80)}`)).toEqual([
-      '21:38 TACTIQL1066 isRefreshing() takes what startQuery() or startPages() returned (or a hook retur',
-    ]);
+    expect(
+      diagnostics.map(
+        (diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.slice(0, 80)}`,
+      ),
+    ).toEqual(['21:38 TACTIQL1066 isRefreshing() takes what startQuery() or startPages() returned (or a hook retur']);
   });
 
   it("compiles it against the call on a definition result's const, and names the value elsewhere TACTIQL1161", () => {
     const { code, diagnostics: none } = transform('Definition.tsx');
     expect(none).toEqual([]);
-    expect(code).toContain('const $tactiqlQuery_text = {}, text = startQuery(todoText, id, undefined, $tactiqlQuery_text);');
+    expect(code).toContain(
+      'const $tactiqlQuery_text = {}, text = startQuery(todoText, id, undefined, $tactiqlQuery_text);',
+    );
     expect(code).toContain('isRefreshing($tactiqlQuery_text)');
     const { diagnostics } = transform('Copied.tsx');
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.slice(0, 50)}`)).toEqual([
-      '8:37 TACTIQL1161 isRefreshing() finds what it asks about by the obj',
-    ]);
+    expect(
+      diagnostics.map(
+        (diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.slice(0, 50)}`,
+      ),
+    ).toEqual(['8:37 TACTIQL1161 isRefreshing() finds what it asks about by the obj']);
   });
 });

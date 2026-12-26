@@ -11,7 +11,17 @@ import { requestLog } from '../../src/testing.ts';
 import { createServer, sleep } from '../optimistic.ts';
 import { painted } from '../preact-frames.ts';
 import { until } from '../scenarios.ts';
-import { addTodo, feedByDone, listByDone, listRuled, listStable, rename, setDone, setDoneKeyOnly, setDoneOptimistic } from './artifacts.ts';
+import {
+  addTodo,
+  feedByDone,
+  listByDone,
+  listRuled,
+  listStable,
+  rename,
+  setDone,
+  setDoneKeyOnly,
+  setDoneOptimistic,
+} from './artifacts.ts';
 import type { CacheSuite } from './suite.ts';
 
 export function refetchRule(suite: CacheSuite): void {
@@ -19,12 +29,27 @@ export function refetchRule(suite: CacheSuite): void {
   for (const exchange of ['document cache', 'Graphcache'] as const) {
     it(`asks the feed an insert goes into, and leaves a detail view of another todo alone (${exchange})`, async () => {
       const server = createServer();
-      const client = start(server.client(exchange === 'Graphcache' ? graphcache() : cacheExchange), h(Feed, { key: 'feed' }), h(Detail, { key: 'detail', id: 't5' }), h(Mutator, { key: 'mutator' }));
+      const client = start(
+        server.client(exchange === 'Graphcache' ? graphcache() : cacheExchange),
+        h(Feed, { key: 'feed' }),
+        h(Detail, { key: 'detail', id: 't5' }),
+        h(Mutator, { key: 'mutator' }),
+      );
       await until(() => expect(text()).toBe('feed t1:o t2:odetail t5:o'));
       // Preact runs a mount's effects after the next frame: the views register then.
       await painted();
       const log = requestLog(client);
-      await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id: temporaryId(), done: false } } });
+      await seen.mutate(
+        addTodo,
+        'addTodo',
+        { text: 'new' },
+        {
+          insert: {
+            into: { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' },
+            value: { __typename: 'Todo', id: temporaryId(), done: false },
+          },
+        },
+      );
       // A `{ previous }` feed: the insert goes at the end of its list (where the forward feed's
       // start is), and tactiql asks nothing of it (see `Inserted.quiet`). Graphcache asks again
       // all the same: it lets go of the lists of a type a mutation returns a new object of.
@@ -36,17 +61,32 @@ export function refetchRule(suite: CacheSuite): void {
       expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(appended ? 0 : 1);
       expect(after(server, 'TodoQuery', 1)).toHaveLength(exchange === 'Graphcache' ? 1 : 0);
       const mutation = log.find((entry) => entry.kind === 'mutation')!;
-      expect(mutation.skipped).toEqual(exchange === 'Graphcache' ? undefined : [
-        ...(appended ? [{ operation: 'Feed_feedPagesQuery', variables: { after: null, first: 2 }, rule: 'appended at the end of a { previous } feed' }] : []),
-        { operation: 'TodoQuery', variables: { id: 't5' }, rule: 'holds none of its objects' },
-      ]);
+      expect(mutation.skipped).toEqual(
+        exchange === 'Graphcache'
+          ? undefined
+          : [
+              ...(appended
+                ? [
+                    {
+                      operation: 'Feed_feedPagesQuery',
+                      variables: { after: null, first: 2 },
+                      rule: 'appended at the end of a { previous } feed',
+                    },
+                  ]
+                : []),
+              { operation: 'TodoQuery', variables: { id: 't5' }, rule: 'holds none of its objects' },
+            ],
+      );
       log.stop();
     });
   }
 
   describe('a feed under the refetch rule', () => {
     /** The feed with three pages loaded: t1 t2, t3 t4, t5. */
-    const loaded = async (exchange: typeof cacheExchange, props: { ruled?: boolean | OperationArtifact; stableUnder?: string[] }) => {
+    const loaded = async (
+      exchange: typeof cacheExchange,
+      props: { ruled?: boolean | OperationArtifact; stableUnder?: string[] },
+    ) => {
       const server = createServer();
       const client = start(server.client(exchange), h(Feed, { key: 'feed', ...props }), h(Mutator, { key: 'mutator' }));
       await until(() => expect(text()).toBe('feed t1:o t2:o'));
@@ -58,9 +98,12 @@ export function refetchRule(suite: CacheSuite): void {
       await painted();
       return { server, client, log: requestLog(client) };
     };
-    const pages = (log: ReturnType<typeof requestLog>) => log.filter((entry) => entry.operation === 'Feed_feedPagesQuery' && entry.kind === 'page');
+    const pages = (log: ReturnType<typeof requestLog>) =>
+      log.filter((entry) => entry.operation === 'Feed_feedPagesQuery' && entry.kind === 'page');
     const skippedPages = (log: ReturnType<typeof requestLog>) =>
-      (log.find((entry) => entry.kind === 'mutation')!.skipped ?? []).filter((entry) => entry.operation === 'Feed_feedPagesQuery').map((entry) => `${(entry.variables as { after: string | null }).after} ${entry.rule}`);
+      (log.find((entry) => entry.kind === 'mutation')!.skipped ?? [])
+        .filter((entry) => entry.operation === 'Feed_feedPagesQuery')
+        .map((entry) => `${(entry.variables as { after: string | null }).after} ${entry.rule}`);
 
     it('leaves the pages alone when the result changes only a field the feed names in stableUnder, of an item it holds', async () => {
       const { server, log } = await loaded(cacheExchange, { ruled: true, stableUnder: ['done'] });
@@ -68,7 +111,11 @@ export function refetchRule(suite: CacheSuite): void {
       await until(() => expect(text()).toBe('feed t1:o t2:o t3:x t4:o t5:o'));
       await sleep(80);
       expect(after(server, 'Feed_feedPagesQuery', 1)).toEqual([]);
-      expect(skippedPages(log)).toEqual(['null holds none of its objects', 't2 patched', 't4 holds none of its objects']);
+      expect(skippedPages(log)).toEqual([
+        'null holds none of its objects',
+        't2 patched',
+        't4 holds none of its objects',
+      ]);
       // refetch(feed) asks every page, as before.
       log.clear();
       await (bindings as unknown as { refetch(target: unknown): Promise<void> }).refetch(seen.feed);
@@ -90,13 +137,17 @@ export function refetchRule(suite: CacheSuite): void {
       // The text may decide the order: the feed shows none of it, and does not say it is stable.
       await seen.mutate(rename, 'rename', { id: 't3', text: 'renamed' });
       await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(3));
-      expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(Array(3).fill('list of Todo (Todo.text is not in stableUnder)'));
+      expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(
+        Array(3).fill('list of Todo (Todo.text is not in stableUnder)'),
+      );
       await sleep(80);
       // A new todo, without an insert: it may belong in the feed.
       log.clear();
       await seen.mutate(addTodo, 'addTodo', { text: 'new' });
       await until(() => expect(after(server, 'Feed_feedPagesQuery', 2)).toHaveLength(3));
-      expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(Array(3).fill('list of Todo (Todo t6 is not in the feed)'));
+      expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(
+        Array(3).fill('list of Todo (Todo t6 is not in the feed)'),
+      );
       log.stop();
     });
 
@@ -104,17 +155,26 @@ export function refetchRule(suite: CacheSuite): void {
       const { server, log } = await loaded(cacheExchange, { ruled: true, stableUnder: ['done'] });
       await seen.mutate(setDoneKeyOnly, 'setDone', { id: 't3', done: true });
       await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(3));
-      expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(Array(3).fill('list of Todo (Todo t3 is returned with only its key)'));
+      expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(
+        Array(3).fill('list of Todo (Todo t3 is returned with only its key)'),
+      );
       await until(() => expect(text()).toBe('feed t1:o t2:o t3:x t4:o t5:o'));
       log.stop();
     });
 
-    it('compares the result with the server\'s last answer, not with the optimistic value on screen: a field it shows outside stableUnder asks every page', async () => {
+    it("compares the result with the server's last answer, not with the optimistic value on screen: a field it shows outside stableUnder asks every page", async () => {
       const { server, log } = await loaded(cacheExchange, { ruled: true, stableUnder: ['text'] });
       // The value guessed what the server answers: on screen the item already has it.
-      await seen.mutate(setDoneOptimistic, 'setDone', { id: 't3', done: true }, { optimistic: { id: 't3', done: true } });
+      await seen.mutate(
+        setDoneOptimistic,
+        'setDone',
+        { id: 't3', done: true },
+        { optimistic: { id: 't3', done: true } },
+      );
       await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(3));
-      expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(Array(3).fill('list of Todo (Todo.done is not in stableUnder)'));
+      expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(
+        Array(3).fill('list of Todo (Todo.done is not in stableUnder)'),
+      );
       log.stop();
     });
 
@@ -122,17 +182,31 @@ export function refetchRule(suite: CacheSuite): void {
       const { server, log } = await loaded(cacheExchange, { ruled: feedByDone, stableUnder: ['done'] });
       await seen.mutate(setDone, 'setDone', { id: 't3', done: true });
       await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(3));
-      expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(Array(3).fill('list of Todo (the feed is paged by done)'));
+      expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(
+        Array(3).fill('list of Todo (the feed is paged by done)'),
+      );
       log.stop();
     });
 
     it('asks the pages that hold what a mutation removes from the feed, whatever stableUnder says', async () => {
       const { server, log } = await loaded(cacheExchange, { ruled: true, stableUnder: ['done'] });
       // As the compiler writes `remove: { from: feed, value: todo }`: the server took it out of the feed.
-      await seen.mutate(setDone, 'setDone', { id: 't3', done: true }, { remove: { from: { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id: 't3' } } });
+      await seen.mutate(
+        setDone,
+        'setDone',
+        { id: 't3', done: true },
+        {
+          remove: {
+            from: { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' },
+            value: { __typename: 'Todo', id: 't3' },
+          },
+        },
+      );
       await until(() => expect(after(server, 'Feed_feedPagesQuery', 1).length).toBeGreaterThan(0));
       await sleep(80);
-      expect(pages(log).find((entry) => (entry.variables as { after: string | null }).after === 't2')?.cause?.rule).toBe('Todo removed');
+      expect(
+        pages(log).find((entry) => (entry.variables as { after: string | null }).after === 't2')?.cause?.rule,
+      ).toBe('Todo removed');
       log.stop();
     });
 
@@ -156,9 +230,16 @@ export function refetchRule(suite: CacheSuite): void {
       await painted();
       return { server, client, log: requestLog(client) };
     };
-    const asked = (log: ReturnType<typeof requestLog>) => log.filter((entry) => entry.operation === 'ListQuery' && entry.kind !== 'mutation').map((entry) => entry.cause?.rule);
-    const skipped = (log: ReturnType<typeof requestLog>) => (log.find((entry) => entry.kind === 'mutation')!.skipped ?? []).filter((entry) => entry.operation === 'ListQuery').map((entry) => entry.rule);
-    const refetch = (target: unknown) => (bindings as unknown as { refetch(target: unknown): Promise<void> }).refetch(target);
+    const asked = (log: ReturnType<typeof requestLog>) =>
+      log
+        .filter((entry) => entry.operation === 'ListQuery' && entry.kind !== 'mutation')
+        .map((entry) => entry.cause?.rule);
+    const skipped = (log: ReturnType<typeof requestLog>) =>
+      (log.find((entry) => entry.kind === 'mutation')!.skipped ?? [])
+        .filter((entry) => entry.operation === 'ListQuery')
+        .map((entry) => entry.rule);
+    const refetch = (target: unknown) =>
+      (bindings as unknown as { refetch(target: unknown): Promise<void> }).refetch(target);
 
     it('leaves the query alone when the result changes only a field its stableUnder names, of an item its list holds', async () => {
       const { server, log } = await loaded(cacheExchange, listStable);
@@ -213,7 +294,9 @@ export function refetchRule(suite: CacheSuite): void {
       await until(() => expect(text()).toBe('list t1:o t2:o t4:o t5:o'));
       const said = warn.mock.calls.map((call) => String(call[0])).filter((message) => message.includes('stableUnder'));
       expect(said).toHaveLength(1);
-      expect(said[0]).toContain('ListQuery declares stableUnder naming Todo.done, and was left alone after SetDoneResult changed it');
+      expect(said[0]).toContain(
+        'ListQuery declares stableUnder naming Todo.done, and was left alone after SetDoneResult changed it',
+      );
       expect(said[0]).toContain('([t1, t2, t3, t4, t5] then, [t1, t2, t4, t5] now)');
       expect(said[0]).toContain('its filter or order depends on done. Take it out of stableUnder.');
       // Said once: the answer after it is not checked again.

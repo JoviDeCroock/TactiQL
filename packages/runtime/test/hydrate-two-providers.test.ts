@@ -17,7 +17,11 @@ afterEach(resetHydration);
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const React = await import('react');
@@ -26,11 +30,18 @@ const bindings = await import('../src/react.ts');
 const { HydrateClient } = await import('../src/hydrate-client.ts');
 const { cacheExchange, fetchExchange } = await import('@urql/core');
 
-const h = (type: unknown, props?: object | null, ...children: unknown[]) => (React.createElement as (...rest: unknown[]) => import('react').ReactElement)(type, props, ...children);
+const h = (type: unknown, props?: object | null, ...children: unknown[]) =>
+  (React.createElement as (...rest: unknown[]) => import('react').ReactElement)(type, props, ...children);
 const act = (callback: () => unknown) => React.act(callback as never);
 const definition = (name: string, field: string): CompiledDefinition => ({
   arity: 0,
-  artifact: { kind: 'query', name, id: name, document: `query ${name} { ${field} { __typename id name } }`, typenames: ['User'] },
+  artifact: {
+    kind: 'query',
+    name,
+    id: name,
+    document: `query ${name} { ${field} { __typename id name } }`,
+    typenames: ['User'],
+  },
   variables: () => [{}, undefined],
   read: (data) => (data as Record<string, { name: string }>)[field]!.name,
 });
@@ -48,11 +59,16 @@ function payload(results: Record<string, unknown>, request: Request): HydrationP
   return { results: sent, sentAt, config, request };
 }
 const client = (name: string, requests: string[]) =>
-  connect({ ...config, preferGetMethod: false, exchanges: [cacheExchange, fetchExchange], fetch: async (_url: unknown, init?: RequestInit) => {
-    const body = JSON.parse(String(init?.body)) as { operationName: string };
-    requests.push(`${name}:${body.operationName}`);
-    return Response.json({ data: { viewer: user('asked'), friend: user('asked'), other: user('asked') } });
-  } }).client;
+  connect({
+    ...config,
+    preferGetMethod: false,
+    exchanges: [cacheExchange, fetchExchange],
+    fetch: async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { operationName: string };
+      requests.push(`${name}:${body.operationName}`);
+      return Response.json({ data: { viewer: user('asked'), friend: user('asked'), other: user('asked') } });
+    },
+  }).client;
 const Viewer = () => bindings.startQuery(viewer) as string;
 const Friend = () => bindings.startQuery(friend) as string;
 const Other = () => bindings.startQuery(other) as string;
@@ -66,7 +82,14 @@ it('each boundary restores the part of the server render that is under it; a lat
   const widget = client('widget', requests);
   const first: Request = { id: 'two-1', startedAt: Date.now() };
   const side = (of: unknown, sent: HydrationPayload, child: unknown, id: string) =>
-    h(bindings.Provider, { value: of as never, key: id }, h(HydrateClient, { ...sent, children: h(React.Suspense, { fallback: 'loading' }, h('p', { id }, child as never)) }));
+    h(
+      bindings.Provider,
+      { value: of as never, key: id },
+      h(HydrateClient, {
+        ...sent,
+        children: h(React.Suspense, { fallback: 'loading' }, h('p', { id }, child as never)),
+      }),
+    );
   const page = (left: HydrationPayload, right: HydrationPayload, rightChild: unknown = h(Friend)) =>
     h('main', null, side(shell, left, h(Viewer), 'left'), side(widget, right, rightChild, 'right'));
   const left = payload({ [keyOf(viewer)]: { viewer: user('viewer (server)') } }, first);
@@ -79,11 +102,18 @@ it('each boundary restores the part of the server render that is under it; a lat
     const atFirst = { shown: container.textContent, requests: [...requests] };
     // A navigation: the right side's next page, rendered by the server for the same visitor.
     const next: Request = { id: 'two-2', startedAt: Date.now() };
-    await act(async () => root.render(page(left, payload({ [keyOf(other)]: { other: user('other (server)') } }, next), h(Other)) as never));
+    await act(async () =>
+      root.render(page(left, payload({ [keyOf(other)]: { other: user('other (server)') } }, next), h(Other)) as never),
+    );
     await settle();
-    const notes = warn.mock.calls.map((call) => String(call[0])).filter((message) => message.includes('did not restore'));
+    const notes = warn.mock.calls
+      .map((call) => String(call[0]))
+      .filter((message) => message.includes('did not restore'));
     expect(atFirst).toEqual({ shown: 'viewer (server)friend (server)', requests: [] });
-    expect({ shown: container.textContent, requests }).toEqual({ shown: 'viewer (server)other (server)', requests: [] });
+    expect({ shown: container.textContent, requests }).toEqual({
+      shown: 'viewer (server)other (server)',
+      requests: [],
+    });
     expect(notes).toEqual([]);
   } finally {
     act(() => root.unmount());

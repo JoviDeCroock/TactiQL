@@ -19,7 +19,9 @@ import { createRequire } from 'node:module';
 import { documentsOf, Recorder, selects } from '../../compiler/test/oracleRecorder.ts';
 
 // The schema is built by the oracle's own graphql, whose functions read it.
-const { buildSchema } = createRequire(new URL('../../compiler/test/oracleRecorder.ts', import.meta.url))('graphql') as { buildSchema(text: string): ConstructorParameters<typeof Recorder>[0] };
+const { buildSchema } = createRequire(new URL('../../compiler/test/oracleRecorder.ts', import.meta.url))('graphql') as {
+  buildSchema(text: string): ConstructorParameters<typeof Recorder>[0];
+};
 
 /** This module's path, which the test runs with node. */
 export const renderer = fileURLToPath(import.meta.url);
@@ -52,7 +54,8 @@ export interface Rendered {
 }
 
 /** Ids a library numbers per render (React's useId, react-select's instance, recharts' clip paths, AG Grid's grid). */
-const settled = (html: string) => html.replace(/:r[0-9a-z]+:|«r[0-9a-z]+»|_r_[0-9a-z]+_|react-select-\d+|recharts\d+-clip|grid-id="\d+"/g, 'ID');
+const settled = (html: string) =>
+  html.replace(/:r[0-9a-z]+:|«r[0-9a-z]+»|_r_[0-9a-z]+_|react-select-\d+|recharts\d+-clip|grid-id="\d+"/g, 'ID');
 /** Messages of a library about its own use in a test (act, keys, nesting), not about the data. */
 const noise = /act\(|key" prop|validateDOMNesting|cannot be a child|width\(0\)|MUI X/;
 
@@ -76,24 +79,68 @@ async function main(path: string) {
     pretendToBeVisual: true,
     url: 'http://127.0.0.1:9/',
     resources: {
-      interceptors: [requestInterceptor((asked) => {
-        network.push(`jsdom ${asked.url}`);
-        return Promise.resolve(new Response('', { status: 204 }));
-      })],
+      interceptors: [
+        requestInterceptor((asked) => {
+          network.push(`jsdom ${asked.url}`);
+          return Promise.resolve(new Response('', { status: 204 }));
+        }),
+      ],
     },
   });
   const g = globalThis as Record<string, unknown>;
   const window = dom.window as unknown as Record<string, unknown>;
-  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'MutationObserver', 'DocumentFragment', 'Text', 'HTMLDivElement', 'HTMLInputElement', 'Event', 'KeyboardEvent', 'MouseEvent', 'CustomEvent', 'FocusEvent', 'SVGElement', 'DOMParser', 'HTMLTableElement', 'HTMLCanvasElement', 'location']) {
+  for (const key of [
+    'window',
+    'document',
+    'navigator',
+    'HTMLElement',
+    'Element',
+    'Node',
+    'getComputedStyle',
+    'requestAnimationFrame',
+    'cancelAnimationFrame',
+    'MutationObserver',
+    'DocumentFragment',
+    'Text',
+    'HTMLDivElement',
+    'HTMLInputElement',
+    'Event',
+    'KeyboardEvent',
+    'MouseEvent',
+    'CustomEvent',
+    'FocusEvent',
+    'SVGElement',
+    'DOMParser',
+    'HTMLTableElement',
+    'HTMLCanvasElement',
+    'location',
+  ]) {
     Object.defineProperty(g, key, { value: window[key], configurable: true, writable: true });
   }
   g.IS_REACT_ACT_ENVIRONMENT = true;
   // Sizes, so that virtual lists and grids lay out their rows.
   const element = dom.window.HTMLElement.prototype;
-  for (const [key, value] of Object.entries({ offsetHeight: 600, offsetWidth: 800, clientHeight: 600, clientWidth: 800, scrollHeight: 600, scrollWidth: 800 })) {
+  for (const [key, value] of Object.entries({
+    offsetHeight: 600,
+    offsetWidth: 800,
+    clientHeight: 600,
+    clientWidth: 800,
+    scrollHeight: 600,
+    scrollWidth: 800,
+  })) {
     Object.defineProperty(element, key, { configurable: true, get: () => value });
   }
-  element.getBoundingClientRect = () => ({ x: 0, y: 0, top: 0, left: 0, bottom: 600, right: 800, width: 800, height: 600, toJSON() {} });
+  element.getBoundingClientRect = () => ({
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    bottom: 600,
+    right: 800,
+    width: 800,
+    height: 600,
+    toJSON() {},
+  });
   dom.window.Element.prototype.scrollTo = () => {};
   class Resizes {
     private readonly callback: (entries: unknown[], observer: unknown) => void;
@@ -102,14 +149,30 @@ async function main(path: string) {
     }
     observe(target: unknown) {
       const box = [{ inlineSize: 800, blockSize: 600 }];
-      this.callback([{ target, contentRect: { width: 800, height: 600 }, borderBoxSize: box, contentBoxSize: box }], this);
+      this.callback(
+        [{ target, contentRect: { width: 800, height: 600 }, borderBoxSize: box, contentBoxSize: box }],
+        this,
+      );
     }
     unobserve() {}
     disconnect() {}
   }
   g.ResizeObserver = window.ResizeObserver = Resizes;
-  g.IntersectionObserver = window.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } };
-  g.matchMedia = window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+  g.IntersectionObserver = window.IntersectionObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return [];
+    }
+  };
+  g.matchMedia = window.matchMedia = () => ({
+    matches: false,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+  });
 
   // The generated module, as the recording API of the current run.
   const out = mkdtempSync(join(tmpdir(), 'tactiql-library-oracle-'));
@@ -132,13 +195,15 @@ async function main(path: string) {
     logLevel: 'error',
     define: { 'process.env.NODE_ENV': '"development"' },
     loader: { '.css': 'empty' },
-    plugins: [{
-      name: 'generated-module',
-      setup(on) {
-        on.onResolve({ filter: /^\.\.\/graphql$/ }, () => ({ path: shim, namespace: 'generated' }));
-        on.onLoad({ filter: /.*/, namespace: 'generated' }, () => ({ contents: shimText, loader: 'js' }));
+    plugins: [
+      {
+        name: 'generated-module',
+        setup(on) {
+          on.onResolve({ filter: /^\.\.\/graphql$/ }, () => ({ path: shim, namespace: 'generated' }));
+          on.onLoad({ filter: /.*/, namespace: 'generated' }, () => ({ contents: shimText, loader: 'js' }));
+        },
       },
-    }],
+    ],
   });
   const module = await import(pathToFileURL(bundle).href);
   const React = module.__React;
@@ -148,12 +213,18 @@ async function main(path: string) {
   const results: Row[] = [];
   for (const component of request.components) {
     const documents = documentsOf(component.documents);
-    const selected = (root: string, path: { type: string; field: string }[]) => selects(schema, documents, { root, path, whole: false, stack: [], passed: false }) !== false;
+    const selected = (root: string, path: { type: string; field: string }[]) =>
+      selects(schema, documents, { root, path, whole: false, stack: [], passed: false }) !== false;
     const read = new Set<string>();
     const unselected = new Set<string>();
     const errors: string[] = [];
     const html = new Map<string, string>();
-    for (const [variant, strict] of [[0, false], [1, false], [0, true], [1, true]] as const) {
+    for (const [variant, strict] of [
+      [0, false],
+      [1, false],
+      [0, true],
+      [1, true],
+    ] as const) {
       const recorder = new Recorder(schema, variant, { selected, strict, stable: true });
       g.__oracleApi = recorder.api();
       const container = document.createElement('div');
@@ -171,7 +242,9 @@ async function main(path: string) {
         await act(async () => root.render(module.__Wrap ? React.createElement(module.__Wrap, null, made) : made));
         for (let i = 0; i < 3; i++) await act(() => new Promise((done) => setTimeout(done, 20)));
       } catch (thrown) {
-        errors.push(`${strict ? 'selected only' : 'every field'}: ${String((thrown as Error)?.message ?? thrown).slice(0, 200)}`);
+        errors.push(
+          `${strict ? 'selected only' : 'every field'}: ${String((thrown as Error)?.message ?? thrown).slice(0, 200)}`,
+        );
       }
       html.set(`${variant} ${strict}`, settled(container.innerHTML));
       try {
@@ -195,9 +268,18 @@ async function main(path: string) {
       if (full === real) return [];
       let at = 0;
       while (at < full.length && full[at] === real[at]) at++;
-      return [`variant ${variant}: "${full.slice(Math.max(0, at - 60), at + 60)}" with every field, "${real.slice(Math.max(0, at - 60), at + 60)}" with what is selected`];
+      return [
+        `variant ${variant}: "${full.slice(Math.max(0, at - 60), at + 60)}" with every field, "${real.slice(Math.max(0, at - 60), at + 60)}" with what is selected`,
+      ];
     });
-    results.push({ name: component.name, read: [...read].sort(), unselected: [...unselected].sort(), differs, errors: [...new Set(errors)], empty: !html.get('0 false') });
+    results.push({
+      name: component.name,
+      read: [...read].sort(),
+      unselected: [...unselected].sort(),
+      differs,
+      errors: [...new Set(errors)],
+      empty: !html.get('0 false'),
+    });
   }
   rmSync(out, { recursive: true, force: true });
   process.stdout.write(`${JSON.stringify({ results, network } satisfies Rendered)}\n`);

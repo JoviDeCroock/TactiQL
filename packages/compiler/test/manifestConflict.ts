@@ -14,6 +14,9 @@ export function Page() { return startQuery().viewer?.name; }`;
     writeFileSync(join(root, 'src', dir, 'list.ts'), page);
   }
   const conflict = join(root, 'src', 'a.ts');
-  writeFileSync(conflict, page.replace('../graphql', './graphql').replace('function Page', 'function list_Page').replace('?.name', '?.id'));
+  writeFileSync(
+    conflict,
+    page.replace('../graphql', './graphql').replace('function Page', 'function list_Page').replace('?.name', '?.id'),
+  );
   return conflict;
 }

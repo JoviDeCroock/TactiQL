@@ -15,13 +15,18 @@ export default class TimingReporter implements Reporter {
       const visit = (task: RunnerTask): void => {
         const { piece } = task.meta;
         // A piece may be several tests. One that another shard runs has no duration.
-        if (piece !== undefined && task.result?.duration) pieces[piece] = (pieces[piece] ?? 0) + task.result.duration / 1000;
+        if (piece !== undefined && task.result?.duration)
+          pieces[piece] = (pieces[piece] ?? 0) + task.result.duration / 1000;
         else if (task.type === 'suite') task.tasks.forEach(visit);
       };
       const { task } = module as unknown as { task: RunnerTask };
       visit(task);
-      const { duration, collectDuration, setupDuration, prepareDuration, environmentSetupDuration } = module.diagnostic();
-      times[fileOf(module.moduleId)] = { seconds: (duration + collectDuration + setupDuration + prepareDuration + environmentSetupDuration) / 1000, pieces };
+      const { duration, collectDuration, setupDuration, prepareDuration, environmentSetupDuration } =
+        module.diagnostic();
+      times[fileOf(module.moduleId)] = {
+        seconds: (duration + collectDuration + setupDuration + prepareDuration + environmentSetupDuration) / 1000,
+        pieces,
+      };
     }
     mkdirSync(new URL('.', `file://${path}`), { recursive: true });
     writeFileSync(path, JSON.stringify(times));

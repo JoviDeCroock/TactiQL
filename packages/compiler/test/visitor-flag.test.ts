@@ -121,7 +121,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('on %s', (backend) => {
     cpSync(fixture, root, { recursive: true, filter: (source) => !source.includes(`${fixture}/.next`) });
     mkdirSync(join(root, 'src', 'app', 'qa'), { recursive: true });
     for (const [name, text] of Object.entries(files)) writeFileSync(join(root, 'src', 'app', 'qa', name), text);
-    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, serverComponents: true }));
+    compiler = await Compiler.create(
+      resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, serverComponents: true }),
+    );
     diagnostics = compiler.check().diagnostics.filter((diagnostic) => diagnostic.file.includes('/app/qa/'));
   });
   afterAll(() => {
@@ -129,7 +131,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('on %s', (backend) => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  const of = (name: string) => diagnostics.filter((diagnostic) => diagnostic.file.endsWith(`/qa/${name}`)).map((diagnostic) => diagnostic.code);
+  const of = (name: string) =>
+    diagnostics.filter((diagnostic) => diagnostic.file.endsWith(`/qa/${name}`)).map((diagnostic) => diagnostic.code);
 
   describe('TACTIQL1270 finds the flag where the options are written', () => {
     it('the options written in the call: reported; the recipe as written: clean', () => {
@@ -139,7 +142,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('on %s', (backend) => {
     it('the options in a constant of the module, at the top level', () => {
       expect(of('variable.ts')).toEqual(['TACTIQL1270']);
     });
-    it('the same after TACTIQL1186\'s fix (cache(() => connect(options)))', () => {
+    it("the same after TACTIQL1186's fix (cache(() => connect(options)))", () => {
       expect(of('variable-cache.ts')).toEqual(['TACTIQL1270']);
     });
     it('the flag in an object that is spread into the options', () => {

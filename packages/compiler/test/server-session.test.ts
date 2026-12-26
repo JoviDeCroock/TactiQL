@@ -31,10 +31,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session with server compon
       // A later modification time than any before it, whatever the file system's resolution.
       utimesSync(src(file), tick, tick++);
     };
-    const session = new BuildSession({ config: { schema: 'schema.graphql', backend, keyFields: false, serverComponents: true } });
+    const session = new BuildSession({
+      config: { schema: 'schema.graphql', backend, keyFields: false, serverComponents: true },
+    });
     await session.start(root, { serve: false, production: false });
     try {
-      const errorsOf = (file: string) => session.transform(src(file), readFileSync(src(file), 'utf8'))!.errors.map((error) => error.code);
+      const errorsOf = (file: string) =>
+        session.transform(src(file), readFileSync(src(file), 'utf8'))!.errors.map((error) => error.code);
       const affected = () => session.rebuild().map((file) => file.slice(root.length + 5));
       const inner = 'app/island/Inner.tsx';
       const island = 'app/island/Island.tsx';
@@ -52,7 +55,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session with server compon
       expect(errorsOf(inner)).toEqual([]);
 
       // A server module starts rendering it: it was not among the module's importers before.
-      const extra = "import { Inner } from '../island/Inner';\nexport function Extra() { return <Inner id=\"1\" />; }\n";
+      const extra =
+        'import { Inner } from \'../island/Inner\';\nexport function Extra() { return <Inner id="1" />; }\n';
       edit(page, (text) => `${text}${extra}`);
       expect(affected()).toContain(inner);
       expect(errorsOf(inner)).toEqual(['TACTIQL1185']);
@@ -72,11 +76,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session with server compon
     cpSync(join(here, 'fixtures', 'rsc'), root, { recursive: true });
     const src = (file: string) => join(root, 'src', file);
     let tick = Date.now() / 1000 + 10;
-    const session = new BuildSession({ config: { schema: 'schema.graphql', backend, keyFields: false, serverComponents: true } });
+    const session = new BuildSession({
+      config: { schema: 'schema.graphql', backend, keyFields: false, serverComponents: true },
+    });
     await session.start(root, { serve: false, production: false });
     const short = (files: string[]) => files.map((file) => file.slice(root.length + 5));
     const write = (file: string, text: string) => {
-      const existed = (() => { try { readFileSync(src(file)); return true; } catch { return false; } })();
+      const existed = (() => {
+        try {
+          readFileSync(src(file));
+          return true;
+        } catch {
+          return false;
+        }
+      })();
       mkdirSync(dirname(src(file)), { recursive: true });
       writeFileSync(src(file), text);
       utimesSync(src(file), tick, tick++);
@@ -88,8 +101,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session with server compon
     };
     try {
       const inner = 'app/island/Inner.tsx';
-      const errorsOf = () => session.transform(src(inner), readFileSync(src(inner), 'utf8'))!.errors.map((error) => error.code);
-      const renders = "import { Inner } from '../island/Inner';\nexport default function Page() { return <Inner id=\"1\" />; }\n";
+      const errorsOf = () =>
+        session.transform(src(inner), readFileSync(src(inner), 'utf8'))!.errors.map((error) => error.code);
+      const renders =
+        'import { Inner } from \'../island/Inner\';\nexport default function Page() { return <Inner id="1" />; }\n';
       expect(errorsOf()).toEqual([]);
 
       // Routes by place: a page renders it; the same file in a private folder is no route.
@@ -107,7 +122,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session with server compon
       expect(errorsOf()).toEqual([]);
 
       // A server action calls it, whoever imports the action; without 'use server' nothing runs the module.
-      const action = "import { Inner } from './Inner';\nexport async function act() { return String(Inner({ id: '1' })); }\n";
+      const action =
+        "import { Inner } from './Inner';\nexport async function act() { return String(Inner({ id: '1' })); }\n";
       expect(write('app/island/actions.ts', `'use server';\n${action}`)).toContain(inner);
       expect(errorsOf()).toEqual(['TACTIQL1185']);
       expect(write('app/island/actions.ts', action)).toContain(inner);
@@ -115,7 +131,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session with server compon
       remove('app/island/actions.ts');
 
       // A page loads it lazily and renders it; then only loads it.
-      const lazy = (body: string) => `export default async function Page() {\n  const { Inner } = await import('../island/Inner');\n  return ${body};\n}\n`;
+      const lazy = (body: string) =>
+        `export default async function Page() {\n  const { Inner } = await import('../island/Inner');\n  return ${body};\n}\n`;
       expect(write('app/lazy/page.tsx', lazy('<Inner id="1" />'))).toContain(inner);
       expect(errorsOf()).toEqual(['TACTIQL1185']);
       expect(write('app/lazy/page.tsx', lazy('<p>{typeof Inner}</p>'))).toContain(inner);
@@ -123,9 +140,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session with server compon
       remove('app/lazy/page.tsx');
 
       // A page hands it to a shell, which does not import it: the shell starts rendering it, then stops.
-      const shell = (body: string) => `export function Shell({ Body }: { Body: (props: { id: string }) => any }) {\n  return <div>${body}</div>;\n}\n`;
+      const shell = (body: string) =>
+        `export function Shell({ Body }: { Body: (props: { id: string }) => any }) {\n  return <div>${body}</div>;\n}\n`;
       write('app/values/Shell.tsx', shell(''));
-      write('app/values/page.tsx', "import { Inner } from '../island/Inner';\nimport { Shell } from './Shell';\nexport default function Page() { return <Shell Body={Inner} />; }\n");
+      write(
+        'app/values/page.tsx',
+        "import { Inner } from '../island/Inner';\nimport { Shell } from './Shell';\nexport default function Page() { return <Shell Body={Inner} />; }\n",
+      );
       expect(errorsOf()).toEqual([]);
       expect(write('app/values/Shell.tsx', shell('<Body id="1" />'))).toContain(inner);
       expect(errorsOf()).toEqual(['TACTIQL1185']);

@@ -29,11 +29,14 @@ const caches = [
 
 it.each(caches)('batches argument signals and shares a refetch during the new request (%s)', async (_name, cache) => {
   const server = createServer();
-  server.delay = (_count, variables) => variables.limit === 5 ? 35 : 5;
+  server.delay = (_count, variables) => (variables.limit === 5 ? 35 : 5);
   const api = connect(server.client(cache()));
   const base = signal(1);
   const added = signal(0);
-  const live = api.live(definition, computed(() => base.value + added.value));
+  const live = api.live(
+    definition,
+    computed(() => base.value + added.value),
+  );
   const size = () => (live.data.value as unknown[] | undefined)?.length;
   const seen: (number | undefined)[] = [];
   const stop = effect(() => void seen.push(size()));
@@ -54,34 +57,37 @@ it.each(caches)('batches argument signals and shares a refetch during the new re
   }
 });
 
-it.each(caches)('ten effect cleanups release every live transport and stop following arguments (%s)', async (_name, cache) => {
-  const requests: { signal: AbortSignal; release: (response: Response) => void }[] = [];
-  const client = new Client({
-    url: 'http://localhost/graphql',
-    exchanges: [cache(), fetchExchange],
-    fetch: (_url, init) => new Promise<Response>((release) => requests.push({ signal: init!.signal!, release })),
-  });
-  const api = connect(client);
-  const limit = signal(1);
-  const shown: unknown[] = [];
-  const response = () => Response.json({ data: { todos: [{ __typename: 'Todo', id: 't1', text: 't1' }] } });
-  try {
-    for (let cycle = 0; cycle < 10; cycle++) {
-      const current = api.live(definition, limit);
-      const stop = effect(() => void shown.push(current.data.value));
-      await until(() => expect(requests).toHaveLength(cycle + 1));
-      stop();
-      current.dispose();
-      await until(() => expect(requests[cycle]!.signal.aborted).toBe(true));
-      requests[cycle]!.release(response());
-      limit.value++;
-      expect(current.data.peek()).toBeUndefined();
-      expect(current.loading.peek()).toBe(false);
+it.each(caches)(
+  'ten effect cleanups release every live transport and stop following arguments (%s)',
+  async (_name, cache) => {
+    const requests: { signal: AbortSignal; release: (response: Response) => void }[] = [];
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [cache(), fetchExchange],
+      fetch: (_url, init) => new Promise<Response>((release) => requests.push({ signal: init!.signal!, release })),
+    });
+    const api = connect(client);
+    const limit = signal(1);
+    const shown: unknown[] = [];
+    const response = () => Response.json({ data: { todos: [{ __typename: 'Todo', id: 't1', text: 't1' }] } });
+    try {
+      for (let cycle = 0; cycle < 10; cycle++) {
+        const current = api.live(definition, limit);
+        const stop = effect(() => void shown.push(current.data.value));
+        await until(() => expect(requests).toHaveLength(cycle + 1));
+        stop();
+        current.dispose();
+        await until(() => expect(requests[cycle]!.signal.aborted).toBe(true));
+        requests[cycle]!.release(response());
+        limit.value++;
+        expect(current.data.peek()).toBeUndefined();
+        expect(current.loading.peek()).toBe(false);
+      }
+      await Promise.resolve();
+      expect(requests).toHaveLength(10);
+      expect(shown).toEqual(Array(10).fill(undefined));
+    } finally {
+      for (const request of requests) request.release(response());
     }
-    await Promise.resolve();
-    expect(requests).toHaveLength(10);
-    expect(shown).toEqual(Array(10).fill(undefined));
-  } finally {
-    for (const request of requests) request.release(response());
-  }
-});
+  },
+);

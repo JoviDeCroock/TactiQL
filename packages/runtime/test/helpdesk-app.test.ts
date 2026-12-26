@@ -16,7 +16,11 @@ import { Compiler, resolveConfig, type BackendName } from '../../compiler/src/in
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 const React = await import('react');
 const { createRoot } = await import('react-dom/client');
@@ -33,17 +37,25 @@ const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
 
 /** Compiles the fixture's modules where the test can import them, on the generated module's runtime. */
 async function compile(backend: BackendName): Promise<string> {
-  const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }));
+  const compiler = await Compiler.create(
+    resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }),
+  );
   const out = join(scratch, backend);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, 'graphql.ts'), `export { startQuery, startMutation } from ${JSON.stringify(join(here, '../src/react.ts'))};\n`);
+  writeFileSync(
+    join(out, 'graphql.ts'),
+    `export { startQuery, startMutation } from ${JSON.stringify(join(here, '../src/react.ts'))};\n`,
+  );
   try {
     for (const name of readdirSync(join(root, 'src'))) {
       if (!/\.tsx$/.test(name)) continue;
       const result = compiler.transform(join(root, 'src', name), undefined, { verify: true });
       expect(result?.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
-      const code = result!.code!.replace(/from\s*"@tactiql\/runtime(?:\/react)?"/g, `from ${JSON.stringify(join(here, '../src/index.ts'))}`);
+      const code = result!.code!.replace(
+        /from\s*"@tactiql\/runtime(?:\/react)?"/g,
+        `from ${JSON.stringify(join(here, '../src/index.ts'))}`,
+      );
       writeFileSync(join(out, name), code);
     }
   } finally {
@@ -55,7 +67,14 @@ async function compile(backend: BackendName): Promise<string> {
 /** The help desk's server: ticket t1 assigned to the viewer, one notification about it. */
 function server() {
   const state = { status: 'OPEN', events: ['opened'] };
-  const viewer = { __typename: 'Member', id: 'm1', name: 'Ada', email: 'ada@example.com', role: 'agent', assignedTicket: () => ticket() };
+  const viewer = {
+    __typename: 'Member',
+    id: 'm1',
+    name: 'Ada',
+    email: 'ada@example.com',
+    role: 'agent',
+    assignedTicket: () => ticket(),
+  };
   const ticket = () => ({
     __typename: 'Ticket',
     id: 't1',
@@ -69,7 +88,8 @@ function server() {
     customer: { __typename: 'Customer', id: 'c1', name: 'Bea', company: 'Acme', ticketCount: 1 },
     watchers: [],
     address: null,
-    timeline: ({ first }: { first: number }) => state.events.slice(0, first).map((text, index) => ({ __typename: 'TimelineEvent', id: `e${index}`, text })),
+    timeline: ({ first }: { first: number }) =>
+      state.events.slice(0, first).map((text, index) => ({ __typename: 'TimelineEvent', id: `e${index}`, text })),
   });
   const rootValue = {
     viewer: () => viewer,
@@ -83,10 +103,20 @@ function server() {
   };
   const fetch = async (_url: unknown, init?: { body?: unknown }) => {
     const body = JSON.parse(String(init?.body)) as { query: string; variables?: Record<string, unknown> };
-    const result = await execute({ schema, document: parse(body.query), rootValue, variableValues: body.variables ?? {} });
+    const result = await execute({
+      schema,
+      document: parse(body.query),
+      rootValue,
+      variableValues: body.variables ?? {},
+    });
     return Response.json(JSON.parse(JSON.stringify(result)));
   };
-  return new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, fetchExchange], fetch, preferGetMethod: false });
+  return new Client({
+    url: 'http://localhost/graphql',
+    exchanges: [cacheExchange, fetchExchange],
+    fetch,
+    preferGetMethod: false,
+  });
 }
 
 const wait = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
@@ -96,7 +126,8 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 describe.each<BackendName>(['typescript', 'tsrs'])('the help desk, compiled (%s)', (backend) => {
   it('"Close ticket" sends the mutation, then the timeline and the bell: the ticket screen is patched, the viewer is the assignee it names', async () => {
     const out = await compile(backend);
-    const load = async (name: string) => (await import(/* @vite-ignore */ join(out, `${name}.tsx`))) as Record<string, (props: object) => unknown>;
+    const load = async (name: string) =>
+      (await import(/* @vite-ignore */ join(out, `${name}.tsx`))) as Record<string, (props: object) => unknown>;
     const { TicketPage } = await load('TicketPage');
     const { Timeline } = await load('Timeline');
     const { BellMenu } = await load('BellMenu');
@@ -106,15 +137,29 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the help desk, compiled (%s)
     const screen = createRoot(container);
     const h = React.createElement;
     await act(async () =>
-      screen.render(h(Provider, { value: client }, h(React.Suspense, { fallback: 'loading' },
-        h(TicketPage as never, { id: 't1' }), h(Timeline as never, { id: 't1' }), h(BellMenu as never), h(ViewerBadge as never)))));
+      screen.render(
+        h(
+          Provider,
+          { value: client },
+          h(
+            React.Suspense,
+            { fallback: 'loading' },
+            h(TicketPage as never, { id: 't1' }),
+            h(Timeline as never, { id: 't1' }),
+            h(BellMenu as never),
+            h(ViewerBadge as never),
+          ),
+        ),
+      ),
+    );
     for (let i = 0; i < 100 && !container.querySelector('#subject'); i++) await wait(5);
     expect(container.querySelector('#subject')!.textContent).toBe('#7 Printer OPEN HIGH');
     // Effects ran, as they have before a person clicks.
     await wait(50);
     const log = requestLog(client);
     await act(async () => (container.querySelector('#close') as unknown as { click(): void }).click());
-    for (let i = 0; i < 100 && container.querySelector('#timeline')!.textContent !== 'openedstatus CLOSED'; i++) await wait(5);
+    for (let i = 0; i < 100 && container.querySelector('#timeline')!.textContent !== 'openedstatus CLOSED'; i++)
+      await wait(5);
     await wait(50);
     const sent = log.filter((entry) => entry.outcome === 'network');
     expect(sent.map(lineOf)[0]).toBe('mutation setStatus (call)');

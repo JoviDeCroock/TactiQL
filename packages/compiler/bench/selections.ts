@@ -5,12 +5,20 @@ import { resolve } from 'node:path';
 import { Compiler, loadConfig, sentOperations } from '../src/index.ts';
 import { asSent } from '../src/link/link-functions.ts';
 
-let before = 0, after = 0, queries = 0, shorter = 0;
-for (const app of readdirSync('examples').filter(name => existsSync(resolve('examples', name, 'tactiql.config.ts')))) {
-  const compiler = await Compiler.create({ ...await loadConfig(resolve('examples', app)), optimizeQueries: true });
+let before = 0,
+  after = 0,
+  queries = 0,
+  shorter = 0;
+for (const app of readdirSync('examples').filter((name) =>
+  existsSync(resolve('examples', name, 'tactiql.config.ts')),
+)) {
+  const compiler = await Compiler.create({ ...(await loadConfig(resolve('examples', app))), optimizeQueries: true });
   try {
     const checked = compiler.check();
-    assert.deepEqual(checked.diagnostics.filter(d => d.severity === 'error'), []);
+    assert.deepEqual(
+      checked.diagnostics.filter((d) => d.severity === 'error'),
+      [],
+    );
     for (const op of sentOperations(checked.operations)) {
       if (op.test || op.kind !== 'query') continue;
       assert.equal(checked.manifest[op.id], op.sent);

@@ -2,7 +2,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { verifyPackage } from './verify-package.mjs';
 
@@ -30,7 +40,8 @@ const staging = mkdtempSync(join(dirname(output), '.pack-'));
 // checkout is clean before and after packing. Source archives have no Git data.
 function cleanCommit() {
   if (!existsSync(join(repo, '.git'))) return null;
-  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   try {
     const commit = git('rev-parse', '--verify', 'HEAD');
     return git('status', '--porcelain', '--untracked-files=normal') ? null : commit;
@@ -56,7 +67,10 @@ try {
     console.log(`Verified ${file} (${bytes.length} bytes)`);
   }
   const commit = before && before === cleanCommit() ? before : null;
-  const pnpmVersion = execFileSync(js ? process.execPath : pnpm, js ? [pnpm, '--version'] : ['--version'], { cwd: repo, encoding: 'utf8' }).trim();
+  const pnpmVersion = execFileSync(js ? process.execPath : pnpm, js ? [pnpm, '--version'] : ['--version'], {
+    cwd: repo,
+    encoding: 'utf8',
+  }).trim();
   const info = JSON.stringify({ version, commit, node: process.version, pnpm: pnpmVersion }, null, 2) + '\n';
   writeFileSync(join(staging, 'tactiql-build.json'), info);
   sums.push(createHash('sha256').update(info).digest('hex') + '  tactiql-build.json');
@@ -68,7 +82,10 @@ try {
     assert(lstatSync(output).isDirectory(), `Expected a release directory at ${output}`);
     const produced = new Set(readdirSync(staging));
     for (const entry of readdirSync(output, { withFileTypes: true })) {
-      assert(entry.isFile() && produced.has(entry.name), `Refusing to replace unrelated file ${join(output, entry.name)}`);
+      assert(
+        entry.isFile() && produced.has(entry.name),
+        `Refusing to replace unrelated file ${join(output, entry.name)}`,
+      );
     }
     renameSync(output, previous);
   }

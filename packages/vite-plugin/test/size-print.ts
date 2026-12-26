@@ -16,14 +16,21 @@ try {
   for (const app of APPS.filter((app) => write || !only.length || only.includes(app.name))) {
     const result = await measure(scratch, app);
     measured.set(app.name, result.gzip);
-    const modules = [...result.modules].sort((a, b) => b[1] - a[1]).map(([name, bytes]) => `${name} ${kb(bytes)}`).join(', ');
+    const modules = [...result.modules]
+      .sort((a, b) => b[1] - a[1])
+      .map(([name, bytes]) => `${name} ${kb(bytes)}`)
+      .join(', ');
     console.log(`${app.name}: ${kb(result.gzip)} KB gzip, ${kb(result.bytes)} KB minified\n  ${modules}`);
   }
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }
 if (write) {
-  writeFileSync(BUDGET, JSON.stringify(Object.fromEntries(APPS.map((app) => [app.name, budgetFor(measured.get(app.name)!)])), null, 2) + '\n');
+  writeFileSync(
+    BUDGET,
+    JSON.stringify(Object.fromEntries(APPS.map((app) => [app.name, budgetFor(measured.get(app.name)!)])), null, 2) +
+      '\n',
+  );
   const costs = readFileSync(COSTS, 'utf8');
   const old = documentedRows(costs);
   if (!old.length) throw new Error(`No table in ${COSTS}`);

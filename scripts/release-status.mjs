@@ -10,5 +10,8 @@ for (const pkg of publicPackages()) {
 }
 // Trusted publishing cannot create a package. Releasing the others would leave them depending on one that is missing.
 const first = states.includes('new');
-if (first) console.log('::warning::npm does not have every package yet. Publish the missing ones by hand (CONTRIBUTING.md, A package npm does not have), then run this workflow again.');
+if (first)
+  console.log(
+    '::warning::npm does not have every package yet. Publish the missing ones by hand (CONTRIBUTING.md, A package npm does not have), then run this workflow again.',
+  );
 appendFileSync(process.env.GITHUB_OUTPUT, `should-publish=${!first && states.includes('unpublished')}\n`);

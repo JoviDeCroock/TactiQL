@@ -12,13 +12,21 @@
  * either: see what `forward` needs then (a re-ask that urql sends by itself makes it moot;
  * one it still drops needs another way out).
  */
-import { Client, cacheExchange, createRequest, fetchExchange, gql, type Operation, type RequestPolicy } from '@urql/core';
+import {
+  Client,
+  cacheExchange,
+  createRequest,
+  fetchExchange,
+  gql,
+  type Operation,
+  type RequestPolicy,
+} from '@urql/core';
 import { pipe, subscribe } from 'wonka';
 import { expect, it } from 'vitest';
 
 const K = gql`query K { todo { __typename id text } }`;
 
-it("a network-only reexecute of a key on its way is dropped; one with another policy before it lets urql send it", async () => {
+it('a network-only reexecute of a key on its way is dropped; one with another policy before it lets urql send it', async () => {
   const held: (() => void)[] = [];
   let requests = 0;
   const client = new Client({
@@ -33,13 +41,20 @@ it("a network-only reexecute of a key on its way is dropped; one with another po
   });
   // What urql forwards to its exchanges, by policy.
   const forwarded: RequestPolicy[] = [];
-  const watching = pipe(client.operations$, subscribe((operation: Operation) => {
-    if (operation.kind === 'query') forwarded.push(operation.context.requestPolicy);
-  }));
+  const watching = pipe(
+    client.operations$,
+    subscribe((operation: Operation) => {
+      if (operation.kind === 'query') forwarded.push(operation.context.requestPolicy);
+    }),
+  );
   const request = createRequest(K, {});
-  const ask = (requestPolicy: RequestPolicy) => client.reexecuteOperation(client.createRequestOperation('query', request, { requestPolicy }));
+  const ask = (requestPolicy: RequestPolicy) =>
+    client.reexecuteOperation(client.createRequestOperation('query', request, { requestPolicy }));
   const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
-  const reader = pipe(client.query(K, {}), subscribe(() => {}));
+  const reader = pipe(
+    client.query(K, {}),
+    subscribe(() => {}),
+  );
   try {
     while (requests < 1) await settle();
     await settle();
@@ -51,7 +66,10 @@ it("a network-only reexecute of a key on its way is dropped; one with another po
     await settle();
     ask('network-only');
     await settle();
-    expect({ forwarded, requests }).toEqual({ forwarded: ['cache-first', 'network-only', 'network-only'], requests: 3 });
+    expect({ forwarded, requests }).toEqual({
+      forwarded: ['cache-first', 'network-only', 'network-only'],
+      requests: 3,
+    });
 
     // Expected: sent (it asks the network). Received: dropped.
     ask('network-only');
@@ -64,10 +82,17 @@ it("a network-only reexecute of a key on its way is dropped; one with another po
     // Another policy forwards nothing, and lets go of the key: the network-only after it is sent.
     ask('cache-first');
     await settle();
-    expect(forwarded, 'urql now forwards a cache-first reexecute of a key on its way').toEqual(['cache-first', 'network-only', 'network-only']);
+    expect(forwarded, 'urql now forwards a cache-first reexecute of a key on its way').toEqual([
+      'cache-first',
+      'network-only',
+      'network-only',
+    ]);
     ask('network-only');
     await settle();
-    expect({ forwarded, requests }, 'urql no longer lets go of a key on its way when it is asked for with another policy').toEqual({
+    expect(
+      { forwarded, requests },
+      'urql no longer lets go of a key on its way when it is asked for with another policy',
+    ).toEqual({
       forwarded: ['cache-first', 'network-only', 'network-only', 'network-only'],
       requests: 4,
     });

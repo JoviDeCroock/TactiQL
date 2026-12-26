@@ -10,7 +10,19 @@ import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import type { OperationArtifact, Pages } from '../../src/index.ts';
 import { overlayCount } from '../../src/optimistic.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../../src/pages.ts';
-import { type Connection, createServer, feedQuery, type Mutate, query, show, type Todo, todoQuery, todosQuery, toggleMutation, watchdog } from '../optimistic.ts';
+import {
+  type Connection,
+  createServer,
+  feedQuery,
+  type Mutate,
+  query,
+  show,
+  type Todo,
+  todoQuery,
+  todosQuery,
+  toggleMutation,
+  watchdog,
+} from '../optimistic.ts';
 import type { Bindings, View } from '../scenarios.ts';
 import { askedAgain } from './asked-again.ts';
 import { confirmedValues } from './confirmed.ts';
@@ -40,14 +52,32 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
 /** The components, what they saw and the helpers the parts share, with the hooks that unmount the view and watch the event loop after each test. */
 function createOptimisticSuite(view: Omit<View, 'reset'>, bindings: Bindings) {
   const { h, Suspense, Boundary } = view;
-  const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object) => { todos: Todo[]; todo: Todo | null };
-  const startPages = bindings.startPages as <T>(artifact: OperationArtifact, variables: PageVariables, page: PageCallback, next: NextCallback) => Pages<T>;
-  const startPagesWith = bindings.startPages as <T>(artifact: OperationArtifact, variables: PageVariables, page: PageCallback, next: NextCallback, options: object) => Pages<T>;
+  const startQuery = bindings.startQuery as (
+    artifact: OperationArtifact,
+    variables?: object,
+  ) => { todos: Todo[]; todo: Todo | null };
+  const startPages = bindings.startPages as <T>(
+    artifact: OperationArtifact,
+    variables: PageVariables,
+    page: PageCallback,
+    next: NextCallback,
+  ) => Pages<T>;
+  const startPagesWith = bindings.startPages as <T>(
+    artifact: OperationArtifact,
+    variables: PageVariables,
+    page: PageCallback,
+    next: NextCallback,
+    options: object,
+  ) => Pages<T>;
   const startMutation = bindings.startMutation as () => Mutate;
   const { refetch } = bindings;
 
   const app = (client: Client, children: unknown[]) =>
-    h(bindings.Provider, { value: client }, h(Boundary, null, h(Suspense, { fallback: h('p', null, 'Loading') }, ...children)));
+    h(
+      bindings.Provider,
+      { value: client },
+      h(Boundary, null, h(Suspense, { fallback: h('p', null, 'Loading') }, ...children)),
+    );
 
   const seen = {
     query: undefined as unknown,
@@ -118,7 +148,8 @@ function createOptimisticSuite(view: Omit<View, 'reset'>, bindings: Bindings) {
   };
 
   const text = () => view.text();
-  const toggle = (id: string, done: boolean) => seen.mutate(toggleMutation, 'toggleTodo', { id }, { optimistic: { id, done } });
+  const toggle = (id: string, done: boolean) =>
+    seen.mutate(toggleMutation, 'toggleTodo', { id }, { optimistic: { id, done } });
   const doneOf = (id: string) => (seen.query as { todos: Todo[] }).todos.find((todo) => todo.id === id)!.done;
   /** Whether no overlay is left: every query hands out urql's own data again. */
   const plain = (client: Client) => overlayCount(client) === 0;
@@ -128,15 +159,50 @@ function createOptimisticSuite(view: Omit<View, 'reset'>, bindings: Bindings) {
   /** `startQuery(kept, { limit }, { keepPrevious: true })`: the previous limit's data stays, stale, while another loads. */
   const keptQuery = query('KeptQuery', 'query KeptQuery($limit: Int) { todos(limit: $limit) { __typename id done } }');
   function Kept({ limit }: { limit: number }) {
-    const data = (bindings.startQuery as (artifact: OperationArtifact, variables: object, options: object) => { todos: Todo[] })(keptQuery, { limit }, { keepPrevious: true });
-    return h('p', null, `${show(data.todos.slice(0, 2))}${(bindings.isStale as (target: unknown) => boolean)(data) ? ' stale' : ''}`);
+    const data = (
+      bindings.startQuery as (artifact: OperationArtifact, variables: object, options: object) => { todos: Todo[] }
+    )(keptQuery, { limit }, { keepPrevious: true });
+    return h(
+      'p',
+      null,
+      `${show(data.todos.slice(0, 2))}${(bindings.isStale as (target: unknown) => boolean)(data) ? ' stale' : ''}`,
+    );
   }
-  const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+  const caches = [
+    ['document cache', () => cacheExchange],
+    ['Graphcache', () => graphcache()],
+  ] as const;
   return {
-    view, bindings, h, Suspense, startQuery, startPages, startPagesWith, startMutation, refetch, app, seen, Todos,
-    First, One, Feed, Mutator, start, text, toggle, doneOf, plain, todosAfter, Kept, caches,
-    get run() { return run; },
-    set run(value) { run = value; },
+    view,
+    bindings,
+    h,
+    Suspense,
+    startQuery,
+    startPages,
+    startPagesWith,
+    startMutation,
+    refetch,
+    app,
+    seen,
+    Todos,
+    First,
+    One,
+    Feed,
+    Mutator,
+    start,
+    text,
+    toggle,
+    doneOf,
+    plain,
+    todosAfter,
+    Kept,
+    caches,
+    get run() {
+      return run;
+    },
+    set run(value) {
+      run = value;
+    },
   };
 }
 

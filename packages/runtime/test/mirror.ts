@@ -24,11 +24,14 @@ export function mirrorWith(rules: readonly MirrorRule[]): (artifact: OperationAr
     if (found) return found;
     let document = artifact.document;
     for (const [pattern, replace] of [...rules, PAGE_INFO]) {
-      document = document?.replace(pattern, (...args: unknown[]) => replace(...(args.slice(1, -2) as (string | undefined)[])));
+      document = document?.replace(pattern, (...args: unknown[]) =>
+        replace(...(args.slice(1, -2) as (string | undefined)[])),
+      );
     }
     found = { ...artifact, ...(document === undefined ? {} : { document }) };
     // A query that carries routes to a feed's pages (see routes.ts): those operations too.
-    if (artifact.routes) found = { ...found, routes: artifact.routes.map((route) => ({ ...route, pages: mirror(route.pages) })) };
+    if (artifact.routes)
+      found = { ...found, routes: artifact.routes.map((route) => ({ ...route, pages: mirror(route.pages) })) };
     known.set(key, found);
     return found;
   };
@@ -47,11 +50,13 @@ export function flip(value: unknown): unknown {
   let out: unknown = value;
   if (Array.isArray(value)) {
     const items = value.map(flip);
-    const list = items.length > 0 && items.every((item) => typeof item === 'object' && item !== null && !Array.isArray(item));
+    const list =
+      items.length > 0 && items.every((item) => typeof item === 'object' && item !== null && !Array.isArray(item));
     out = list ? items.reverse() : items.some((item, index) => item !== value[index]) ? items : value;
   } else {
     const entries = Object.entries(value).map(([name, field]) => [name, flip(field)] as const);
-    if (entries.some(([name, field]) => field !== (value as Record<string, unknown>)[name])) out = Object.fromEntries(entries);
+    if (entries.some(([name, field]) => field !== (value as Record<string, unknown>)[name]))
+      out = Object.fromEntries(entries);
   }
   flipped.set(value, out);
   return out;
@@ -79,7 +84,8 @@ export function forwardView<T>(feed: PreviousPages<T>): Pages<T> {
 }
 
 /** What a test hands `refetch`, `errorsOf`, `isStale`, `insert.into` and `remove.from`: the feed itself for a mirrored view. */
-export const unmirrored = (target: unknown): unknown => (typeof target === 'object' && target !== null ? mirroredFeeds.get(target) ?? target : target);
+export const unmirrored = (target: unknown): unknown =>
+  typeof target === 'object' && target !== null ? (mirroredFeeds.get(target) ?? target) : target;
 
 /** What the mirrored bindings take of the framework's. */
 interface MirroredBindings {
@@ -100,26 +106,38 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
  * forward list's start, so the mirrored list's end), and the feed itself where a test names
  * its view (`into`, `from`, `refetch`, `errorsOf`, `isStale`).
  */
-export function mirroredBindings<B extends MirroredBindings>(bindings: B, mirror: (artifact: OperationArtifact) => OperationArtifact): B {
+export function mirroredBindings<B extends MirroredBindings>(
+  bindings: B,
+  mirror: (artifact: OperationArtifact) => OperationArtifact,
+): B {
   const definitions = new WeakMap<object, object>();
   /** An artifact mirrored, or a definition (`{ artifact, ... }`) with its artifact mirrored. */
   const mirrored = (value: unknown): unknown => {
     if (!isObject(value)) return value;
-    if (typeof value.kind === 'string' && (typeof value.document === 'string' || typeof value.name === 'string')) return mirror(value as unknown as OperationArtifact);
+    if (typeof value.kind === 'string' && (typeof value.document === 'string' || typeof value.name === 'string'))
+      return mirror(value as unknown as OperationArtifact);
     if (!isObject(value.artifact)) return value;
     let found = definitions.get(value);
-    if (!found) definitions.set(value, (found = { ...value, artifact: mirror(value.artifact as unknown as OperationArtifact) }));
+    if (!found)
+      definitions.set(value, (found = { ...value, artifact: mirror(value.artifact as unknown as OperationArtifact) }));
     return found;
   };
-  const feedOf = (target: unknown): unknown => (isObject(target) && 'feed' in target ? { ...target, feed: unmirrored(target.feed) } : unmirrored(target));
-  const isFeed = (target: unknown) => isObject(target) && (unmirrored(target) !== target || ('feed' in target && unmirrored(target.feed) !== target.feed));
+  const feedOf = (target: unknown): unknown =>
+    isObject(target) && 'feed' in target ? { ...target, feed: unmirrored(target.feed) } : unmirrored(target);
+  const isFeed = (target: unknown) =>
+    isObject(target) &&
+    (unmirrored(target) !== target || ('feed' in target && unmirrored(target.feed) !== target.feed));
   const options = (given: unknown): unknown => {
     if (!isObject(given)) return given;
     const out: Record<string, unknown> = { ...given };
     const insert = given.insert;
     if (isObject(insert)) {
       const feed = isFeed(insert.into);
-      out.insert = { ...insert, into: feedOf(insert.into), ...(feed ? { at: insert.at === 'end' ? 'start' : 'end' } : {}) };
+      out.insert = {
+        ...insert,
+        into: feedOf(insert.into),
+        ...(feed ? { at: insert.at === 'end' ? 'start' : 'end' } : {}),
+      };
     }
     const remove = given.remove;
     if (isObject(remove) && 'from' in remove) out.remove = { ...remove, from: feedOf(remove.from) };
@@ -128,16 +146,25 @@ export function mirroredBindings<B extends MirroredBindings>(bindings: B, mirror
   const call = <F>(fn: unknown) => fn as F;
   return {
     ...bindings,
-    startQuery: (artifact: unknown, ...rest: unknown[]) => call<(...args: unknown[]) => unknown>(bindings.startQuery)(mirrored(artifact), ...rest),
+    startQuery: (artifact: unknown, ...rest: unknown[]) =>
+      call<(...args: unknown[]) => unknown>(bindings.startQuery)(mirrored(artifact), ...rest),
     startPages: (artifact: unknown, variables: unknown, ...rest: unknown[]) => {
       const nested = isObject(artifact) && 'feed' in artifact && !!artifact.feed;
       const [source, page, next, given] = nested ? rest : [undefined, ...rest];
-      const feed = call<(...args: unknown[]) => unknown>(bindings.startPages)(mirrored(artifact), variables, ...(nested ? [source] : []), page, { previous: next }, given);
+      const feed = call<(...args: unknown[]) => unknown>(bindings.startPages)(
+        mirrored(artifact),
+        variables,
+        ...(nested ? [source] : []),
+        page,
+        { previous: next },
+        given,
+      );
       return forwardView(feed as PreviousPages<unknown>);
     },
     startMutation: (...args: unknown[]) => {
       const run = call<(...args: unknown[]) => (...args: unknown[]) => unknown>(bindings.startMutation)(...args);
-      return (artifact: unknown, field: unknown, variables: unknown, given?: unknown) => run(artifact, field, variables, options(given));
+      return (artifact: unknown, field: unknown, variables: unknown, given?: unknown) =>
+        run(artifact, field, variables, options(given));
     },
     refetch: (target: unknown, given?: never) => bindings.refetch(unmirrored(target), given),
     errorsOf: (target: unknown) => call<(target: unknown) => unknown>(bindings.errorsOf)(unmirrored(target)),

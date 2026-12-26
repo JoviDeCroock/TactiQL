@@ -27,34 +27,41 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 function load(options: LoaderOptions, file: string): Promise<{ code?: string; error?: string }> {
   return new Promise((resolve) => {
-    tactiqlLoader.call({
-      resourcePath: file,
-      mode: 'production',
-      getOptions: () => options,
-      async: () => (error, code) => resolve(error ? { error: error.message } : { code: code! }),
-      addDependency: () => {},
-      addContextDependency: () => {},
-      emitWarning: () => {},
-    }, readFileSync(file, 'utf8'));
+    tactiqlLoader.call(
+      {
+        resourcePath: file,
+        mode: 'production',
+        getOptions: () => options,
+        async: () => (error, code) => resolve(error ? { error: error.message } : { code: code! }),
+        addDependency: () => {},
+        addContextDependency: () => {},
+        emitWarning: () => {},
+      },
+      readFileSync(file, 'utf8'),
+    );
   });
 }
 
 describe('closing the sessions of a process that compiles for Turbopack', () => {
-  it("asks for no manifest of the project's operations: nothing reads it once the process ends", async () => {
-    const root = join(scratch, 'project');
-    cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
-    linkRuntime(root);
-    const options: LoaderOptions = { root, config: { schema: 'schema.graphql', persisted: true } };
-    const compiled = await load(options, join(root, 'src', 'queries.ts'));
-    expect(compiled.error).toBeUndefined();
-    expect(sessionCount(root)).toBe(1);
-    const manifests = vi.spyOn(BuildSession.prototype, 'manifest');
-    try {
-      await closeSessions();
-      expect(sessionCount(root)).toBe(0);
-      expect(manifests).not.toHaveBeenCalled();
-    } finally {
-      manifests.mockRestore();
-    }
-  }, compileLimit(1));
+  it(
+    "asks for no manifest of the project's operations: nothing reads it once the process ends",
+    async () => {
+      const root = join(scratch, 'project');
+      cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+      linkRuntime(root);
+      const options: LoaderOptions = { root, config: { schema: 'schema.graphql', persisted: true } };
+      const compiled = await load(options, join(root, 'src', 'queries.ts'));
+      expect(compiled.error).toBeUndefined();
+      expect(sessionCount(root)).toBe(1);
+      const manifests = vi.spyOn(BuildSession.prototype, 'manifest');
+      try {
+        await closeSessions();
+        expect(sessionCount(root)).toBe(0);
+        expect(manifests).not.toHaveBeenCalled();
+      } finally {
+        manifests.mockRestore();
+      }
+    },
+    compileLimit(1),
+  );
 });

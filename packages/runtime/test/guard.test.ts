@@ -42,7 +42,16 @@ describe('the development guard', () => {
   it('leaves alone what tools and frameworks probe for', () => {
     const data = guardData(response(), artifact) as any;
     const todo = data.todos[0];
-    for (const key of ['then', 'toJSON', '$$typeof', 'nodeType', 'constructor', 'asymmetricMatch', '@@iterator', '__v_isRef']) {
+    for (const key of [
+      'then',
+      'toJSON',
+      '$$typeof',
+      'nodeType',
+      'constructor',
+      'asymmetricMatch',
+      '@@iterator',
+      '__v_isRef',
+    ]) {
       expect(() => todo[key], key).not.toThrow();
     }
     expect(todo.then).toBeUndefined();
@@ -65,9 +74,26 @@ describe('the development guard', () => {
   });
 
   it("leaves alone what React's development builds read of objects and lists, and a value an exchange made", () => {
-    const data = guardData({ ...response(), due: new Date('2025-03-26T17:00:00.000Z'), status: 'OPEN' }, artifact) as any;
+    const data = guardData(
+      { ...response(), due: new Date('2025-03-26T17:00:00.000Z'), status: 'OPEN' },
+      artifact,
+    ) as any;
     // Flight's serializer and react-dom's reconciler (React 19), on every object and list they meet.
-    for (const key of ['_debugInfo', '_debugStack', '_debugTask', '_debugOwner', '_store', '_owner', '_payload', '_init', '$$typeof', '$$id', 'then', 'toJSON', '@@iterator']) {
+    for (const key of [
+      '_debugInfo',
+      '_debugStack',
+      '_debugTask',
+      '_debugOwner',
+      '_store',
+      '_owner',
+      '_payload',
+      '_init',
+      '$$typeof',
+      '$$id',
+      'then',
+      'toJSON',
+      '@@iterator',
+    ]) {
       expect(() => data.todos[0][key], key).not.toThrow();
       expect(() => data.todos[key], key).not.toThrow();
     }
@@ -163,13 +189,24 @@ describe('the development check of hoisted arguments', () => {
 
   it('checks a read inside a fragment against what the operation binds its argument to', () => {
     const todo = data().todos_12345678[0];
-    expect(todo[verifyArguments(todo, 'comments_87654321', ['Row_todo'], ['first', 'first', 'size', 'size'], { first: 3, size: 2 })]).toEqual([]);
-    expect(() => todo[verifyArguments(todo, 'comments_87654321', ['Row_todo'], ['first', 'first'], { first: 4 })]).toThrow(
-      /with first = 4, but FilteredQuery was started with \$count = 3 for it/,
+    expect(
+      todo[
+        verifyArguments(todo, 'comments_87654321', ['Row_todo'], ['first', 'first', 'size', 'size'], {
+          first: 3,
+          size: 2,
+        })
+      ],
+    ).toEqual([]);
+    expect(
+      () => todo[verifyArguments(todo, 'comments_87654321', ['Row_todo'], ['first', 'first'], { first: 4 })],
+    ).toThrow(/with first = 4, but FilteredQuery was started with \$count = 3 for it/);
+    expect(() => todo[verifyArguments(todo, 'comments_87654321', ['Row_todo'], ['size', 'size'], { size: 5 })]).toThrow(
+      /with size = 5, but FilteredQuery was started with 2 for it/,
     );
-    expect(() => todo[verifyArguments(todo, 'comments_87654321', ['Row_todo'], ['size', 'size'], { size: 5 })]).toThrow(/with size = 5, but FilteredQuery was started with 2 for it/);
     // A fragment the operation binds no values for is not checked.
-    expect(todo[verifyArguments(todo, 'comments_87654321', ['Other_todo'], ['first', 'first'], { first: 4 })]).toEqual([]);
+    expect(todo[verifyArguments(todo, 'comments_87654321', ['Other_todo'], ['first', 'first'], { first: 4 })]).toEqual(
+      [],
+    );
   });
 
   it('checks a fragment spread with different values against the spread the data is under', () => {
@@ -189,17 +226,37 @@ describe('the development check of hoisted arguments', () => {
       },
     };
     const todo = () => ({ comments_87654321: [] });
-    const query = guardData({ todo_11111111: todo(), todo_22222222: todo(), todos_33333333: [todo(), todo()] }, twice, { a: 1, b: 3 }) as any;
+    const query = guardData({ todo_11111111: todo(), todo_22222222: todo(), todos_33333333: [todo(), todo()] }, twice, {
+      a: 1,
+      b: 3,
+    }) as any;
     // The compiler passes where the receiver is inside the fragment: here the fragment's own object.
-    const read = (todo: any, args: Record<string, unknown>) => todo[verifyArguments(todo, 'comments_87654321', [['Detail_todo', '']], Object.keys(args).flatMap((key) => [key, key]), args)];
+    const read = (todo: any, args: Record<string, unknown>) =>
+      todo[
+        verifyArguments(
+          todo,
+          'comments_87654321',
+          [['Detail_todo', '']],
+          Object.keys(args).flatMap((key) => [key, key]),
+          args,
+        )
+      ];
     expect(read(query.todo_11111111, { first: 1, size: 2 })).toEqual([]);
     expect(read(query.todo_22222222, { first: 3 })).toEqual([]);
     expect(read(query.todos_33333333[1], { first: 5 })).toEqual([]);
-    expect(() => read(query.todo_11111111, { first: 3 })).toThrow(/at todo_11111111 with first = 3, but TwiceQuery was started with \$a = 1 for it/);
-    expect(() => read(query.todo_22222222, { first: 1 })).toThrow(/with first = 1, but TwiceQuery was started with \$b = 3 for it/);
-    expect(() => read(query.todos_33333333[0], { first: 1 })).toThrow(/at todos_33333333\.0 with first = 1, but TwiceQuery was started with 5 for it/);
+    expect(() => read(query.todo_11111111, { first: 3 })).toThrow(
+      /at todo_11111111 with first = 3, but TwiceQuery was started with \$a = 1 for it/,
+    );
+    expect(() => read(query.todo_22222222, { first: 1 })).toThrow(
+      /with first = 1, but TwiceQuery was started with \$b = 3 for it/,
+    );
+    expect(() => read(query.todos_33333333[0], { first: 1 })).toThrow(
+      /at todos_33333333\.0 with first = 1, but TwiceQuery was started with 5 for it/,
+    );
     // An argument every spread binds alike is checked wherever the data is.
-    expect(() => read(query.todo_22222222, { size: 4 })).toThrow(/with size = 4, but TwiceQuery was started with 2 for it/);
+    expect(() => read(query.todo_22222222, { size: 4 })).toThrow(
+      /with size = 4, but TwiceQuery was started with 2 for it/,
+    );
   });
 
   it('tells spreads apart by the spread path followed by the place of the receiver, not by the longest prefix', () => {
@@ -220,12 +277,17 @@ describe('the development check of hoisted arguments', () => {
     const inner = { comments_2: [] };
     const outer = { comments_2: [], author: { todos: [inner] } };
     const query = guardData({ todo_1: { author: { todos: [outer] } } }, nested, { a: 1, b: 3 }) as any;
-    const read = (todo: any, first: number, places = ['author.todos']) => todo[verifyArguments(todo, 'comments_2', [['Detail_todo', ...places]], ['first', 'first'], { first })];
+    const read = (todo: any, first: number, places = ['author.todos']) =>
+      todo[verifyArguments(todo, 'comments_2', [['Detail_todo', ...places]], ['first', 'first'], { first })];
     const first = query.todo_1.author.todos[0];
     expect(read(first, 1)).toEqual([]);
     expect(read(first.author.todos[0], 3)).toEqual([]);
-    expect(() => read(first, 3)).toThrow(/at todo_1\.author\.todos\.0 with first = 3, but NestedQuery was started with \$a = 1 for it/);
-    expect(() => read(first.author.todos[0], 1)).toThrow(/with first = 1, but NestedQuery was started with \$b = 3 for it/);
+    expect(() => read(first, 3)).toThrow(
+      /at todo_1\.author\.todos\.0 with first = 3, but NestedQuery was started with \$a = 1 for it/,
+    );
+    expect(() => read(first.author.todos[0], 1)).toThrow(
+      /with first = 1, but NestedQuery was started with \$b = 3 for it/,
+    );
     // Two places that fit spreads binding different values, or no place: the check skips rather than guess.
     expect(read(first, 3, ['', 'author.todos'])).toEqual([]);
     expect(read(first, 3, [])).toEqual([]);
@@ -233,12 +295,22 @@ describe('the development check of hoisted arguments', () => {
 
   it('is a plain read of the key on data the guard does not wrap, and leaves nothing behind for later reads', async () => {
     const plain = { todos_12345678: [] };
-    expect(plain[verifyArguments(plain, 'todos_12345678', ['FilteredQuery'], ['filter', 'filter'], { filter: null }) as 'todos_12345678']).toEqual([]);
+    expect(
+      plain[
+        verifyArguments(plain, 'todos_12345678', ['FilteredQuery'], ['filter', 'filter'], {
+          filter: null,
+        }) as 'todos_12345678'
+      ],
+    ).toEqual([]);
     const guarded = data();
     expect(guarded.toJSON).toBeUndefined();
     expect(guarded.todos_12345678).toHaveLength(1);
     // A check on a copy is not claimed by the next read of the same key, on guarded data, in the same task.
-    void plain[verifyArguments(plain, 'todos_12345678', ['FilteredQuery'], ['filter', 'filter'], { filter: null }) as 'todos_12345678'];
+    void plain[
+      verifyArguments(plain, 'todos_12345678', ['FilteredQuery'], ['filter', 'filter'], {
+        filter: null,
+      }) as 'todos_12345678'
+    ];
     expect(guarded.todos_12345678).toHaveLength(1);
     await Promise.resolve();
     expect(data().todos_12345678).toHaveLength(1);
@@ -251,17 +323,26 @@ describe('the development check of hoisted arguments', () => {
     const filter = { done: false };
     const query = guardData({ todos_12345678: [] }, filtered, { filter }) as any;
     filter.done = true;
-    expect(() => query[verifyArguments(query, 'todos_12345678', ['FilteredQuery'], ['filter', 'filter'], { filter })]).toThrow(
-      'with filter = {"done":true}, but FilteredQuery was started with $filter = {"done":false} for it',
-    );
+    expect(
+      () => query[verifyArguments(query, 'todos_12345678', ['FilteredQuery'], ['filter', 'filter'], { filter })],
+    ).toThrow('with filter = {"done":true}, but FilteredQuery was started with $filter = {"done":false} for it');
     const sent = sentVariables({ filter: { done: false } });
     expect(sent).toEqual({ filter: { done: false } });
   });
 
   it('compares values as the request sends them: a Date changed in place afterwards is caught', () => {
     const since = new Date('2025-01-01T00:00:00Z');
-    const query = guardData({ todos_12345678: [] }, filtered, { since, filter: { after: new Date('2025-02-01T00:00:00Z') } }) as any;
-    const check = () => query[verifyArguments(query, 'todos_12345678', ['FilteredQuery'], ['since', 'since', 'filter', 'filter'], { since, filter: { after: new Date('2025-02-01T00:00:00Z') } })];
+    const query = guardData({ todos_12345678: [] }, filtered, {
+      since,
+      filter: { after: new Date('2025-02-01T00:00:00Z') },
+    }) as any;
+    const check = () =>
+      query[
+        verifyArguments(query, 'todos_12345678', ['FilteredQuery'], ['since', 'since', 'filter', 'filter'], {
+          since,
+          filter: { after: new Date('2025-02-01T00:00:00Z') },
+        })
+      ];
     expect(check()).toEqual([]);
     since.setUTCDate(2);
     expect(check).toThrow(
@@ -280,43 +361,71 @@ describe('the development check of hoisted arguments', () => {
     sparse[1] = 'a';
     const wire = (value: unknown) => JSON.parse(stringifyVariables(value));
     const ids = guardData({ todos_12345678: [] }, filtered, { ids: sparse }) as any;
-    expect(ids[verifyArguments(ids, 'todos_12345678', ['FilteredQuery'], ['ids', 'ids'], { ids: [null, 'a'] })]).toEqual([]);
+    expect(
+      ids[verifyArguments(ids, 'todos_12345678', ['FilteredQuery'], ['ids', 'ids'], { ids: [null, 'a'] })],
+    ).toEqual([]);
     // urql calls toJSON() without a key, whatever the argument or variable is named.
     const scalar = { toJSON: (key?: string) => key ?? 'wire' };
     expect(sentVariables({ scalar })).toEqual(wire({ scalar }));
     const keyed = guardData({ todos_12345678: [] }, filtered, { scalar }) as any;
-    expect(keyed[verifyArguments(keyed, 'todos_12345678', ['FilteredQuery'], ['arg', 'scalar'], { arg: scalar })]).toEqual([]);
+    expect(
+      keyed[verifyArguments(keyed, 'todos_12345678', ['FilteredQuery'], ['arg', 'scalar'], { arg: scalar })],
+    ).toEqual([]);
     // A class instance without fields of its own is sent as an identity of its own: another one differs.
     class Token {}
     const token = new Token();
     const tokens = guardData({ todos_12345678: [] }, filtered, { token }) as any;
-    expect(tokens[verifyArguments(tokens, 'todos_12345678', ['FilteredQuery'], ['token', 'token'], { token })]).toEqual([]);
-    expect(() => tokens[verifyArguments(tokens, 'todos_12345678', ['FilteredQuery'], ['token', 'token'], { token: new Token() })]).toThrow(/with token = /);
+    expect(tokens[verifyArguments(tokens, 'todos_12345678', ['FilteredQuery'], ['token', 'token'], { token })]).toEqual(
+      [],
+    );
+    expect(
+      () =>
+        tokens[
+          verifyArguments(tokens, 'todos_12345678', ['FilteredQuery'], ['token', 'token'], { token: new Token() })
+        ],
+    ).toThrow(/with token = /);
   });
 
   it('compares numbers as they are sent: -0 is 0, NaN is NaN', () => {
     const query = guardData({ todos_12345678: [] }, filtered, { limit: 0, ratio: NaN }) as any;
-    expect(query[verifyArguments(query, 'todos_12345678', ['FilteredQuery'], ['limit', 'limit', 'ratio', 'ratio'], { limit: -0, ratio: NaN })]).toEqual([]);
+    expect(
+      query[
+        verifyArguments(query, 'todos_12345678', ['FilteredQuery'], ['limit', 'limit', 'ratio', 'ratio'], {
+          limit: -0,
+          ratio: NaN,
+        })
+      ],
+    ).toEqual([]);
   });
 
   it('expects the default of a variable definition for a variable that was left out', () => {
-    const defaulted: OperationArtifact = { ...filtered, verify: { defaults: { n: 2 }, fragments: { Row_todo: { first: { variable: 'n' } } } } };
+    const defaulted: OperationArtifact = {
+      ...filtered,
+      verify: { defaults: { n: 2 }, fragments: { Row_todo: { first: { variable: 'n' } } } },
+    };
     const query = guardData({ todos_12345678: [{ comments_87654321: [] }] }, defaulted, {}) as any;
     const todo = query.todos_12345678[0];
-    expect(todo[verifyArguments(todo, 'comments_87654321', ['Row_todo'], ['first', 'first'], { first: 2 })]).toEqual([]);
-    expect(() => todo[verifyArguments(todo, 'comments_87654321', ['Row_todo'], ['first', 'first'], { first: 3 })]).toThrow(
-      'with first = 3, but FilteredQuery was started with $n = 2 for it',
+    expect(todo[verifyArguments(todo, 'comments_87654321', ['Row_todo'], ['first', 'first'], { first: 2 })]).toEqual(
+      [],
     );
+    expect(
+      () => todo[verifyArguments(todo, 'comments_87654321', ['Row_todo'], ['first', 'first'], { first: 3 })],
+    ).toThrow('with first = 3, but FilteredQuery was started with $n = 2 for it');
     expect(query[verifyArguments(query, 'todos_12345678', ['FilteredQuery'], ['n', 'n'], { n: 2 })]).toHaveLength(1);
     // null is a value of its own, not a variable left out.
     const nulled = guardData({ todos_12345678: [] }, defaulted, { n: null }) as any;
-    expect(() => nulled[verifyArguments(nulled, 'todos_12345678', ['FilteredQuery'], ['n', 'n'], { n: 2 })]).toThrow('with $n = null for it');
+    expect(() => nulled[verifyArguments(nulled, 'todos_12345678', ['FilteredQuery'], ['n', 'n'], { n: 2 })]).toThrow(
+      'with $n = null for it',
+    );
   });
 
   // A refetch keeps the objects it leaves as they were (same-objects.ts): one object, handed out by both answers.
-  it('takes an object two answers of one request share as the newer answer\'s, and as either\'s for other variables', () => {
+  it("takes an object two answers of one request share as the newer answer's, and as either's for other variables", () => {
     const todo = { __typename: 'Todo', comments_87654321: [] };
-    const arguments_: OperationArtifact = { ...filtered, verify: { fragments: { Row_todo: { first: { variable: 'n' } } } } };
+    const arguments_: OperationArtifact = {
+      ...filtered,
+      verify: { fragments: { Row_todo: { first: { variable: 'n' } } } },
+    };
     const first = guardData({ todos: [todo] }, arguments_, { n: 1 }) as any;
     const row = first.todos[0];
     markStale(first, true);
@@ -328,7 +437,8 @@ describe('the development check of hoisted arguments', () => {
     // Reached by another request too: either's arguments pass, others do not.
     const other = guardData({ todos: [todo] }, arguments_, { n: 2 }) as any;
     expect(other.todos[0]).toBe(row);
-    const read = (n: number) => row[verifyArguments(row, 'comments_87654321', ['Row_todo'], ['first', 'first'], { first: n })];
+    const read = (n: number) =>
+      row[verifyArguments(row, 'comments_87654321', ['Row_todo'], ['first', 'first'], { first: n })];
     expect([read(1), read(2)]).toEqual([[], []]);
     expect(() => read(3)).toThrow();
   });

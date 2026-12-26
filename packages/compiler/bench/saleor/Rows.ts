@@ -6,7 +6,16 @@ export function categoryRow(category: Category) {
 
 export function channelRow(channel: Channel) {
   const { id, isActive, name, slug, currencyCode, defaultCountry, stockSettings } = channel;
-  return [id, isActive, name, slug, currencyCode, defaultCountry.code, defaultCountry.country, stockSettings.allocationStrategy];
+  return [
+    id,
+    isActive,
+    name,
+    slug,
+    currencyCode,
+    defaultCountry.code,
+    defaultCountry.country,
+    stockSettings.allocationStrategy,
+  ];
 }
 
 export function page(info: PageInfo) {

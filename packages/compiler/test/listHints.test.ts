@@ -8,7 +8,17 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, lensesIn, listHintsIn, parseSnapshot, renderSnapshot, resolveConfig, snapshotOf, writeSchemaModule, type BackendName } from '../src/index.ts';
+import {
+  Compiler,
+  lensesIn,
+  listHintsIn,
+  parseSnapshot,
+  renderSnapshot,
+  resolveConfig,
+  snapshotOf,
+  writeSchemaModule,
+  type BackendName,
+} from '../src/index.ts';
 import { countRequests } from '../bench/app.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
@@ -64,15 +74,21 @@ describe.each<BackendName>(['typescript'])('list hints on %s', (backend) => {
   let root: string;
   let compiler: Compiler;
   const file = (name: string) => join(root, 'src', name);
-  const hints = (name: string) => listHintsIn(compiler, file(name), 0, FILES[name]!.length)
-    .map((hint) => ({ read: FILES[name]!.slice(hint.start, hint.end), label: hint.label, tooltip: hint.tooltip, at: hint.at === hint.end }));
+  const hints = (name: string) =>
+    listHintsIn(compiler, file(name), 0, FILES[name]!.length).map((hint) => ({
+      read: FILES[name]!.slice(hint.start, hint.end),
+      label: hint.label,
+      tooltip: hint.tooltip,
+      at: hint.at === hint.end,
+    }));
   beforeAll(async () => {
     mkdirSync(scratch, { recursive: true });
     root = realpathSync(mkdtempSync(join(scratch, 'hints-')));
     copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
     copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
     mkdirSync(join(root, 'src'));
-    for (const name of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
+    for (const name of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts'])
+      copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
     copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     for (const [name, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', name), text);
     const config = resolveConfig({ root, schema: 'schema.graphql', backend });
@@ -86,8 +102,12 @@ describe.each<BackendName>(['typescript'])('list hints on %s', (backend) => {
 
   // First, while the compiler holds no whole check.
   it('asked for what is known, never checks or links: hints from operations the module starts, linked already, and hints made before; pending otherwise', () => {
-    const known = (name: string) => listHintsIn(compiler, file(name), 0, FILES[name]!.length, { operations: 'known' })
-      .map((hint) => hint.pending ? { read: FILES[name]!.slice(hint.start, hint.end), pending: true } : { read: FILES[name]!.slice(hint.start, hint.end), label: hint.label });
+    const known = (name: string) =>
+      listHintsIn(compiler, file(name), 0, FILES[name]!.length, { operations: 'known' }).map((hint) =>
+        hint.pending
+          ? { read: FILES[name]!.slice(hint.start, hint.end), pending: true }
+          : { read: FILES[name]!.slice(hint.start, hint.end), label: hint.label },
+      );
     for (const name of ['Row.tsx', 'Fifty.tsx']) compiler.analyze(file(name));
     const requests = countRequests(compiler);
     const links = (compiler as unknown as { links: Map<unknown, unknown> }).links;
@@ -103,7 +123,10 @@ describe.each<BackendName>(['typescript'])('list hints on %s', (backend) => {
       // A fragment's module: which operations spread it takes the modules above it.
       expect(known('Row.tsx')).toEqual([{ read: 'todo.comments({ first: 5 })', pending: true }]);
       // The module's own request, not linked yet: every list of objects pending; nothing asked of the checker or linked.
-      expect(known('Fifty.tsx')).toEqual([{ read: 'startQuery().todos({ limit: 50 })', pending: true }, { read: 'todo.comments({ first: 5 })', pending: true }]);
+      expect(known('Fifty.tsx')).toEqual([
+        { read: 'startQuery().todos({ limit: 50 })', pending: true },
+        { read: 'todo.comments({ first: 5 })', pending: true },
+      ]);
       expect(counted()).toEqual({ checks: 0, links: 0, requests: 0 });
     } finally {
       compiler.check = check;
@@ -121,23 +144,38 @@ describe.each<BackendName>(['typescript'])('list hints on %s', (backend) => {
   it('puts after a list read inside a list the most objects it is fetched for, as the snapshot notes it', () => {
     // The list of comments only: not the todos (under no list), a field of a comment, the tags (scalars), the text.
     expect(hints('Fifty.tsx')).toEqual([
-      { read: 'todo.comments({ first: 5 })', label: '×250', tooltip: 'FiftyQuery: up to 50 todos · up to 5 comments each · at most 250', at: true },
+      {
+        read: 'todo.comments({ first: 5 })',
+        label: '×250',
+        tooltip: 'FiftyQuery: up to 50 todos · up to 5 comments each · at most 250',
+        at: true,
+      },
     ]);
     const snapshot = parseSnapshot(renderSnapshot(snapshotOf(compiler, compiler.check().operations)));
-    const comments = snapshot.operations.find((operation) => operation.name === 'FiftyQuery')!.fields.find((field) => field.text === 'comments(first: 5)')!;
+    const comments = snapshot.operations
+      .find((operation) => operation.name === 'FiftyQuery')!
+      .fields.find((field) => field.text === 'comments(first: 5)')!;
     expect(comments.notes).toContain('at most 250');
     expect([...compiler.textReads().unattributed.keys()]).toEqual([]);
   });
 
   it('says a variable limit with one sign, and of two operations the worst, first in the tooltip', () => {
     expect(hints('Some.tsx')).toEqual([
-      { read: 'todo.comments({ first: 5 })', label: '×$limit×5', tooltip: 'SomeQuery: up to $limit todos · up to 5 comments each', at: true },
+      {
+        read: 'todo.comments({ first: 5 })',
+        label: '×$limit×5',
+        tooltip: 'SomeQuery: up to $limit todos · up to 5 comments each',
+        at: true,
+      },
     ]);
-    expect(hints('Row.tsx')).toEqual([{
-      read: 'todo.comments({ first: 5 })',
-      label: '×unbounded',
-      tooltip: 'WideQuery: unbounded todos · up to 5 comments each\nListQuery: up to 50 todos · up to 5 comments each · at most 250',
-      at: true,
-    }]);
+    expect(hints('Row.tsx')).toEqual([
+      {
+        read: 'todo.comments({ first: 5 })',
+        label: '×unbounded',
+        tooltip:
+          'WideQuery: unbounded todos · up to 5 comments each\nListQuery: up to 50 todos · up to 5 comments each · at most 250',
+        at: true,
+      },
+    ]);
   });
 });

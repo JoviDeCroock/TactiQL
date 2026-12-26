@@ -15,11 +15,35 @@ import { addTodo, changed, events, setDone, type Todo, todosQuery } from './arti
 import type { CacheSuite } from './suite.ts';
 
 export function subscriptionEvents(suite: CacheSuite): void {
-  const { view, h, it, describe, startQuery, startSubscription, app, seen, Todos, First, Bounded, Mutator, Events, start, text, list, plain, ALL, caches } = suite;
+  const {
+    view,
+    h,
+    it,
+    describe,
+    startQuery,
+    startSubscription,
+    app,
+    seen,
+    Todos,
+    First,
+    Bounded,
+    Mutator,
+    Events,
+    start,
+    text,
+    list,
+    plain,
+    ALL,
+    caches,
+  } = suite;
   it('patches the screen with subscription events and refetches nothing, unless the subscription names types', async () => {
     const server = createServer();
     const transport = events();
-    const client = start(server.client(cacheExchange, transport.exchange), h(Todos, { key: 'todos' }), h(Events, { key: 'events' }));
+    const client = start(
+      server.client(cacheExchange, transport.exchange),
+      h(Todos, { key: 'todos' }),
+      h(Events, { key: 'events' }),
+    );
     await until(() => expect(text()).toBe(`${ALL}event -`));
     await until(() => expect(transport.sinks).toHaveLength(1));
     transport.push({ id: 't2', done: true });
@@ -27,7 +51,9 @@ export function subscriptionEvents(suite: CacheSuite): void {
     await sleep(40);
     expect(server.requests.filter((request) => request.operation === 'TodosQuery')).toHaveLength(1);
     // A stream of connect(client) patches too, and refetches the types it names on each event.
-    const stream = connect(client).subscription(changed, 'todoChanged', {}, { refetch: ['Todo'] })[Symbol.asyncIterator]();
+    const stream = connect(client)
+      .subscription(changed, 'todoChanged', {}, { refetch: ['Todo'] })
+      [Symbol.asyncIterator]();
     const next = stream.next();
     // urql shares one stream between subscribers of the same subscription.
     await sleep(10);
@@ -38,7 +64,6 @@ export function subscriptionEvents(suite: CacheSuite): void {
     await until(() => expect(list()).toBe('t1:o t2:x t3:x t4:o t5:o'));
     await stream.return!();
   });
-
 
   // `insert` and `remove` of a subscription: each event's object goes into a list, or out of the
   // lists, as the server's, and nothing is asked.
@@ -54,14 +79,19 @@ export function subscriptionEvents(suite: CacheSuite): void {
       renders++;
       return h('p', null, show(data.todos));
     }
-    const ids = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => `e${from + index}:o`).join(' ');
+    const ids = (from: number, to: number) =>
+      Array.from({ length: to - from }, (_, index) => `e${from + index}:o`).join(' ');
 
     for (const [label, exchange] of caches) {
       it(`puts each event's object into the list at insert.at, asks nothing, and 500 events share one overlay (${label})`, async () => {
         const server = createServer();
         const transport = events();
         renders = 0;
-        const client = start(server.client(exchange(), transport.exchange), h(Counted, { key: 'todos' }), h(Inserting, { key: 'events', at: 'end' }));
+        const client = start(
+          server.client(exchange(), transport.exchange),
+          h(Counted, { key: 'todos' }),
+          h(Inserting, { key: 'events', at: 'end' }),
+        );
         await until(() => expect(text()).toBe(ALL));
         await until(() => expect(transport.sinks).toHaveLength(1));
         const asked = server.requests.length;
@@ -94,28 +124,38 @@ export function subscriptionEvents(suite: CacheSuite): void {
         await until(() => expect(text()).toContain(' e2:o e3:x e4:o '));
         await sleep(40);
         expect(server.requests.length).toBe(asked);
-        expect(text().split(' ').filter((shown) => shown.startsWith('e3:'))).toHaveLength(1);
+        expect(
+          text()
+            .split(' ')
+            .filter((shown) => shown.startsWith('e3:')),
+        ).toHaveLength(1);
       });
     }
 
-    it('puts the events of connect(client).subscription into the list, or out of it, as a component\'s, and asks nothing', async () => {
+    it("puts the events of connect(client).subscription into the list, or out of it, as a component's, and asks nothing", async () => {
       const server = createServer();
       const transport = events();
       const client = start(server.client(cacheExchange, transport.exchange), h(Todos, { key: 'todos' }));
       await until(() => expect(text()).toBe(ALL));
       const asked = server.requests.length;
       // `into` as the compiler writes it: where the runtime finds the list.
-      const stream = connect(client).subscription(changed, 'todoChanged', {}, { insert: { into: TODOS as never, at: 'end' } })[Symbol.asyncIterator]();
+      const stream = connect(client)
+        .subscription(changed, 'todoChanged', {}, { insert: { into: TODOS as never, at: 'end' } })
+        [Symbol.asyncIterator]();
       const next = stream.next();
       await until(() => expect(transport.sinks).toHaveLength(1));
       transport.push({ id: 'e1', done: false });
       expect(await next).toEqual({ done: false, value: { __typename: 'Todo', id: 'e1', done: false } });
       for (let index = 2; index <= 20; index++) transport.push({ id: `e${index}`, done: false });
-      await until(() => expect(text()).toBe(`${ALL} ${Array.from({ length: 20 }, (_, index) => `e${index + 1}:o`).join(' ')}`));
+      await until(() =>
+        expect(text()).toBe(`${ALL} ${Array.from({ length: 20 }, (_, index) => `e${index + 1}:o`).join(' ')}`),
+      );
       // The loop's events into the list are one entry of the optimistic store.
       expect(overlayCount(client)).toBe(1);
       await stream.return!();
-      const removing = connect(client).subscription(changed, 'todoChanged', {}, { remove: true })[Symbol.asyncIterator]();
+      const removing = connect(client)
+        .subscription(changed, 'todoChanged', {}, { remove: true })
+        [Symbol.asyncIterator]();
       const removed = removing.next();
       await until(() => expect(transport.sinks).toHaveLength(1));
       transport.push({ id: 't2', done: false });
@@ -129,7 +169,12 @@ export function subscriptionEvents(suite: CacheSuite): void {
     it('puts an event at the start where insert.at is left out, and keeps it until the list is next asked', async () => {
       const server = createServer();
       const transport = events();
-      const client = start(server.client(cacheExchange, transport.exchange), h(Todos, { key: 'todos' }), h(Inserting, { key: 'events' }), h(Mutator, { key: 'mutator' }));
+      const client = start(
+        server.client(cacheExchange, transport.exchange),
+        h(Todos, { key: 'todos' }),
+        h(Inserting, { key: 'events' }),
+        h(Mutator, { key: 'mutator' }),
+      );
       await until(() => expect(text()).toBe(ALL));
       await until(() => expect(transport.sinks).toHaveLength(1));
       transport.push({ id: 'e1', done: false });
@@ -144,14 +189,26 @@ export function subscriptionEvents(suite: CacheSuite): void {
       const server = createServer();
       const transport = events();
       const answer = gate();
-      server.hold = (request) => (request.operation === 'AddMutation' && request.variables.text === 'held' ? answer.promise : undefined);
-      start(server.client(cacheExchange, transport.exchange), h(Todos, { key: 'todos' }), h(Inserting, { key: 'events', at: 'end' }), h(Mutator, { key: 'mutator' }));
+      server.hold = (request) =>
+        request.operation === 'AddMutation' && request.variables.text === 'held' ? answer.promise : undefined;
+      start(
+        server.client(cacheExchange, transport.exchange),
+        h(Todos, { key: 'todos' }),
+        h(Inserting, { key: 'events', at: 'end' }),
+        h(Mutator, { key: 'mutator' }),
+      );
       await until(() => expect(text()).toBe(ALL));
       await until(() => expect(transport.sinks).toHaveLength(1));
-      const add = (text: string) => seen.mutate(addTodo, 'addTodo', { text }, {
-        insert: { into: TODOS, value: { __typename: 'Todo', id: temporaryId(), done: false }, at: 'end' },
-        refetch: false,
-      });
+      const add = (text: string) =>
+        seen.mutate(
+          addTodo,
+          'addTodo',
+          { text },
+          {
+            insert: { into: TODOS, value: { __typename: 'Todo', id: temporaryId(), done: false }, at: 'end' },
+            refetch: false,
+          },
+        );
       // After the result: the event's row is the one the list shows.
       await add('first');
       await until(() => expect(text()).toBe(`${ALL} t6:o`));
@@ -175,7 +232,11 @@ export function subscriptionEvents(suite: CacheSuite): void {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       // start() moves run on: the limit the screen reads, the event's too.
       const limit = suite.run + 1;
-      start(server.client(cacheExchange, transport.exchange), h(Bounded, { key: 'todos', limit }), h(Inserting, { key: 'events', at: 'end', into: { ...TODOS, args: { first: 5, limit } } }));
+      start(
+        server.client(cacheExchange, transport.exchange),
+        h(Bounded, { key: 'todos', limit }),
+        h(Inserting, { key: 'events', at: 'end', into: { ...TODOS, args: { first: 5, limit } } }),
+      );
       await until(() => expect(text()).toBe(ALL));
       await until(() => expect(transport.sinks).toHaveLength(1));
       const asked = server.requests.length;
@@ -187,10 +248,14 @@ export function subscriptionEvents(suite: CacheSuite): void {
       expect(warn.mock.calls.filter((call) => String(call[0]).includes('bounded by first: 5'))).toHaveLength(1);
     });
 
-    it('takes the event\'s object out of every list with remove: true, and the object whose ID the event is with a typename', async () => {
+    it("takes the event's object out of every list with remove: true, and the object whose ID the event is with a typename", async () => {
       const server = createServer();
       const deleted: OperationArtifact = {
-        kind: 'subscription', name: 'DeletedSubscription', id: 'DeletedSubscription', document: 'subscription DeletedSubscription { todoDeleted }', entities: { Todo: { keys: ['id'], fields: [] } },
+        kind: 'subscription',
+        name: 'DeletedSubscription',
+        id: 'DeletedSubscription',
+        document: 'subscription DeletedSubscription { todoDeleted }',
+        entities: { Todo: { keys: ['id'], fields: [] } },
       };
       function Removing() {
         startSubscription()(changed, 'todoChanged', {}, undefined, { remove: true });
@@ -208,7 +273,12 @@ export function subscriptionEvents(suite: CacheSuite): void {
           },
         }),
       });
-      start(server.client(cacheExchange, transport), h(Todos, { key: 'todos' }), h(First, { key: 'first' }), h(Removing, { key: 'events' }));
+      start(
+        server.client(cacheExchange, transport),
+        h(Todos, { key: 'todos' }),
+        h(First, { key: 'first' }),
+        h(Removing, { key: 'events' }),
+      );
       await until(() => expect(text()).toBe(`${ALL}first t1:o t2:o`));
       await until(() => expect(streams.size).toBe(2));
       const asked = server.requests.length;
@@ -236,9 +306,20 @@ export function subscriptionEvents(suite: CacheSuite): void {
           },
         }),
       });
-      const roomChanged: OperationArtifact = { ...changed, name: 'RoomChanged', id: 'RoomChanged', document: 'subscription RoomChanged($room: String!) { todoChanged(room: $room) { __typename id done } }' };
+      const roomChanged: OperationArtifact = {
+        ...changed,
+        name: 'RoomChanged',
+        id: 'RoomChanged',
+        document: 'subscription RoomChanged($room: String!) { todoChanged(room: $room) { __typename id done } }',
+      };
       function Room({ room }: { room: string }) {
-        const event = startSubscription()(roomChanged, 'todoChanged', { room }, undefined, room === 'second' ? { refetch: ['Todo'] } : {}) as Todo | undefined;
+        const event = startSubscription()(
+          roomChanged,
+          'todoChanged',
+          { room },
+          undefined,
+          room === 'second' ? { refetch: ['Todo'] } : {},
+        ) as Todo | undefined;
         return h('p', null, `event ${event ? show([event]) : '-'}`);
       }
       const client = server.client(exchange(), transport);
@@ -260,5 +341,4 @@ export function subscriptionEvents(suite: CacheSuite): void {
       await until(() => expect(todos()).toBe(2));
     });
   }
-
 }

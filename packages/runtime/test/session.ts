@@ -8,7 +8,16 @@
  * switch shows an `a`.
  */
 import { batch, computed, effect, signal } from '@preact/signals-core';
-import { Client, cacheExchange, fetchExchange, makeResult, subscriptionExchange, type Exchange, type ExecutionResult, type Operation } from '@urql/core';
+import {
+  Client,
+  cacheExchange,
+  fetchExchange,
+  makeResult,
+  subscriptionExchange,
+  type Exchange,
+  type ExecutionResult,
+  type Operation,
+} from '@urql/core';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
 import { describe, expect, it } from 'vitest';
 import { merge, makeSubject, onPush, pipe } from 'wonka';
@@ -77,7 +86,8 @@ const rename: OperationArtifact = {
   kind: 'mutation',
   name: 'SessionRenameMutation',
   id: 'SessionRenameMutation',
-  document: 'mutation SessionRenameMutation($id: ID!, $text: String!) { renameTodo(id: $id, text: $text) { __typename id text } }',
+  document:
+    'mutation SessionRenameMutation($id: ID!, $text: String!) { renameTodo(id: $id, text: $text) { __typename id text } }',
   typenames: ['Todo'],
   optimistic: { keys: { Todo: ['id'] } },
 };
@@ -105,14 +115,25 @@ function account(letter: string, cache: () => true | Exchange) {
   const operations: Operation[] = [];
   /** Answers pushed into the client's exchanges as if the network sent them now (a late answer, a subscription event). */
   const late = makeSubject<ReturnType<typeof makeResult>>();
-  const pushing: Exchange = ({ forward }) => (operations$) => merge([forward(operations$), late.source]);
-  const counting: Exchange = ({ forward }) => (operations$) => forward(pipe(operations$, onPush((operation) => {
-    if (operation.kind === 'teardown') tornDown.push(operation.key);
-    else if (operation.kind === 'query') {
-      started.push(operation.key);
-      operations.push(operation);
-    }
-  })));
+  const pushing: Exchange =
+    ({ forward }) =>
+    (operations$) =>
+      merge([forward(operations$), late.source]);
+  const counting: Exchange =
+    ({ forward }) =>
+    (operations$) =>
+      forward(
+        pipe(
+          operations$,
+          onPush((operation) => {
+            if (operation.kind === 'teardown') tornDown.push(operation.key);
+            else if (operation.kind === 'query') {
+              started.push(operation.key);
+              operations.push(operation);
+            }
+          }),
+        ),
+      );
   const made = cache();
   const client = new Client({
     url: 'http://localhost/graphql',
@@ -146,15 +167,18 @@ function subscribing(name: string, cache: () => true | Exchange) {
   const made = cache();
   const client = new Client({
     url: `http://localhost/${name}`,
-    exchanges: [made === true ? cacheExchange : made, subscriptionExchange({
-      forwardSubscription: () => ({
-        subscribe(sink) {
-          const opened = { next: (result: ExecutionResult) => sink.next(result), closed: false };
-          stream = opened;
-          return { unsubscribe: () => void (opened.closed = true) };
-        },
+    exchanges: [
+      made === true ? cacheExchange : made,
+      subscriptionExchange({
+        forwardSubscription: () => ({
+          subscribe(sink) {
+            const opened = { next: (result: ExecutionResult) => sink.next(result), closed: false };
+            stream = opened;
+            return { unsubscribe: () => void (opened.closed = true) };
+          },
+        }),
       }),
-    })],
+    ],
   });
   return {
     client,
@@ -167,7 +191,10 @@ function subscribing(name: string, cache: () => true | Exchange) {
 }
 
 export function sessionScenarios(reader: SessionReader): void {
-  const caches = [['document cache', (): true => true], ['Graphcache', (): Exchange => graphcache()]] as const;
+  const caches = [
+    ['document cache', (): true => true],
+    ['Graphcache', (): Exchange => graphcache()],
+  ] as const;
 
   describe.each(caches)(`connect(signal), read by ${reader.name}: %s`, (_name, cache) => {
     /** The clients of two accounts, the first one signed in, and the api that follows the signal. */
@@ -185,10 +212,12 @@ export function sessionScenarios(reader: SessionReader): void {
       const mounted = await reader.mount(view(list));
       await until(() => expect(mounted.text()).toBe('t1a t2a'));
       let inBatch: unknown[] = [];
-      await reader.change(() => batch(() => {
-        session.value = b.client;
-        inBatch = [list.data.value, list.loading.value, list.error.value, isStale(list), list.data.peek()];
-      }));
+      await reader.change(() =>
+        batch(() => {
+          session.value = b.client;
+          inBatch = [list.data.value, list.loading.value, list.error.value, isStale(list), list.data.peek()];
+        }),
+      );
       expect(inBatch).toEqual([undefined, true, undefined, false, undefined]);
       const switched = mounted.seen.length;
       await until(() => expect(mounted.text()).toBe('t1b t2b'));
@@ -206,11 +235,13 @@ export function sessionScenarios(reader: SessionReader): void {
       await until(() => expect(mounted.text()).toBe('t1a t2a'));
       b.server.delay = () => 30;
       let inBatch: unknown[] = [];
-      await reader.change(() => batch(() => {
-        session.value = b.client;
-        limit.value = 3;
-        inBatch = [list.data.value, list.loading.value, isStale(list)];
-      }));
+      await reader.change(() =>
+        batch(() => {
+          session.value = b.client;
+          limit.value = 3;
+          inBatch = [list.data.value, list.loading.value, isStale(list)];
+        }),
+      );
       expect(inBatch).toEqual([undefined, true, false]);
       const switched = mounted.seen.length;
       await until(() => expect(mounted.text()).toBe('t1b t2b t3b'));
@@ -245,7 +276,10 @@ export function sessionScenarios(reader: SessionReader): void {
       await until(() => expect(mounted.text()).toBe('t1a t2a'));
       a.server.delay = () => 40;
       a.server.revise('A');
-      const refetched = refetch(list).then(() => 'resolved', (error: unknown) => error);
+      const refetched = refetch(list).then(
+        () => 'resolved',
+        (error: unknown) => error,
+      );
       await until(() => expect(a.server.requests).toHaveLength(2));
       await reader.change(() => void (session.value = b.client));
       await expect(refetched).resolves.toMatchObject({ name: 'AbortError' });
@@ -264,7 +298,15 @@ export function sessionScenarios(reader: SessionReader): void {
       await until(() => expect(mounted.text()).toBe('t1a t2a'));
       a.server.delay = (_number, variables) => ('text' in variables ? 40 : 5);
       let done!: Promise<unknown>;
-      await reader.change(() => void (done = api.mutation(rename, 'renameTodo', { id: 't1', text: 'renamed' }, { optimistic: { id: 't1', text: 'optimistic' } })));
+      await reader.change(
+        () =>
+          void (done = api.mutation(
+            rename,
+            'renameTodo',
+            { id: 't1', text: 'renamed' },
+            { optimistic: { id: 't1', text: 'optimistic' } },
+          )),
+      );
       await until(() => expect(mounted.text()).toBe('optimistic t2a'));
       await reader.change(() => void (session.value = b.client));
       const switched = mounted.seen.length;
@@ -274,7 +316,9 @@ export function sessionScenarios(reader: SessionReader): void {
       await until(() => expect(mounted.text()).toBe('t1b t2b'));
       await sleep(30);
       expect(mounted.text()).toBe('t1b t2b');
-      expect(mounted.seen.slice(switched).filter((value) => fromA(value) || /optimistic|renamed/.test(value))).toEqual([]);
+      expect(mounted.seen.slice(switched).filter((value) => fromA(value) || /optimistic|renamed/.test(value))).toEqual(
+        [],
+      );
       expect(b.server.requests.map((request) => request.operation)).toEqual(['session_todosQuery']);
       await mounted.unmount();
     });
@@ -286,7 +330,14 @@ export function sessionScenarios(reader: SessionReader): void {
       await until(() => expect(mounted.text()).toBe('t1a t2a'));
       await reader.change(() => void (session.value = b.client));
       await until(() => expect(mounted.text()).toBe('t1b t2b'));
-      await reader.change(() => a.pushLate({ todos_1: [{ __typename: 'Todo', id: 't1', text: 'late' }, { __typename: 'Todo', id: 't2', text: 'late' }] }));
+      await reader.change(() =>
+        a.pushLate({
+          todos_1: [
+            { __typename: 'Todo', id: 't1', text: 'late' },
+            { __typename: 'Todo', id: 't2', text: 'late' },
+          ],
+        }),
+      );
       await sleep(20);
       expect(mounted.text()).toBe('t1b t2b');
       expect(mounted.seen.filter((value) => value.includes('late'))).toEqual([]);
@@ -302,16 +353,20 @@ export function sessionScenarios(reader: SessionReader): void {
       await sleep(10);
       expect(a.server.requests).toHaveLength(0);
       let inBatch: unknown[] = [];
-      await reader.change(() => batch(() => {
-        session.value = a.client;
-        inBatch = [list.data.value, list.loading.value];
-      }));
+      await reader.change(() =>
+        batch(() => {
+          session.value = a.client;
+          inBatch = [list.data.value, list.loading.value];
+        }),
+      );
       expect(inBatch).toEqual([undefined, true]);
       await until(() => expect(mounted.text()).toBe('t1a t2a'));
-      await reader.change(() => batch(() => {
-        session.value = null;
-        inBatch = [list.data.value, list.loading.value, list.error.value];
-      }));
+      await reader.change(() =>
+        batch(() => {
+          session.value = null;
+          inBatch = [list.data.value, list.loading.value, list.error.value];
+        }),
+      );
       expect(inBatch).toEqual([undefined, false, undefined]);
       await until(() => expect(mounted.text()).toBe('Signed out'));
       expect(a.server.requests).toHaveLength(1);
@@ -321,7 +376,7 @@ export function sessionScenarios(reader: SessionReader): void {
       await mounted.unmount();
     });
 
-    it('the first account, the second, the first again: the first one\'s cache is used again', async () => {
+    it("the first account, the second, the first again: the first one's cache is used again", async () => {
       const { a, b, session, api } = signedIn();
       const list = api.live(todos, 2);
       const mounted = await reader.mount(view(list));
@@ -341,17 +396,23 @@ export function sessionScenarios(reader: SessionReader): void {
       const { b, session, api } = signedIn();
       const list = api.live(todos, 2);
       const first = api.live(firstTodo);
-      const both = computed(() => `${texts(list.data.value) ?? '-'} | ${(first.data.value as Todo | undefined)?.text ?? '-'}`);
+      const both = computed(
+        () => `${texts(list.data.value) ?? '-'} | ${(first.data.value as Todo | undefined)?.text ?? '-'}`,
+      );
       const mounted = await reader.mount(() => both.value);
       await until(() => expect(mounted.text()).toBe('t1a t2a | t1a'));
       // A computed nobody watches, too.
-      const unwatched = computed(() => `${texts(list.data.value) ?? '-'} | ${(first.data.value as Todo | undefined)?.text ?? '-'}`);
+      const unwatched = computed(
+        () => `${texts(list.data.value) ?? '-'} | ${(first.data.value as Todo | undefined)?.text ?? '-'}`,
+      );
       expect(unwatched.value).toBe('t1a t2a | t1a');
       let inBatch: string[] = [];
-      await reader.change(() => batch(() => {
-        session.value = b.client;
-        inBatch = [both.value, unwatched.value];
-      }));
+      await reader.change(() =>
+        batch(() => {
+          session.value = b.client;
+          inBatch = [both.value, unwatched.value];
+        }),
+      );
       expect(inBatch).toEqual(['- | -', '- | -']);
       const switched = mounted.seen.length;
       await until(() => expect(mounted.text()).toBe('t1b t2b | t1b'));
@@ -360,7 +421,7 @@ export function sessionScenarios(reader: SessionReader): void {
       await mounted.unmount();
     });
 
-    it('a live query nothing observes stays lazy, and never hands out the first account\'s data', async () => {
+    it("a live query nothing observes stays lazy, and never hands out the first account's data", async () => {
       const { a, b, session, api } = signedIn();
       await api.fetch(todos, 2);
       const list = api.live(todos, 2);

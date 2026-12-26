@@ -14,7 +14,11 @@ import { createServer, until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
@@ -43,7 +47,8 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
   const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
   const server = createServer(2);
   /** A client of an endpoint of its own per test: the signals of earlier tests hold none of them. */
-  const clientOf = (url: string) => new Client({ url, exchanges: [cacheExchange, fetchExchange], fetch: server.fetch, preferGetMethod: false });
+  const clientOf = (url: string) =>
+    new Client({ url, exchanges: [cacheExchange, fetchExchange], fetch: server.fetch, preferGetMethod: false });
 
   async function show(client: Client) {
     const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
@@ -51,9 +56,21 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     document.body.appendChild(container);
     const root = framework === 'react' ? reactDOM.createRoot(container) : undefined;
     function List() {
-      return jsx('p', null, (bindings.startQuery(definition, 2) as { text: string }[]).map((todo) => todo.text).join(','));
+      return jsx(
+        'p',
+        null,
+        (bindings.startQuery(definition, 2) as { text: string }[]).map((todo) => todo.text).join(','),
+      );
     }
-    const tree = jsx(bindings.Provider, { value: client }, jsx(framework === 'react' ? react.Suspense : (await import('preact/compat')).Suspense, { fallback: 'Loading' }, jsx(List, null)));
+    const tree = jsx(
+      bindings.Provider,
+      { value: client },
+      jsx(
+        framework === 'react' ? react.Suspense : (await import('preact/compat')).Suspense,
+        { fallback: 'Loading' },
+        jsx(List, null),
+      ),
+    );
     if (root) root.render(tree);
     else preact.render(tree, container);
     clear.push(() => {
@@ -64,22 +81,30 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     await until(() => expect(container.textContent).toBe('t1,t2'));
   }
 
-  it('warns once when a component runs on a client of the signal\'s endpoint that is not its value', async () => {
+  it("warns once when a component runs on a client of the signal's endpoint that is not its value", async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const url = `http://localhost/${framework}/same`;
     const current = clientOf(url);
     const stray = clientOf(url);
     const session = signal<Client | null>(current);
     connect(session);
-    clear.push(() => { session.value = null; });
+    clear.push(() => {
+      session.value = null;
+    });
     await show(stray);
     await show(stray);
-    const warnings = warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('connect(signal)'));
+    const warnings = warn.mock.calls
+      .map(([message]) => String(message))
+      .filter((message) => message.includes('connect(signal)'));
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(new RegExp(`WarnTodosQuery starts on client #\\d+ \\(${url}\\), and the signal given to connect\\(signal\\) holds client #\\d+ \\(${url}\\)`));
+    expect(warnings[0]).toMatch(
+      new RegExp(
+        `WarnTodosQuery starts on client #\\d+ \\(${url}\\), and the signal given to connect\\(signal\\) holds client #\\d+ \\(${url}\\)`,
+      ),
+    );
   });
 
-  it('does not warn for the signal\'s value, nor for a second endpoint on purpose', async () => {
+  it("does not warn for the signal's value, nor for a second endpoint on purpose", async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const current = clientOf(`http://localhost/${framework}/users`);
     const session = signal<Client | null>(current);
@@ -89,13 +114,17 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     const billing = clientOf(`http://localhost/${framework}/billing`);
     const other = signal<Client | null>(billing);
     connect(other);
-    clear.push(() => { other.value = null; });
+    clear.push(() => {
+      other.value = null;
+    });
     await show(billing);
     // A client of an endpoint no signal holds.
     await show(clientOf(`http://localhost/${framework}/public`));
     // Signed out: no client to compare with.
     session.value = null;
     await show(clientOf(`http://localhost/${framework}/users`));
-    expect(warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('connect(signal)'))).toEqual([]);
+    expect(
+      warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('connect(signal)')),
+    ).toEqual([]);
   });
 });

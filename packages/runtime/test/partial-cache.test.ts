@@ -17,11 +17,20 @@ interface Todo {
   price?: string | null;
 }
 
-const query = (name: string, document: string): OperationArtifact => ({ kind: 'query', name, id: name, document, typenames: ['Todo'] });
+const query = (name: string, document: string): OperationArtifact => ({
+  kind: 'query',
+  name,
+  id: name,
+  document,
+  typenames: ['Todo'],
+});
 
 /** `defineQuery((query, limit: number) => query.todos({ limit }))`, read for `text`. */
 const todos: CompiledDefinition = {
-  artifact: query('queries_todosQuery', 'query queries_todosQuery($limit: Int) { todos_1: todos(limit: $limit) { __typename id text } }'),
+  artifact: query(
+    'queries_todosQuery',
+    'query queries_todosQuery($limit: Int) { todos_1: todos(limit: $limit) { __typename id text } }',
+  ),
   arity: 1,
   variables: (limit) => [{ limit }, limit],
   read: (data) => (data as { todos_1: Todo[] }).todos_1,
@@ -29,13 +38,17 @@ const todos: CompiledDefinition = {
 
 /** The same list read for `price({ currency: 'EUR' })` too: a warm cache has it only in part. */
 const prices: CompiledDefinition = {
-  artifact: query('queries_pricesQuery', 'query queries_pricesQuery($limit: Int) { todos_1: todos(limit: $limit) { __typename id text price(currency: "EUR") } }'),
+  artifact: query(
+    'queries_pricesQuery',
+    'query queries_pricesQuery($limit: Int) { todos_1: todos(limit: $limit) { __typename id text price(currency: "EUR") } }',
+  ),
   arity: 1,
   variables: (limit) => [{ limit }, limit],
   read: (data) => (data as { todos_1: Todo[] }).todos_1,
 };
 
-const shown = (list: unknown) => (list as Todo[] | undefined)?.map((todo) => `${todo.text}=${todo.price ?? '-'}`).join(',');
+const shown = (list: unknown) =>
+  (list as Todo[] | undefined)?.map((todo) => `${todo.text}=${todo.price ?? '-'}`).join(',');
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A client with a schema-aware Graphcache that has `todos(limit: 2)` read for `text`. */
@@ -70,7 +83,9 @@ describe('a definition a schema-aware Graphcache has only in part', () => {
     const stop = connectCore(client).watch(prices, 2, (state: WatchState<unknown>) => states.push(state));
     await until(() => expect(shown(states.at(-1)?.data)).toBe('t1=1 EUR,t2=2 EUR'));
     stop();
-    expect(states.filter((state) => state.data !== undefined).map((state) => shown(state.data))).toEqual(states.filter((state) => state.data !== undefined).map(() => 't1=1 EUR,t2=2 EUR'));
+    expect(states.filter((state) => state.data !== undefined).map((state) => shown(state.data))).toEqual(
+      states.filter((state) => state.data !== undefined).map(() => 't1=1 EUR,t2=2 EUR'),
+    );
   });
 
   it('api.watch reports the failure of its request, with no data', async () => {

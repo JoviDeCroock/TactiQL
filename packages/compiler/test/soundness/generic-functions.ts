@@ -8,30 +8,68 @@ export function genericFunctions(suite: Suite): void {
   const { compile, documents, errors, failures, flat, run, staleReads } = suite;
 
   it('follows what a generic function returns of a callback it is given, wherever the callback sits', async () => {
-    for (const name of ['Direct', 'Property', 'PropertySync', 'Destructured', 'Bracket', 'Method', 'Shorthand', 'Declared', 'Nested', 'Element', 'Either']) {
+    for (const name of [
+      'Direct',
+      'Property',
+      'PropertySync',
+      'Destructured',
+      'Bracket',
+      'Method',
+      'Shorthand',
+      'Declared',
+      'Nested',
+      'Element',
+      'Either',
+    ]) {
       expect([name, (await run('heldCallbacks.ts', name)).value]).toEqual([name, 'todo 2']);
     }
     // A callback whose code is out of sight, or a function that is not generic in what it returns.
-    expect(errors('heldCallbackErrors.ts')).toEqual(['15:10 TACTIQL1001', '19:10 TACTIQL1001', '23:10 TACTIQL1001', '29:10 TACTIQL1001']);
+    expect(errors('heldCallbackErrors.ts')).toEqual([
+      '15:10 TACTIQL1001',
+      '19:10 TACTIQL1001',
+      '23:10 TACTIQL1001',
+      '29:10 TACTIQL1001',
+    ]);
     // (Out of sight, passed on: write the function in sight. Was the fallback, "Receive the data as a parameter".)
-    expect(failures(compile('heldCallbackErrors.ts').diagnostics).filter((diagnostic) => diagnostic.line < 29).map((diagnostic) => diagnostic.recipe))
-      .toEqual(Array(3).fill('write-the-function-inline'));
+    expect(
+      failures(compile('heldCallbackErrors.ts').diagnostics)
+        .filter((diagnostic) => diagnostic.line < 29)
+        .map((diagnostic) => diagnostic.recipe),
+    ).toEqual(Array(3).fill('write-the-function-inline'));
   });
 
   it('reads a parameter typed by the plain values it reads as the data handed to it, or at the type the call names', async () => {
     // Was nothing: `formatAll<{ text: string }>(formats, todo)` selected no field of what it names, and a function typed
     // `(t: { text: string })` given todos where the place passes them read nothing of them.
-    for (const [name, value] of [['StructExplicitLiteral', 'todo 2'], ['StructExplicitInterface', 'user 2'], ['StructAlongside', 'todo 2'],
-      ['StructBound', 'user 2'], ['StructListItem', 'todo 2 true'],
-      ['StructListNested', 'user 2'], ['StructListFilter', '1'], ['StructMethodSignature', 'todo 2']] as const) {
+    for (const [name, value] of [
+      ['StructExplicitLiteral', 'todo 2'],
+      ['StructExplicitInterface', 'user 2'],
+      ['StructAlongside', 'todo 2'],
+      ['StructBound', 'user 2'],
+      ['StructListItem', 'todo 2 true'],
+      ['StructListNested', 'user 2'],
+      ['StructListFilter', '1'],
+      ['StructMethodSignature', 'todo 2'],
+    ] as const) {
       expect([name, (await run('structuralHanded.ts', name)).value]).toEqual([name, value]);
     }
   });
 
   it('follows a method of an object literal handed to a generic function of the project as a function in a property', async () => {
     // Was TACTIQL1020 at each (and for `McStructural`, typed by the plain values it reads, nothing read and nothing said).
-    for (const name of ['McExplicit', 'McInferred', 'McAsync', 'McGenerator', 'McAsyncGenerator', 'McComputed', 'McNested', 'McHeld',
-      'McPassedOn', 'McStructural', 'McGetter']) {
+    for (const name of [
+      'McExplicit',
+      'McInferred',
+      'McAsync',
+      'McGenerator',
+      'McAsyncGenerator',
+      'McComputed',
+      'McNested',
+      'McHeld',
+      'McPassedOn',
+      'McStructural',
+      'McGetter',
+    ]) {
       expect([name, (await run('methodCallbacks.ts', name)).value]).toEqual([name, 'todo 2']);
     }
   });
@@ -51,16 +89,38 @@ export function genericFunctions(suite: Suite): void {
     // Each function returns the value as the place it was handed to holds it; the
     // test reads `text` from it, out of the compiler's sight, through the guard.
     const positions = [
-      'Annotation', 'Return', 'ArrowBody', 'Cast', 'Satisfies', 'ObjectMember', 'ShorthandMember', 'ArrayElement',
-      'ArraySpread', 'CallArgument', 'NewArgument', 'Assignment', 'ParameterDefault', 'BindingDefault', 'Yield',
-      'Await', 'Union', 'IndexSignature', 'NumericIndex', 'PatternIndex', 'Computed', 'ComputedSpread', 'Bracket',
+      'Annotation',
+      'Return',
+      'ArrowBody',
+      'Cast',
+      'Satisfies',
+      'ObjectMember',
+      'ShorthandMember',
+      'ArrayElement',
+      'ArraySpread',
+      'CallArgument',
+      'NewArgument',
+      'Assignment',
+      'ParameterDefault',
+      'BindingDefault',
+      'Yield',
+      'Await',
+      'Union',
+      'IndexSignature',
+      'NumericIndex',
+      'PatternIndex',
+      'Computed',
+      'ComputedSpread',
+      'Bracket',
     ];
     for (const position of positions) {
       const { value } = await run('sinks.ts', position);
       expect([position, (value as { text: string }).text]).toEqual([position, 'todo 1']);
     }
     const sinks = documents('sinks.ts');
-    expect(Object.keys(sinks).sort()).toEqual([...positions, 'TemplateSpan'].map((name) => `soundness_sinks_${name}Query`).sort());
+    expect(Object.keys(sinks).sort()).toEqual(
+      [...positions, 'TemplateSpan'].map((name) => `soundness_sinks_${name}Query`).sort(),
+    );
     // A template span reads a string, and hands nothing on.
     expect(sinks.soundness_sinks_TemplateSpanQuery).not.toContain('text');
     const jsx = documents('sinksJsx.tsx');
@@ -84,7 +144,11 @@ export function genericFunctions(suite: Suite): void {
     for (const [key, read, args] of keys) {
       for (const source of ['Inline', 'Helper', 'Awaited', 'Spread']) {
         const { value } = await run('structuralKeys.ts', `${key}${source}`, ...args);
-        expect([key, source, (value as Record<string | number, { text: string }>)[read]!.text]).toEqual([key, source, 'todo 1']);
+        expect([key, source, (value as Record<string | number, { text: string }>)[read]!.text]).toEqual([
+          key,
+          source,
+          'todo 1',
+        ]);
       }
     }
     for (const source of ['Inline', 'Helper', 'Awaited', 'Spread']) {
@@ -103,17 +167,31 @@ export function genericFunctions(suite: Suite): void {
 
   it('rejects schema data cast back from a type that says nothing about its fields', () => {
     expect(errors('erased.ts')).toEqual([
-      '17:10 TACTIQL1001', '7:11 TACTIQL1001', '12:11 TACTIQL1001', '34:15 TACTIQL1001', '39:25 TACTIQL1001',
+      '17:10 TACTIQL1001',
+      '7:11 TACTIQL1001',
+      '12:11 TACTIQL1001',
+      '34:15 TACTIQL1001',
+      '39:25 TACTIQL1001',
     ]);
-    expect(compile('erased.ts').diagnostics[1]!.message).toContain('"todo" passes through any here and comes back typed as { text: string; }');
+    expect(compile('erased.ts').diagnostics[1]!.message).toContain(
+      '"todo" passes through any here and comes back typed as { text: string; }',
+    );
     // Object.entries of an alias takes its index-signature overload, so what it and Object.fromEntries give back holds the
     // schema types: still "todo" passing through them and cast back, not "Object.entries(todo)" that cannot be traced.
-    expect(compile('erased.ts').diagnostics[2]!.message).toContain('"todo" passes through Object.entries and Object.fromEntries here and comes back typed as { text: string; }');
+    expect(compile('erased.ts').diagnostics[2]!.message).toContain(
+      '"todo" passes through Object.entries and Object.fromEntries here and comes back typed as { text: string; }',
+    );
     // (Through any or an index signature of any, as through unknown: was the fallback, "Receive the data as a parameter".)
     expect(compile('erased.ts').diagnostics[3]!.message).toContain('A cast hides schema data');
-    expect(compile('erased.ts').diagnostics.map((diagnostic) => diagnostic.recipe)).toEqual(Array(5).fill('drop-the-cast'));
-    expect(compile('erased.ts').operations.find((operation) => operation.name === 'erased_FieldOnlyQuery')!.document).toContain('text');
-    expect(compile('erased.ts').operations.find((operation) => operation.name === 'erased_ScalarFieldQuery')!.document).toContain('text');
+    expect(compile('erased.ts').diagnostics.map((diagnostic) => diagnostic.recipe)).toEqual(
+      Array(5).fill('drop-the-cast'),
+    );
+    expect(
+      compile('erased.ts').operations.find((operation) => operation.name === 'erased_FieldOnlyQuery')!.document,
+    ).toContain('text');
+    expect(
+      compile('erased.ts').operations.find((operation) => operation.name === 'erased_ScalarFieldQuery')!.document,
+    ).toContain('text');
   });
 
   it("follows a function of the project named as a render hook for what its code does, not as React's hook", () => {
@@ -121,16 +199,29 @@ export function genericFunctions(suite: Suite): void {
     // its function returns, was taken for what the function returns, and what its readers read was in no query (no author).
     const sent = documents('ownRenderHooks.tsx');
     for (const name of ['OwnHookHeld', 'OwnHookStraight']) {
-      expect([name, flat(sent[`ownRenderHooks_${name}Query`]!)]).toEqual([name, expect.stringMatching(/on Todo \{ __typename author \{ __typename name \} \}/)]);
+      expect([name, flat(sent[`ownRenderHooks_${name}Query`]!)]).toEqual([
+        name,
+        expect.stringMatching(/on Todo \{ __typename author \{ __typename name \} \}/),
+      ]);
     }
   });
 
   it('classifies a library hook and a built-in mutator however the callee is written', () => {
     // Callee syntax: by name, a dot, a literal or template key, a key the checker knows,
     // a const alias, an alias of a key, a destructured binding.
-    const syntaxes = ['Direct', 'Namespace', 'Bracket', 'TemplateKey', 'ConstKey', 'ConstAlias', 'AliasOfKey', 'Destructured'];
+    const syntaxes = [
+      'Direct',
+      'Namespace',
+      'Bracket',
+      'TemplateKey',
+      'ConstKey',
+      'ConstAlias',
+      'AliasOfKey',
+      'Destructured',
+    ];
     const { diagnostics, operations } = compile('rendersSyntax.ts');
-    const document = (name: string) => operations.find((operation) => operation.name === `rendersSyntax_${name}Query`)!.document;
+    const document = (name: string) =>
+      operations.find((operation) => operation.name === `rendersSyntax_${name}Query`)!.document;
     for (const syntax of syntaxes) {
       // What is read from an earlier render's value is fetched whatever the condition of the read:
       // a deferred value, and state given the query's data in its component.
@@ -153,9 +244,13 @@ export function genericFunctions(suite: Suite): void {
     // Through an async wrapper that awaits what the callback returns.
     expect((await run('factories.ts', 'AsyncFactory')).value).toBe('todo 2');
     expect(errors('factoryErrors.ts')).toEqual(['10:10 TACTIQL1001']);
-    expect(compile('factoryErrors.ts').diagnostics[0]!.message).toContain('"make" is a function whose code the compiler cannot see');
+    expect(compile('factoryErrors.ts').diagnostics[0]!.message).toContain(
+      '"make" is a function whose code the compiler cannot see',
+    );
     expect(compile('factoryErrors.ts').diagnostics[0]!.recipe).toBe('write-the-function-inline');
-    expect(documents('factoriesJsx.tsx').factoriesJsx_PropFactoryQuery!.replace(/\s+/g, ' ')).toContain('todo(id: "2") { __typename text }');
+    expect(documents('factoriesJsx.tsx').factoriesJsx_PropFactoryQuery!.replace(/\s+/g, ' ')).toContain(
+      'todo(id: "2") { __typename text }',
+    );
   });
 
   it('fetches what callbacks read of the data the function they are passed to calls them with', async () => {
@@ -176,7 +271,17 @@ export function genericFunctions(suite: Suite): void {
   });
 
   it('finds a callback in an object however the object is written, and only the one that runs', async () => {
-    for (const fn of ['Held', 'Method', 'Getter', 'ComputedKey', 'SpreadConst', 'Overridden', 'OverriddenBySpread', 'Member', 'TupleSpread']) {
+    for (const fn of [
+      'Held',
+      'Method',
+      'Getter',
+      'ComputedKey',
+      'SpreadConst',
+      'Overridden',
+      'OverriddenBySpread',
+      'Member',
+      'TupleSpread',
+    ]) {
       expect([fn, (await run('callbackObjects.ts', fn)).value]).toEqual([fn, 'todo 1']);
     }
     // Every argument a spread hands the callback, after an explicit one or as a list.
@@ -212,7 +317,9 @@ export function genericFunctions(suite: Suite): void {
       '53:10 TACTIQL1085',
     ]);
     // Each names what gives the data the type it cannot be.
-    const messages = compile('narrowedTypeErrors.ts').diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1085').map((diagnostic) => diagnostic.message);
+    const messages = compile('narrowedTypeErrors.ts')
+      .diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1085')
+      .map((diagnostic) => diagnostic.message);
     expect(messages[0]).toContain('a check that narrows "todo" gives it a type it cannot be');
     expect(messages[4]).toContain('the declared type of "props.todo" (Todo & { name: string; })');
     expect(messages[5]).toContain('the declared return type of "lie" (User)');
@@ -221,7 +328,9 @@ export function genericFunctions(suite: Suite): void {
   it('names a context made inside a function of the project where what it gives or is given is not followed', () => {
     expect(errors('contextFactoryErrors.tsx')).toEqual(['19:14 TACTIQL1001', '24:11 TACTIQL1055']);
     for (const diagnostic of compile('contextFactoryErrors.tsx').diagnostics) {
-      expect(diagnostic.message).toContain('is made by "createSafeContext" (`createSafeContext<Todo>()`), which makes a context inside a function');
+      expect(diagnostic.message).toContain(
+        'is made by "createSafeContext" (`createSafeContext<Todo>()`), which makes a context inside a function',
+      );
     }
   });
 
@@ -230,7 +339,7 @@ export function genericFunctions(suite: Suite): void {
     expect((await run('redeclared.ts', 'RedeclaredInLoop')).value).toBe('todo 3');
   });
 
-  it("follows what a generic hook computes with useMemo from what it is given, and says a memo whose dependencies leave it out", async () => {
+  it('follows what a generic hook computes with useMemo from what it is given, and says a memo whose dependencies leave it out', async () => {
     expect((await run('genericHooks.ts', 'HookSorted')).value).toEqual(['user 1', 'user 2', 'user 3']);
     expect((await run('genericHooks.ts', 'HookFiltered')).value).toEqual([false, false]);
     expect((await run('genericHooks.ts', 'HookParts')).value).toEqual([['todo 2'], 'user 1', 1]);
@@ -246,7 +355,14 @@ export function genericFunctions(suite: Suite): void {
     expect((await run('connectionHelpers.ts', 'HelpedPage')).value).toEqual([['todo 1', 'todo 2'], 2]);
     expect(errors('connectionHelpers.ts')).toEqual([]);
     expect(errors('connectionHelpersErrors.ts')).toEqual([
-      '39:74 TACTIQL1001', '42:120 TACTIQL1001', '45:74 TACTIQL1001', '48:77 TACTIQL1001', '51:76 TACTIQL1001', '54:20 TACTIQL1007', '30:3 TACTIQL1007', '60:23 TACTIQL1007',
+      '39:74 TACTIQL1001',
+      '42:120 TACTIQL1001',
+      '45:74 TACTIQL1001',
+      '48:77 TACTIQL1001',
+      '51:76 TACTIQL1001',
+      '54:20 TACTIQL1007',
+      '30:3 TACTIQL1007',
+      '60:23 TACTIQL1007',
     ]);
   });
 }

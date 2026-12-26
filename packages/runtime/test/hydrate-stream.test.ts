@@ -31,7 +31,9 @@ vi.mock('@tactiql/runtime/insert-html', async () => {
   return { Inserting, useInsertHTML: () => useContext(Inserting) };
 });
 // @ts-expect-error: only the mock above has it.
-const { Inserting } = (await import('@tactiql/runtime/insert-html')) as { Inserting: import('react').Context<((render: () => unknown) => void) | undefined> };
+const { Inserting } = (await import('@tactiql/runtime/insert-html')) as {
+  Inserting: import('react').Context<((render: () => unknown) => void) | undefined>;
+};
 
 const definition: CompiledDefinition = {
   arity: 1,
@@ -53,7 +55,10 @@ function List({ limit }: { limit: number }) {
 
 /** The browser's config of the boundary: the server's client fetches its `serverUrl`. */
 const config: BrowserClientConfig = { url: '/graphql', serverUrl: 'http://localhost/graphql', preferGetMethod: false };
-const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+const caches = [
+  ['document cache', () => cacheExchange],
+  ['Graphcache', () => graphcache()],
+] as const;
 
 /** Renders a tree as one request of a server: its HTML, and the scripts its inserted HTML sent. */
 function renderRequest(tree: ReactNode): Promise<{ html: string; scripts: string[] }> {
@@ -84,7 +89,11 @@ function renderRequest(tree: ReactNode): Promise<{ html: string; scripts: string
 }
 
 const boundary = (client: Client | undefined, limit: number) => {
-  const below = createElement(HydrateClient, { config, results: {}, sentAt: Date.now() }, createElement(Suspense, { fallback: 'loading' }, createElement(List, { limit })));
+  const below = createElement(
+    HydrateClient,
+    { config, results: {}, sentAt: Date.now() },
+    createElement(Suspense, { fallback: 'loading' }, createElement(List, { limit })),
+  );
   return client ? createElement(Provider, { value: client }, below) : below;
 };
 
@@ -94,19 +103,27 @@ const streamed: Record<string, string[]> = {};
 afterEach(() => vi.restoreAllMocks());
 
 describe('on the server', () => {
-  it.each(caches)('a client from a urql Provider made by connect(options): the script sends its result, named for the boundary\'s tab (%s)', async (name, cache) => {
-    const server = createServer();
-    const client = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false, exchanges: [cache(), fetchExchange] }).client;
-    const { html, scripts } = await renderRequest(boundary(client, 1));
-    expect(html).toContain('<p>t1</p>');
-    expect(server.requests).toHaveLength(1);
-    expect(scripts).toHaveLength(1);
-    expect(scripts[0]).toContain(`"tab":${JSON.stringify(tabId(config))}`);
-    expect(scripts[0]).toContain('t1');
-    streamed[`provider ${name}`] = scripts;
-  });
+  it.each(caches)(
+    "a client from a urql Provider made by connect(options): the script sends its result, named for the boundary's tab (%s)",
+    async (name, cache) => {
+      const server = createServer();
+      const client = connect({
+        url: 'http://localhost/graphql',
+        fetch: server.fetch,
+        preferGetMethod: false,
+        exchanges: [cache(), fetchExchange],
+      }).client;
+      const { html, scripts } = await renderRequest(boundary(client, 1));
+      expect(html).toContain('<p>t1</p>');
+      expect(server.requests).toHaveLength(1);
+      expect(scripts).toHaveLength(1);
+      expect(scripts[0]).toContain(`"tab":${JSON.stringify(tabId(config))}`);
+      expect(scripts[0]).toContain('t1');
+      streamed[`provider ${name}`] = scripts;
+    },
+  );
 
-  it('the tab\'s client for the config (no Provider) streams as before', async () => {
+  it("the tab's client for the config (no Provider) streams as before", async () => {
     const server = createServer();
     const fetchBefore = globalThis.fetch;
     globalThis.fetch = server.fetch as typeof fetch;
@@ -120,25 +137,41 @@ describe('on the server', () => {
     }
   });
 
-  it.each(caches)('two renders at once, each with its own Provider client: each script holds its own render\'s result only (%s)', async (_name, cache) => {
-    const first = createServer();
-    const second = createServer();
-    second.revise(' (second)');
-    const held = gate();
-    first.delay = () => 0;
-    const slowFetch: typeof fetch = async (url, init) => (await held.promise, first.fetch(url as string, init as RequestInit));
-    const one = connect({ url: 'http://localhost/graphql', fetch: slowFetch, preferGetMethod: false, exchanges: [cache(), fetchExchange] }).client;
-    const two = connect({ url: 'http://localhost/graphql', fetch: second.fetch, preferGetMethod: false, exchanges: [cache(), fetchExchange] }).client;
-    const pendingOne = renderRequest(boundary(one, 1));
-    const pendingTwo = renderRequest(boundary(two, 1));
-    const doneTwo = await pendingTwo;
-    held.release();
-    const doneOne = await pendingOne;
-    expect(doneOne.html).toContain('<p>t1</p>');
-    expect(doneTwo.html).toContain('<p>t1 (second)</p>');
-    expect(doneOne.scripts.join()).not.toContain('(second)');
-    expect(doneTwo.scripts.join()).toContain('(second)');
-  });
+  it.each(caches)(
+    "two renders at once, each with its own Provider client: each script holds its own render's result only (%s)",
+    async (_name, cache) => {
+      const first = createServer();
+      const second = createServer();
+      second.revise(' (second)');
+      const held = gate();
+      first.delay = () => 0;
+      const slowFetch: typeof fetch = async (url, init) => (
+        await held.promise,
+        first.fetch(url as string, init as RequestInit)
+      );
+      const one = connect({
+        url: 'http://localhost/graphql',
+        fetch: slowFetch,
+        preferGetMethod: false,
+        exchanges: [cache(), fetchExchange],
+      }).client;
+      const two = connect({
+        url: 'http://localhost/graphql',
+        fetch: second.fetch,
+        preferGetMethod: false,
+        exchanges: [cache(), fetchExchange],
+      }).client;
+      const pendingOne = renderRequest(boundary(one, 1));
+      const pendingTwo = renderRequest(boundary(two, 1));
+      const doneTwo = await pendingTwo;
+      held.release();
+      const doneOne = await pendingOne;
+      expect(doneOne.html).toContain('<p>t1</p>');
+      expect(doneTwo.html).toContain('<p>t1 (second)</p>');
+      expect(doneOne.scripts.join()).not.toContain('(second)');
+      expect(doneTwo.scripts.join()).toContain('(second)');
+    },
+  );
 
   it('a client made once for every render (module level): from its second request on, each renders from a client of its own and streams only its own results, said once', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -181,7 +214,11 @@ describe('in the browser', () => {
     const { Window } = await import('happy-dom');
     const window = new Window({ url: 'http://localhost/' });
     for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-      Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+      Object.defineProperty(globalThis, key, {
+        value: key === 'window' ? window : window[key],
+        configurable: true,
+        writable: true,
+      });
     }
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     React = await import('react');
@@ -200,13 +237,18 @@ describe('in the browser', () => {
     expect(scripts).toBeDefined();
     // A page of its own that runs its scripts, as a browser does (the window is the scripts' global).
     const { Window } = await import('happy-dom');
-    const page = new Window({ url: 'http://localhost/', settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true } });
+    const page = new Window({
+      url: 'http://localhost/',
+      settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true },
+    });
     try {
       const element = page.document.createElement('script');
       element.textContent = scripts![0]!;
       page.document.body.appendChild(element);
       // The scripts' global (symbol-keyed members are not mirrored onto the Window object).
-      const list = (page as unknown as { eval(code: string): unknown }).eval('globalThis[Symbol.for("tactiql.streamed")]') as { results: Record<string, unknown> }[] | undefined;
+      const list = (page as unknown as { eval(code: string): unknown }).eval(
+        'globalThis[Symbol.for("tactiql.streamed")]',
+      ) as { results: Record<string, unknown> }[] | undefined;
       expect(list).toHaveLength(1);
       expect(JSON.stringify(list![0]!.results)).toContain('t1');
       expect(element.isConnected).toBe(false);
@@ -216,19 +258,27 @@ describe('in the browser', () => {
     }
   });
 
-  it.each(caches)('a Provider client under <Hydrate> reads what the server streamed for the boundary, without asking again (%s)', async (name, cache) => {
-    const scripts = streamed[`provider ${name}`];
-    expect(scripts).toBeDefined();
-    for (const script of scripts!) new Function(script)();
-    const server = createServer();
-    const client = connect({ url: '/graphql', fetch: server.fetch, preferGetMethod: false, exchanges: [cache(), fetchExchange] }).client;
-    const { container, root } = await render(boundary(client, 1));
-    expect(container.textContent).toBe('t1');
-    expect(server.requests).toEqual([]);
-    await React.act(async () => root.unmount());
-  });
+  it.each(caches)(
+    'a Provider client under <Hydrate> reads what the server streamed for the boundary, without asking again (%s)',
+    async (name, cache) => {
+      const scripts = streamed[`provider ${name}`];
+      expect(scripts).toBeDefined();
+      for (const script of scripts!) new Function(script)();
+      const server = createServer();
+      const client = connect({
+        url: '/graphql',
+        fetch: server.fetch,
+        preferGetMethod: false,
+        exchanges: [cache(), fetchExchange],
+      }).client;
+      const { container, root } = await render(boundary(client, 1));
+      expect(container.textContent).toBe('t1');
+      expect(server.requests).toEqual([]);
+      await React.act(async () => root.unmount());
+    },
+  );
 
-  it('the tab\'s client reads what was streamed for it, as before', async () => {
+  it("the tab's client reads what was streamed for it, as before", async () => {
     for (const script of streamed.tab!) new Function(script)();
     const server = createServer();
     const fetchBefore = globalThis.fetch;

@@ -48,7 +48,9 @@ export function connectScenarios(view: View, bindings: Bindings): void {
   /** A client whose every query operation's request key is recorded. */
   const recorded = (server: ReturnType<typeof createServer>) => {
     const keys: number[] = [];
-    const client = server.client(true, [mapExchange({ onOperation: (operation) => void (operation.kind === 'query' && keys.push(operation.key)) })]);
+    const client = server.client(true, [
+      mapExchange({ onOperation: (operation) => void (operation.kind === 'query' && keys.push(operation.key)) }),
+    ]);
     return { client, keys };
   };
 
@@ -59,21 +61,24 @@ export function connectScenarios(view: View, bindings: Bindings): void {
     fallbacks = 0;
   });
 
-  it.each(['cache-first', 'network-only', 'cache-and-network'])('renders a preloaded definition (%s) with one request and no fallback', async (policy) => {
-    const server = createServer();
-    const { client, keys } = recorded(server);
-    const api = connect(client);
-    const arg = ++limit;
-    await api.preload(todos, arg);
-    expect(server.requests).toEqual([{ operation: 'queries_todosQuery', variables: { limit: arg } }]);
-    view.render(app(client, h(List, { limit: arg, policy })));
-    await until(() => expect(view.text()).toBe('t1 t2 t3 t4 t5 t6 t7'));
-    expect(fallbacks).toBe(0);
-    // A preload and a render ask for the same request: the same key.
-    expect(new Set(keys).size).toBe(1);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(server.requests.length).toBe(1);
-  });
+  it.each(['cache-first', 'network-only', 'cache-and-network'])(
+    'renders a preloaded definition (%s) with one request and no fallback',
+    async (policy) => {
+      const server = createServer();
+      const { client, keys } = recorded(server);
+      const api = connect(client);
+      const arg = ++limit;
+      await api.preload(todos, arg);
+      expect(server.requests).toEqual([{ operation: 'queries_todosQuery', variables: { limit: arg } }]);
+      view.render(app(client, h(List, { limit: arg, policy })));
+      await until(() => expect(view.text()).toBe('t1 t2 t3 t4 t5 t6 t7'));
+      expect(fallbacks).toBe(0);
+      // A preload and a render ask for the same request: the same key.
+      expect(new Set(keys).size).toBe(1);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(server.requests.length).toBe(1);
+    },
+  );
 
   it('uses a preload whose argument is built in another order or with undefined members: one request, no warning', async () => {
     const server = createServer();
@@ -107,7 +112,9 @@ export function connectScenarios(view: View, bindings: Bindings): void {
       view.render(app(client, h(List, { limit: arg + 1000 })));
       await until(() => expect(server.requests.length).toBe(2));
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn.mock.calls[0]![0]).toMatch(/^tactiql: queries_todosQuery renders with another value of \$limit than a preload of it \d+ ms before that nothing has used: this render sends a second request\./);
+      expect(warn.mock.calls[0]![0]).toMatch(
+        /^tactiql: queries_todosQuery renders with another value of \$limit than a preload of it \d+ ms before that nothing has used: this render sends a second request\./,
+      );
       // The names, not the values: a value may be a visitor's token, and a server's console is its logs.
       expect(warn.mock.calls[0]![0]).not.toContain(`${arg + 1000}`);
       expect(warn.mock.calls[0]![0]).not.toContain('{"limit"');
@@ -156,45 +163,60 @@ export function connectScenarios(view: View, bindings: Bindings): void {
     await new Promise((resolve) => setTimeout(resolve, 30));
   };
 
-  it.each(['network-only', 'cache-and-network'])('uses a preload the cache answered for the first %s render', async (policy) => {
-    const server = createServer();
-    const client = server.client();
-    const api = connect(client);
-    const arg = ++limit;
-    await api.fetch(todos, arg);
-    await api.preload(todos, arg);
-    expect(server.requests.length).toBe(1);
-    server.revise('!');
-    view.render(app(client, h(List, { limit: arg, policy })));
-    await settles('t1 t2 t3 t4 t5 t6 t7');
-    expect(server.requests.length).toBe(1);
-    expect(fallbacks).toBe(0);
-  });
+  it.each(['network-only', 'cache-and-network'])(
+    'uses a preload the cache answered for the first %s render',
+    async (policy) => {
+      const server = createServer();
+      const client = server.client();
+      const api = connect(client);
+      const arg = ++limit;
+      await api.fetch(todos, arg);
+      await api.preload(todos, arg);
+      expect(server.requests.length).toBe(1);
+      server.revise('!');
+      view.render(app(client, h(List, { limit: arg, policy })));
+      await settles('t1 t2 t3 t4 t5 t6 t7');
+      expect(server.requests.length).toBe(1);
+      expect(fallbacks).toBe(0);
+    },
+  );
 
-  it.each(['network-only', 'cache-and-network'] as const)('uses a preload when %s is the client default rather than the call', async (policy) => {
-    const server = createServer();
-    const client = new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, fetchExchange], requestPolicy: policy as RequestPolicy, fetch: server.fetch, preferGetMethod: false });
-    const arg = ++limit;
-    await connect(client).preload(todos, arg);
-    server.revise('!');
-    view.render(app(client, h(List, { limit: arg })));
-    await settles('t1 t2 t3 t4 t5 t6 t7');
-    expect(server.requests.length).toBe(1);
-    expect(fallbacks).toBe(0);
-  });
+  it.each(['network-only', 'cache-and-network'] as const)(
+    'uses a preload when %s is the client default rather than the call',
+    async (policy) => {
+      const server = createServer();
+      const client = new Client({
+        url: 'http://localhost/graphql',
+        exchanges: [cacheExchange, fetchExchange],
+        requestPolicy: policy as RequestPolicy,
+        fetch: server.fetch,
+        preferGetMethod: false,
+      });
+      const arg = ++limit;
+      await connect(client).preload(todos, arg);
+      server.revise('!');
+      view.render(app(client, h(List, { limit: arg })));
+      await settles('t1 t2 t3 t4 t5 t6 t7');
+      expect(server.requests.length).toBe(1);
+      expect(fallbacks).toBe(0);
+    },
+  );
 
-  it.each(['cache-first', 'network-only', 'cache-and-network'])('does not keep a preload with partial data and errors: a %s render asks again', async (policy) => {
-    const server = createServer();
-    server.partialFailure = true;
-    const client = server.client();
-    const arg = ++limit;
-    await connect(client).preload(todos, arg);
-    server.partialFailure = false;
-    view.render(app(client, h(List, { limit: arg, policy })));
-    await settles('t1 t2 t3 t4 t5 t6 t7');
-    // React's Suspense asks twice on a network-only first load: at least once more.
-    expect(server.requests.length).toBeGreaterThan(1);
-  });
+  it.each(['cache-first', 'network-only', 'cache-and-network'])(
+    'does not keep a preload with partial data and errors: a %s render asks again',
+    async (policy) => {
+      const server = createServer();
+      server.partialFailure = true;
+      const client = server.client();
+      const arg = ++limit;
+      await connect(client).preload(todos, arg);
+      server.partialFailure = false;
+      view.render(app(client, h(List, { limit: arg, policy })));
+      await settles('t1 t2 t3 t4 t5 t6 t7');
+      // React's Suspense asks twice on a network-only first load: at least once more.
+      expect(server.requests.length).toBeGreaterThan(1);
+    },
+  );
 
   it('uses a preload once per preload: going back to it later follows network-only', async () => {
     const server = createServer();
@@ -279,7 +301,10 @@ export function connectScenarios(view: View, bindings: Bindings): void {
     expect(() => (fetched = api.fetch(throwing, undefined))).not.toThrow();
     await expect(fetched).rejects.toThrow('no limit preference');
     function Throwing() {
-      const list = (bindings.startQuery as (definition: CompiledDefinition, arg: unknown) => Todo[])(throwing, undefined);
+      const list = (bindings.startQuery as (definition: CompiledDefinition, arg: unknown) => Todo[])(
+        throwing,
+        undefined,
+      );
       return h('p', null, list.length);
     }
     const error = console.error;

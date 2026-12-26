@@ -28,7 +28,9 @@ it.each([
 ] as const)('a second live reader cannot resolve a refetch with old cached data (%s)', async (_name, cache) => {
   let queries = 0;
   let release!: () => void;
-  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const result = (text: string) => Response.json({ data: { todos: [{ __typename: 'Todo', id: 't1', text }] } });
   const client = new Client({
     url: 'http://localhost/graphql',
@@ -48,7 +50,9 @@ it.each([
   try {
     await until(() => expect(text(live.data.peek())).toBe('before'));
     let settled = false;
-    refresh = refetch(live, { requestPolicy: 'cache-and-network' }).then(() => { settled = true; });
+    refresh = refetch(live, { requestPolicy: 'cache-and-network' }).then(() => {
+      settled = true;
+    });
     expect(text(other.data.peek())).toBe('before');
     await until(() => expect(queries).toBe(2));
     expect({ settled, value: text(live.data.peek()) }).toEqual({ settled: false, value: 'before' });

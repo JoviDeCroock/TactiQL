@@ -5,7 +5,7 @@ import { join } from 'node:path';
 export function testWorkers(env = process.env.TACTIQL_TEST_WORKERS, cores = availableParallelism()): number {
   const limit = Math.max(1, Math.floor(cores / 2));
   if (env && /^\d+%?$/.test(env) && parseInt(env, 10) > 0) {
-    const count = env.endsWith('%') ? Math.floor(cores * parseInt(env, 10) / 100) : Number(env);
+    const count = env.endsWith('%') ? Math.floor((cores * parseInt(env, 10)) / 100) : Number(env);
     return Math.max(1, Math.min(count, limit));
   }
   return Math.min(4, limit);
@@ -16,8 +16,15 @@ export function testWorkers(env = process.env.TACTIQL_TEST_WORKERS, cores = avai
  * file(line,column) format on every terminal. A crash or a failed invocation must fail the
  * test even when the caller only checks errors from one source file.
  */
-export function tscDiagnostics(cwd: string, args: string[], tsc = join(import.meta.dirname, 'node_modules/typescript/bin/tsc')): string {
-  const { status, signal, error, stdout, stderr } = spawnSync(process.execPath, [tsc, ...args, '--pretty', 'false'], { cwd, encoding: 'utf8' });
+export function tscDiagnostics(
+  cwd: string,
+  args: string[],
+  tsc = join(import.meta.dirname, 'node_modules/typescript/bin/tsc'),
+): string {
+  const { status, signal, error, stdout, stderr } = spawnSync(process.execPath, [tsc, ...args, '--pretty', 'false'], {
+    cwd,
+    encoding: 'utf8',
+  });
   if (error) throw error;
   if (status === 0) return stdout;
   const reported = (status === 1 || status === 2) && /\(\d+,\d+\): error TS\d+:/.test(stdout);
@@ -38,7 +45,11 @@ export function compileLimit(quietSeconds: number, times = 1): number {
  * while what it waits for has had no turn to run. A wait that never ends still ends, after at least
  * `timeout` ms, later only when the timers run late.
  */
-export async function lookUntil<T>(look: () => T | Promise<T>, done: (seen: T) => boolean, { timeout, every }: { timeout: number; every: number }): Promise<T> {
+export async function lookUntil<T>(
+  look: () => T | Promise<T>,
+  done: (seen: T) => boolean,
+  { timeout, every }: { timeout: number; every: number },
+): Promise<T> {
   const started = Date.now();
   for (let looks = 1; ; looks++) {
     const looked = look();
@@ -55,7 +66,10 @@ export async function lookUntil<T>(look: () => T | Promise<T>, done: (seen: T) =
  * one that awaits `act()` over a short timer, so that what React queued under `act` is rendered
  * before it looks. For "until it shows"; "nothing more happens" is a wait of its own.
  */
-export async function untilPasses(check: () => void, { timeout = 2_000, every = 2, turn }: { timeout?: number; every?: number; turn?: () => unknown } = {}): Promise<void> {
+export async function untilPasses(
+  check: () => void,
+  { timeout = 2_000, every = 2, turn }: { timeout?: number; every?: number; turn?: () => unknown } = {},
+): Promise<void> {
   const failed = await lookUntil(
     async () => {
       if (turn) await turn();

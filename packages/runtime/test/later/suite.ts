@@ -19,7 +19,12 @@ import { graphcacheParts } from './graphcache.ts';
 import { mockClientParts } from './mock-client.ts';
 import { retryAlone } from './retry-alone.ts';
 
-export function laterScenarios(view: View, bindings: any, memo: (component: any) => any, lazy: (load: () => Promise<{ default: any }>) => any): void {
+export function laterScenarios(
+  view: View,
+  bindings: any,
+  memo: (component: any) => any,
+  lazy: (load: () => Promise<{ default: any }>) => any,
+): void {
   const suite = createLaterSuite(view, bindings, memo, lazy);
   describe.each(CACHES)('%s', (cache) => {
     /** The server's client behind the cache of this run. */
@@ -34,7 +39,12 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
 }
 
 /** The components, their render counts and what they showed, and the cases the parts run behind more than one cache, with the hook that unmounts the view after each test. */
-function createLaterSuite(view: View, bindings: any, memo: (component: any) => any, lazy: (load: () => Promise<{ default: any }>) => any) {
+function createLaterSuite(
+  view: View,
+  bindings: any,
+  memo: (component: any) => any,
+  lazy: (load: () => Promise<{ default: any }>) => any,
+) {
   const { h } = view;
   afterEach(() => view.unmount());
   const renders = { page: 0, sibling: 0, comments: 0, pending: 0, failed: 0, loading: 0 };
@@ -47,9 +57,14 @@ function createLaterSuite(view: View, bindings: any, memo: (component: any) => a
     Object.assign(renders, { page: 0, sibling: 0, comments: 0, pending: 0, failed: 0, loading: 0 });
     shownTexts.length = 0;
   };
-  const noteTodo = (todo: object & { text: string }) => shownTexts.push(`${todo.text}${'comments' in todo ? '' : ' (no comments yet)'}`);
+  const noteTodo = (todo: object & { text: string }) =>
+    shownTexts.push(`${todo.text}${'comments' in todo ? '' : ' (no comments yet)'}`);
   /** What the page shows, for a check that it did. */
-  let shown: { data?: unknown; refetch?: () => Promise<void>; mutate?: (artifact: OperationArtifact, field: string, variables: object, options?: object) => Promise<unknown> } = {};
+  let shown: {
+    data?: unknown;
+    refetch?: () => Promise<void>;
+    mutate?: (artifact: OperationArtifact, field: string, variables: object, options?: object) => Promise<unknown>;
+  } = {};
 
   const Sibling = memo(function Sibling({ viewer }: { viewer: { name: string } }) {
     renders.sibling++;
@@ -92,20 +107,46 @@ function createLaterSuite(view: View, bindings: any, memo: (component: any) => a
         bindings.Later,
         {
           pending: h(Pending, null),
-          fallback: (error: Error, retry: () => void) => (renders.failed++, h('button', { onClick: retry }, `failed: ${error.message}`)),
-          $parts: [{ label: 'TodoPage_Comments', of: todo, has: options?.has ?? [['comments', '*', 'body'], ['comments', '*', 'id']] }],
+          fallback: (error: Error, retry: () => void) => (
+            renders.failed++,
+            h('button', { onClick: retry }, `failed: ${error.message}`)
+          ),
+          $parts: [
+            {
+              label: 'TodoPage_Comments',
+              of: todo,
+              has: options?.has ?? [
+                ['comments', '*', 'body'],
+                ['comments', '*', 'id'],
+              ],
+            },
+          ],
         },
         h(Comments, { todo }),
       ),
     );
   }
   const page = (client: unknown, id = 't1', options?: PageOptions) =>
-    h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: h(LoadingPage, null), fallback: (error: Error) => `page failed: ${error.message}` }, h(TodoPage, { id, options })));
+    h(
+      bindings.Provider,
+      { value: client },
+      h(
+        bindings.QueryBoundary,
+        { pending: h(LoadingPage, null), fallback: (error: Error) => `page failed: ${error.message}` },
+        h(TodoPage, { id, options }),
+      ),
+    );
   /** Clicks the fallback's retry. */
   const click = () => view.reset();
 
   let feedShown: { loadMore(): Promise<void> } | undefined;
-  function Row({ todo, label = 'TodoFeed_Row_Comments' }: { todo: { text: string; comments: { body: string }[] }; label?: string }) {
+  function Row({
+    todo,
+    label = 'TodoFeed_Row_Comments',
+  }: {
+    todo: { text: string; comments: { body: string }[] };
+    label?: string;
+  }) {
     noteTodo(todo);
     return h(
       'li',
@@ -116,7 +157,16 @@ function createLaterSuite(view: View, bindings: any, memo: (component: any) => a
         {
           pending: h('span', null, '…'),
           fallback: (error: Error, retry: () => void) => h('button', { onClick: retry }, `failed: ${error.message}`),
-          $parts: [{ label, of: todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }],
+          $parts: [
+            {
+              label,
+              of: todo,
+              has: [
+                ['comments', '*', 'body'],
+                ['comments', '*', 'id'],
+              ],
+            },
+          ],
         },
         h(Comments, { todo }),
       ),
@@ -132,14 +182,33 @@ function createLaterSuite(view: View, bindings: any, memo: (component: any) => a
     );
     feedShown = feed;
     shown = { data: feed, refetch: () => bindings.refetch(feed) };
-    return h('ul', null, ...feed.pages.flat().map((todo: { id: string }) => h(Row, { key: todo.id, todo })), feed.hasMore ? '+' : '');
+    return h(
+      'ul',
+      null,
+      ...feed.pages.flat().map((todo: { id: string }) => h(Row, { key: todo.id, todo })),
+      feed.hasMore ? '+' : '',
+    );
   }
   function Todos() {
     const data = bindings.startQuery(todosPage);
-    return h('ul', null, ...data.todos.map((todo: { id: string; text: string; comments: { body: string }[] }) => h(Row, { key: todo.id, todo, label: 'Todos_Row_Comments' })));
+    return h(
+      'ul',
+      null,
+      ...data.todos.map((todo: { id: string; text: string; comments: { body: string }[] }) =>
+        h(Row, { key: todo.id, todo, label: 'Todos_Row_Comments' }),
+      ),
+    );
   }
   const feedPage = (client: unknown) =>
-    h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: h('p', null, 'loading feed'), fallback: (error: Error) => `feed failed: ${error.message}` }, h(TodoFeed, null)));
+    h(
+      bindings.Provider,
+      { value: client },
+      h(
+        bindings.QueryBoundary,
+        { pending: h('p', null, 'loading feed'), fallback: (error: Error) => `feed failed: ${error.message}` },
+        h(TodoFeed, null),
+      ),
+    );
 
   /**
    * A refetch and a poll whose part fails (QA11 #1): an answer never replaces data on screen with
@@ -152,10 +221,35 @@ function createLaterSuite(view: View, bindings: any, memo: (component: any) => a
       'article',
       null,
       `${todo.text};`,
-      h(bindings.Later, { pending: 'comments…;', fallback: (error: Error) => `comments failed: ${error.message};`, $parts: [{ label: 'Two_Comments', of: todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }] }, h(Comments, { todo })),
-      h(bindings.Later, { pending: 'note…;', fallback: (error: Error) => `note failed: ${error.message};`, $parts: [{ label: 'Two_Note', of: todo, has: [['note']] }] }, h(function Note() {
-        return `note ${todo.note};`;
-      }, null)),
+      h(
+        bindings.Later,
+        {
+          pending: 'comments…;',
+          fallback: (error: Error) => `comments failed: ${error.message};`,
+          $parts: [
+            {
+              label: 'Two_Comments',
+              of: todo,
+              has: [
+                ['comments', '*', 'body'],
+                ['comments', '*', 'id'],
+              ],
+            },
+          ],
+        },
+        h(Comments, { todo }),
+      ),
+      h(
+        bindings.Later,
+        {
+          pending: 'note…;',
+          fallback: (error: Error) => `note failed: ${error.message};`,
+          $parts: [{ label: 'Two_Note', of: todo, has: [['note']] }],
+        },
+        h(function Note() {
+          return `note ${todo.note};`;
+        }, null),
+      ),
     );
   }
 
@@ -165,18 +259,33 @@ function createLaterSuite(view: View, bindings: any, memo: (component: any) => a
    * its cache (`partial`: the other part's fields missing) come in one task, and Preact renders the last.
    */
   const cutBetweenParts = (clientOf: (server: ReturnType<typeof createDeferServer>) => unknown) => {
-    it.each(['incremental', 'event-stream'] as Format[])('a stream cut between two parts: the part that came shows, the other says it did not arrive (%s; QA11 #7)', async (format) => {
-      reset();
-      const server = createDeferServer({ format });
-      const comments = gate();
-      // The note comes first (nothing holds it), the comments are held; the stream ends after two payloads.
-      server.hold = () => comments.promise;
-      server.cutAfter = () => 2;
-      view.render(h(bindings.Provider, { value: clientOf(server) }, h(bindings.QueryBoundary, { pending: 'loading page', fallback: (error: Error) => `page failed: ${error.message}` }, h(TwoParts, { id: 't1' }))));
-      await until(() => expect(view.text()).toContain('note n1;'));
-      comments.release();
-      await until(() => expect(view.text()).toBe('first;comments failed: the part Two_Comments did not arrive;note n1;'));
-    });
+    it.each(['incremental', 'event-stream'] as Format[])(
+      'a stream cut between two parts: the part that came shows, the other says it did not arrive (%s; QA11 #7)',
+      async (format) => {
+        reset();
+        const server = createDeferServer({ format });
+        const comments = gate();
+        // The note comes first (nothing holds it), the comments are held; the stream ends after two payloads.
+        server.hold = () => comments.promise;
+        server.cutAfter = () => 2;
+        view.render(
+          h(
+            bindings.Provider,
+            { value: clientOf(server) },
+            h(
+              bindings.QueryBoundary,
+              { pending: 'loading page', fallback: (error: Error) => `page failed: ${error.message}` },
+              h(TwoParts, { id: 't1' }),
+            ),
+          ),
+        );
+        await until(() => expect(view.text()).toContain('note n1;'));
+        comments.release();
+        await until(() =>
+          expect(view.text()).toBe('first;comments failed: the part Two_Comments did not arrive;note n1;'),
+        );
+      },
+    );
   };
 
   const refetchAfterFailedPart = (clientOf: (server: ReturnType<typeof createDeferServer>) => unknown) => {
@@ -187,7 +296,11 @@ function createLaterSuite(view: View, bindings: any, memo: (component: any) => a
       const client = clientOf(server);
       const log = requestLog(client as Parameters<typeof requestLog>[0]);
       view.render(page(client));
-      await until(() => expect(view.text()).toBe('first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed'));
+      await until(() =>
+        expect(view.text()).toBe(
+          'first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed',
+        ),
+      );
       await shown.refetch!();
       await until(() => expect(view.text()).toBe('first;viewer me;hello'));
       expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'query TodoPageQuery (refetch)']);
@@ -199,11 +312,17 @@ function createLaterSuite(view: View, bindings: any, memo: (component: any) => a
       const server = createDeferServer();
       server.failComments = () => true;
       view.render(page(clientOf(server)));
-      await until(() => expect(view.text()).toBe('first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed'));
+      await until(() =>
+        expect(view.text()).toBe(
+          'first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed',
+        ),
+      );
       await shown.refetch!().catch(() => {});
       expect(server.requests).toHaveLength(2);
       await task();
-      expect(view.text()).toBe('first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed');
+      expect(view.text()).toBe(
+        'first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed',
+      );
     });
   };
 
@@ -215,7 +334,10 @@ function createLaterSuite(view: View, bindings: any, memo: (component: any) => a
       view.render(page(clientOf(server)));
       await until(() => expect(view.text()).toBe('first;viewer me;hello'));
       const rendered = renders.page;
-      const outcome = await shown.refetch!().then(() => 'resolved', (error: Error) => `rejected: ${error.message}`);
+      const outcome = await shown.refetch!().then(
+        () => 'resolved',
+        (error: Error) => `rejected: ${error.message}`,
+      );
       expect(outcome).toMatch(/^rejected: .*the comments of t1 failed/);
       // The page rendered with the failed answer in: what it shows then is what stays.
       await until(() => expect(renders.page).toBeGreaterThan(rendered));
@@ -227,8 +349,14 @@ function createLaterSuite(view: View, bindings: any, memo: (component: any) => a
       await until(() => expect(view.text()).toBe('first;viewer me;new'));
       // Every render of the comments between: the ones on screen, then the new ones.
       expect(renders.failed).toBe(0);
-      expect(shownTexts.filter((text) => text.startsWith('comments'))).toEqual(expect.arrayContaining(['comments hello', 'comments new']));
-      expect(shownTexts.filter((text) => text.startsWith('comments') && text !== 'comments hello' && text !== 'comments new')).toEqual([]);
+      expect(shownTexts.filter((text) => text.startsWith('comments'))).toEqual(
+        expect.arrayContaining(['comments hello', 'comments new']),
+      );
+      expect(
+        shownTexts.filter(
+          (text) => text.startsWith('comments') && text !== 'comments hello' && text !== 'comments new',
+        ),
+      ).toEqual([]);
     });
 
     it('a poll whose part fails keeps the comments on screen, never the fallback; the next poll shows', async () => {
@@ -250,12 +378,35 @@ function createLaterSuite(view: View, bindings: any, memo: (component: any) => a
     });
   };
   return {
-    view, bindings, lazy, h, renders, shownTexts, reset, Pending, Comments, TodoPage, page, click, Todos, feedPage,
-    cutBetweenParts, refetchAfterFailedPart, failedRefresh,
-    get shown() { return shown; },
-    set shown(value) { shown = value; },
-    get feedShown() { return feedShown; },
-    set feedShown(value) { feedShown = value; },
+    view,
+    bindings,
+    lazy,
+    h,
+    renders,
+    shownTexts,
+    reset,
+    Pending,
+    Comments,
+    TodoPage,
+    page,
+    click,
+    Todos,
+    feedPage,
+    cutBetweenParts,
+    refetchAfterFailedPart,
+    failedRefresh,
+    get shown() {
+      return shown;
+    },
+    set shown(value) {
+      shown = value;
+    },
+    get feedShown() {
+      return feedShown;
+    },
+    set feedShown(value) {
+      feedShown = value;
+    },
   };
 }
 

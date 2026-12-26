@@ -13,14 +13,23 @@ import type { OptimisticSuite } from './suite.ts';
 export function inserts(suite: OptimisticSuite): void {
   const { view, h, startQuery, startPages, app, seen, Mutator, start, text } = suite;
   describe('an insert into pages that overlap', () => {
-    const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+    const caches = [
+      ['document cache', () => cacheExchange],
+      ['Graphcache', () => graphcache()],
+    ] as const;
     const strict = (tree: unknown) => (view.StrictMode ? h(view.StrictMode, null, tree) : tree);
     const listQuery: OperationArtifact = {
-      ...query('OverlapListQuery', 'query OverlapListQuery($offset: Int!) { todoList(offset: $offset, limit: 2) { __typename id done } }'),
+      ...query(
+        'OverlapListQuery',
+        'query OverlapListQuery($offset: Int!) { todoList(offset: $offset, limit: 2) { __typename id done } }',
+      ),
       keys: { Todo: ['id'] },
     };
     const addTodo: OperationArtifact = {
-      ...mutation('OverlapAddMutation', 'mutation OverlapAddMutation($text: String!) { addTodo(text: $text) { __typename id done } }'),
+      ...mutation(
+        'OverlapAddMutation',
+        'mutation OverlapAddMutation($text: String!) { addTodo(text: $text) { __typename id done } }',
+      ),
       entities: { Todo: { keys: ['id'], fields: ['done'] } },
     };
     let list: Pages<Todo[]> | undefined;
@@ -32,7 +41,14 @@ export function inserts(suite: OptimisticSuite): void {
         (_page, offset) => (offset === 0 ? 2 : null),
       );
       list = feed;
-      return h('p', null, feed.pages.flat().map((todo) => todo.id).join(','));
+      return h(
+        'p',
+        null,
+        feed.pages
+          .flat()
+          .map((todo) => todo.id)
+          .join(','),
+      );
     }
 
     for (const [cacheName, exchange] of caches) {
@@ -43,7 +59,10 @@ export function inserts(suite: OptimisticSuite): void {
           let requests = 0;
           // A row moved between the two pages: [t1, t2] then [t2, t3]. Neither asks for one more than it shows.
           const fetch = async (_url: unknown, init?: { body?: unknown }) => {
-            const { operationName, variables } = JSON.parse(String(init?.body)) as { operationName: string; variables: { offset: number } };
+            const { operationName, variables } = JSON.parse(String(init?.body)) as {
+              operationName: string;
+              variables: { offset: number };
+            };
             if (operationName === addTodo.name) {
               await answer.promise;
               return Response.json({ errors: [{ message: 'Rejected' }] });
@@ -52,7 +71,12 @@ export function inserts(suite: OptimisticSuite): void {
             const ids = variables.offset === 0 ? ['t1', 't2'] : ['t2', 't3'];
             return Response.json({ data: { todoList: ids.map((id) => ({ __typename: 'Todo', id, done: false })) } });
           };
-          const client = new Client({ url: 'http://localhost/graphql', exchanges: [exchange(), fetchExchange], fetch, preferGetMethod: false });
+          const client = new Client({
+            url: 'http://localhost/graphql',
+            exchanges: [exchange(), fetchExchange],
+            fetch,
+            preferGetMethod: false,
+          });
           const id = temporaryId();
           let added: Promise<unknown> | undefined;
           try {
@@ -60,9 +84,20 @@ export function inserts(suite: OptimisticSuite): void {
             await until(() => expect(text()).toBe('t1,t2'));
             void list!.loadMore();
             await until(() => expect(text()).toBe('t1,t2,t3'));
-            added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
-              insert: { into: { feed: list, type: 'Todo' }, value: { __typename: 'Todo', id, done: false }, ...(at === 'end' ? { at } : {}) },
-            }).catch((error: unknown) => error);
+            added = seen
+              .mutate(
+                addTodo,
+                'addTodo',
+                { text: 'new' },
+                {
+                  insert: {
+                    into: { feed: list, type: 'Todo' },
+                    value: { __typename: 'Todo', id, done: false },
+                    ...(at === 'end' ? { at } : {}),
+                  },
+                },
+              )
+              .catch((error: unknown) => error);
             const during = at === 'start' ? `${id},t1,t2,t3` : `t1,t2,t3,${id}`;
             await until(() => expect(text()).toBe(during));
             await sleep(20);
@@ -80,10 +115,16 @@ export function inserts(suite: OptimisticSuite): void {
   // The list an insert or a remove goes to is the one picked when the mutation is called:
   // the caller's feed changing its arguments meanwhile leaves it in the other readers of that list.
   describe('the list a mutation was called for', () => {
-    const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+    const caches = [
+      ['document cache', () => cacheExchange],
+      ['Graphcache', () => graphcache()],
+    ] as const;
     const strict = (tree: unknown) => (view.StrictMode ? h(view.StrictMode, null, tree) : tree);
     const addTodo: OperationArtifact = {
-      ...mutation('AddTodoMutation', 'mutation AddTodoMutation($text: String!) { addTodo(text: $text) { __typename id done } }'),
+      ...mutation(
+        'AddTodoMutation',
+        'mutation AddTodoMutation($text: String!) { addTodo(text: $text) { __typename id done } }',
+      ),
       entities: { Todo: { keys: ['id'], fields: ['done'] } },
     };
     const deleteTodo: OperationArtifact = {
@@ -100,10 +141,20 @@ export function inserts(suite: OptimisticSuite): void {
         (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : null),
       );
       feeds[name] = feed;
-      return h('p', null, `${name}: ${feed.pages.flatMap((page) => page.edges.map((edge) => edge.node.id)).join(',')}; `);
+      return h(
+        'p',
+        null,
+        `${name}: ${feed.pages.flatMap((page) => page.edges.map((edge) => edge.node.id)).join(',')}; `,
+      );
     }
     const readers = (client: Client, first: number) =>
-      strict(app(client, [h(Reader, { key: 'other', name: 'other', first: 2 }), h(Reader, { key: 'caller', name: 'caller', first }), h(Mutator, { key: 'mutator' })]));
+      strict(
+        app(client, [
+          h(Reader, { key: 'other', name: 'other', first: 2 }),
+          h(Reader, { key: 'caller', name: 'caller', first }),
+          h(Mutator, { key: 'mutator' }),
+        ]),
+      );
 
     for (const [cacheName, exchange] of caches) {
       for (const change of ['an insert at the end', 'an insert at the start', 'a remove'] as const) {
@@ -111,7 +162,8 @@ export function inserts(suite: OptimisticSuite): void {
           const server = createServer();
           server.todos.splice(3);
           const answer = gate();
-          server.arrive = ({ operation }) => (operation === 'AddTodoMutation' || operation === 'DeleteTodoMutation' ? answer.promise : undefined);
+          server.arrive = ({ operation }) =>
+            operation === 'AddTodoMutation' || operation === 'DeleteTodoMutation' ? answer.promise : undefined;
           const client = server.client(exchange());
           const id = temporaryId();
           let changed: Promise<unknown> | undefined;
@@ -122,11 +174,23 @@ export function inserts(suite: OptimisticSuite): void {
             await until(() => expect(text()).toBe('other: t1,t2,t3; caller: t1,t2,t3; '));
             const into = { feed: feeds.caller, type: 'Todo', edge: 'TodoEdge' };
             const value = { __typename: 'Todo', id, done: false };
-            changed = (change === 'a remove'
-              ? seen.mutate(deleteTodo, 'deleteTodo', { id: 't3' }, { remove: { from: into, value: { __typename: 'Todo', id: 't3' } } })
-              : seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into, value, ...(change === 'an insert at the end' ? { at: 'end' } : {}) } })
+            changed = (
+              change === 'a remove'
+                ? seen.mutate(
+                    deleteTodo,
+                    'deleteTodo',
+                    { id: 't3' },
+                    { remove: { from: into, value: { __typename: 'Todo', id: 't3' } } },
+                  )
+                : seen.mutate(
+                    addTodo,
+                    'addTodo',
+                    { text: 'new' },
+                    { insert: { into, value, ...(change === 'an insert at the end' ? { at: 'end' } : {}) } },
+                  )
             ).catch((error: unknown) => error);
-            const during = change === 'a remove' ? 't1,t2' : change === 'an insert at the end' ? `t1,t2,t3,${id}` : `${id},t1,t2,t3`;
+            const during =
+              change === 'a remove' ? 't1,t2' : change === 'an insert at the end' ? `t1,t2,t3,${id}` : `${id},t1,t2,t3`;
             await until(() => expect(text()).toBe(`other: ${during}; caller: ${during}; `));
             view.render(readers(client, 1));
             await until(() => expect(text()).toMatch(/caller: (?!t1,t2)/));
@@ -152,7 +216,10 @@ export function inserts(suite: OptimisticSuite): void {
       nullable: { maybeTodos: { __typename: 0, id: 0, done: 0 } },
     };
     const add: OperationArtifact = {
-      ...mutation('AddMaybeMutation', 'mutation AddMaybeMutation($text: String!) { addTodo(text: $text) { __typename id done } }'),
+      ...mutation(
+        'AddMaybeMutation',
+        'mutation AddMaybeMutation($text: String!) { addTodo(text: $text) { __typename id done } }',
+      ),
       entities: { Todo: { keys: ['id'], fields: ['done'] } },
     };
     const remove: OperationArtifact = {
@@ -168,7 +235,17 @@ export function inserts(suite: OptimisticSuite): void {
     await until(() => expect(text()).toBe('maybe: t1 null t2'));
     const id = temporaryId();
     const calls = [
-      seen.mutate(add, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'maybeTodos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } } }),
+      seen.mutate(
+        add,
+        'addTodo',
+        { text: 'new' },
+        {
+          insert: {
+            into: { parent: null, key: 'maybeTodos', type: 'Todo' },
+            value: { __typename: 'Todo', id, done: false },
+          },
+        },
+      ),
       seen.mutate(remove, 'deleteTodo', { id: 't2' }, { remove: { __typename: 'Todo', id: 't2' } }),
     ];
     try {
@@ -204,19 +281,42 @@ export function inserts(suite: OptimisticSuite): void {
       },
     };
     const addTodo: OperationArtifact = {
-      ...mutation('AddRelatedMutation', 'mutation AddRelatedMutation($text: String!) { addTodo(text: $text) { __typename id done } }'),
+      ...mutation(
+        'AddRelatedMutation',
+        'mutation AddRelatedMutation($text: String!) { addTodo(text: $text) { __typename id done } }',
+      ),
       entities: { Todo: { keys: ['id'], fields: ['done'] } },
     };
-    type Related = { __typename: 'User'; id: string; name: string } | { __typename: 'Team'; id: string; size: number } | null;
-    const named = (related: Related) => (!related ? '-' : related.__typename === 'User' ? related.name : `team of ${related.size}`);
+    type Related =
+      | { __typename: 'User'; id: string; name: string }
+      | { __typename: 'Team'; id: string; size: number }
+      | null;
+    const named = (related: Related) =>
+      !related ? '-' : related.__typename === 'User' ? related.name : `team of ${related.size}`;
     function Related({ limit }: { limit: number }) {
-      const data = startQuery(relatedQuery, { limit }) as unknown as { todos: { id: string; related: Related; links: Related[] }[] };
-      return h('p', null, ['list:', ...data.todos.map((todo) => `${todo.id}:${named(todo.related)}[${todo.links.map(named).join(',')}]`)].join(' '));
+      const data = startQuery(relatedQuery, { limit }) as unknown as {
+        todos: { id: string; related: Related; links: Related[] }[];
+      };
+      return h(
+        'p',
+        null,
+        [
+          'list:',
+          ...data.todos.map((todo) => `${todo.id}:${named(todo.related)}[${todo.links.map(named).join(',')}]`),
+        ].join(' '),
+      );
     }
     const into = { parent: null, key: 'todos', type: 'Todo' };
 
     const cases = [
-      { name: 'an empty list', rows: [] as Todo[], related: { __typename: 'User', id: 'u2', name: 'New user' }, links: [], shows: 'New user[]', before: '' },
+      {
+        name: 'an empty list',
+        rows: [] as Todo[],
+        related: { __typename: 'User', id: 'u2', name: 'New user' },
+        links: [],
+        shows: 'New user[]',
+        before: '',
+      },
       {
         name: 'a list whose only rows hold the other member',
         rows: [{ id: 't1', text: 'one', done: false, related: { __typename: 'Team', id: 'g1', size: 3 } }],
@@ -230,7 +330,10 @@ export function inserts(suite: OptimisticSuite): void {
         name: 'an empty list, with a list of the union under the row',
         rows: [],
         related: null,
-        links: [{ __typename: 'Team', id: 'g2', size: 2 }, { __typename: 'User', id: 'u3', name: 'Ann' }],
+        links: [
+          { __typename: 'Team', id: 'g2', size: 2 },
+          { __typename: 'User', id: 'u3', name: 'Ann' },
+        ],
         shows: '-[team of 2,Ann]',
         before: '',
       },
@@ -245,7 +348,12 @@ export function inserts(suite: OptimisticSuite): void {
         const id = temporaryId();
         start(server.client(), h(Related, { key: 'related', limit }), h(Mutator, { key: 'mutator' }));
         await until(() => expect(text()).toBe(`list:${before ? ` ${before}` : ''}`));
-        const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'Todo', id, related, links } }, refetch: [] });
+        const done = seen.mutate(
+          addTodo,
+          'addTodo',
+          { text: 'new' },
+          { insert: { into, value: { __typename: 'Todo', id, related, links } }, refetch: [] },
+        );
         try {
           await until(() => expect(text()).toBe(`list: ${id}:${shows}${before ? ` ${before}` : ''}`));
         } finally {
@@ -258,18 +366,32 @@ export function inserts(suite: OptimisticSuite): void {
     }
 
     const mentionsQuery: OperationArtifact = {
-      ...query('MentionsPagesQuery', 'query MentionsPagesQuery($first: Int) { mentions(first: $first) { __typename ... on User { id name } ... on Team { id size } } }'),
-      nullable: { 'mentions|User': { __typename: 0, id: 0, name: 0 }, 'mentions|Team': { __typename: 0, id: 0, size: 0 } },
+      ...query(
+        'MentionsPagesQuery',
+        'query MentionsPagesQuery($first: Int) { mentions(first: $first) { __typename ... on User { id name } ... on Team { id size } } }',
+      ),
+      nullable: {
+        'mentions|User': { __typename: 0, id: 0, name: 0 },
+        'mentions|Team': { __typename: 0, id: 0, size: 0 },
+      },
     };
     const removeTodo: OperationArtifact = {
       ...mutation('RemoveMentionMutation', 'mutation RemoveMentionMutation($id: ID!) { deleteTodo(id: $id) }'),
       typenames: [],
       entities: { User: { keys: ['id'], fields: [] }, Team: { keys: ['id'], fields: [] } },
     };
-    const addMention: OperationArtifact = { ...addTodo, entities: { ...addTodo.entities, User: { keys: ['id'], fields: [] } } };
+    const addMention: OperationArtifact = {
+      ...addTodo,
+      entities: { ...addTodo.entities, User: { keys: ['id'], fields: [] } },
+    };
     let mentions: Pages<Related[]> | undefined;
     function Mentions() {
-      mentions = startPages<Related[]>(mentionsQuery, (after = null) => [{ first: 10 }, after], (data) => (data as { mentions: Related[] }).mentions, () => undefined);
+      mentions = startPages<Related[]>(
+        mentionsQuery,
+        (after = null) => [{ first: 10 }, after],
+        (data) => (data as { mentions: Related[] }).mentions,
+        () => undefined,
+      );
       return h('p', null, ['mentions:', ...mentions.pages.flat().map(named)].join(' '));
     }
     for (const rows of [[], [{ __typename: 'Team', id: 'g1', size: 3 }]]) {
@@ -283,8 +405,22 @@ export function inserts(suite: OptimisticSuite): void {
         await until(() => expect(text()).toBe(`mentions:${before}`));
         const into = { feed: mentions, type: 'Related' };
         const calls = [
-          seen.mutate(addMention, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'User', id: temporaryId(), name: 'Ann' } }, refetch: [] }),
-          ...(rows.length ? [seen.mutate(removeTodo, 'deleteTodo', { id: 'g1' }, { remove: { from: into, value: { __typename: 'Team', id: 'g1' } }, refetch: false })] : []),
+          seen.mutate(
+            addMention,
+            'addTodo',
+            { text: 'new' },
+            { insert: { into, value: { __typename: 'User', id: temporaryId(), name: 'Ann' } }, refetch: [] },
+          ),
+          ...(rows.length
+            ? [
+                seen.mutate(
+                  removeTodo,
+                  'deleteTodo',
+                  { id: 'g1' },
+                  { remove: { from: into, value: { __typename: 'Team', id: 'g1' } }, refetch: false },
+                ),
+              ]
+            : []),
         ];
         try {
           await until(() => expect(text()).toBe('mentions: Ann'));
@@ -296,8 +432,13 @@ export function inserts(suite: OptimisticSuite): void {
     }
 
     const relatedOne: OperationArtifact = {
-      ...query('RelatedOneQuery', 'query RelatedOneQuery { todo(id: "t1") { __typename id related { __typename ... on User { id name } ... on Team { id size } } } }'),
-      nullable: { 'todo.related': { '|User': { __typename: 0, id: 0, name: 0 }, '|Team': { __typename: 0, id: 0, size: 0 } } },
+      ...query(
+        'RelatedOneQuery',
+        'query RelatedOneQuery { todo(id: "t1") { __typename id related { __typename ... on User { id name } ... on Team { id size } } } }',
+      ),
+      nullable: {
+        'todo.related': { '|User': { __typename: 0, id: 0, name: 0 }, '|Team': { __typename: 0, id: 0, size: 0 } },
+      },
     };
     const relate: OperationArtifact = {
       ...mutation(
@@ -311,9 +452,24 @@ export function inserts(suite: OptimisticSuite): void {
       return h('p', null, `one:${named(related)}`);
     }
     const links = [
-      { name: 'over null, complete for its member', before: null, written: { __typename: 'User', id: 'u1', name: 'optimistic' }, during: 'one:optimistic' },
-      { name: 'over null, without a field the query selects on its member', before: null, written: { __typename: 'User', id: 'u1' }, during: 'one:-' },
-      { name: 'over an object of another member', before: { __typename: 'Team', id: 'g1', size: 4 }, written: { __typename: 'User', id: 'u1', name: 'optimistic' }, during: 'one:team of 4' },
+      {
+        name: 'over null, complete for its member',
+        before: null,
+        written: { __typename: 'User', id: 'u1', name: 'optimistic' },
+        during: 'one:optimistic',
+      },
+      {
+        name: 'over null, without a field the query selects on its member',
+        before: null,
+        written: { __typename: 'User', id: 'u1' },
+        during: 'one:-',
+      },
+      {
+        name: 'over an object of another member',
+        before: { __typename: 'Team', id: 'g1', size: 4 },
+        written: { __typename: 'User', id: 'u1', name: 'optimistic' },
+        during: 'one:team of 4',
+      },
     ];
     for (const { name, before, written, during } of links) {
       it(`shows an optimistic value's link of a union written ${name} as the query's shape for that member allows`, async () => {
@@ -323,7 +479,12 @@ export function inserts(suite: OptimisticSuite): void {
         server.hold = ({ operation }) => (operation === 'RelateMutation' ? answer.promise : undefined);
         start(server.client(), h(RelatedOne, { key: 'one' }), h(Mutator, { key: 'mutator' }));
         await until(() => expect(text()).toBe(`one:${named(before as Related)}`));
-        const done = seen.mutate(relate, 'relate', { id: 't1', to: 'u1' }, { optimistic: { id: 't1', related: written } });
+        const done = seen.mutate(
+          relate,
+          'relate',
+          { id: 't1', to: 'u1' },
+          { optimistic: { id: 't1', related: written } },
+        );
         try {
           await until(() => expect(text()).toBe(during));
           await sleep(30);
@@ -345,20 +506,33 @@ export function inserts(suite: OptimisticSuite): void {
       const answer = gate();
       server.hold = ({ operation }) => (operation === 'AddRelatedMutation' ? answer.promise : undefined);
       // Another query's User, selected with its id only: the development guard throws on its name.
-      const holderQuery = query('HolderQuery', 'query HolderQuery { todo(id: "t2") { __typename id related { __typename ... on User { id } ... on Team { id } } } }');
+      const holderQuery = query(
+        'HolderQuery',
+        'query HolderQuery { todo(id: "t2") { __typename id related { __typename ... on User { id } ... on Team { id } } } }',
+      );
       let held: unknown;
       function Holder() {
         held = (startQuery(holderQuery) as unknown as { todo: { related: unknown } }).todo.related;
         return h('p', null, ' held');
       }
       const limit = 1;
-      start(server.client(), h(Related, { key: 'related', limit }), h(Holder, { key: 'holder' }), h(Mutator, { key: 'mutator' }));
+      start(
+        server.client(),
+        h(Related, { key: 'related', limit }),
+        h(Holder, { key: 'holder' }),
+        h(Mutator, { key: 'mutator' }),
+      );
       await until(() => expect(text()).toBe('list: t1:-[] held'));
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
-        insert: { into, value: { __typename: 'Todo', id: temporaryId(), related: held, links: [] } },
-        refetch: [],
-      });
+      const done = seen.mutate(
+        addTodo,
+        'addTodo',
+        { text: 'new' },
+        {
+          insert: { into, value: { __typename: 'Todo', id: temporaryId(), related: held, links: [] } },
+          refetch: [],
+        },
+      );
       try {
         await sleep(30);
         expect(text()).toBe('list: t1:-[] held');
@@ -379,10 +553,18 @@ export function inserts(suite: OptimisticSuite): void {
       start(server.client(), h(Related, { key: 'related', limit }), h(Mutator, { key: 'mutator' }));
       await until(() => expect(text()).toBe('list:'));
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
-        insert: { into, value: { __typename: 'Todo', id: temporaryId(), related: { __typename: 'User', id: 'u2' }, links: [] } },
-        refetch: [],
-      });
+      const done = seen.mutate(
+        addTodo,
+        'addTodo',
+        { text: 'new' },
+        {
+          insert: {
+            into,
+            value: { __typename: 'Todo', id: temporaryId(), related: { __typename: 'User', id: 'u2' }, links: [] },
+          },
+          refetch: [],
+        },
+      );
       try {
         await sleep(30);
         expect(text()).toBe('list:');

@@ -33,7 +33,9 @@ type PageInfo { hasNextPage: Boolean! endCursor: String }
 type Mutation { addTask(text: String!): Todo! }
 `;
 
-const module = (code: string) => `import { defineQuery, startMutation, startPages, startQuery, temporaryId, type User } from './graphql';
+const module = (
+  code: string,
+) => `import { defineQuery, startMutation, startPages, startQuery, temporaryId, type User } from './graphql';
 
 export function Chip({ user, size }: { user: User; size: number }) {
   return <img src={user.avatar({ size }) ?? ''} />;
@@ -53,46 +55,80 @@ ${code}
 `;
 
 const recipes = infoOf('TACTIQL2005')!.recipes;
-const cases = Object.entries(KEY_RECIPES).map(([cause, id]) => ({ ...recipes.find((recipe) => recipe.id === id)!, cause }));
+const cases = Object.entries(KEY_RECIPES).map(([cause, id]) => ({
+  ...recipes.find((recipe) => recipe.id === id)!,
+  cause,
+}));
 
-describe.each<BackendName>(['typescript', 'tsrs'])('the help of each reason a site keeps TACTIQL2005, compiled on %s', (backend) => {
-  let compiler: Compiler;
-  let root: string;
-  const results = new Map<string, Diagnostic[]>();
-  beforeAll(async () => {
-    root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-key-recipes-')));
-    mkdirSync(join(root, 'src'));
-    copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
-    writeFileSync(join(root, 'schema.graphql'), SDL);
-    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-      compilerOptions: { target: 'es2023', module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', strict: true, noEmit: true, skipLibCheck: true, types: [] },
-      include: ['src'],
-    }));
-    for (const each of cases) {
-      writeFileSync(join(root, 'src', `${each.cause}_before.tsx`), module(each.before));
-      writeFileSync(join(root, 'src', `${each.cause}_after.tsx`), module(each.after));
-    }
-    const config = resolveConfig({ root, schema: 'schema.graphql', backend });
-    compiler = await Compiler.create(config);
-    for (const diagnostic of compiler.check().diagnostics) {
-      const name = diagnostic.file.split('/').pop()!.replace(/\.tsx?$/, '');
-      results.set(name, [...results.get(name) ?? [], diagnostic]);
-    }
-  });
-  afterAll(() => {
-    compiler?.close();
-    rmSync(root, { recursive: true, force: true });
-  });
+describe.each<BackendName>(['typescript', 'tsrs'])(
+  'the help of each reason a site keeps TACTIQL2005, compiled on %s',
+  (backend) => {
+    let compiler: Compiler;
+    let root: string;
+    const results = new Map<string, Diagnostic[]>();
+    beforeAll(async () => {
+      root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-key-recipes-')));
+      mkdirSync(join(root, 'src'));
+      copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
+      writeFileSync(join(root, 'schema.graphql'), SDL);
+      writeFileSync(
+        join(root, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: {
+            target: 'es2023',
+            module: 'esnext',
+            moduleResolution: 'bundler',
+            jsx: 'react-jsx',
+            strict: true,
+            noEmit: true,
+            skipLibCheck: true,
+            types: [],
+          },
+          include: ['src'],
+        }),
+      );
+      for (const each of cases) {
+        writeFileSync(join(root, 'src', `${each.cause}_before.tsx`), module(each.before));
+        writeFileSync(join(root, 'src', `${each.cause}_after.tsx`), module(each.after));
+      }
+      const config = resolveConfig({ root, schema: 'schema.graphql', backend });
+      compiler = await Compiler.create(config);
+      for (const diagnostic of compiler.check().diagnostics) {
+        const name = diagnostic.file
+          .split('/')
+          .pop()!
+          .replace(/\.tsx?$/, '');
+        results.set(name, [...(results.get(name) ?? []), diagnostic]);
+      }
+    });
+    afterAll(() => {
+      compiler?.close();
+      rmSync(root, { recursive: true, force: true });
+    });
 
-  it('has a recipe for every cause', () => {
-    expect(cases.map((each) => each.cause).sort()).toEqual(['call', 'element', 'feed', 'helper', 'insert', 'readers', 'shared', 'whole']);
-  });
+    it('has a recipe for every cause', () => {
+      expect(cases.map((each) => each.cause).sort()).toEqual([
+        'call',
+        'element',
+        'feed',
+        'helper',
+        'insert',
+        'readers',
+        'shared',
+        'whole',
+      ]);
+    });
 
-  it.each(cases.map((each) => [`${each.cause}: ${each.title}`, each] as const))('%s', (_name, each) => {
-    const before = results.get(`${each.cause}_before`) ?? [];
-    const after = results.get(`${each.cause}_after`) ?? [];
-    expect(before.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toContainEqual(expect.stringMatching(/^TACTIQL2005 /));
-    expect(before.filter((diagnostic) => diagnostic.code === 'TACTIQL2005').map((diagnostic) => diagnostic.help)).toContainEqual(expect.stringContaining(`${each.title}:`));
-    expect(after.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toEqual([]);
-  });
-});
+    it.each(cases.map((each) => [`${each.cause}: ${each.title}`, each] as const))('%s', (_name, each) => {
+      const before = results.get(`${each.cause}_before`) ?? [];
+      const after = results.get(`${each.cause}_after`) ?? [];
+      expect(before.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toContainEqual(
+        expect.stringMatching(/^TACTIQL2005 /),
+      );
+      expect(
+        before.filter((diagnostic) => diagnostic.code === 'TACTIQL2005').map((diagnostic) => diagnostic.help),
+      ).toContainEqual(expect.stringContaining(`${each.title}:`));
+      expect(after.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toEqual([]);
+    });
+  },
+);

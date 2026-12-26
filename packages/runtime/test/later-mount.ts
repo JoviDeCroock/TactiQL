@@ -21,7 +21,9 @@ const schema = buildSchema(SDL);
 
 export const CONFIG = {
   // The rows are about results that carry what a screen shows, and about those that do not.
-  mutationResults: 'shared', operationDirectives: { inContext: ['country'] } };
+  mutationResults: 'shared',
+  operationDirectives: { inContext: ['country'] },
+};
 
 export const FILES: Record<string, string> = {
   'App.tsx': `import { connect, definePages, refetch, startMutation, startPages, startQuery, startSubscription, temporaryId } from './graphql';
@@ -127,23 +129,37 @@ export interface Sent {
  * subscription's event. `more` todos after the three (t4, t5, ...: Grace's, open).
  */
 export function createServer(more = 0) {
-  const users = new Map([['u1', 'Ada'], ['u2', 'Grace']]);
+  const users = new Map([
+    ['u1', 'Ada'],
+    ['u2', 'Grace'],
+  ]);
   const todos = [
     { id: 't1', text: 'one', done: false, author: 'u1', comments: ['first'] },
     { id: 't2', text: 'two', done: false, author: 'u2', comments: [] as string[] },
     { id: 't3', text: 'three', done: false, author: 'u1', comments: [] as string[] },
-    ...Array.from({ length: more }, (_, index) => ({ id: `t${index + 4}`, text: `todo ${index + 4}`, done: false, author: 'u2', comments: [] as string[] })),
+    ...Array.from({ length: more }, (_, index) => ({
+      id: `t${index + 4}`,
+      text: `todo ${index + 4}`,
+      done: false,
+      author: 'u2',
+      comments: [] as string[],
+    })),
   ];
   let added = 0;
   /** A user, whose todoCount is how many of their todos are open: a toggle changes it, and its result does not carry it. */
-  const user = (id: string) => (users.has(id) ? { id, name: users.get(id), todoCount: todos.filter((each) => each.author === id && !each.done).length } : undefined);
+  const user = (id: string) =>
+    users.has(id)
+      ? { id, name: users.get(id), todoCount: todos.filter((each) => each.author === id && !each.done).length }
+      : undefined;
   const todo = (id: string) => {
     const found = todos.find((each) => each.id === id);
-    return found && {
-      ...found,
-      author: user(found.author),
-      comments: found.comments.map((body, index) => ({ id: `${id}c${index}`, body })),
-    };
+    return (
+      found && {
+        ...found,
+        author: user(found.author),
+        comments: found.comments.map((body, index) => ({ id: `${id}c${index}`, body })),
+      }
+    );
   };
   const rootValue = {
     todo: ({ id }: { id: string }) => todo(id) ?? null,
@@ -176,7 +192,12 @@ export function createServer(more = 0) {
       return todo(id);
     },
   };
-  const subscribers = new Set<{ id: string; document: ReturnType<typeof parse>; variables: Record<string, unknown>; next(result: ExecutionResult): void }>();
+  const subscribers = new Set<{
+    id: string;
+    document: ReturnType<typeof parse>;
+    variables: Record<string, unknown>;
+    next(result: ExecutionResult): void;
+  }>();
   const server = {
     requests: [] as Sent[],
     failToggle: false,
@@ -185,7 +206,11 @@ export function createServer(more = 0) {
       return server.requests.slice(from).map((request) => request.operation);
     },
     fetch: async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
-      const body = JSON.parse(String(init?.body)) as { query: string; operationName?: string; variables?: Record<string, unknown> };
+      const body = JSON.parse(String(init?.body)) as {
+        query: string;
+        operationName?: string;
+        variables?: Record<string, unknown>;
+      };
       const document = parse(body.query);
       const operation = getOperationAST(document, body.operationName);
       server.requests.push({ operation: operation?.name?.value ?? '', variables: body.variables ?? {} });
@@ -198,7 +223,12 @@ export function createServer(more = 0) {
         const document = parse(request.query!);
         const operation = getOperationAST(document);
         server.requests.push({ operation: operation?.name?.value ?? '', variables: request.variables ?? {} });
-        const entry = { id: String(request.variables?.id), document, variables: request.variables ?? {}, next: (result: ExecutionResult) => observer.next(result) };
+        const entry = {
+          id: String(request.variables?.id),
+          document,
+          variables: request.variables ?? {},
+          next: (result: ExecutionResult) => observer.next(result),
+        };
         subscribers.add(entry);
         return { unsubscribe: () => void subscribers.delete(entry) };
       },
@@ -208,7 +238,12 @@ export function createServer(more = 0) {
       todos.find((each) => each.id === id)!.text = text;
       for (const each of subscribers) {
         if (each.id !== id) continue;
-        const result = await execute({ schema, document: each.document, rootValue: { todoChanged: todo(id) }, variableValues: each.variables });
+        const result = await execute({
+          schema,
+          document: each.document,
+          rootValue: { todoChanged: todo(id) },
+          variableValues: each.variables,
+        });
         each.next(JSON.parse(JSON.stringify(result)) as ExecutionResult);
       }
     },

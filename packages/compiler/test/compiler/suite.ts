@@ -14,8 +14,12 @@ export function createSuite(backend: BackendName) {
 
   beforeAll(async () => {
     // Key fields (`id`) are covered in keys.test.ts; here documents show only what the code reads.
-    suite.compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
-    suite.native = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, fragmentArguments: 'native' }));
+    suite.compiler = await Compiler.create(
+      resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }),
+    );
+    suite.native = await Compiler.create(
+      resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, fragmentArguments: 'native' }),
+    );
   });
   afterAll(() => {
     suite.compiler.close();
@@ -23,7 +27,7 @@ export function createSuite(backend: BackendName) {
   });
 
   let checked: ReturnType<Compiler['check']> | undefined;
-  const checkProject = () => checked ??= suite.compiler.check();
+  const checkProject = () => (checked ??= suite.compiler.check());
 
   const documents = (name: string) => {
     const result = suite.compiler.transform(file(name))!;

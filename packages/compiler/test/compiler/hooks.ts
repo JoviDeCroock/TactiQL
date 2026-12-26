@@ -13,7 +13,7 @@ export function hooks(suite: Suite): void {
   });
   const { documents } = suite;
 
-  it('adds what callers read of a hook\'s own query data to that query, through consumer fragments', () => {
+  it("adds what callers read of a hook's own query data to that query, through consumer fragments", () => {
     expect(documents('hooks/useTodos.ts')).toMatchInlineSnapshot(`
       "query useTodosQuery($limit: Int) {
         todos_10fafee0: todos(limit: $limit) {
@@ -60,16 +60,14 @@ export function hooks(suite: Suite): void {
       "
     `);
     const { dependencies } = compiler.transform(file('hooks/useTodos.ts'))!;
-    expect(dependencies.map((dependency) => dependency.slice(root.length))).toEqual(expect.arrayContaining([
-      '/src/TodoItem.tsx',
-      '/src/hooks/callers.tsx',
-      '/src/hooks/hookErrors.tsx',
-    ]));
+    expect(dependencies.map((dependency) => dependency.slice(root.length))).toEqual(
+      expect.arrayContaining(['/src/TodoItem.tsx', '/src/hooks/callers.tsx', '/src/hooks/hookErrors.tsx']),
+    );
     expect(compiler.dependentsOf(file('hooks/callers.tsx'))).toEqual([file('hooks/useTodos.ts')]);
     expect(compiler.transform(file('hooks/callers.tsx'))!.diagnostics).toEqual([]);
   });
 
-  it('adds what callers read to a hook\'s query through a const, a property of a const object and a conditional', () => {
+  it("adds what callers read to a hook's query through a const, a property of a const object and a conditional", () => {
     const { diagnostics } = compiler.transform(file('hooks/aliases.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
       // A `let`, a property the module assigns, and a hook passed as a prop are not followed.
@@ -77,9 +75,13 @@ export function hooks(suite: Suite): void {
       '44:29 TACTIQL1001',
       '49:10 TACTIQL1001',
     ]);
-    expect(diagnostics[2]!.message).toContain('Call it where the function is named (for a hook, in the component that passes it)');
+    expect(diagnostics[2]!.message).toContain(
+      'Call it where the function is named (for a hook, in the component that passes it)',
+    );
     const hook = compiler.transform(file('hooks/aliasHooks.ts'))!;
-    const consumers = Object.fromEntries(hook.operations.map((operation) => [operation.name, operation.fragments.map((fragment) => fragment.name)]));
+    const consumers = Object.fromEntries(
+      hook.operations.map((operation) => [operation.name, operation.fragments.map((fragment) => fragment.name)]),
+    );
     expect(consumers).toEqual({
       aliasHooks_useProfileQuery: ['aliases_Aliased_useData', 'aliases_Either_useData', 'aliases_Property_useProfile'],
       aliasHooks_useListQuery: ['aliases_Local_load', 'aliases_Renamed_todos'],
@@ -114,12 +116,19 @@ export function hooks(suite: Suite): void {
     `);
   });
 
-  it('adds what callers read to a hook\'s query however its call is written, and rejects calls its module cannot find', () => {
+  it("adds what callers read to a hook's query however its call is written, and rejects calls its module cannot find", () => {
     const { diagnostics } = compiler.transform(file('hooks/calleeSyntax.ts'))!;
     // A key only the checker knows, and a destructured binding: the hook's module finds its
     // callers by syntax, so these are errors, never a query without the field.
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['40:10 TACTIQL1001', '47:10 TACTIQL1001']);
-    const documents = Object.fromEntries(compiler.transform(file('hooks/calleeHooks.ts'))!.operations.map((operation) => [operation.name, operation.document]));
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '40:10 TACTIQL1001',
+      '47:10 TACTIQL1001',
+    ]);
+    const documents = Object.fromEntries(
+      compiler
+        .transform(file('hooks/calleeHooks.ts'))!
+        .operations.map((operation) => [operation.name, operation.document]),
+    );
     for (const syntax of ['Direct', 'Dotted', 'Bracket', 'TemplateKey', 'Aliased', 'Held', 'HeldBracket']) {
       expect([syntax, /\btext\b/.test(documents[`calleeHooks_use${syntax}Query`]!)]).toEqual([syntax, true]);
     }
@@ -127,8 +136,11 @@ export function hooks(suite: Suite): void {
 
   it('reports hook data read through indirect calls, and dynamic arguments in consumer fragments', () => {
     const { diagnostics } = compiler.transform(file('hooks/hookErrors.tsx'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
-      .toMatchInlineSnapshot(`
+    expect(
+      diagnostics.map(
+        (diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`,
+      ),
+    ).toMatchInlineSnapshot(`
         [
           "8:11 TACTIQL1001: Cannot tell where "todos[0]" comes from: "load" may run "useTodos" (or any function of its type), which returns data of its own query, and only calls the compiler can follow to it get their reads added to that query: call it by name (useTodos(...)), through a const, a property of a const object, or a conditional. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
           "8:56 TACTIQL1005: "props.first" is not a constant, and "useTodos" starts the query this data comes from before it is known. Move the argument into "useTodos" (read the field there, with the value passed to it as a parameter) and return the result. A value every query can compute for itself is fine here: a module-level const, a module-level signal's value, useContext() of a module-level context.",
@@ -145,7 +157,10 @@ export function hooks(suite: Suite): void {
     expect(compiler.transform(file('hooks/useTodos.ts'))!.dependencies).not.toContain(later);
     try {
       compiler.update({
-        overlay: { [later]: "import { useViewer } from './useTodos';\nexport function Later() {\n  return useViewer()?.name;\n}\n" },
+        overlay: {
+          [later]:
+            "import { useViewer } from './useTodos';\nexport function Later() {\n  return useViewer()?.name;\n}\n",
+        },
       });
       // What a watcher asks when the caller changes: the hook's module has to be recompiled.
       expect(compiler.dependentsOf(later)).toEqual([file('hooks/useTodos.ts')]);
@@ -164,11 +179,16 @@ export function hooks(suite: Suite): void {
   it('leaves a hook document and its id unchanged when a new caller reads fields already selected', () => {
     const later = file('hooks/later.tsx');
     const original = readFileSync(later, 'utf8');
-    const viewerOf = () => compiler.transform(file('hooks/useTodos.ts'))!.operations.find((operation) => operation.name === 'useTodos_useViewerQuery')!;
+    const viewerOf = () =>
+      compiler
+        .transform(file('hooks/useTodos.ts'))!
+        .operations.find((operation) => operation.name === 'useTodos_useViewerQuery')!;
     const before = viewerOf();
     try {
       compiler.update({
-        overlay: { [later]: "import { useViewer } from './useTodos';\nexport function Later() {\n  return useViewer()?.id;\n}\n" },
+        overlay: {
+          [later]: "import { useViewer } from './useTodos';\nexport function Later() {\n  return useViewer()?.id;\n}\n",
+        },
       });
       const after = viewerOf();
       expect(after.fragments.map((fragment) => fragment.name)).toContain('hooks_later_Later_useViewer');
@@ -192,12 +212,19 @@ export function hooks(suite: Suite): void {
       expect(before!.document).toContain('...fragmentHook_readTodo_todo');
       try {
         for (const read of [...covered, ...added]) {
-          instance.update({ overlay: { [later]: `import { useFragmentTodo } from './fragmentHook';\nexport function Later() {\n  return useFragmentTodo()${read};\n}\n` } });
+          instance.update({
+            overlay: {
+              [later]: `import { useFragmentTodo } from './fragmentHook';\nexport function Later() {\n  return useFragmentTodo()${read};\n}\n`,
+            },
+          });
           const { operations, diagnostics } = instance.transform(hook)!;
           expect(diagnostics).toEqual([]);
           const [after] = operations;
           expect(after!.fragments.map((fragment) => fragment.name)).toContain('hooks_later_Later_useFragmentTodo');
-          const same = after!.document === before!.document && after!.persistedDocument === before!.persistedDocument && after!.id === before!.id;
+          const same =
+            after!.document === before!.document &&
+            after!.persistedDocument === before!.persistedDocument &&
+            after!.id === before!.id;
           expect([read, same]).toEqual([read, covered.includes(read)]);
         }
       } finally {

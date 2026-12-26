@@ -12,7 +12,17 @@
  * machine is.
  */
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
-import { Kind, buildSchema, execute, experimentalExecuteIncrementally, legacyExecuteIncrementally, parse, visit, type DocumentNode, type ExecutionResult } from 'graphql';
+import {
+  Kind,
+  buildSchema,
+  execute,
+  experimentalExecuteIncrementally,
+  legacyExecuteIncrementally,
+  parse,
+  visit,
+  type DocumentNode,
+  type ExecutionResult,
+} from 'graphql';
 
 export const sdl = /* GraphQL */ `
   directive @defer(label: String, if: Boolean! = true) on FRAGMENT_SPREAD | INLINE_FRAGMENT
@@ -68,7 +78,8 @@ const schema = buildSchema(sdl);
 /** graphql-js's `execute` refuses a schema that declares `@defer`: a server that never splits does not (it ignores the directive). */
 const plainSchema = buildSchema(sdl.replace(/^\s*directive @defer.*$/m, ''));
 /** And refuses `@defer` in a document: such a server ignores it, as if it were not there. */
-const withoutDefer = (document: DocumentNode): DocumentNode => visit(document, { [Kind.DIRECTIVE]: (node) => (node.name.value === 'defer' ? null : undefined) });
+const withoutDefer = (document: DocumentNode): DocumentNode =>
+  visit(document, { [Kind.DIRECTIVE]: (node) => (node.name.value === 'defer' ? null : undefined) });
 
 export type Format = 'incremental' | 'legacy' | 'event-stream' | 'single';
 
@@ -92,7 +103,15 @@ export function createDeferServer(options: { format?: Format } = {}) {
     format: (options.format ?? 'incremental') as Format,
     todos: [
       { id: 't1', text: 'first', comments: [{ id: 'c1', body: 'hello' }], note: 'n1' },
-      { id: 't2', text: 'second', comments: [{ id: 'c2', body: 'hi' }, { id: 'c3', body: 'yo' }], note: 'n2' },
+      {
+        id: 't2',
+        text: 'second',
+        comments: [
+          { id: 'c2', body: 'hi' },
+          { id: 'c3', body: 'yo' },
+        ],
+        note: 'n2',
+      },
     ] as Todo[],
     /** Every request: its operation name and variables, in order. */
     requests: [] as { operation: string; variables: Record<string, unknown> }[],
@@ -118,7 +137,11 @@ export function createDeferServer(options: { format?: Format } = {}) {
       return new Client({ url: 'http://localhost/graphql', exchanges, fetch: server.fetch, preferGetMethod: false });
     },
     fetch: async (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-      const body = JSON.parse(String(init?.body)) as { query: string; operationName?: string; variables?: Record<string, unknown> };
+      const body = JSON.parse(String(init?.body)) as {
+        query: string;
+        operationName?: string;
+        variables?: Record<string, unknown>;
+      };
       const number = server.requests.push({ operation: body.operationName ?? '', variables: body.variables ?? {} }) - 1;
       const sent: unknown[] = (server.payloads[number] = []);
       init?.signal?.addEventListener('abort', () => server.aborted.push(number));
@@ -137,7 +160,12 @@ export function createDeferServer(options: { format?: Format } = {}) {
         const page = server.todos.slice(from, from + first);
         return {
           edges: page.map((todo) => ({ node: resolved(todo), cursor: todo.id })),
-          pageInfo: { endCursor: page.at(-1)?.id ?? null, hasNextPage: from + first < server.todos.length, startCursor: page[0]?.id ?? null, hasPreviousPage: from > 0 },
+          pageInfo: {
+            endCursor: page.at(-1)?.id ?? null,
+            hasNextPage: from + first < server.todos.length,
+            startCursor: page[0]?.id ?? null,
+            hasPreviousPage: from > 0,
+          },
         };
       };
       const todoHistory = ({ last, before }: { last: number; before?: string | null }) => {
@@ -146,13 +174,19 @@ export function createDeferServer(options: { format?: Format } = {}) {
         const page = server.todos.slice(from, to);
         return {
           edges: page.map((todo) => ({ node: resolved(todo), cursor: todo.id })),
-          pageInfo: { startCursor: page[0]?.id ?? null, hasPreviousPage: from > 0, endCursor: page.at(-1)?.id ?? null, hasNextPage: to < server.todos.length },
+          pageInfo: {
+            startCursor: page[0]?.id ?? null,
+            hasPreviousPage: from > 0,
+            endCursor: page.at(-1)?.id ?? null,
+            hasNextPage: to < server.todos.length,
+          },
         };
       };
       const rootValue = {
         todo: ({ id }: { id: string }) => resolved(server.todos.find((todo) => todo.id === id)),
         todos: () => server.todos.map(resolved),
-        todoList: ({ offset, limit }: { offset: number; limit: number }) => server.todos.slice(offset, offset + limit).map(resolved),
+        todoList: ({ offset, limit }: { offset: number; limit: number }) =>
+          server.todos.slice(offset, offset + limit).map(resolved),
         todoPages,
         todoHistory,
         viewer: () => ({ id: 'u1', name: 'me', todoPages }),
@@ -167,7 +201,13 @@ export function createDeferServer(options: { format?: Format } = {}) {
           return resolved(todo);
         },
       };
-      const args = { schema, document: parse(body.query), rootValue, variableValues: body.variables, operationName: body.operationName };
+      const args = {
+        schema,
+        document: parse(body.query),
+        rootValue,
+        variableValues: body.variables,
+        operationName: body.operationName,
+      };
       if (server.format === 'single') {
         const result = await execute({ ...args, schema: plainSchema, document: withoutDefer(args.document) });
         sent.push(result);
@@ -186,9 +226,11 @@ export function createDeferServer(options: { format?: Format } = {}) {
       const events = server.format === 'event-stream';
       // The boundary right after each part, as servers write it: urql hands a part out once the boundary after it is in.
       const part = (payload: unknown) =>
-        encoder.encode(events
-          ? `event: next\ndata: ${JSON.stringify(payload)}\n\n`
-          : `${sent.length === 1 ? '---' : ''}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n${JSON.stringify(payload)}\r\n---`);
+        encoder.encode(
+          events
+            ? `event: next\ndata: ${JSON.stringify(payload)}\n\n`
+            : `${sent.length === 1 ? '---' : ''}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n${JSON.stringify(payload)}\r\n---`,
+        );
       const stream = new ReadableStream<Uint8Array>({
         // Not awaited: a stream's reads wait for `start` to settle.
         start(controller) {

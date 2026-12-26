@@ -24,11 +24,18 @@ interface Watching {
   close(callback: () => void): void;
 }
 interface Compiler {
-  watch(options: object, handler: (error: Error | null, stats?: { hasErrors(): boolean; toString(options: object): string }) => void): Watching;
+  watch(
+    options: object,
+    handler: (error: Error | null, stats?: { hasErrors(): boolean; toString(options: object): string }) => void,
+  ): Watching;
 }
 
 /** A compiler of `tool` over a copy of the fixture project, its bundle in dist/main.js, the plugin given `options` too. */
-export function compiler(tool: 'webpack' | 'rspack', name: string, options: { verify?: boolean } = {}): { root: string; compiler: Compiler } {
+export function compiler(
+  tool: 'webpack' | 'rspack',
+  name: string,
+  options: { verify?: boolean } = {},
+): { root: string; compiler: Compiler } {
   const root = join(scratch, name);
   cpSync(join(here, 'fixture'), root, { recursive: true });
   linkRuntime(root);
@@ -39,7 +46,10 @@ export function compiler(tool: 'webpack' | 'rspack', name: string, options: { ve
     entry: './src/app.ts',
     output: { path: join(root, 'dist'), filename: 'main.js' },
     resolve: { extensions: ['.ts', '.js'] },
-    externals: [({ request }: { request?: string }, callback: (error?: Error, result?: string) => void) => (request?.startsWith('@tactiql/') ? callback(undefined, `commonjs ${request}`) : callback())],
+    externals: [
+      ({ request }: { request?: string }, callback: (error?: Error, result?: string) => void) =>
+        request?.startsWith('@tactiql/') ? callback(undefined, `commonjs ${request}`) : callback(),
+    ],
     module: {
       rules: [
         tool === 'webpack'
@@ -47,7 +57,9 @@ export function compiler(tool: 'webpack' | 'rspack', name: string, options: { ve
           : { test: /\.ts$/, loader: 'builtin:swc-loader', options: { jsc: { parser: { syntax: 'typescript' } } } },
       ],
     },
-    plugins: [(tool === 'webpack' ? tactiqlWebpack : tactiqlRspack)({ config: { schema: 'schema.graphql' }, ...options })],
+    plugins: [
+      (tool === 'webpack' ? tactiqlWebpack : tactiqlRspack)({ config: { schema: 'schema.graphql' }, ...options }),
+    ],
   };
   const create = tool === 'webpack' ? require('webpack') : require('@rspack/core').rspack;
   return { root, compiler: create(settings) as Compiler };
@@ -73,5 +85,8 @@ export function until(condition: () => boolean, timeout = 60_000): Promise<boole
 /** The edit: the fragment's module reads `done` too. */
 export function editTodo(root: string): void {
   const file = join(root, 'src', 'todo.ts');
-  writeFileSync(file, readFileSync(file, 'utf8').replace('return todo.text;', 'return `${todo.done ? "x" : " "} ${todo.text}`;'));
+  writeFileSync(
+    file,
+    readFileSync(file, 'utf8').replace('return todo.text;', 'return `${todo.done ? "x" : " "} ${todo.text}`;'),
+  );
 }

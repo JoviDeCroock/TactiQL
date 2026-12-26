@@ -24,18 +24,28 @@ export function firstLoads(suite: ScenariosSuite): void {
   // request, and marks each other entry for what it was. Without a cache too: a feed's page
   // one, which the render's request brought, hears of later answers instead of subscribing.
   for (const [cacheName, makeClient] of clients) {
-    for (const [name, Component] of [['offset feed', List], ['cursor feed', Feed], ['query', Todos]] as const) {
+    for (const [name, Component] of [
+      ['offset feed', List],
+      ['cursor feed', Feed],
+      ['query', Todos],
+    ] as const) {
       it(`${cacheName}, ${name}: the request log of a first load under Suspense shows one request`, async () => {
         const server = createServer();
         const client = makeClient(server);
         const log = requestLog(client);
         try {
-          view.render(view.StrictMode ? h(view.StrictMode, null, app(client, h(Component, { limit: 2 }))) : app(client, h(Component, { limit: 2 })));
+          view.render(
+            view.StrictMode
+              ? h(view.StrictMode, null, app(client, h(Component, { limit: 2 })))
+              : app(client, h(Component, { limit: 2 })),
+          );
           await until(() => expect(view.text()).toBe(name === 'query' ? 't1,t2' : 't1,t2 +'));
           await sleep(30);
           expect(server.requests.length, log.lines.join('\n')).toBe(1);
           const kind = name === 'query' ? 'query' : 'page';
-          expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([expect.stringMatching(new RegExp(`^${kind} \\w+ \\(mount\\)$`))]);
+          expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
+            expect.stringMatching(new RegExp(`^${kind} \\w+ \\(mount\\)$`)),
+          ]);
           // Every other entry says what it was: no entry is left without an outcome.
           expect(log.filter((entry) => entry.outcome === undefined || entry.outcome === 'failed')).toEqual([]);
           expect(log.sent).toHaveLength(1);
@@ -76,7 +86,11 @@ export function firstLoads(suite: ScenariosSuite): void {
   // An error boundary that is reset, or a remount, is how an app recovers from a failed
   // first load: it must ask again, not show the old error.
   for (const [cacheName, makeClient] of clients) {
-    for (const [name, Component] of [['offset feed', List], ['cursor feed', Feed], ['query', Todos]] as const) {
+    for (const [name, Component] of [
+      ['offset feed', List],
+      ['cursor feed', Feed],
+      ['query', Todos],
+    ] as const) {
       it(`${cacheName}, ${name}: a remount after a failed first load asks again`, async () => {
         const server = createServer();
         const client = makeClient(server);
@@ -101,7 +115,11 @@ export function firstLoads(suite: ScenariosSuite): void {
   // A hand-written error boundary reset by the user asks again at once, however soon: a
   // failure is held only for the renders of its moment, not for a while.
   for (const [cacheName, makeClient] of clients) {
-    for (const [name, Component] of [['offset feed', List], ['cursor feed', Feed], ['query', Todos]] as const) {
+    for (const [name, Component] of [
+      ['offset feed', List],
+      ['cursor feed', Feed],
+      ['query', Todos],
+    ] as const) {
       for (const network of [false, true]) {
         const failure = network ? 'network error' : 'GraphQL error';
         it(`${cacheName}, ${name}: a hand-written boundary reset after a ${failure} asks again, and nothing is asked while the error shows`, async () => {
@@ -140,7 +158,8 @@ export function firstLoads(suite: ScenariosSuite): void {
     holdFailures(60_000);
     server.failIf = (variables) => variables.limit === 1;
     server.delay = (_, variables) => (variables.limit === 2 ? 40 : 5);
-    const sibling = (limit: number) => h(Suspense, { key: limit, fallback: h('span', null, `loading ${limit}`) }, h(Todos, { limit }));
+    const sibling = (limit: number) =>
+      h(Suspense, { key: limit, fallback: h('span', null, `loading ${limit}`) }, h(Todos, { limit }));
     view.render(h(bindings.Provider, { value: client }, h(Boundary, null, h('section', null, sibling(1), sibling(2)))));
     await until(() => expect(view.text()).toContain('The server is down'));
     await sleep(80);
@@ -156,70 +175,114 @@ export function firstLoads(suite: ScenariosSuite): void {
   // Two boundaries: a cold navbar query, and a route query that fails while siblings commit
   // (the navbar's Suspense resolving, a ticking clock). A failed first load is held until
   // the user acts (a reset, a retry): no other component's render or commit asks again.
-  for (const [cacheName, makeClient] of clients.slice(0, 2)) for (const kind of ['hand-written', 'QueryBoundary'] as const) {
-    for (const navbarDelay of [1, 9, 40]) {
-      it(`${cacheName}: a failed first load is asked again only after a ${kind} reset while siblings commit (navbar answers in ${navbarDelay} ms)`, async () => {
+  for (const [cacheName, makeClient] of clients.slice(0, 2))
+    for (const kind of ['hand-written', 'QueryBoundary'] as const) {
+      for (const navbarDelay of [1, 9, 40]) {
+        it(`${cacheName}: a failed first load is asked again only after a ${kind} reset while siblings commit (navbar answers in ${navbarDelay} ms)`, async () => {
+          const server = createServer();
+          const client = makeClient(server);
+          holdFailures(60_000);
+          server.failIf = (variables) => variables.limit === 2;
+          server.delay = (_, variables) => (variables.limit === 1 ? navbarDelay : 8);
+          let tick: ((value: number) => void) | undefined;
+          function Clock() {
+            const [now, setNow] = view.hooks!.useState(0);
+            tick = setNow;
+            return h('i', null, now < 0 ? 'never' : '');
+          }
+          let ticks = 0;
+          const clock = setInterval(() => tick?.(++ticks), 1);
+          const QueryBoundary = (bindings as unknown as { QueryBoundary: unknown }).QueryBoundary;
+          const boundary = (child: unknown) =>
+            kind === 'QueryBoundary'
+              ? h(
+                  QueryBoundary,
+                  {
+                    pending: h('span', null, 'loading'),
+                    fallback: (error: Error, retry: () => void) =>
+                      h('p', null, h('button', { 'data-reset': '', onClick: retry }, `error: ${error.message}`)),
+                  },
+                  child,
+                )
+              : h(Boundary, null, h(Suspense, { fallback: h('span', null, 'loading') }, child));
+          try {
+            view.render(
+              h(
+                bindings.Provider,
+                { value: client },
+                h(
+                  Suspense,
+                  { fallback: h('span', null, 'app') },
+                  h('div', null, h(Clock, null), boundary(h(Todos, { limit: 1 })), boundary(h(Todos, { limit: 2 }))),
+                ),
+              ),
+            );
+            await until(() => expect(view.text()).toContain('The server is down'));
+            await until(() => expect(view.text()).toContain('t1'));
+            await sleep(60);
+            const route = () => server.requests.filter(({ variables }) => variables.limit === 2);
+            expect(route()).toHaveLength(1);
+            expect(view.text()).toContain('The server is down');
+            server.failIf = () => false;
+            view.reset();
+            await until(() => expect(view.text()).toBe('t1t1,t2'));
+            expect(route()).toHaveLength(2);
+          } finally {
+            clearInterval(clock);
+          }
+        });
+      }
+    }
+
+  // Two readers of one failing request under two boundaries: the first boundary showing the
+  // failure (a commit) does not let it go for the second reader rendering after it.
+  for (const [cacheName, makeClient] of clients.slice(0, 2))
+    for (const kind of ['hand-written', 'QueryBoundary'] as const) {
+      it(`${cacheName}: a failed first load read under two ${kind} boundaries is asked once, and again only after a reset`, async () => {
         const server = createServer();
         const client = makeClient(server);
         holdFailures(60_000);
         server.failIf = (variables) => variables.limit === 2;
-        server.delay = (_, variables) => (variables.limit === 1 ? navbarDelay : 8);
-        let tick: ((value: number) => void) | undefined;
-        function Clock() {
-          const [now, setNow] = view.hooks!.useState(0);
-          tick = setNow;
-          return h('i', null, now < 0 ? 'never' : '');
-        }
-        let ticks = 0;
-        const clock = setInterval(() => tick?.(++ticks), 1);
         const QueryBoundary = (bindings as unknown as { QueryBoundary: unknown }).QueryBoundary;
         const boundary = (child: unknown) =>
           kind === 'QueryBoundary'
-            ? h(QueryBoundary, { pending: h('span', null, 'loading'), fallback: (error: Error, retry: () => void) => h('p', null, h('button', { 'data-reset': '', onClick: retry }, `error: ${error.message}`)) }, child)
+            ? h(
+                QueryBoundary,
+                {
+                  pending: h('span', null, 'loading'),
+                  fallback: (error: Error, retry: () => void) =>
+                    h('p', null, h('button', { 'data-reset': '', onClick: retry }, `error: ${error.message}`)),
+                },
+                child,
+              )
             : h(Boundary, null, h(Suspense, { fallback: h('span', null, 'loading') }, child));
-        try {
-          view.render(h(bindings.Provider, { value: client }, h(Suspense, { fallback: h('span', null, 'app') }, h('div', null, h(Clock, null), boundary(h(Todos, { limit: 1 })), boundary(h(Todos, { limit: 2 }))))));
-          await until(() => expect(view.text()).toContain('The server is down'));
-          await until(() => expect(view.text()).toContain('t1'));
-          await sleep(60);
-          const route = () => server.requests.filter(({ variables }) => variables.limit === 2);
-          expect(route()).toHaveLength(1);
-          expect(view.text()).toContain('The server is down');
-          server.failIf = () => false;
-          view.reset();
-          await until(() => expect(view.text()).toBe('t1t1,t2'));
-          expect(route()).toHaveLength(2);
-        } finally {
-          clearInterval(clock);
-        }
+        view.render(
+          h(
+            bindings.Provider,
+            { value: client },
+            h(
+              'div',
+              null,
+              boundary(h(Todos, { limit: 1 })),
+              boundary(h(Todos, { limit: 2 })),
+              boundary(h(Todos, { limit: 2 })),
+            ),
+          ),
+        );
+        await until(() =>
+          expect(view.text()).toBe(
+            't1error: TodosQuery failed: The server is downerror: TodosQuery failed: The server is down',
+          ),
+        );
+        await sleep(50);
+        const route = () => server.requests.filter(({ variables }) => variables.limit === 2);
+        expect(route()).toHaveLength(1);
+        server.failIf = () => false;
+        view.reset();
+        await until(() => expect(view.text()).toBe('t1t1,t2error: TodosQuery failed: The server is down'));
+        expect(route()).toHaveLength(2);
       });
     }
-  }
-
-  // Two readers of one failing request under two boundaries: the first boundary showing the
-  // failure (a commit) does not let it go for the second reader rendering after it.
-  for (const [cacheName, makeClient] of clients.slice(0, 2)) for (const kind of ['hand-written', 'QueryBoundary'] as const) {
-    it(`${cacheName}: a failed first load read under two ${kind} boundaries is asked once, and again only after a reset`, async () => {
-      const server = createServer();
-      const client = makeClient(server);
-      holdFailures(60_000);
-      server.failIf = (variables) => variables.limit === 2;
-      const QueryBoundary = (bindings as unknown as { QueryBoundary: unknown }).QueryBoundary;
-      const boundary = (child: unknown) =>
-        kind === 'QueryBoundary'
-          ? h(QueryBoundary, { pending: h('span', null, 'loading'), fallback: (error: Error, retry: () => void) => h('p', null, h('button', { 'data-reset': '', onClick: retry }, `error: ${error.message}`)) }, child)
-          : h(Boundary, null, h(Suspense, { fallback: h('span', null, 'loading') }, child));
-      view.render(h(bindings.Provider, { value: client }, h('div', null, boundary(h(Todos, { limit: 1 })), boundary(h(Todos, { limit: 2 })), boundary(h(Todos, { limit: 2 })))));
-      await until(() => expect(view.text()).toBe('t1error: TodosQuery failed: The server is downerror: TodosQuery failed: The server is down'));
-      await sleep(50);
-      const route = () => server.requests.filter(({ variables }) => variables.limit === 2);
-      expect(route()).toHaveLength(1);
-      server.failIf = () => false;
-      view.reset();
-      await until(() => expect(view.text()).toBe('t1t1,t2error: TodosQuery failed: The server is down'));
-      expect(route()).toHaveLength(2);
-    });
-  }
 
   // A mount with a network policy (after another query committed on the client: before, the
   // first render reads the cache, see Hydration) sends its request once: the mount uses the
@@ -261,7 +324,10 @@ export function firstLoads(suite: ScenariosSuite): void {
     server.todos.unshift({ id: 't0', text: 't0' });
     server.delay = (_, vars) => (vars.after === 't1' ? 60 : 5);
     server.failIf = (vars) => vars.after === 't1';
-    const refreshing = refetch(seen.feed).then(() => 'ok', () => 'failed');
+    const refreshing = refetch(seen.feed).then(
+      () => 'ok',
+      () => 'failed',
+    );
     await until(() => expect(server.requests.some(({ variables }) => variables.after === 't1')).toBe(true));
     const more = seen.feed!.loadMore();
     expect(await refreshing).toBe('failed');
@@ -274,31 +340,36 @@ export function firstLoads(suite: ScenariosSuite): void {
     expect(server.requests.filter(({ variables }) => variables.after === 't1')).toHaveLength(2);
   });
 
-  if (view.transition) it('a failed refetch of a query on screen while a transition renders other variables rejects and keeps the data', async () => {
-    const server = createServer();
-    const client = server.client();
-    const held = new Promise<void>(() => {});
-    function Sibling({ hold }: { hold: boolean }) {
-      if (hold) throw held;
-      return null;
-    }
-    const tree = (limit: number, hold = false) => app(client, [h(Todos, { key: 'query', limit }), h(Sibling, { key: 'sibling', hold })]);
-    view.render(tree(2));
-    await until(() => expect(view.text()).toBe('t1,t2'));
-    const committed = seen.query;
-    view.transition!(() => view.render(tree(3, true)));
-    await until(() => expect((seen.query as { todos: Todo[] }).todos).toHaveLength(3));
-    expect(view.text()).toBe('t1,t2');
-    server.failIf = (vars) => vars.limit === 2;
-    server.requests.length = 0;
-    const result = await refetch(committed).then(() => 'resolved', (error: CombinedError) => error.name);
-    await sleep(60);
-    expect({ result, text: view.text(), requests: server.requests.map(({ variables }) => variables.limit) }).toEqual({
-      result: 'QueryError',
-      text: 't1,t2',
-      requests: [2],
+  if (view.transition)
+    it('a failed refetch of a query on screen while a transition renders other variables rejects and keeps the data', async () => {
+      const server = createServer();
+      const client = server.client();
+      const held = new Promise<void>(() => {});
+      function Sibling({ hold }: { hold: boolean }) {
+        if (hold) throw held;
+        return null;
+      }
+      const tree = (limit: number, hold = false) =>
+        app(client, [h(Todos, { key: 'query', limit }), h(Sibling, { key: 'sibling', hold })]);
+      view.render(tree(2));
+      await until(() => expect(view.text()).toBe('t1,t2'));
+      const committed = seen.query;
+      view.transition!(() => view.render(tree(3, true)));
+      await until(() => expect((seen.query as { todos: Todo[] }).todos).toHaveLength(3));
+      expect(view.text()).toBe('t1,t2');
+      server.failIf = (vars) => vars.limit === 2;
+      server.requests.length = 0;
+      const result = await refetch(committed).then(
+        () => 'resolved',
+        (error: CombinedError) => error.name,
+      );
+      await sleep(60);
+      expect({ result, text: view.text(), requests: server.requests.map(({ variables }) => variables.limit) }).toEqual({
+        result: 'QueryError',
+        text: 't1,t2',
+        requests: [2],
+      });
     });
-  });
 
   it('refetch(feed) rejects on a result with an error even when it carries the data object the page has', async () => {
     const server = createServer();
@@ -312,14 +383,22 @@ export function firstLoads(suite: ScenariosSuite): void {
         return result;
       },
     });
-    const client = new Client({ url: 'http://localhost/graphql', exchanges: [sameData, fetchExchange], fetch: server.fetch, preferGetMethod: false });
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [sameData, fetchExchange],
+      fetch: server.fetch,
+      preferGetMethod: false,
+    });
     // Refetched as soon as the page is on screen; in Preact before its effects ran (held to a
     // frame that never comes): a failure that carries the page's data rejects either way.
     const frames = view.frames?.();
     view.render(app(client, h(Feed, null)));
     await until(() => expect(view.text()).toBe('t1,t2 +'));
     server.fail = 1;
-    const refreshed = refetch(seen.feed).then(() => 'resolved', () => 'rejected');
+    const refreshed = refetch(seen.feed).then(
+      () => 'resolved',
+      () => 'rejected',
+    );
     expect(await refreshed).toBe('rejected');
     expect(view.text()).toBe('t1,t2 +');
     frames?.release();

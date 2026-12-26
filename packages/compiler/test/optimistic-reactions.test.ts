@@ -63,7 +63,17 @@ export function Page({ id, size }: { id: string; size: number }) {
  * The bar: reads each group's content, whether the viewer reacted and `reactors(first: 0)`, plus
  * `also`; its toggle writes `groups` as the subject's reactionGroups, with `typename` and `options`.
  */
-const bar = ({ groups, also = '', typename = 'subject.__typename', options = '' }: { groups: string; also?: string; typename?: string; options?: string }) => `import { startMutation, type Reactable, type ReactionContent } from './graphql';
+const bar = ({
+  groups,
+  also = '',
+  typename = 'subject.__typename',
+  options = '',
+}: {
+  groups: string;
+  also?: string;
+  typename?: string;
+  options?: string;
+}) => `import { startMutation, type Reactable, type ReactionContent } from './graphql';
 
 export function Bar({ subject, size }: { subject: Reactable; size: number }) {
   const mutation = startMutation();
@@ -77,7 +87,8 @@ export function Bar({ subject, size }: { subject: Reactable; size: number }) {
 }
 `;
 
-const complete = "groups.map((g) => ({ content: g.content, viewerHasReacted: true, reactors: { totalCount: g.reactors({ first: 0 }).totalCount + 1 } }))";
+const complete =
+  'groups.map((g) => ({ content: g.content, viewerHasReacted: true, reactors: { totalCount: g.reactors({ first: 0 }).totalCount + 1 } }))';
 
 const roots: string[] = [];
 afterAll(() => {
@@ -93,15 +104,28 @@ async function open(backend: BackendName) {
   roots.push(root);
   mkdirSync(join(root, 'src'));
   writeFileSync(join(root, 'schema.graphql'), SDL);
-  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-    compilerOptions: {
-      target: 'es2023', module: 'esnext', jsx: 'preserve', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [],
-      paths: { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')] },
-    },
-    include: ['src'],
-  }));
+  writeFileSync(
+    join(root, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        target: 'es2023',
+        module: 'esnext',
+        jsx: 'preserve',
+        moduleResolution: 'bundler',
+        strict: true,
+        noEmit: true,
+        skipLibCheck: true,
+        types: [],
+        paths: { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')] },
+      },
+      include: ['src'],
+    }),
+  );
   const at = (name: string) => join(root, 'src', name);
-  const present = new Map<string, string>([['react.d.ts', JSX], ['Page.tsx', page]]);
+  const present = new Map<string, string>([
+    ['react.d.ts', JSX],
+    ['Page.tsx', page],
+  ]);
   for (const [name, text] of present) writeFileSync(at(name), text);
   const config = resolveConfig({ root, schema: 'schema.graphql', backend, keys: { ReactionGroup: null } });
   const compiler = await Compiler.create(config);
@@ -132,7 +156,8 @@ async function open(backend: BackendName) {
   return { check, close: () => compiler.close() };
 }
 
-const show = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe ?? ''}] ${diagnostic.message}`);
+const show = (diagnostics: readonly Diagnostic[]) =>
+  diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe ?? ''}] ${diagnostic.message}`);
 
 describe.each<BackendName>(['typescript', 'tsrs'])('values written whole in an optimistic value, on %s', (backend) => {
   let project: Awaited<ReturnType<typeof open>>;
@@ -141,25 +166,37 @@ describe.each<BackendName>(['typescript', 'tsrs'])('values written whole in an o
   }, compileLimit(1));
   afterAll(() => project.close());
   const check = (_backend: BackendName, files: Record<string, string>) => project.check(files);
-  it('takes a complete list for both types the subject can be, and selects reactors(first: 0) as the queries read it', async () => {
-    const { diagnostics, documents } = await check(backend, { 'Bar.tsx': bar({ groups: complete }) });
-    expect(show(diagnostics)).toEqual([]);
-    const mutation = documents.find((document) => document.startsWith('mutation'))!;
-    expect(mutation).toMatch(/reactionGroups \{\s+__typename\s+content\s+reactors_468f3050: reactors\(first: 0\) \{\s+__typename\s+totalCount\s+\}\s+viewerHasReacted/);
-  }, compileLimit(1));
+  it(
+    'takes a complete list for both types the subject can be, and selects reactors(first: 0) as the queries read it',
+    async () => {
+      const { diagnostics, documents } = await check(backend, { 'Bar.tsx': bar({ groups: complete }) });
+      expect(show(diagnostics)).toEqual([]);
+      const mutation = documents.find((document) => document.startsWith('mutation'))!;
+      expect(mutation).toMatch(
+        /reactionGroups \{\s+__typename\s+content\s+reactors_468f3050: reactors\(first: 0\) \{\s+__typename\s+totalCount\s+\}\s+viewerHasReacted/,
+      );
+    },
+    compileLimit(1),
+  );
 
-  it('names a field a query reads that an object of the value lacks, and the component that reads it', async () => {
-    const groups = "groups.map((g) => ({ content: g.content, reactors: { totalCount: 1 } }))";
-    const { diagnostics } = await check(backend, { 'Bar.tsx': bar({ groups }) });
-    const found = diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1370');
-    expect(found.map((diagnostic) => diagnostic.recipe)).toContain('fill');
-    expect(show(found).join('\n')).toMatch(/viewerHasReacted/);
-    expect(show(found).join('\n')).toMatch(/Bar/);
-  }, compileLimit(1));
+  it(
+    'names a field a query reads that an object of the value lacks, and the component that reads it',
+    async () => {
+      const groups = 'groups.map((g) => ({ content: g.content, reactors: { totalCount: 1 } }))';
+      const { diagnostics } = await check(backend, { 'Bar.tsx': bar({ groups }) });
+      const found = diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1370');
+      expect(found.map((diagnostic) => diagnostic.recipe)).toContain('fill');
+      expect(show(found).join('\n')).toMatch(/viewerHasReacted/);
+      expect(show(found).join('\n')).toMatch(/Bar/);
+    },
+    compileLimit(1),
+  );
 
-  it('needs nothing for a type no query reads the list on', async () => {
-    // Only the comment's bar reads viewerHasReacted: a value written for an Issue need not have it.
-    const issueBar = `import { startMutation, type Issue } from './graphql';
+  it(
+    'needs nothing for a type no query reads the list on',
+    async () => {
+      // Only the comment's bar reads viewerHasReacted: a value written for an Issue need not have it.
+      const issueBar = `import { startMutation, type Issue } from './graphql';
 export function IssueBar({ issue }: { issue: Issue }) {
   const mutation = startMutation();
   const groups = issue.reactionGroups ?? [];
@@ -169,12 +206,12 @@ export function IssueBar({ issue }: { issue: Issue }) {
   return <p onClick={toggle}>{groups.map((g) => g.content).join(' ')}</p>;
 }
 `;
-    const commentBar = `import type { IssueComment } from './graphql';
+      const commentBar = `import type { IssueComment } from './graphql';
 export function CommentBar({ comment }: { comment: IssueComment }) {
   return <p>{(comment.reactionGroups ?? []).map((g) => \`\${g.content}\${g.viewerHasReacted ? '*' : ''}\`).join(' ')}</p>;
 }
 `;
-    const both = `import { startQuery } from './graphql';
+      const both = `import { startQuery } from './graphql';
 import { IssueBar } from './IssueBar';
 import { CommentBar } from './CommentBar';
 export function Page({ id }: { id: string }) {
@@ -183,34 +220,78 @@ export function Page({ id }: { id: string }) {
   return <div><IssueBar issue={issue} />{issue.comments.map((comment) => <CommentBar key={comment.id} comment={comment} />)}</div>;
 }
 `;
-    const { diagnostics } = await check(backend, { 'Page.tsx': both, 'IssueBar.tsx': issueBar, 'CommentBar.tsx': commentBar });
-    expect(show(diagnostics)).toEqual([]);
-  }, compileLimit(1));
+      const { diagnostics } = await check(backend, {
+        'Page.tsx': both,
+        'IssueBar.tsx': issueBar,
+        'CommentBar.tsx': commentBar,
+      });
+      expect(show(diagnostics)).toEqual([]);
+    },
+    compileLimit(1),
+  );
 
-  it('asks for a function of the arguments once the project reads the field with two sets, naming each read', async () => {
-    const { diagnostics } = await check(backend, { 'Bar.tsx': bar({ groups: complete, also: "' / ' + g.reactors({ first: 10 }).totalCount" }) });
-    const found = diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1370' && diagnostic.recipe === 'function');
-    expect(found.length, show(diagnostics).join('\n')).toBe(1);
-    expect(found[0]!.message).toMatch(/2 sets of arguments: \(first: 0\) in .*; \(first: 10\) in /);
-    expect(found[0]!.related?.map((related) => related.message)).toEqual(['reactors(first: 0) is read here', 'reactors(first: 10) is read here']);
-    // The function form, and the same value for every set.
-    const each = "groups.map((g) => ({ content: g.content, viewerHasReacted: true, reactors: (args) => ({ totalCount: args.first === 0 ? 1 : 2 }) }))";
-    expect(show((await check(backend, { 'Bar.tsx': bar({ groups: each, also: "' / ' + g.reactors({ first: 10 }).totalCount" }) })).diagnostics)).toEqual([]);
-    const same = "groups.map((g) => ({ content: g.content, viewerHasReacted: true, reactors: () => ({ totalCount: 1 }) }))";
-    expect(show((await check(backend, { 'Bar.tsx': bar({ groups: same, also: "' / ' + g.reactors({ first: 10 }).totalCount" }) })).diagnostics)).toEqual([]);
-  }, compileLimit(1));
+  it(
+    'asks for a function of the arguments once the project reads the field with two sets, naming each read',
+    async () => {
+      const { diagnostics } = await check(backend, {
+        'Bar.tsx': bar({ groups: complete, also: "' / ' + g.reactors({ first: 10 }).totalCount" }),
+      });
+      const found = diagnostics.filter(
+        (diagnostic) => diagnostic.code === 'TACTIQL1370' && diagnostic.recipe === 'function',
+      );
+      expect(found.length, show(diagnostics).join('\n')).toBe(1);
+      expect(found[0]!.message).toMatch(/2 sets of arguments: \(first: 0\) in .*; \(first: 10\) in /);
+      expect(found[0]!.related?.map((related) => related.message)).toEqual([
+        'reactors(first: 0) is read here',
+        'reactors(first: 10) is read here',
+      ]);
+      // The function form, and the same value for every set.
+      const each =
+        'groups.map((g) => ({ content: g.content, viewerHasReacted: true, reactors: (args) => ({ totalCount: args.first === 0 ? 1 : 2 }) }))';
+      expect(
+        show(
+          (
+            await check(backend, {
+              'Bar.tsx': bar({ groups: each, also: "' / ' + g.reactors({ first: 10 }).totalCount" }),
+            })
+          ).diagnostics,
+        ),
+      ).toEqual([]);
+      const same =
+        'groups.map((g) => ({ content: g.content, viewerHasReacted: true, reactors: () => ({ totalCount: 1 }) }))';
+      expect(
+        show(
+          (
+            await check(backend, {
+              'Bar.tsx': bar({ groups: same, also: "' / ' + g.reactors({ first: 10 }).totalCount" }),
+            })
+          ).diagnostics,
+        ),
+      ).toEqual([]);
+    },
+    compileLimit(1),
+  );
 
-  it('warns that a read with a variable argument keeps the written value with refetch: false, and says nothing without it', async () => {
-    const same = "groups.map((g) => ({ content: g.content, viewerHasReacted: true, reactors: () => ({ totalCount: 1 }) }))";
-    const also = "' / ' + g.reactors({ first: size }).totalCount";
-    const kept = await check(backend, { 'Bar.tsx': bar({ groups: same, also, options: ', refetch: false' }) });
-    expect(kept.diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.severity}`)).toEqual(['TACTIQL1371 warning']);
-    expect(kept.diagnostics[0]!.message).toMatch(/reads reactors\(first: size\)/);
-    expect(show((await check(backend, { 'Bar.tsx': bar({ groups: same, also }) })).diagnostics)).toEqual([]);
-  }, compileLimit(1));
+  it(
+    'warns that a read with a variable argument keeps the written value with refetch: false, and says nothing without it',
+    async () => {
+      const same =
+        'groups.map((g) => ({ content: g.content, viewerHasReacted: true, reactors: () => ({ totalCount: 1 }) }))';
+      const also = "' / ' + g.reactors({ first: size }).totalCount";
+      const kept = await check(backend, { 'Bar.tsx': bar({ groups: same, also, options: ', refetch: false' }) });
+      expect(kept.diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.severity}`)).toEqual([
+        'TACTIQL1371 warning',
+      ]);
+      expect(kept.diagnostics[0]!.message).toMatch(/reads reactors\(first: size\)/);
+      expect(show((await check(backend, { 'Bar.tsx': bar({ groups: same, also }) })).diagnostics)).toEqual([]);
+    },
+    compileLimit(1),
+  );
 
-  it('patches a connection read with arguments once per set where a query reads its nodes, and refuses its nodes written (TACTIQL1074)', async () => {
-    const timeline = (written: string) => `import { startMutation, type Issue } from './graphql';
+  it(
+    'patches a connection read with arguments once per set where a query reads its nodes, and refuses its nodes written (TACTIQL1074)',
+    async () => {
+      const timeline = (written: string) => `import { startMutation, type Issue } from './graphql';
 export function Timeline({ issue }: { issue: Issue }) {
   const mutation = startMutation();
   const clear = () => mutation.addReaction({ input: { subjectId: issue.id, content: 'HEART' } }, {
@@ -219,27 +300,48 @@ export function Timeline({ issue }: { issue: Issue }) {
   return <p onClick={clear}>{issue.timeline({ first: 5 }).totalCount} {issue.timeline({ first: 5 }).nodes.map((comment) => comment.body).join(', ')}</p>;
 }
 `;
-    const both = `import { startQuery } from './graphql';
+      const both = `import { startQuery } from './graphql';
 import { Timeline } from './Timeline';
 export function Page({ id }: { id: string }) {
   const issue = startQuery().issue({ id });
   return issue ? <Timeline issue={issue} /> : null;
 }
 `;
-    // The count is patched under the response key the page reads it with; the nodes stay as the page has them.
-    const counted = await check(backend, { 'Page.tsx': both, 'Timeline.tsx': timeline('{ totalCount: issue.timeline({ first: 5 }).totalCount + 1 }') });
-    expect(show(counted.diagnostics)).toEqual([]);
-    const mutation = counted.documents.find((document) => document.startsWith('mutation'))!;
-    expect(mutation).toMatch(/timeline_[0-9a-f]{8}: timeline\(first: 5\) \{\s+__typename\s+totalCount\s+\}/);
-    expect(mutation).not.toMatch(/nodes/);
-    const { diagnostics } = await check(backend, { 'Page.tsx': both, 'Timeline.tsx': timeline('{ totalCount: 0, nodes: [] }') });
-    expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}]`), show(diagnostics).join('\n')).toEqual(['TACTIQL1074[field]']);
-    expect(diagnostics[0]!.message).toMatch(/"nodes" of TimelineConnection .* returns IssueComment, which has key fields/);
-  }, compileLimit(1));
+      // The count is patched under the response key the page reads it with; the nodes stay as the page has them.
+      const counted = await check(backend, {
+        'Page.tsx': both,
+        'Timeline.tsx': timeline('{ totalCount: issue.timeline({ first: 5 }).totalCount + 1 }'),
+      });
+      expect(show(counted.diagnostics)).toEqual([]);
+      const mutation = counted.documents.find((document) => document.startsWith('mutation'))!;
+      expect(mutation).toMatch(/timeline_[0-9a-f]{8}: timeline\(first: 5\) \{\s+__typename\s+totalCount\s+\}/);
+      expect(mutation).not.toMatch(/nodes/);
+      const { diagnostics } = await check(backend, {
+        'Page.tsx': both,
+        'Timeline.tsx': timeline('{ totalCount: 0, nodes: [] }'),
+      });
+      expect(
+        diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}]`),
+        show(diagnostics).join('\n'),
+      ).toEqual(['TACTIQL1074[field]']);
+      expect(diagnostics[0]!.message).toMatch(
+        /"nodes" of TimelineConnection .* returns IssueComment, which has key fields/,
+      );
+    },
+    compileLimit(1),
+  );
 
-  it('takes subject.__typename, and reports a __typename typed string', async () => {
-    const { diagnostics } = await check(backend, { 'Bar.tsx': bar({ groups: complete, typename: 'String(subject.__typename)' }) });
-    expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}]`)).toEqual(['TACTIQL1072[literal]']);
-    expect(diagnostics[0]!.message).toMatch(/subject\.__typename/);
-  }, compileLimit(1));
+  it(
+    'takes subject.__typename, and reports a __typename typed string',
+    async () => {
+      const { diagnostics } = await check(backend, {
+        'Bar.tsx': bar({ groups: complete, typename: 'String(subject.__typename)' }),
+      });
+      expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}]`)).toEqual([
+        'TACTIQL1072[literal]',
+      ]);
+      expect(diagnostics[0]!.message).toMatch(/subject\.__typename/);
+    },
+    compileLimit(1),
+  );
 });

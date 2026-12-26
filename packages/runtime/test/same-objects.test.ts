@@ -4,7 +4,12 @@ import { alwaysNew, keepObjects } from '../src/same-objects.ts';
 
 type Data = Record<string, any>;
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-const item = (id: string, text = id) => ({ __typename: 'Todo', id, text, author: { __typename: 'User', id: `u${id}`, name: 'Ada' } });
+const item = (id: string, text = id) => ({
+  __typename: 'Todo',
+  id,
+  text,
+  author: { __typename: 'User', id: `u${id}`, name: 'Ada' },
+});
 
 describe('keepObjects', () => {
   it('keeps every object and list of an equal answer, under a new root', () => {
@@ -57,8 +62,14 @@ describe('keepObjects', () => {
 
   it('tells a field added, taken out, null, and of another kind from an equal one', () => {
     const pairs: [Data, Data][] = [
-      [{ a: { b: 1 } }, { a: { b: 1, c: 2 } }], [{ a: { b: 1, c: 2 } }, { a: { b: 1 } }], [{ a: { b: undefined } }, { a: { c: undefined } }],
-      [{ a: { b: null } }, { a: { b: {} } }], [{ a: [] }, { a: {} }], [{ a: {} }, { a: [] }], [{ a: [1, 2] }, { a: [1] }], [{ a: { b: 0 } }, { a: { b: -0 } }],
+      [{ a: { b: 1 } }, { a: { b: 1, c: 2 } }],
+      [{ a: { b: 1, c: 2 } }, { a: { b: 1 } }],
+      [{ a: { b: undefined } }, { a: { c: undefined } }],
+      [{ a: { b: null } }, { a: { b: {} } }],
+      [{ a: [] }, { a: {} }],
+      [{ a: {} }, { a: [] }],
+      [{ a: [1, 2] }, { a: [1] }],
+      [{ a: { b: 0 } }, { a: { b: -0 } }],
       [{ a: { at: new Date(0) } }, { a: { at: new Date(1) } }],
     ];
     for (const [before, next] of pairs) {

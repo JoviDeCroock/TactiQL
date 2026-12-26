@@ -9,7 +9,11 @@ import type { OperationArtifact } from '../src/index.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const { Suspense, act, createElement: h, startTransition, useState } = await import('react');
@@ -22,14 +26,16 @@ it('folds a subscription event with the reducer of the committed React view duri
   let send: ((event: ExecutionResult) => void) | undefined;
   const client = new Client({
     url: 'http://localhost/graphql',
-    exchanges: [subscriptionExchange({
-      forwardSubscription: () => ({
-        subscribe(sink) {
-          send = (event) => sink.next(event);
-          return { unsubscribe() {} };
-        },
+    exchanges: [
+      subscriptionExchange({
+        forwardSubscription: () => ({
+          subscribe(sink) {
+            send = (event) => sink.next(event);
+            return { unsubscribe() {} };
+          },
+        }),
       }),
-    })],
+    ],
   });
   const artifact: OperationArtifact = {
     kind: 'subscription',

@@ -41,42 +41,55 @@ export function Same(props: { on: boolean }) {
 }
 `;
 
-describe.each<BackendName>(['typescript', 'tsrs'])('the arms of a function that return two mutations on %s', (backend) => {
-  const roots: string[] = [];
-  afterAll(() => {
-    for (const root of roots) rmSync(root, { recursive: true, force: true });
-  });
+describe.each<BackendName>(['typescript', 'tsrs'])(
+  'the arms of a function that return two mutations on %s',
+  (backend) => {
+    const roots: string[] = [];
+    afterAll(() => {
+      for (const root of roots) rmSync(root, { recursive: true, force: true });
+    });
 
-  it('compile: each type its own fragment, each mutation what the callers read of it', async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-arms-')));
-    roots.push(root);
-    copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
-    copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
-    mkdirSync(join(root, 'src'), { recursive: true });
-    copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
-    writeFileSync(join(root, 'src', 'arms.tsx'), ARMS);
-    const config = resolveConfig({ root, schema: 'schema.graphql', backend });
-    const compiler = await Compiler.create(config);
-    try {
-      compiler.writeSchemaModule();
-      compiler.update({ created: [config.output] });
-      const result = compiler.check();
-      expect(result.diagnostics.map((each) => `${each.code}: ${each.message}`)).toEqual([]);
-      const mutations = result.operations.filter((each) => each.kind === 'mutation');
-      const document = (name: string) => mutations.find((each) => each.name === name)?.document.replace(/\s+/g, ' ');
-      expect(mutations.map((each) => each.name).sort()).toEqual([
-        'arms_fire_addTodoMutation', 'arms_fire_saveTodoMutation',
-        'arms_same_addTodoMutation', 'arms_same_updateTodoMutation',
-        'arms_toggle_addTodoMutation', 'arms_toggle_saveTodoMutation',
-      ]);
-      // What `save` reads of each arm: `done` of the todo addTodo returns, `todo.text` of saveTodo's payload.
-      expect(document('arms_toggle_addTodoMutation')).toMatch(/addTodo\(text: "x"\) \{ __typename done id \}/);
-      expect(document('arms_toggle_saveTodoMutation')).toMatch(/saveTodo\(input: \{id: "1", text: "x"\}\) \{ __typename todo \{ __typename id text \} \}/);
-      // Two mutations of one type: one fragment, as before (`text` in each).
-      expect(document('arms_same_addTodoMutation')).toContain('text');
-      expect(document('arms_same_updateTodoMutation')).toContain('text');
-    } finally {
-      compiler.close();
-    }
-  }, compileLimit(5));
-});
+    it(
+      'compile: each type its own fragment, each mutation what the callers read of it',
+      async () => {
+        const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-arms-')));
+        roots.push(root);
+        copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
+        copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
+        mkdirSync(join(root, 'src'), { recursive: true });
+        copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
+        writeFileSync(join(root, 'src', 'arms.tsx'), ARMS);
+        const config = resolveConfig({ root, schema: 'schema.graphql', backend });
+        const compiler = await Compiler.create(config);
+        try {
+          compiler.writeSchemaModule();
+          compiler.update({ created: [config.output] });
+          const result = compiler.check();
+          expect(result.diagnostics.map((each) => `${each.code}: ${each.message}`)).toEqual([]);
+          const mutations = result.operations.filter((each) => each.kind === 'mutation');
+          const document = (name: string) =>
+            mutations.find((each) => each.name === name)?.document.replace(/\s+/g, ' ');
+          expect(mutations.map((each) => each.name).sort()).toEqual([
+            'arms_fire_addTodoMutation',
+            'arms_fire_saveTodoMutation',
+            'arms_same_addTodoMutation',
+            'arms_same_updateTodoMutation',
+            'arms_toggle_addTodoMutation',
+            'arms_toggle_saveTodoMutation',
+          ]);
+          // What `save` reads of each arm: `done` of the todo addTodo returns, `todo.text` of saveTodo's payload.
+          expect(document('arms_toggle_addTodoMutation')).toMatch(/addTodo\(text: "x"\) \{ __typename done id \}/);
+          expect(document('arms_toggle_saveTodoMutation')).toMatch(
+            /saveTodo\(input: \{id: "1", text: "x"\}\) \{ __typename todo \{ __typename id text \} \}/,
+          );
+          // Two mutations of one type: one fragment, as before (`text` in each).
+          expect(document('arms_same_addTodoMutation')).toContain('text');
+          expect(document('arms_same_updateTodoMutation')).toContain('text');
+        } finally {
+          compiler.close();
+        }
+      },
+      compileLimit(5),
+    );
+  },
+);

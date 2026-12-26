@@ -29,9 +29,18 @@ const SDL = `
 `;
 
 const project = {
-  id: 'p1', name: 'tactiql', page: { hasNextPage: false }, usage: { drafts: 3 },
-  events: [{ __typename: 'Opened', id: 'e1', at: 'now', title: 'It broke' }, { __typename: 'Closed', id: 'e2', at: 'later', reason: 'fixed' }],
-  actors: [{ __typename: 'User', id: 'u1', name: 'Ada' }, { __typename: 'Bot', id: 'b1', model: 'x' }],
+  id: 'p1',
+  name: 'tactiql',
+  page: { hasNextPage: false },
+  usage: { drafts: 3 },
+  events: [
+    { __typename: 'Opened', id: 'e1', at: 'now', title: 'It broke' },
+    { __typename: 'Closed', id: 'e2', at: 'later', reason: 'fixed' },
+  ],
+  actors: [
+    { __typename: 'User', id: 'u1', name: 'Ada' },
+    { __typename: 'Bot', id: 'b1', model: 'x' },
+  ],
 };
 const executable = buildSchema(SDL);
 const root = { project: () => project };
@@ -47,7 +56,8 @@ const query = gql`
 
 async function generated(schema = false): Promise<Record<string, unknown>> {
   const code = generateGraphcacheModule(SchemaModel.fromSDL(SDL), { keyFields: ['id'], schema });
-  return (await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`)).graphcache;
+  return (await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`))
+    .graphcache;
 }
 
 async function client(options: Record<string, unknown>): Promise<Client> {
@@ -74,7 +84,15 @@ async function run(options: Record<string, unknown>) {
     const cached = await urql.query(query, { id: 'p1' }, { requestPolicy: 'cache-only' }).toPromise();
     const messages = warn.mock.calls.map((call) => String(call[0]));
     const kinds = (pattern: RegExp) => messages.filter((message) => pattern.test(message));
-    return { data: cached.data, network: first.data, heuristic: kinds(/Heuristic Fragment Matching/), key: kinds(/Invalid key/), undefinedFields: kinds(/Invalid undefined/).map((message) => /field at `(\w+)`/.exec(message)![1]).sort() };
+    return {
+      data: cached.data,
+      network: first.data,
+      heuristic: kinds(/Heuristic Fragment Matching/),
+      key: kinds(/Invalid key/),
+      undefinedFields: kinds(/Invalid undefined/)
+        .map((message) => /field at `(\w+)`/.exec(message)![1])
+        .sort(),
+    };
   } finally {
     warn.mockRestore();
   }
@@ -90,8 +108,13 @@ describe('Graphcache with the generated options', () => {
     expect(key).toEqual([]);
     expect(undefinedFields).toEqual(otherTypesFields);
     expect(data).toEqual(network);
-    expect(data.project.events.map((event: { title?: string; reason?: string }) => event.title ?? event.reason)).toEqual(['It broke', 'fixed']);
-    expect(data.project.actors.map((actor: { name?: string; model?: string }) => actor.name ?? actor.model)).toEqual(['Ada', 'x']);
+    expect(
+      data.project.events.map((event: { title?: string; reason?: string }) => event.title ?? event.reason),
+    ).toEqual(['It broke', 'fixed']);
+    expect(data.project.actors.map((actor: { name?: string; model?: string }) => actor.name ?? actor.model)).toEqual([
+      'Ada',
+      'x',
+    ]);
   });
 
   it("prints no warning at all with graphcache: 'schema'", async () => {

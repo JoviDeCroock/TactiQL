@@ -24,16 +24,26 @@ it('combines children recursively, preserves response order and aliases and remo
     fragment Face on User { name small: avatar(size: 1) large: avatar(size: 2) }
   `;
   const sent = optimize(text)!;
-  expect(sent).toBe(print(parse(`
+  expect(sent).toBe(
+    print(
+      parse(`
     query Q($show: Boolean!) { viewer {
       id friend { name id small: avatar(size: 1) large: avatar(size: 2) } name @include(if: $show)
     } }
-  `)));
+  `),
+    ),
+  );
   for (const show of [true, false]) {
     const friend = { id: '2', name: 'Jo', avatar: ({ size }: { size: number }) => String(size) };
-    const run = (source: string) => JSON.stringify(executeSync({
-      schema, document: parse(source), variableValues: { show }, rootValue: { viewer: { id: '1', name: 'Sam', friend } },
-    }));
+    const run = (source: string) =>
+      JSON.stringify(
+        executeSync({
+          schema,
+          document: parse(source),
+          variableValues: { show },
+          rootValue: { viewer: { id: '1', name: 'Sam', friend } },
+        }),
+      );
     expect(run(sent)).toBe(run(text));
   }
 });
@@ -41,12 +51,19 @@ it('combines children recursively, preserves response order and aliases and remo
 it.each([
   ['an object', '{term: $a}'],
   ['an object in a list in an object', '{or: [{term: $a, in: [1, 2]}, {in: []}]}'],
-  ['an object past 80 characters, which graphql-js breaks over lines', `{term: $a, in: [${Array.from({ length: 40 }, (_, n) => n).join(', ')}]}`],
+  [
+    'an object past 80 characters, which graphql-js breaks over lines',
+    `{term: $a, in: [${Array.from({ length: 40 }, (_, n) => n).join(', ')}]}`,
+  ],
 ])('shortens a query with %s written in an argument, and leaves the argument as urql prints it', (_what, where) => {
   // As the compiler prints it (urql prints the same, see persisted-wire.test.ts): arguments on lines of their own past 80 characters.
   const long = `posts(where: ${where})`.length > 80;
-  const posts = (indent: string) => (long ? `posts(\n${indent}  where: ${where}\n${indent})` : `posts(where: ${where})`);
-  const sent = shorterQuery(schema, `query Q($a: String) {\n  viewer {\n    ${posts('    ')} {\n      id\n    }\n    ...Row\n  }\n}\n\nfragment Row on User {\n  name\n  ${posts('  ')} {\n    id\n  }\n}`);
+  const posts = (indent: string) =>
+    long ? `posts(\n${indent}  where: ${where}\n${indent})` : `posts(where: ${where})`;
+  const sent = shorterQuery(
+    schema,
+    `query Q($a: String) {\n  viewer {\n    ${posts('    ')} {\n      id\n    }\n    ...Row\n  }\n}\n\nfragment Row on User {\n  name\n  ${posts('  ')} {\n    id\n  }\n}`,
+  );
   expect(sent).toBe(`query Q($a: String) {\n  viewer {\n    ${posts('    ')} {\n      id\n    }\n    name\n  }\n}`);
 });
 
@@ -82,11 +99,13 @@ it.each([
   'query Q($a: Boolean!) { viewer { ...Row @include(if: $a) } }',
   'query Q @custom { viewer { ...Row } }',
   'query Q { viewer { ...Row } other { ...Row } }',
-])('leaves %s alone', query => {
+])('leaves %s alone', (query) => {
   expect(optimize(query + ' fragment Row on User { id }')).toBeUndefined();
 });
 
 it('requires a boolean opt-in', () => {
   expect(resolveConfig({ schema: 'schema.graphql' }).optimizeQueries).toBe(false);
-  expect(() => resolveConfig({ schema: 'schema.graphql', optimizeQueries: 'false' as never })).toThrow(/optimizeQueries/);
+  expect(() => resolveConfig({ schema: 'schema.graphql', optimizeQueries: 'false' as never })).toThrow(
+    /optimizeQueries/,
+  );
 });

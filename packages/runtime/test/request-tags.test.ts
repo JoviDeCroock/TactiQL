@@ -2,7 +2,19 @@
  * Every operation tactiql starts carries `operation.context.tactiql` (why it was started), in
  * a production build too: an exchange can read it (a header for server logs, devtools).
  */
-import { Client, cacheExchange, makeResult, composeExchanges, createRequest, fetchExchange, gql, makeOperation, mapExchange, type Exchange, type Operation } from '@urql/core';
+import {
+  Client,
+  cacheExchange,
+  makeResult,
+  composeExchanges,
+  createRequest,
+  fetchExchange,
+  gql,
+  makeOperation,
+  mapExchange,
+  type Exchange,
+  type Operation,
+} from '@urql/core';
 import { readFileSync } from 'node:fs';
 import { filter, fromPromise, mergeMap, pipe } from 'wonka';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -45,12 +57,19 @@ describe('why an operation was started', () => {
     expect(compiled.diagnostics).toEqual([]);
     process.env.NODE_ENV = 'production';
     const seen: Operation[] = [];
-    const exchange = composeExchanges([mapExchange({ onOperation: (operation) => void seen.push(operation) }), cacheExchange]);
+    const exchange = composeExchanges([
+      mapExchange({ onOperation: (operation) => void seen.push(operation) }),
+      cacheExchange,
+    ]);
     const { load } = compiled.build({ verify: false, exchange });
     const queries = await load<Queries>('queries.ts');
     expect(await queries.text()).toBe('todo 1');
     const query = seen.find((operation) => operation.kind === 'query')!;
-    expect(query.context.tactiql).toEqual({ id: expect.any(Number), reason: 'call', cause: { name: 'queries_todoQueryQuery' } });
+    expect(query.context.tactiql).toEqual({
+      id: expect.any(Number),
+      reason: 'call',
+      cause: { name: 'queries_todoQueryQuery' },
+    });
     expect(JSON.stringify(query.context.tactiql)).not.toContain('"1"');
   });
 });
@@ -64,9 +83,15 @@ describe('the request log names the requests that went out', () => {
     const fetch = (async () => {
       sent.push(sent.length + 1);
       await new Promise<void>((resolve) => held.push(resolve));
-      return new Response(JSON.stringify({ data: { todo: { __typename: 'Todo', id: '1' } } }), { headers: { 'content-type': 'application/json' } });
+      return new Response(JSON.stringify({ data: { todo: { __typename: 'Todo', id: '1' } } }), {
+        headers: { 'content-type': 'application/json' },
+      });
     }) as typeof globalThis.fetch;
-    const client = new Client({ url: 'http://localhost/graphql', exchanges: [afterCacheExchange(), fetchExchange], fetch });
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [afterCacheExchange(), fetchExchange],
+      fetch,
+    });
     const log = requestLog(client);
     const release = () => held.splice(0).forEach((resolve) => resolve());
     return { client, log, sent, release };
@@ -92,7 +117,10 @@ describe('the request log names the requests that went out', () => {
     release();
     await settle();
     expect(sent).toHaveLength(2);
-    expect(log.lines, log.lines.join('\n')).toEqual(['query TodoQuery (mount)', 'query TodoQuery (stale: empty) after 1']);
+    expect(log.lines, log.lines.join('\n')).toEqual([
+      'query TodoQuery (mount)',
+      'query TodoQuery (stale: empty) after 1',
+    ]);
     subscription.unsubscribe();
     log.stop();
   });
@@ -107,10 +135,13 @@ describe('the request log names the requests that went out', () => {
     release();
     await settle();
     because({ reason: 'stale', cause: { name: 'empty' }, after: 1 }, () =>
-      client.reexecuteOperation(client.createRequestOperation('query', request, { requestPolicy: 'network-only' })));
+      client.reexecuteOperation(client.createRequestOperation('query', request, { requestPolicy: 'network-only' })),
+    );
     first.unsubscribe();
     await settle();
-    const second = client.executeRequestOperation(client.createRequestOperation('query', request, { requestPolicy: 'network-only' })).subscribe(() => {});
+    const second = client
+      .executeRequestOperation(client.createRequestOperation('query', request, { requestPolicy: 'network-only' }))
+      .subscribe(() => {});
     await settle();
     release();
     await settle();
@@ -154,7 +185,10 @@ describe('the request log names the requests that went out', () => {
     after.unsubscribe();
     release();
     await settle();
-    expect(log.lines, log.lines.join('\n')).toEqual(['query TodoQuery (mount) [cancelled]', 'query TodoQuery (mount) [cancelled]']);
+    expect(log.lines, log.lines.join('\n')).toEqual([
+      'query TodoQuery (mount) [cancelled]',
+      'query TodoQuery (mount) [cancelled]',
+    ]);
     log.stop();
   });
 });
@@ -163,19 +197,30 @@ describe('the request log names the requests that went out', () => {
 // nothing of what the app put on an operation's context is replaced for it.
 describe("an operation's context keeps the app's fetch", () => {
   const document = gql('query TodoQuery { todo { __typename id } }');
-  const answer = () => new Response(JSON.stringify({ data: { todo: { __typename: 'Todo', id: '1' } } }), { headers: { 'content-type': 'application/json' } });
+  const answer = () =>
+    new Response(JSON.stringify({ data: { todo: { __typename: 'Todo', id: '1' } } }), {
+      headers: { 'content-type': 'application/json' },
+    });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-  it('the fetch exchange gets the app\'s own function, with no log listening and with one', async () => {
+  it("the fetch exchange gets the app's own function, with no log listening and with one", async () => {
     const fetch = (async () => answer()) as typeof globalThis.fetch;
     const seen: unknown[] = [];
     const watch = mapExchange({ onOperation: (operation) => void seen.push(operation.context.fetch) });
-    const client = new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, afterCacheExchange(), watch, fetchExchange], fetch });
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [cacheExchange, afterCacheExchange(), watch, fetchExchange],
+      fetch,
+    });
     const request = createRequest(document, {});
-    const quiet = await client.executeRequestOperation(client.createRequestOperation('query', request, { requestPolicy: 'network-only' })).toPromise();
+    const quiet = await client
+      .executeRequestOperation(client.createRequestOperation('query', request, { requestPolicy: 'network-only' }))
+      .toPromise();
     expect(quiet.data).toBeDefined();
     const log = requestLog(client);
-    const heard = await client.executeRequestOperation(client.createRequestOperation('query', request, { requestPolicy: 'network-only' })).toPromise();
+    const heard = await client
+      .executeRequestOperation(client.createRequestOperation('query', request, { requestPolicy: 'network-only' }))
+      .toPromise();
     expect(heard.data).toBeDefined();
     await settle();
     expect(seen).toHaveLength(2);
@@ -194,16 +239,28 @@ describe("an operation's context keeps the app's fetch", () => {
         if (operation.context.fetch !== fetch) return operation;
         compared++;
         const mine = operation.context.fetch;
-        return makeOperation(operation.kind, operation, { ...operation.context, fetch: (input, init) => (called++, mine(input, init)) });
+        return makeOperation(operation.kind, operation, {
+          ...operation.context,
+          fetch: (input, init) => (called++, mine(input, init)),
+        });
       },
     });
-    const client = new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, afterCacheExchange(), own, fetchExchange], fetch });
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [cacheExchange, afterCacheExchange(), own, fetchExchange],
+      fetch,
+    });
     const log = requestLog(client);
-    const result = await client.executeRequestOperation(client.createRequestOperation('query', createRequest(document, {}))).toPromise();
+    const result = await client
+      .executeRequestOperation(client.createRequestOperation('query', createRequest(document, {})))
+      .toPromise();
     await settle();
     expect(result.data).toEqual({ todo: { __typename: 'Todo', id: '1' } });
     expect({ compared, called }).toEqual({ compared: 1, called: 1 });
-    expect(log.map((entry) => entry.outcome), log.lines.join('\n')).toEqual(['network']);
+    expect(
+      log.map((entry) => entry.outcome),
+      log.lines.join('\n'),
+    ).toEqual(['network']);
     log.stop();
   });
 });
@@ -220,7 +277,10 @@ it("the debugging guide's table lists every reason, in order", () => {
 // after urql let go of its key.
 describe('the request log, when urql lets go of a key', () => {
   const document = gql('query TodoQuery { todo { __typename id text } }');
-  const answer = (number: number) => new Response(JSON.stringify({ data: { todo: { __typename: 'Todo', id: '1', text: `answer ${number}` } } }), { headers: { 'content-type': 'application/json' } });
+  const answer = (number: number) =>
+    new Response(JSON.stringify({ data: { todo: { __typename: 'Todo', id: '1', text: `answer ${number}` } } }), {
+      headers: { 'content-type': 'application/json' },
+    });
   /** A client whose server holds each answer until `release()`; `aborted` counts the fetches a teardown aborted. */
   function setup(sending: Exchange = fetchExchange) {
     const sent: number[] = [];
@@ -234,7 +294,11 @@ describe('the request log, when urql lets go of a key', () => {
       answered = true;
       return answer(number);
     }) as typeof globalThis.fetch;
-    const client = new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, afterCacheExchange(), sending], fetch });
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [cacheExchange, afterCacheExchange(), sending],
+      fetch,
+    });
     const log = requestLog(client);
     const release = () => held.splice(0).forEach((resolve) => resolve());
     return { client, log, sent, aborted, release };
@@ -250,7 +314,9 @@ describe('the request log, when urql lets go of a key', () => {
     await settle();
     release();
     await settle();
-    client.reexecuteOperation(makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' }));
+    client.reexecuteOperation(
+      makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' }),
+    );
     await settle();
     expect(sent).toHaveLength(2);
     reader.unsubscribe();
@@ -258,7 +324,10 @@ describe('the request log, when urql lets go of a key', () => {
     expect(aborted).toEqual([2]);
     release();
     await settle();
-    expect(log.map((entry) => entry.outcome), log.lines.join('\n')).toEqual(['network', 'cancelled']);
+    expect(
+      log.map((entry) => entry.outcome),
+      log.lines.join('\n'),
+    ).toEqual(['network', 'cancelled']);
     log.stop();
   });
 
@@ -269,7 +338,13 @@ describe('the request log, when urql lets go of a key', () => {
       pipe(
         operations$,
         filter((operation) => operation.kind === 'query'),
-        mergeMap((operation) => fromPromise((operation.context.fetch as typeof fetch)('http://localhost/graphql', {}).then(async (response) => makeResult(operation, await response.json())))),
+        mergeMap((operation) =>
+          fromPromise(
+            (operation.context.fetch as typeof fetch)('http://localhost/graphql', {}).then(async (response) =>
+              makeResult(operation, await response.json()),
+            ),
+          ),
+        ),
       );
     const { client, log, sent, aborted, release } = setup(sending);
     const operation = client.createRequestOperation('query', createRequest(document, {}));
@@ -277,7 +352,9 @@ describe('the request log, when urql lets go of a key', () => {
     await settle();
     release();
     await settle();
-    client.reexecuteOperation(makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' }));
+    client.reexecuteOperation(
+      makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' }),
+    );
     await settle();
     expect(sent).toHaveLength(2);
     reader.unsubscribe();
@@ -289,7 +366,10 @@ describe('the request log, when urql lets go of a key', () => {
     await settle();
     expect(aborted).toEqual([]);
     // The server answered, and the cache stored the answer: a request, read by nothing.
-    expect(log.map((entry) => [entry.outcome, entry.detail])).toEqual([['network', undefined], ['network', "answered after urql let go of its key: read by nothing"]]);
+    expect(log.map((entry) => [entry.outcome, entry.detail])).toEqual([
+      ['network', undefined],
+      ['network', 'answered after urql let go of its key: read by nothing'],
+    ]);
     expect(client.readQuery(document, {})?.data).toEqual({ todo: { __typename: 'Todo', id: '1', text: 'answer 2' } });
     log.stop();
   });

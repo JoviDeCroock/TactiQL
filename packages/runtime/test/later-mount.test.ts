@@ -42,7 +42,8 @@ type App = Record<'ById' | 'List' | 'Comments' | 'Viewer' | 'Feed' | 'Watch' | '
 };
 const apps = new Map<Framework, App>();
 beforeAll(async () => {
-  for (const framework of frameworks) apps.set(framework, (await build('later-mount', framework, SDL, FILES, 'App.tsx', CONFIG)).exports as App);
+  for (const framework of frameworks)
+    apps.set(framework, (await build('later-mount', framework, SDL, FILES, 'App.tsx', CONFIG)).exports as App);
 }, compileLimit(10));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -54,7 +55,12 @@ type Cache = keyof typeof caches;
 
 /** A request as the table writes it: the operation (its file's `App_` left out) and its variables, the country only when not the app's (CA). */
 const line = (sent: Sent) =>
-  [sent.operation.replace(/^App_/, ''), ...Object.entries(sent.variables).filter(([key, value]) => !(key === 'inContext_country' && value === 'CA')).map(([, value]) => String(value))].join(' ');
+  [
+    sent.operation.replace(/^App_/, ''),
+    ...Object.entries(sent.variables)
+      .filter(([key, value]) => !(key === 'inContext_country' && value === 'CA'))
+      .map(([, value]) => String(value)),
+  ].join(' ');
 
 /** What one run saw: the first screen's text when it is back (or, kept mounted, after the change), and every request from the change on. */
 interface Seen {
@@ -117,8 +123,14 @@ ROWS.push(
     away: () => [],
     act: async ({ handles }) => void (await handles.toggle('t1')),
     today: {
-      'document cache': { later: 'as mounted', mounted: seen('feed: t1 done, t2 open (more);', 'toggle_toggleMutation t1', 'feedPagesQuery null') },
-      Graphcache: { later: seen('feed: t1 done, t2 open (more);', 'toggle_toggleMutation t1', 'feedPagesQuery null'), mounted: seen('feed: t1 done, t2 open (more);', 'toggle_toggleMutation t1') },
+      'document cache': {
+        later: 'as mounted',
+        mounted: seen('feed: t1 done, t2 open (more);', 'toggle_toggleMutation t1', 'feedPagesQuery null'),
+      },
+      Graphcache: {
+        later: seen('feed: t1 done, t2 open (more);', 'toggle_toggleMutation t1', 'feedPagesQuery null'),
+        mounted: seen('feed: t1 done, t2 open (more);', 'toggle_toggleMutation t1'),
+      },
     },
   },
   {
@@ -130,7 +142,10 @@ ROWS.push(
     act: async ({ handles }) => void (await handles.toggle('t2')),
     today: {
       'document cache': { later: 'as mounted', mounted: seen('t1 one open by Ada;', 'toggle_toggleMutation t2') },
-      Graphcache: { later: 'as mounted', mounted: seen('t1 one open by Ada;', 'toggle_toggleMutation t2', 'ByIdQuery t1') },
+      Graphcache: {
+        later: 'as mounted',
+        mounted: seen('t1 one open by Ada;', 'toggle_toggleMutation t2', 'ByIdQuery t1'),
+      },
     },
   },
   {
@@ -153,8 +168,14 @@ ROWS.push(
     away: () => [],
     act: async ({ handles }) => void (await handles.toggleKeep('t1')),
     today: {
-      'document cache': { later: 'as mounted', mounted: seen('list: t1 done, t2 open, t3 open;', 'toggleKeep_toggleMutation t1') },
-      Graphcache: { later: seen('list: t1 done, t2 open, t3 open;', 'toggleKeep_toggleMutation t1', 'ListQuery'), mounted: seen('list: t1 done, t2 open, t3 open;', 'toggleKeep_toggleMutation t1') },
+      'document cache': {
+        later: 'as mounted',
+        mounted: seen('list: t1 done, t2 open, t3 open;', 'toggleKeep_toggleMutation t1'),
+      },
+      Graphcache: {
+        later: seen('list: t1 done, t2 open, t3 open;', 'toggleKeep_toggleMutation t1', 'ListQuery'),
+        mounted: seen('list: t1 done, t2 open, t3 open;', 'toggleKeep_toggleMutation t1'),
+      },
     },
   },
   {
@@ -173,15 +194,21 @@ ROWS.push(
     },
   },
   {
-    name: 'A1 the list, toggle(t1): a list of the mutation\'s type',
+    name: "A1 the list, toggle(t1): a list of the mutation's type",
     kind: 'asked',
     caches: both,
     screen: (app) => [[app.List]],
     away: () => [],
     act: async ({ handles }) => void (await handles.toggle('t1')),
     today: {
-      'document cache': { later: 'as mounted', mounted: seen('list: t1 done, t2 open, t3 open;', 'toggle_toggleMutation t1', 'ListQuery') },
-      Graphcache: { later: seen('list: t1 done, t2 open, t3 open;', 'toggle_toggleMutation t1', 'ListQuery'), mounted: seen('list: t1 done, t2 open, t3 open;', 'toggle_toggleMutation t1') },
+      'document cache': {
+        later: 'as mounted',
+        mounted: seen('list: t1 done, t2 open, t3 open;', 'toggle_toggleMutation t1', 'ListQuery'),
+      },
+      Graphcache: {
+        later: seen('list: t1 done, t2 open, t3 open;', 'toggle_toggleMutation t1', 'ListQuery'),
+        mounted: seen('list: t1 done, t2 open, t3 open;', 'toggle_toggleMutation t1'),
+      },
     },
   },
   {
@@ -192,8 +219,14 @@ ROWS.push(
     away: () => [],
     act: async ({ handles }) => void (await handles.toggle('t1')),
     today: {
-      'document cache': { later: 'as mounted', mounted: seen('comments: t1 done first;', 'toggle_toggleMutation t1', 'CommentsQuery t1') },
-      Graphcache: { later: 'as mounted', mounted: seen('comments: t1 done first;', 'toggle_toggleMutation t1', 'CommentsQuery t1') },
+      'document cache': {
+        later: 'as mounted',
+        mounted: seen('comments: t1 done first;', 'toggle_toggleMutation t1', 'CommentsQuery t1'),
+      },
+      Graphcache: {
+        later: 'as mounted',
+        mounted: seen('comments: t1 done first;', 'toggle_toggleMutation t1', 'CommentsQuery t1'),
+      },
     },
   },
   {
@@ -204,8 +237,14 @@ ROWS.push(
     away: () => [],
     act: async ({ handles }) => void (await handles.toggleUsers('t1')),
     today: {
-      'document cache': { later: 'as mounted', mounted: seen('viewer: Ada 1;', 'toggleUsers_toggleMutation t1', 'ViewerQuery') },
-      Graphcache: { later: 'as mounted', mounted: seen('viewer: Ada 1;', 'toggleUsers_toggleMutation t1', 'ViewerQuery') },
+      'document cache': {
+        later: 'as mounted',
+        mounted: seen('viewer: Ada 1;', 'toggleUsers_toggleMutation t1', 'ViewerQuery'),
+      },
+      Graphcache: {
+        later: 'as mounted',
+        mounted: seen('viewer: Ada 1;', 'toggleUsers_toggleMutation t1', 'ViewerQuery'),
+      },
     },
   },
   {
@@ -216,8 +255,14 @@ ROWS.push(
     away: () => [],
     act: async ({ handles }) => void (await handles.toggleUS('t1')),
     today: {
-      'document cache': { later: 'as mounted', mounted: seen('t1 one done by Ada;', 'toggleUS_toggleMutation t1 US', 'ByIdQuery t1') },
-      Graphcache: { later: 'as mounted', mounted: seen('t1 one done by Ada;', 'toggleUS_toggleMutation t1 US', 'ByIdQuery t1') },
+      'document cache': {
+        later: 'as mounted',
+        mounted: seen('t1 one done by Ada;', 'toggleUS_toggleMutation t1 US', 'ByIdQuery t1'),
+      },
+      Graphcache: {
+        later: 'as mounted',
+        mounted: seen('t1 one done by Ada;', 'toggleUS_toggleMutation t1 US', 'ByIdQuery t1'),
+      },
     },
   },
   {
@@ -228,8 +273,14 @@ ROWS.push(
     away: () => [],
     act: async ({ handles }) => void (await handles.togglePatched('t1', 1)),
     today: {
-      'document cache': { later: 'as mounted', mounted: seen('viewer: Ada 1;', 'togglePatched_toggleMutation t1', 'ViewerQuery') },
-      Graphcache: { later: 'as mounted', mounted: seen('viewer: Ada 1;', 'togglePatched_toggleMutation t1', 'ViewerQuery') },
+      'document cache': {
+        later: 'as mounted',
+        mounted: seen('viewer: Ada 1;', 'togglePatched_toggleMutation t1', 'ViewerQuery'),
+      },
+      Graphcache: {
+        later: 'as mounted',
+        mounted: seen('viewer: Ada 1;', 'togglePatched_toggleMutation t1', 'ViewerQuery'),
+      },
     },
   },
   {
@@ -242,8 +293,14 @@ ROWS.push(
     away: () => [],
     act: async ({ handles }) => void (await handles.togglePatched('t1', 7)),
     today: {
-      'document cache': { later: 'as mounted', mounted: seen('viewer: Ada 1;', 'togglePatched_toggleMutation t1', 'ViewerQuery') },
-      Graphcache: { later: 'as mounted', mounted: seen('viewer: Ada 1;', 'togglePatched_toggleMutation t1', 'ViewerQuery') },
+      'document cache': {
+        later: 'as mounted',
+        mounted: seen('viewer: Ada 1;', 'togglePatched_toggleMutation t1', 'ViewerQuery'),
+      },
+      Graphcache: {
+        later: 'as mounted',
+        mounted: seen('viewer: Ada 1;', 'togglePatched_toggleMutation t1', 'ViewerQuery'),
+      },
     },
   },
   {
@@ -258,8 +315,19 @@ ROWS.push(
       await handles.setAuthor('t1', 'Lin');
     },
     today: {
-      'document cache': { later: 'as mounted', mounted: seen('t1 one open by Lin;', 'setAuthor_setAuthorMutation t1 Lin', 'toggle_toggleMutation t2') },
-      Graphcache: { later: seen('t1 one open by Lin;', 'setAuthor_setAuthorMutation t1 Lin', 'toggle_toggleMutation t2'), mounted: seen('t1 one open by Lin;', 'setAuthor_setAuthorMutation t1 Lin', 'toggle_toggleMutation t2', 'ByIdQuery t1') },
+      'document cache': {
+        later: 'as mounted',
+        mounted: seen('t1 one open by Lin;', 'setAuthor_setAuthorMutation t1 Lin', 'toggle_toggleMutation t2'),
+      },
+      Graphcache: {
+        later: seen('t1 one open by Lin;', 'setAuthor_setAuthorMutation t1 Lin', 'toggle_toggleMutation t2'),
+        mounted: seen(
+          't1 one open by Lin;',
+          'setAuthor_setAuthorMutation t1 Lin',
+          'toggle_toggleMutation t2',
+          'ByIdQuery t1',
+        ),
+      },
     },
   },
   {
@@ -274,8 +342,26 @@ ROWS.push(
     },
     act: async ({ handles }) => void (await handles.add('four')),
     today: {
-      'document cache': { later: seen('feed: t1 open, t2 open (more);', 'add_addTodoMutation four', 'ListQuery', 'feedPagesQuery null'), mounted: seen('feed: t1 open, t2 open, t3 open, n1 open;', 'add_addTodoMutation four', 'ListQuery', 'feedPagesQuery null', 'feedPagesQuery t2') },
-      Graphcache: { later: seen('feed: t1 open, t2 open (more);', 'add_addTodoMutation four', 'ListQuery', 'feedPagesQuery null'), mounted: seen('feed: t1 open, t2 open, t3 open, n1 open;', 'add_addTodoMutation four', 'ListQuery', 'feedPagesQuery null', 'feedPagesQuery t2') },
+      'document cache': {
+        later: seen('feed: t1 open, t2 open (more);', 'add_addTodoMutation four', 'ListQuery', 'feedPagesQuery null'),
+        mounted: seen(
+          'feed: t1 open, t2 open, t3 open, n1 open;',
+          'add_addTodoMutation four',
+          'ListQuery',
+          'feedPagesQuery null',
+          'feedPagesQuery t2',
+        ),
+      },
+      Graphcache: {
+        later: seen('feed: t1 open, t2 open (more);', 'add_addTodoMutation four', 'ListQuery', 'feedPagesQuery null'),
+        mounted: seen(
+          'feed: t1 open, t2 open, t3 open, n1 open;',
+          'add_addTodoMutation four',
+          'ListQuery',
+          'feedPagesQuery null',
+          'feedPagesQuery t2',
+        ),
+      },
     },
   },
   {
@@ -299,12 +385,18 @@ ROWS.push(
     act: async ({ handles }) => void (await handles.toggle('t1')),
     back: (world) => world.other().client,
     today: {
-      'document cache': { later: 'as mounted', mounted: seen('t1 one done by Ada;', 'toggle_toggleMutation t1', 'ByIdQuery t1') },
-      Graphcache: { later: 'as mounted', mounted: seen('t1 one done by Ada;', 'toggle_toggleMutation t1', 'ByIdQuery t1') },
+      'document cache': {
+        later: 'as mounted',
+        mounted: seen('t1 one done by Ada;', 'toggle_toggleMutation t1', 'ByIdQuery t1'),
+      },
+      Graphcache: {
+        later: 'as mounted',
+        mounted: seen('t1 one done by Ada;', 'toggle_toggleMutation t1', 'ByIdQuery t1'),
+      },
     },
   },
   {
-    name: 'M5 the todo t1, toggle(t1), then the api\'s directives set to US',
+    name: "M5 the todo t1, toggle(t1), then the api's directives set to US",
     kind: 'more',
     caches: both,
     screen: (app) => [ById(app)],
@@ -315,8 +407,14 @@ ROWS.push(
       api.setDirectives({ inContext: { country: 'US' } });
     },
     today: {
-      'document cache': { later: 'as mounted', mounted: seen('t1 one done by Ada;', 'toggle_toggleMutation t1', 'ByIdQuery t1 US') },
-      Graphcache: { later: 'as mounted', mounted: seen('t1 one done by Ada;', 'toggle_toggleMutation t1', 'ByIdQuery t1 US') },
+      'document cache': {
+        later: 'as mounted',
+        mounted: seen('t1 one done by Ada;', 'toggle_toggleMutation t1', 'ByIdQuery t1 US'),
+      },
+      Graphcache: {
+        later: 'as mounted',
+        mounted: seen('t1 one done by Ada;', 'toggle_toggleMutation t1', 'ByIdQuery t1 US'),
+      },
     },
   },
 );
@@ -334,7 +432,11 @@ describe.each(frameworks)('a query mounted later: %s', (framework) => {
         fetch: server.fetch,
         preferGetMethod: false,
         directives: { inContext: { country: 'CA' } },
-        exchanges: [caches[cache](), subscriptionExchange({ forwardSubscription: server.forwardSubscription as never }), fetchExchange],
+        exchanges: [
+          caches[cache](),
+          subscriptionExchange({ forwardSubscription: server.forwardSubscription as never }),
+          fetchExchange,
+        ],
       });
     return { app, handles: app.handles, server, api: connect(), other: connect };
   };
@@ -349,19 +451,26 @@ describe.each(frameworks)('a query mounted later: %s', (framework) => {
     }
   };
 
-  const runIn = async (view: ReturnType<typeof mount>, row: Row, cache: Cache, kept: boolean): Promise<Seen & { log: string[] }> => {
+  const runIn = async (
+    view: ReturnType<typeof mount>,
+    row: Row,
+    cache: Cache,
+    kept: boolean,
+  ): Promise<Seen & { log: string[] }> => {
     const { h } = view;
-    const each = (list: [unknown, object?][], prefix: string) => list.map(([component, props], index) => h(component, { key: `${prefix}${index}`, ...props }));
+    const each = (list: [unknown, object?][], prefix: string) =>
+      list.map(([component, props], index) => h(component, { key: `${prefix}${index}`, ...props }));
     const w = world(cache);
     const screen = () => h('div', { key: 'screen', 'data-screen': '' }, ...each(row.screen(w.app), 's'));
-    const show = (client: Client, ...parts: unknown[]) => view.render(client, ...parts, h(w.app.Mutator, { key: 'mutator' }));
-    const first = () => (document.querySelector('[data-screen]')?.textContent ?? '');
+    const show = (client: Client, ...parts: unknown[]) =>
+      view.render(client, ...parts, h(w.app.Mutator, { key: 'mutator' }));
+    const first = () => document.querySelector('[data-screen]')?.textContent ?? '';
     /** The screen shows its data (`;` ends each component's text), nothing is loading, and nothing more comes for a moment. */
     const settled = async (screenShown = true) => {
       // Quiet: neither the text nor the requests change for 80 ms (a feed's next page, a refetch),
       // and no fallback is up. React shows a fallback for 300 ms at least, and keeps the screen it
       // replaces mounted under it until then: a mutation meanwhile reaches the queries of that screen.
-      for (let last = ''; ; ) {
+      for (let last = ''; ;) {
         await until(() => {
           expect(view.text()).not.toMatch(/Loading/);
           if (screenShown) expect(first()).toMatch(/;$/);
@@ -398,17 +507,24 @@ describe.each(frameworks)('a query mounted later: %s', (framework) => {
 
   describe.each(Object.keys(caches) as Cache[])('%s', (cache) => {
     const rows = ROWS.filter((row) => row.caches.includes(cache));
-    it.each(rows.map((row) => [row.name, row] as const))('%s', async (_name, row) => {
-      const later = await run(row, cache, false);
-      const mounted = await run(row, cache, true);
-      const saw = { later: { shows: later.shows, sent: later.sent }, mounted: { shows: mounted.shows, sent: mounted.sent } };
-      if (measured) {
-        appendFileSync(measured, `${JSON.stringify({ framework, cache, row: row.name, ...saw, log: later.log })}\n`);
-        return;
-      }
-      const pinned = row.today[cache]!;
-      const pin = 'react' in pinned ? pinned[framework] : pinned;
-      expect(saw).toEqual({ later: pin.later === 'as mounted' ? pin.mounted : pin.later, mounted: pin.mounted });
-    }, compileLimit(2));
+    it.each(rows.map((row) => [row.name, row] as const))(
+      '%s',
+      async (_name, row) => {
+        const later = await run(row, cache, false);
+        const mounted = await run(row, cache, true);
+        const saw = {
+          later: { shows: later.shows, sent: later.sent },
+          mounted: { shows: mounted.shows, sent: mounted.sent },
+        };
+        if (measured) {
+          appendFileSync(measured, `${JSON.stringify({ framework, cache, row: row.name, ...saw, log: later.log })}\n`);
+          return;
+        }
+        const pinned = row.today[cache]!;
+        const pin = 'react' in pinned ? pinned[framework] : pinned;
+        expect(saw).toEqual({ later: pin.later === 'as mounted' ? pin.mounted : pin.later, mounted: pin.mounted });
+      },
+      compileLimit(2),
+    );
   });
 });

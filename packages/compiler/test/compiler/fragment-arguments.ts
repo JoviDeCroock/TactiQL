@@ -2,7 +2,21 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildSchema, executeSync, getNullableType, isAbstractType, isEnumType, isListType, isObjectType, parse, parseType, typeFromAST, type GraphQLFieldResolver, type GraphQLInputType, type GraphQLOutputType } from 'graphql';
+import {
+  buildSchema,
+  executeSync,
+  getNullableType,
+  isAbstractType,
+  isEnumType,
+  isListType,
+  isObjectType,
+  parse,
+  parseType,
+  typeFromAST,
+  type GraphQLFieldResolver,
+  type GraphQLInputType,
+  type GraphQLOutputType,
+} from 'graphql';
 import { beforeAll, expect, it } from 'vitest';
 import { type Compiler, type LinkedOperation } from '../../src/index.ts';
 import { file, root, type Suite } from './suite.ts';
@@ -168,7 +182,9 @@ export function fragmentArguments(suite: Suite): void {
     );
     // The child module compiles against the unsubstituted arguments: the alias is the
     // same whatever the callers pass, looked up in the keys a site may pass it.
-    expect(compiler.transform(file('ArgItem.tsx'))!.code).toContain('todo[$tactiqlKeys?.comments_6f3bf6b4 ?? "comments_6f3bf6b4"].map(');
+    expect(compiler.transform(file('ArgItem.tsx'))!.code).toContain(
+      'todo[$tactiqlKeys?.comments_6f3bf6b4 ?? "comments_6f3bf6b4"].map(',
+    );
     expect(compiler.analyze(file('ArgBoth.tsx'))!.edits.map((edit) => edit.text)).toEqual(['comments_4b8075e8', '']);
   });
 
@@ -247,11 +263,11 @@ export function fragmentArguments(suite: Suite): void {
 
   it('describes fragment arguments in the IR', () => {
     const fragment = compiler.analyze(file('ArgItem.tsx'))!.fragments.get('ArgItem_todo')!;
-    expect(fragment.arguments.map((arg) => `${arg.name}: ${arg.use} ${arg.type} = ${arg.default?.kind === 'constant' ? arg.default.text : '-'}`)).toEqual([
-      'comments: value Int = 3',
-      'showAuthor: guard Boolean! = false',
-      'not_compact: not Boolean! = true',
-    ]);
+    expect(
+      fragment.arguments.map(
+        (arg) => `${arg.name}: ${arg.use} ${arg.type} = ${arg.default?.kind === 'constant' ? arg.default.text : '-'}`,
+      ),
+    ).toEqual(['comments: value Int = 3', 'showAuthor: guard Boolean! = false', 'not_compact: not Boolean! = true']);
   });
 
   it('reports fragment arguments that cannot be bound where they are passed', () => {
@@ -351,7 +367,9 @@ export function fragmentArguments(suite: Suite): void {
     }));
     const rootValue = { todos: ({ limit }: { limit?: number }) => todos.slice(0, limit ?? undefined) };
 
-    const page = native.transform(file('ArgList.tsx'))!.operations.find((operation) => operation.name === 'ArgList_ArgPageQuery')!;
+    const page = native
+      .transform(file('ArgList.tsx'))!
+      .operations.find((operation) => operation.name === 'ArgList_ArgPageQuery')!;
     const run = (operation: LinkedOperation, props: Record<string, unknown>) => {
       // The variables as compiled code computes them from the component's props.
       const variableValues = Object.fromEntries(
@@ -391,7 +409,9 @@ export function fragmentArguments(suite: Suite): void {
     const reversed = source.replace('[a && todo.text, b && todo.done]', '[b && todo.done, a && todo.text]');
     expect(reversed).not.toBe(source);
     const linked = (text: string, backend: Compiler) =>
-      backend.transform(file('argBindings.tsx'), text)!.operations.find((op) => op.name === 'argBindings_ReadOrderQuery')!;
+      backend
+        .transform(file('argBindings.tsx'), text)!
+        .operations.find((op) => op.name === 'argBindings_ReadOrderQuery')!;
     try {
       for (const backend of [compiler, native]) {
         const [before, after] = [linked(source, backend), linked(reversed, backend)];
@@ -410,8 +430,12 @@ export function fragmentArguments(suite: Suite): void {
     const { document } = operation('argBindings.tsx', 'argBindings_HashClashQuery');
     expect(document).toContain('todo(id: "1") {\n    __typename\n    ...argBindings_Page_todo_344429bef\n');
     expect(document).toContain('todo(id: "2") {\n    __typename\n    ...argBindings_Page_todo_344429bea\n');
-    expect(document).toContain('fragment argBindings_Page_todo_344429bef on Todo {\n  __typename\n  comments_193cb8ad: comments(first: 39145)');
-    expect(document).toContain('fragment argBindings_Page_todo_344429bea on Todo {\n  __typename\n  comments_193cb8ad: comments(first: 61908)');
+    expect(document).toContain(
+      'fragment argBindings_Page_todo_344429bef on Todo {\n  __typename\n  comments_193cb8ad: comments(first: 39145)',
+    );
+    expect(document).toContain(
+      'fragment argBindings_Page_todo_344429bea on Todo {\n  __typename\n  comments_193cb8ad: comments(first: 61908)',
+    );
   });
 
   /**
@@ -429,9 +453,16 @@ export function fragmentArguments(suite: Suite): void {
       comments: ({ first }: { first?: number | null }) =>
         Array.from({ length: first ?? 5 }, (_, index) => ({ id: `c${index}`, body: `comment ${index}` })),
     };
-    const variableValues = JSON.parse(JSON.stringify(Object.fromEntries(
-      operation.variables.map((variable) => [variable.name, new Function('props', `return ${variable.expr}`)(props)]),
-    )));
+    const variableValues = JSON.parse(
+      JSON.stringify(
+        Object.fromEntries(
+          operation.variables.map((variable) => [
+            variable.name,
+            new Function('props', `return ${variable.expr}`)(props),
+          ]),
+        ),
+      ),
+    );
     const results = [
       parse(operation.document),
       parse(operation.persistedDocument, { experimentalFragmentArguments: true }),
@@ -502,8 +533,13 @@ export function fragmentArguments(suite: Suite): void {
     expect(reassigned.document).toMatch(/fragment argBindings_Flag_todo_\w+ on Todo \{\n  __typename\n  text\n\}/);
     expect(reassigned.document).toContain('fragment argBindings_Aliasing_todo on Todo {\n  __typename\n  done\n}');
     // Values are errors.
-    const errors = bindingErrors().filter((each) => each.line > 9 && each.line < 30).sort((a, b) => a.start - b.start);
-    expect(errors.map((each) => `${each.line}:${each.column} ${each.code}`)).toEqual(['16:39 TACTIQL1012', '22:33 TACTIQL1005']);
+    const errors = bindingErrors()
+      .filter((each) => each.line > 9 && each.line < 30)
+      .sort((a, b) => a.start - b.start);
+    expect(errors.map((each) => `${each.line}:${each.column} ${each.code}`)).toEqual([
+      '16:39 TACTIQL1012',
+      '22:33 TACTIQL1005',
+    ]);
     expect(errors[0]!.message).toContain('"first" is assigned to after it is declared');
     expect(errors[1]!.message).toContain('Mutating assigns to it or changes it through an alias');
   });
@@ -526,7 +562,10 @@ export function fragmentArguments(suite: Suite): void {
 
   it('evaluates bindings where the query starts without running into the guards around them', () => {
     const optional = operation('argBindings.tsx', 'argBindings_OptionalQuery', 'native');
-    expect(optional.variables.map((variable) => variable.expr)).toEqual(['!!(props?.show)', '!!(props) ? props?.size : 0']);
+    expect(optional.variables.map((variable) => variable.expr)).toEqual([
+      '!!(props?.show)',
+      '!!(props) ? props?.size : 0',
+    ]);
     // Without props the source never reaches the children; the query still starts.
     expect(executeTodo(optional, undefined)).not.toHaveProperty('text');
     const given = executeTodo(optional, { show: true, size: 8 });
@@ -564,7 +603,9 @@ export function fragmentArguments(suite: Suite): void {
     // `operation` checks that each compiles without diagnostics, TACTIQL2003 included.
     for (const name of ['Twice', 'SameField', 'Nested']) operation('argNative.tsx', `argNative_${name}Query`, 'native');
     const twice = operation('argNative.tsx', 'argNative_TwiceQuery', 'native');
-    expect(twice.persistedDocument).toContain('...argNative_Child_todo_a61bedd2\n    ...argNative_Wrapper_todo_a61bedd2\n');
+    expect(twice.persistedDocument).toContain(
+      '...argNative_Child_todo_a61bedd2\n    ...argNative_Wrapper_todo_a61bedd2\n',
+    );
     expect(twice.persistedDocument).not.toContain('($first');
     // Only spreads whose values meet are specialized; the others keep their arguments.
     const nested = operation('argNative.tsx', 'argNative_NestedQuery', 'native');
@@ -601,10 +642,12 @@ export function fragmentArguments(suite: Suite): void {
     return ({ Boolean: flag, Int: 2, Float: 2, String: 's', ID: '1' } as Record<string, unknown>)[nullable.name] ?? {};
   };
   const executeMock = (document: string, native: boolean, linked: LinkedOperation, flag: boolean) => {
-    const variableValues = Object.fromEntries(linked.variables.map((variable) => {
-      const type = typeFromAST(mockSchema, parseType(variable.type)) as GraphQLInputType;
-      return [variable.name, variableValue(type, flag)];
-    }));
+    const variableValues = Object.fromEntries(
+      linked.variables.map((variable) => {
+        const type = typeFromAST(mockSchema, parseType(variable.type)) as GraphQLInputType;
+        return [variable.name, variableValue(type, flag)];
+      }),
+    );
     const result = executeSync({
       schema: mockSchema,
       document: parse(document, { experimentalFragmentArguments: native }),
@@ -620,7 +663,9 @@ export function fragmentArguments(suite: Suite): void {
   const within = (inner: unknown, outer: unknown): boolean => {
     if (typeof inner !== 'object' || inner === null) return inner === outer;
     if (typeof outer !== 'object' || outer === null || Array.isArray(inner) !== Array.isArray(outer)) return false;
-    return Object.entries(inner).every(([key, value]) => key in outer && within(value, (outer as Record<string, unknown>)[key]));
+    return Object.entries(inner).every(
+      ([key, value]) => key in outer && within(value, (outer as Record<string, unknown>)[key]),
+    );
   };
 
   it('accepts every fragment argument program in native mode that inline mode accepts, fetching the same', () => {
@@ -640,8 +685,13 @@ export function fragmentArguments(suite: Suite): void {
         expect(other.document, linked.name).toBe(linked.document);
         if (linked.diagnostics.length || linked.kind === 'subscription') continue;
         // Guards all true: a widened guard fetches what the inline document fetches.
-        expect(executeMock(other.persistedDocument, true, other, true), linked.name).toEqual(executeMock(linked.document, false, linked, true));
-        const [plain, widened] = [executeMock(linked.document, false, linked, false), executeMock(other.persistedDocument, true, other, false)];
+        expect(executeMock(other.persistedDocument, true, other, true), linked.name).toEqual(
+          executeMock(linked.document, false, linked, true),
+        );
+        const [plain, widened] = [
+          executeMock(linked.document, false, linked, false),
+          executeMock(other.persistedDocument, true, other, false),
+        ];
         expect(within(plain, widened), linked.name).toBe(true);
         executed++;
       }
@@ -652,7 +702,10 @@ export function fragmentArguments(suite: Suite): void {
   it('asks the checker for the type of a receiver that a predicate or an assertion narrows', () => {
     // Both reads narrow a `{}` to Todo; reusing the declared `{}` would select nothing, silently.
     const { diagnostics } = compiler.transform(file('narrowedReceivers.tsx'))!;
-    expect(diagnostics.map((each) => `${each.line}:${each.column} ${each.code}`)).toEqual(['9:25 TACTIQL1001', '14:10 TACTIQL1001']);
+    expect(diagnostics.map((each) => `${each.line}:${each.column} ${each.code}`)).toEqual([
+      '9:25 TACTIQL1001',
+      '14:10 TACTIQL1001',
+    ]);
   });
 
   it('links props passed on through many levels in polynomial time', () => {
@@ -669,25 +722,36 @@ export function fragmentArguments(suite: Suite): void {
     // A value that is not passed through any more is an error where it is passed on.
     const [overflow] = bindingErrors().filter((each) => each.line === 92);
     expect(`${overflow?.column} ${overflow?.code}`).toBe('12 TACTIQL1040');
-    expect(overflow!.message).toContain('argBindingErrors_Many_todo passes more than 32 props on to the components it renders');
+    expect(overflow!.message).toContain(
+      'argBindingErrors_Many_todo passes more than 32 props on to the components it renders',
+    );
   });
 
   it('passes fragment arguments from render callbacks written in the component that starts the query', () => {
     const result = compiler.transform(file('flows/renderArgs.tsx'))!;
     expect(result.diagnostics).toEqual([]);
-    const variables = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.variables.map((variable) => `$${variable.name} = ${variable.expr}`)]));
+    const variables = Object.fromEntries(
+      result.operations.map((operation) => [
+        operation.name,
+        operation.variables.map((variable) => `$${variable.name} = ${variable.expr}`),
+      ]),
+    );
     expect(variables).toEqual({
       renderArgs_HomeQuery: ['$first = first'],
       renderArgs_NamedQuery: ['$first = first'],
       renderArgs_SessionQuery: ['$first = first'],
     });
     // A function passed by the name of a const used once, its data from what is passed with it, reads like one written there.
-    expect(result.operations.find((operation) => operation.name === 'renderArgs_NamedQuery')!.document).not.toContain('renderArgs_render_todo');
+    expect(result.operations.find((operation) => operation.name === 'renderArgs_NamedQuery')!.document).not.toContain(
+      'renderArgs_render_todo',
+    );
     // What stays an error points at the argument.
     const { diagnostics } = compiler.transform(file('flows/renderArgErrors.tsx'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.end - diagnostic.start}`)).toEqual([
-      '14:81 TACTIQL1012 16',
-      '25:41 TACTIQL1012 1',
-    ]);
+    expect(
+      diagnostics.map(
+        (diagnostic) =>
+          `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.end - diagnostic.start}`,
+      ),
+    ).toEqual(['14:81 TACTIQL1012 16', '25:41 TACTIQL1012 1']);
   });
 }

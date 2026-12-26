@@ -96,7 +96,8 @@ for (const features of values.features.split(',').map(Number)) {
                 writeFileSync(path, text);
                 let start = performance.now();
                 const affected = session.changed([{ file: path, event: 'update' }]);
-                for (const file of [path, ...affected]) if (sources.includes(file)) session.transform(file, readFileSync(file, 'utf8'));
+                for (const file of [path, ...affected])
+                  if (sources.includes(file)) session.transform(file, readFileSync(file, 'utf8'));
                 const saveMs = performance.now() - start;
                 start = performance.now();
                 const wrote = write();
@@ -116,7 +117,17 @@ for (const features of values.features.split(',').map(Number)) {
         for (const [edit, sample] of samples) {
           const saveMs = Math.round(median(sample.save));
           const snapshotMs = Math.round(median(sample.snap));
-          rows.push({ modules: features * 5, backend, edit, mode, saveMs, snapshotMs, totalMs: saveMs + snapshotMs, recompiled: sample.recompiled, wrote: sample.wrote });
+          rows.push({
+            modules: features * 5,
+            backend,
+            edit,
+            mode,
+            saveMs,
+            snapshotMs,
+            totalMs: saveMs + snapshotMs,
+            recompiled: sample.recompiled,
+            wrote: sample.wrote,
+          });
         }
       }
     } finally {
@@ -128,7 +139,9 @@ for (const features of values.features.split(',').map(Number)) {
 if (values.json) {
   process.stdout.write(`${JSON.stringify(rows, null, 2)}\n`);
 } else {
-  console.log(`median of ${runs} run(s), ms from the save to idle (the 300 ms the plugins wait for saves to settle not counted)`);
+  console.log(
+    `median of ${runs} run(s), ms from the save to idle (the 300 ms the plugins wait for saves to settle not counted)`,
+  );
   console.log('modules  backend     edit      mode      save  snapshot  total  recompiled  wrote');
   for (const row of rows) {
     console.log(

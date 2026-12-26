@@ -59,7 +59,10 @@ interface Message {
 export function copyTodos(root: string, backend: string): string {
   copyProject(todos, root);
   rmSync(join(root, 'tactiql.config.ts'));
-  writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', persisted: true, backend }));
+  writeFileSync(
+    join(root, 'tactiql.config.json'),
+    JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', persisted: true, backend }),
+  );
   return root;
 }
 
@@ -100,7 +103,9 @@ export function applyEdits(text: string, edits: readonly { range: Range; newText
     for (let index = 0; index < position.line; index++) at += lines[index]?.length ?? 0;
     return at + position.character;
   };
-  const sorted = edits.map((edit) => ({ start: offset(edit.range.start), end: offset(edit.range.end), text: edit.newText })).sort((a, b) => b.start - a.start);
+  const sorted = edits
+    .map((edit) => ({ start: offset(edit.range.start), end: offset(edit.range.end), text: edit.newText }))
+    .sort((a, b) => b.start - a.start);
   return sorted.reduce((out, edit) => out.slice(0, edit.start) + edit.text + out.slice(edit.end), text);
 }
 
@@ -127,14 +132,17 @@ export class LspClient {
         this.buffer = this.buffer.subarray(end + 4 + length);
         this.received.push(message);
         // A request of the server (client/registerCapability) is answered.
-        if (message.method && message.id !== undefined && message.id !== null) this.send({ jsonrpc: '2.0', id: message.id, result: null });
+        if (message.method && message.id !== undefined && message.id !== null)
+          this.send({ jsonrpc: '2.0', id: message.id, result: null });
       }
       for (const wake of [...this.waiting]) wake();
     });
-    this.exited = new Promise((resolve) => this.child.on('exit', (code) => {
-      for (const wake of [...this.waiting]) wake();
-      resolve(code);
-    }));
+    this.exited = new Promise((resolve) =>
+      this.child.on('exit', (code) => {
+        for (const wake of [...this.waiting]) wake();
+        resolve(code);
+      }),
+    );
   }
 
   private send(message: Message): void {
@@ -170,7 +178,10 @@ export class LspClient {
   }
 
   /** A request whose reply is given whole, an error too, with its id (for `$/cancelRequest`). */
-  requestRaw(method: string, params: unknown): { id: number; reply: Promise<{ result?: unknown; error?: { code: number; message: string } }> } {
+  requestRaw(
+    method: string,
+    params: unknown,
+  ): { id: number; reply: Promise<{ result?: unknown; error?: { code: number; message: string } }> } {
     const id = this.nextId++;
     const from = this.received.length;
     this.send({ jsonrpc: '2.0', id, method, params });
@@ -181,14 +192,23 @@ export class LspClient {
    * A request and notifications after it in one write: the server reads them in one chunk, so it
    * handles the notifications before anything its worker answers to the request.
    */
-  requestThen<T = unknown>(method: string, params: unknown, then: readonly { method: string; params: unknown }[]): Promise<T> {
+  requestThen<T = unknown>(
+    method: string,
+    params: unknown,
+    then: readonly { method: string; params: unknown }[],
+  ): Promise<T> {
     const id = this.nextId++;
     const from = this.received.length;
     const frame = (message: Message) => {
       const body = Buffer.from(JSON.stringify(message), 'utf8');
       return Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]);
     };
-    this.child.stdin.write(Buffer.concat([frame({ jsonrpc: '2.0', id, method, params }), ...then.map((message) => frame({ jsonrpc: '2.0', ...message }))]));
+    this.child.stdin.write(
+      Buffer.concat([
+        frame({ jsonrpc: '2.0', id, method, params }),
+        ...then.map((message) => frame({ jsonrpc: '2.0', ...message })),
+      ]),
+    );
     return this.next((message) => (message.id === id && !message.method ? message : undefined), from).then((reply) => {
       if (reply.error) throw new Error(`${method}: ${reply.error.message}`);
       return reply.result as T;
@@ -201,19 +221,37 @@ export class LspClient {
 
   /** Notifications in one write: the server reads them in one chunk, handled in one turn of its event loop. */
   notifyAll(messages: readonly { method: string; params: unknown }[]): void {
-    this.child.stdin.write(Buffer.concat(messages.map(({ method, params }) => {
-      const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', method, params }), 'utf8');
-      return Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]);
-    })));
+    this.child.stdin.write(
+      Buffer.concat(
+        messages.map(({ method, params }) => {
+          const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', method, params }), 'utf8');
+          return Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]);
+        }),
+      ),
+    );
   }
 
   /** The `textDocument/didOpen` notification of a file, to send with others (`notifyAll`). */
   static opening(path: string, text = readFileSync(path, 'utf8'), version = 1) {
-    return { method: 'textDocument/didOpen', params: { textDocument: { uri: uriOf(path), languageId: path.endsWith('x') ? 'typescriptreact' : 'typescript', version, text } } };
+    return {
+      method: 'textDocument/didOpen',
+      params: {
+        textDocument: {
+          uri: uriOf(path),
+          languageId: path.endsWith('x') ? 'typescriptreact' : 'typescript',
+          version,
+          text,
+        },
+      },
+    };
   }
 
   /** `workspace`: capabilities of the client's besides documentChanges; `params`: more of initialize's (workspaceFolders). */
-  async initialize(options: Record<string, unknown> = {}, workspace: Record<string, unknown> = {}, params: Record<string, unknown> = {}): Promise<{ capabilities: Record<string, unknown> }> {
+  async initialize(
+    options: Record<string, unknown> = {},
+    workspace: Record<string, unknown> = {},
+    params: Record<string, unknown> = {},
+  ): Promise<{ capabilities: Record<string, unknown> }> {
     const result = await this.request<{ capabilities: Record<string, unknown> }>('initialize', {
       processId: process.pid,
       rootUri: null,
@@ -251,25 +289,44 @@ export class LspClient {
   }
 
   published(uri: string, from = 0): Published[] {
-    return this.received.slice(from).filter((message) => message.method === 'textDocument/publishDiagnostics' && (message.params as Published).uri === uri)
+    return this.received
+      .slice(from)
+      .filter(
+        (message) => message.method === 'textDocument/publishDiagnostics' && (message.params as Published).uri === uri,
+      )
       .map((message) => message.params as Published);
   }
 
   checks(from = 0): Checked[] {
-    return this.received.slice(from).filter((message) => message.method === 'tactiql/checked').map((message) => message.params as Checked);
+    return this.received
+      .slice(from)
+      .filter((message) => message.method === 'tactiql/checked')
+      .map((message) => message.params as Checked);
   }
 
   /** The next `tactiql/checked` of a stage (not dropped) from `from` on. */
   checked(stage: Checked['stage'], from = 0, dropped = false): Promise<Checked> {
-    return this.next((message) => (message.method === 'tactiql/checked' && (message.params as Checked).stage === stage && (message.params as Checked).dropped === dropped
-      ? message.params as Checked : undefined), from);
+    return this.next(
+      (message) =>
+        message.method === 'tactiql/checked' &&
+        (message.params as Checked).stage === stage &&
+        (message.params as Checked).dropped === dropped
+          ? (message.params as Checked)
+          : undefined,
+      from,
+    );
   }
 
   /** The next `tactiql/checked` of a stage that published a document, from `from` on. */
   covered(stage: Checked['stage'], uri: string, from = 0): Promise<Checked> {
     return this.next((message) => {
       const checked = message.params as Checked;
-      return message.method === 'tactiql/checked' && checked.stage === stage && !checked.dropped && checked.uris.includes(uri) ? checked : undefined;
+      return message.method === 'tactiql/checked' &&
+        checked.stage === stage &&
+        !checked.dropped &&
+        checked.uris.includes(uri)
+        ? checked
+        : undefined;
     }, from);
   }
 
@@ -296,10 +353,12 @@ export function running(pid: number): boolean {
 
 /** The child processes of a process (a server's checkers), with their state: `Z` is one that ended and was not reaped. */
 export function childrenOf(pid: number): { pid: number; stat: string; command: string }[] {
-  return spawnSync('ps', ['-A', '-o', 'pid=,ppid=,stat=,command='], { encoding: 'utf8' }).stdout.split('\n').flatMap((line) => {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
-    return match && Number(match[2]) === pid ? [{ pid: Number(match[1]), stat: match[3]!, command: match[4]! }] : [];
-  });
+  return spawnSync('ps', ['-A', '-o', 'pid=,ppid=,stat=,command='], { encoding: 'utf8' })
+    .stdout.split('\n')
+    .flatMap((line) => {
+      const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
+      return match && Number(match[2]) === pid ? [{ pid: Number(match[1]), stat: match[3]!, command: match[4]! }] : [];
+    });
 }
 
 export function writeProjectFile(root: string, file: string, text: string): string {
@@ -315,7 +374,9 @@ export async function releaseUntil(client: LspClient, stage: string, from: numbe
     const next = await client.next((message, index) => {
       const params = message.params as { stage: string; dropped?: boolean };
       if (message.method === 'tactiql/held') return { held: true, after: index + 1 };
-      return message.method === 'tactiql/checked' && params.stage === stage && !params.dropped ? { held: false, after: index + 1 } : undefined;
+      return message.method === 'tactiql/checked' && params.stage === stage && !params.dropped
+        ? { held: false, after: index + 1 }
+        : undefined;
     }, cursor);
     if (!next.held) return;
     cursor = next.after;
@@ -324,11 +385,28 @@ export async function releaseUntil(client: LspClient, stage: string, from: numbe
 }
 
 /** What the whole check publishes for `file` with `text` on a fresh compiler of the project: each code and range. */
-export async function freshDiagnostics(root: string, file: string, text: string): Promise<{ code: string; range: Diagnostic['range'] }[]> {
+export async function freshDiagnostics(
+  root: string,
+  file: string,
+  text: string,
+): Promise<{ code: string; range: Diagnostic['range'] }[]> {
   const compiler = await Compiler.create(await loadConfig(root), undefined, { writes: false });
   try {
-    const result = runJob(compiler, { type: 'job', stage: 'full', files: [file], generation: 0, overlay: { [file]: text }, asOnDisk: {}, restored: [], changed: [], created: [], deleted: [] });
-    return result.diagnostics.filter((wire) => wire.diagnostic.file === file).map((wire) => ({ code: wire.diagnostic.code, range: wire.range }));
+    const result = runJob(compiler, {
+      type: 'job',
+      stage: 'full',
+      files: [file],
+      generation: 0,
+      overlay: { [file]: text },
+      asOnDisk: {},
+      restored: [],
+      changed: [],
+      created: [],
+      deleted: [],
+    });
+    return result.diagnostics
+      .filter((wire) => wire.diagnostic.file === file)
+      .map((wire) => ({ code: wire.diagnostic.code, range: wire.range }));
   } finally {
     compiler.close();
   }

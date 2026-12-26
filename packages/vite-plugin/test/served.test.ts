@@ -39,13 +39,17 @@ async function devServer(root: string): Promise<Live> {
     configFile: false,
     logLevel: 'silent',
     appType: 'custom',
-    plugins: [plugin, {
-      name: 'record',
-      enforce: 'pre',
-      transform(code, id) {
-        if (id.startsWith(`${root}/`) && !id.includes('/node_modules/') && !id.includes('?')) compiled.set(relative(root, id), code);
+    plugins: [
+      plugin,
+      {
+        name: 'record',
+        enforce: 'pre',
+        transform(code, id) {
+          if (id.startsWith(`${root}/`) && !id.includes('/node_modules/') && !id.includes('?'))
+            compiled.set(relative(root, id), code);
+        },
       },
-    }],
+    ],
     // The project's `paths` (scenarios that map an import through the tsconfig).
     resolve: { tsconfigPaths: true },
     // Polling (see watching.ts), and the files a step hides (`Live.hide`) ignored.
@@ -53,7 +57,11 @@ async function devServer(root: string): Promise<Live> {
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   /** A forced order (`order`): the files there now, and the last step's files. */
-  const known = new Set(readdirSync(root, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && !/\/(node_modules|dist)(\/|$)/.test(entry.parentPath)).map((entry) => join(entry.parentPath, entry.name)));
+  const known = new Set(
+    readdirSync(root, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile() && !/\/(node_modules|dist)(\/|$)/.test(entry.parentPath))
+      .map((entry) => join(entry.parentPath, entry.name)),
+  );
   let previous: string[] = [];
   const report = (file: string) => {
     const path = join(root, file);
@@ -82,7 +90,7 @@ async function devServer(root: string): Promise<Live> {
           // A tactiql error, or a later plugin's (an import that does not resolve yet): then
           // what tactiql compiled is what would be served once it does.
           const text = errorText(error);
-          served.set(file, text.startsWith('ERROR') ? text : compiled.get(file) ?? text);
+          served.set(file, text.startsWith('ERROR') ? text : (compiled.get(file) ?? text));
         }
         const module = await server.moduleGraph.getModuleByUrl(url);
         for (const imported of module?.importedModules ?? []) {
@@ -104,7 +112,15 @@ async function devServer(root: string): Promise<Live> {
     // testing module is tactiql's own, which no step edits.
     async ready() {
       if (order) return;
-      expect(await watched(server.watcher, sources(root).filter((file) => file !== 'src/graphql.testing.ts').map((file) => join(root, file)).filter((file) => !hidden.has(file)))).toBe(true);
+      expect(
+        await watched(
+          server.watcher,
+          sources(root)
+            .filter((file) => file !== 'src/graphql.testing.ts')
+            .map((file) => join(root, file))
+            .filter((file) => !hidden.has(file)),
+        ),
+      ).toBe(true);
     },
     async after(files) {
       if (!order) return;
@@ -132,7 +148,11 @@ async function devServer(root: string): Promise<Live> {
 // Each scenario runs once, on the backend `backendFor` gives it: the other one runs it on the
 // unplugin tools (unplugin's served.test.ts).
 describe('what the Vite dev server serves', () => {
-  it.each(scenarios.filter((scenario) => !scenario.tools || scenario.tools.includes('vite')).map((scenario) => [scenario.name, backendFor(scenario, 'vite'), scenario] as const))(
+  it.each(
+    scenarios
+      .filter((scenario) => !scenario.tools || scenario.tools.includes('vite'))
+      .map((scenario) => [scenario.name, backendFor(scenario, 'vite'), scenario] as const),
+  )(
     '%s, on %s',
     // At most 9 s each, three runs of the file on a busy machine (load 6 to 22).
     { timeout: compileLimit(9) },

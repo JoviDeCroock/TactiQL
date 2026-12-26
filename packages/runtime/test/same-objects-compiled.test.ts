@@ -15,7 +15,11 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -77,13 +81,37 @@ export * as Risky from './Risky';
 
 function server() {
   const schema = buildSchema(sdl);
-  const state = { todos: ['1', '2', '3'].map((id) => ({ id, text: `t${id}` })), cards: ['c1', 'c2', 'c3', 'c4'], fails: false, requests: 0 };
-  const todo = (each: { id: string; text: string }) => ({ ...each, __typename: 'Todo', note: ({ size }: { size: number }) => '!'.repeat(size) });
+  const state = {
+    todos: ['1', '2', '3'].map((id) => ({ id, text: `t${id}` })),
+    cards: ['c1', 'c2', 'c3', 'c4'],
+    fails: false,
+    requests: 0,
+  };
+  const todo = (each: { id: string; text: string }) => ({
+    ...each,
+    __typename: 'Todo',
+    note: ({ size }: { size: number }) => '!'.repeat(size),
+  });
   const root = {
     todos: () => state.todos.map(todo),
-    board: () => ({ id: 'b', name: 'Board', cards: ({ offset, limit }: { offset: number; limit: number }) => state.cards.slice(offset, offset + limit).map((title) => ({ id: title.split(':')[0], title })) }),
-    risky: () => ({ id: 'r', value: () => { if (state.fails) throw new Error('no value'); return null; } }),
-    rename: ({ id, text }: { id: string; text: string }) => { const found = state.todos.find((each) => each.id === id)!; found.text = text; return todo(found); },
+    board: () => ({
+      id: 'b',
+      name: 'Board',
+      cards: ({ offset, limit }: { offset: number; limit: number }) =>
+        state.cards.slice(offset, offset + limit).map((title) => ({ id: title.split(':')[0], title })),
+    }),
+    risky: () => ({
+      id: 'r',
+      value: () => {
+        if (state.fails) throw new Error('no value');
+        return null;
+      },
+    }),
+    rename: ({ id, text }: { id: string; text: string }) => {
+      const found = state.todos.find((each) => each.id === id)!;
+      found.text = text;
+      return todo(found);
+    },
   };
   const fetch = async (_input: unknown, init: { body: string }) => {
     state.requests++;
@@ -99,13 +127,22 @@ async function mount(framework: Framework, cache: Cache, screen: string) {
   const { exports } = await build('same-objects', framework, sdl, files, 'index.tsx');
   const { state, fetch } = server();
   const client = new Client({
-    url: 'http://localhost/graphql', fetch: fetch as never, preferGetMethod: false,
+    url: 'http://localhost/graphql',
+    fetch: fetch as never,
+    preferGetMethod: false,
     exchanges: [cache === 'Graphcache' ? graphcache({}) : documentCache, afterCacheExchange(), fetchExchange],
   });
   const view = await viewOf(framework, window as never);
   const { h, bindings } = view;
   const module = exports[screen];
-  const show = (props: object = {}) => view.render(h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: 'loading' }, h(module.Screen, props))));
+  const show = (props: object = {}) =>
+    view.render(
+      h(
+        bindings.Provider,
+        { value: client },
+        h(bindings.QueryBoundary, { pending: 'loading' }, h(module.Screen, props)),
+      ),
+    );
   show();
   return { state, view, show, module, client, h, bindings };
 }
@@ -122,13 +159,21 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         show({ size: 1 });
         expect(state.requests).toBe(2);
         expect(module.seen.rows).toHaveLength(3);
-        expect([module.seen.rows[0] === one, module.seen.rows[1] === two, module.seen.rows[2] === three]).toEqual([true, true, true]);
+        expect([module.seen.rows[0] === one, module.seen.rows[1] === two, module.seen.rows[2] === three]).toEqual([
+          true,
+          true,
+          true,
+        ]);
 
         state.todos[1]!.text = 'new';
         state.todos.unshift({ id: '0', text: 't0' });
         await module.handles.refetch();
         await until(() => expect(view.text()).toBe('L[t0!,t1!,new!,t3!,]'));
-        expect([module.seen.rows[1] === one, module.seen.rows[2] === two, module.seen.rows[3] === three]).toEqual([true, false, true]);
+        expect([module.seen.rows[1] === one, module.seen.rows[2] === two, module.seen.rows[3] === three]).toEqual([
+          true,
+          false,
+          true,
+        ]);
 
         await module.handles.rename('3', 'renamed');
         await until(() => expect(view.text()).toBe('L[t0!,t1!,new!,renamed!,]'));
@@ -188,7 +233,11 @@ it('renders only the memo rows whose data changed', async () => {
   });
   const Rows = () => {
     module.Screen({});
-    return createElement('div', null, module.seen.rows.map((todo: { id: string }) => createElement(Row, { key: todo.id, todo })));
+    return createElement(
+      'div',
+      null,
+      module.seen.rows.map((todo: { id: string }) => createElement(Row, { key: todo.id, todo })),
+    );
   };
   view.render(h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: 'loading' }, h(Rows, {}))));
   try {

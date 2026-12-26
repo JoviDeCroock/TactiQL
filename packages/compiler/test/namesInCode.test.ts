@@ -49,7 +49,8 @@ async function missing(root: string, backend: BackendName, config?: object): Pro
         if (!code.includes(name) || source.includes(name)) continue;
         if (!new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$')}(?![\\w$])`).test(code)) continue;
         const base = compiler.baseNameKey(owner);
-        if (!listed.has(base)) out.push(`${file.slice(root.length + 1)}: ${name} (of ${owner.slice(root.length + 1)}) without "${base}"`);
+        if (!listed.has(base))
+          out.push(`${file.slice(root.length + 1)}: ${name} (of ${owner.slice(root.length + 1)}) without "${base}"`);
       }
     }
     return out.sort();
@@ -60,20 +61,34 @@ async function missing(root: string, backend: BackendName, config?: object): Pro
 
 // Where the compiler writes a name, and what it records, is its own code, the same on either backend (the soundness tests
 // hold the analyses the names come from to both): the soundness project on one. The smaller projects run on both.
-describe('the names a module\'s code holds, on typescript', () => {
-  it('are listed for every operation, fragment and part name in the soundness project\'s outputs', async () => {
-    expect(await missing(join(here, 'fixtures', 'soundness'), 'typescript', { schema: 'schema.graphql' })).toEqual([]);
-  }, compileLimit(MEASURES.namesInCodeSoundness.cpu));
+describe("the names a module's code holds, on typescript", () => {
+  it(
+    "are listed for every operation, fragment and part name in the soundness project's outputs",
+    async () => {
+      expect(await missing(join(here, 'fixtures', 'soundness'), 'typescript', { schema: 'schema.graphql' })).toEqual(
+        [],
+      );
+    },
+    compileLimit(MEASURES.namesInCodeSoundness.cpu),
+  );
 });
 
-describe.each<BackendName>(['typescript', 'tsrs'])('the names a module\'s code holds, on %s', (backend) => {
+describe.each<BackendName>(['typescript', 'tsrs'])("the names a module's code holds, on %s", (backend) => {
   // A `<Later>` part's label in a module that spreads its fragment and runs no operation.
-  it('are listed for every part label in the later project\'s outputs', async () => {
-    expect(await missing(join(here, 'fixtures', 'later'), backend, { schema: 'schema.graphql' })).toEqual([]);
-  }, compileLimit(1));
+  it(
+    "are listed for every part label in the later project's outputs",
+    async () => {
+      expect(await missing(join(here, 'fixtures', 'later'), backend, { schema: 'schema.graphql' })).toEqual([]);
+    },
+    compileLimit(1),
+  );
 
   // Server components: a client component's fragment is checked again in its code (the snapshot edits).
-  it('are listed in the outputs of the Next example', async () => {
-    expect(await missing(join(here, '..', '..', '..', 'examples', 'next'), backend)).toEqual([]);
-  }, compileLimit(5));
+  it(
+    'are listed in the outputs of the Next example',
+    async () => {
+      expect(await missing(join(here, '..', '..', '..', 'examples', 'next'), backend)).toEqual([]);
+    },
+    compileLimit(5),
+  );
 });

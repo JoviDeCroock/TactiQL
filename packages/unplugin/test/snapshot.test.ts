@@ -43,14 +43,19 @@ function edit(root: string, file: string, from: string, to: string): void {
   writeFileSync(path, text.replace(from, to));
 }
 
-const snapshot = (root: string) => (existsSync(join(root, SNAPSHOT)) ? readFileSync(join(root, SNAPSHOT), 'utf8') : undefined);
+const snapshot = (root: string) =>
+  existsSync(join(root, SNAPSHOT)) ? readFileSync(join(root, SNAPSHOT), 'utf8') : undefined;
 const written = (root: string) => statSync(join(root, SNAPSHOT)).mtimeMs;
 
 /** How many writes of the snapshot the plugin scheduled, and what each that ran said: whether it changed the file. */
 let scheduled = 0;
 const writes: boolean[] = [];
 const schedule = BuildSession.prototype.scheduleSnapshot;
-BuildSession.prototype.scheduleSnapshot = function (this: BuildSession, delay?: number, written?: (wrote: boolean) => void) {
+BuildSession.prototype.scheduleSnapshot = function (
+  this: BuildSession,
+  delay?: number,
+  written?: (wrote: boolean) => void,
+) {
   scheduled++;
   return schedule.call(this, delay, (wrote) => {
     writes.push(wrote);
@@ -120,7 +125,11 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
       expect(written(root)).toBe(first);
       edit(root, 'src/contact.ts', 'return user?.name;', 'return user?.email;');
       await context.rebuild();
-      expect(await eventually(() => snapshot(root)?.includes('    #@ read at src/contact.ts › viewerContact\n    email\n') ?? false)).toBe(true);
+      expect(
+        await eventually(
+          () => snapshot(root)?.includes('    #@ read at src/contact.ts › viewerContact\n    email\n') ?? false,
+        ),
+      ).toBe(true);
       // The context ends right after a rebuild, within the write's delay: the write is made as it ends, whole (a
       // session closed with the write pending would drop it, and this one would never end).
       edit(root, 'src/contact.ts', 'return user?.email;', 'return user?.name;');
@@ -129,7 +138,9 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
       disposed = true;
       await context.dispose();
       expect(await wrote(4)).toBe(true);
-      expect(snapshot(root)).toContain('    #@ read at src/contact.ts › viewerContact, src/name.ts › viewerName\n    name\n');
+      expect(snapshot(root)).toContain(
+        '    #@ read at src/contact.ts › viewerContact, src/name.ts › viewerName\n    name\n',
+      );
     } finally {
       if (!disposed) await context.dispose();
     }
@@ -167,8 +178,12 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
     // The test's own limit can end it inside a wait (each allows 60 s): it says which, and what came.
     let waiting: { what: string; since: number } | undefined;
     onTestFailed(() => {
-      const wait = waiting ? `waiting ${Math.round(performance.now() - waiting.since)} ms for ${waiting.what}` : 'not waiting';
-      console.log(`Rollup watch: ${wait}; builds ended ${ends}, failure ${String(failure)}, reported ${JSON.stringify(changes)}, snapshot ${snapshot(root) === undefined ? 'absent' : 'present'}`);
+      const wait = waiting
+        ? `waiting ${Math.round(performance.now() - waiting.since)} ms for ${waiting.what}`
+        : 'not waiting';
+      console.log(
+        `Rollup watch: ${wait}; builds ended ${ends}, failure ${String(failure)}, reported ${JSON.stringify(changes)}, snapshot ${snapshot(root) === undefined ? 'absent' : 'present'}`,
+      );
     });
     const wait = async (what: string, condition: () => boolean) => {
       waiting = { what, since: performance.now() };
@@ -177,12 +192,19 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
       return held;
     };
     /** Waits for a build to end after `since` had. */
-    const built = async (since: number) => expect(await wait(`a build to end after ${since}`, () => ends > since || !!failure)).toBe(true);
-    const reported = async (path: string) => expect(await wait(`the watcher to report ${path}`, () => changes.includes(path)), `the watcher reports ${path}`).toBe(true);
+    const built = async (since: number) =>
+      expect(await wait(`a build to end after ${since}`, () => ends > since || !!failure)).toBe(true);
+    const reported = async (path: string) =>
+      expect(
+        await wait(`the watcher to report ${path}`, () => changes.includes(path)),
+        `the watcher reports ${path}`,
+      ).toBe(true);
     try {
       await built(0);
       expect(failure).toBeUndefined();
-      expect(await wait('the first snapshot', () => snapshot(root)?.includes('# queries_viewerQuery · query') ?? false)).toBe(true);
+      expect(
+        await wait('the first snapshot', () => snapshot(root)?.includes('# queries_viewerQuery · query') ?? false),
+      ).toBe(true);
       // An edit that changes it: written again after that build.
       const before = snapshot(root);
       let since = ends;
@@ -209,10 +231,17 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
     it(`${framework}: written after each emit in watch mode, never in a one-off build`, async () => {
       for (const watchMode of [false, true]) {
         const root = project(`${framework}-${watchMode}`);
-        const plugin = tactiql.raw({ config }, { framework }) as unknown as { buildStart(this: object): Promise<void> } & Record<typeof framework, (compiler: object) => void>;
+        const plugin = tactiql.raw({ config }, { framework }) as unknown as {
+          buildStart(this: object): Promise<void>;
+        } & Record<typeof framework, (compiler: object) => void>;
         const taps = new Map<string, () => void>();
         const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
-        plugin[framework]({ context: root, watchMode, options: { mode: 'development' }, hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') } });
+        plugin[framework]({
+          context: root,
+          watchMode,
+          options: { mode: 'development' },
+          hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') },
+        });
         await plugin.buildStart.call({ addWatchFile() {} });
         try {
           taps.get('afterEmit')!();
@@ -236,7 +265,11 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
 
   it('a Rollup build writes none', async () => {
     const root = project('rollup-build');
-    const bundle = await rollup({ input: join(root, 'src', 'queries.ts'), external, plugins: [tactiqlRollup({ root, config }), typescript] });
+    const bundle = await rollup({
+      input: join(root, 'src', 'queries.ts'),
+      external,
+      plugins: [tactiqlRollup({ root, config }), typescript],
+    });
     await bundle.generate({ format: 'esm' });
     await bundle.close();
     expect(snapshot(root)).toBeUndefined();

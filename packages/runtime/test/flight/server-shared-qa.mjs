@@ -21,10 +21,13 @@ const lateStarted = gate();
 const partAsked = gate();
 const abortStarted = gate();
 const defer = createDeferServer();
-defer.hold = (_request, todo) => todo === 't1' ? releaseLate.promise : undefined;
+defer.hold = (_request, todo) => (todo === 't1' ? releaseLate.promise : undefined);
 const sent = [];
 const fetch = async (url, init) => {
-  const { variables: { id, country }, operationName } = JSON.parse(init.body);
+  const {
+    variables: { id, country },
+    operationName,
+  } = JSON.parse(init.body);
   if (operationName === 'TodoPageQuery') {
     sent.push(id);
     if (id === 't1') partAsked.release();
@@ -59,7 +62,10 @@ const api = connect({
 
 const directives = (country) => ({ inContext: { country } });
 const heading = (price) => createElement('h1', { key: 'heading' }, price);
-const manifest = new Proxy({}, { get: (_, id) => ({ id: String(id).split('#')[0], chunks: [], name: String(id).split('#')[1] }) });
+const manifest = new Proxy(
+  {},
+  { get: (_, id) => ({ id: String(id).split('#')[0], chunks: [], name: String(id).split('#')[1] }) },
+);
 
 function render(Page) {
   return new Promise((resolve, reject) => {
@@ -81,14 +87,25 @@ async function Page({ side }) {
   if (!first) await (scenario === 'same-in-flight' ? firstAsked.promise : firstRead.promise);
   const id = same ? 'same' : countries ? 'market' : side;
   const setup = countries ? directives(first ? 'CA' : 'US') : undefined;
-  const options = { directives: setup, requestPolicy: scenario === 'same-revalidated' ? 'network-only' : 'cache-first' };
+  const options = {
+    directives: setup,
+    requestPolicy: scenario === 'same-revalidated' ? 'network-only' : 'cache-first',
+  };
   const pending = api.fetch(product, id, options);
   if (!first) secondStarted.release();
   const price = await pending;
   (first ? firstRead : secondRead).release();
   if (first) await secondRead.promise;
-  return createElement(Hydrate, { api, directives: setup ?? false },
-    createElement('section', null, heading(price), createElement('p', { key: 'client' }, createElement(SharedPrice, { id }))));
+  return createElement(
+    Hydrate,
+    { api, directives: setup ?? false },
+    createElement(
+      'section',
+      null,
+      heading(price),
+      createElement('p', { key: 'client' }, createElement(SharedPrice, { id })),
+    ),
+  );
 }
 
 async function BrokenPage() {
@@ -99,13 +116,23 @@ async function BrokenPage() {
     await api.fetch(product, 'error').catch(() => undefined);
   } else {
     const controller = new AbortController();
-    const read = api.fetch(product, 'aborted', { signal: controller.signal, requestPolicy: 'network-only' }).catch(() => undefined);
+    const read = api
+      .fetch(product, 'aborted', { signal: controller.signal, requestPolicy: 'network-only' })
+      .catch(() => undefined);
     await abortStarted.promise;
     controller.abort('page aborted query');
     await read;
   }
-  return createElement(Hydrate, { api, directives: false },
-    createElement('section', null, heading(price), createElement('p', { key: 'client' }, createElement(SharedPrice, { id: 'first' }))));
+  return createElement(
+    Hydrate,
+    { api, directives: false },
+    createElement(
+      'section',
+      null,
+      heading(price),
+      createElement('p', { key: 'client' }, createElement(SharedPrice, { id: 'first' })),
+    ),
+  );
 }
 
 let late;
@@ -119,8 +146,16 @@ async function LatePage() {
 
 async function OtherPage() {
   const price = await api.fetch(product, 'second');
-  return createElement(Hydrate, { api, directives: false },
-    createElement('section', null, heading(price), createElement('p', { key: 'client' }, createElement(SharedPrice, { id: 'second' }))));
+  return createElement(
+    Hydrate,
+    { api, directives: false },
+    createElement(
+      'section',
+      null,
+      heading(price),
+      createElement('p', { key: 'client' }, createElement(SharedPrice, { id: 'second' })),
+    ),
+  );
 }
 
 function Comments({ todo }) {
@@ -130,14 +165,30 @@ function Comments({ todo }) {
 async function StreamPage({ id }) {
   void api.preload(todoPage, id);
   const { todo } = await api.fetch(todoPage, id);
-  return createElement(Hydrate, { api, directives: false },
-    createElement('section', null, heading(todo.text), createElement(Later, {
-      key: 'comments',
-      pending: createElement('p', null, 'waiting for comments'),
-      fallback: createElement('p', null, 'failed to load comments'),
-      $parts: [{ label: 'TodoPage_Comments', of: todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }],
-      children: createElement(Comments, { todo }),
-    })),
+  return createElement(
+    Hydrate,
+    { api, directives: false },
+    createElement(
+      'section',
+      null,
+      heading(todo.text),
+      createElement(Later, {
+        key: 'comments',
+        pending: createElement('p', null, 'waiting for comments'),
+        fallback: createElement('p', null, 'failed to load comments'),
+        $parts: [
+          {
+            label: 'TodoPage_Comments',
+            of: todo,
+            has: [
+              ['comments', '*', 'body'],
+              ['comments', '*', 'id'],
+            ],
+          },
+        ],
+        children: createElement(Comments, { todo }),
+      }),
+    ),
   );
 }
 
@@ -150,7 +201,9 @@ if (scenario === 'late-preload') {
   await late;
   second = await other;
 } else if (scenario === 'later') {
-  const stream = render(() => createElement(Suspense, { fallback: 'waiting' }, createElement(StreamPage, { id: 't1' })));
+  const stream = render(() =>
+    createElement(Suspense, { fallback: 'waiting' }, createElement(StreamPage, { id: 't1' })),
+  );
   await partAsked.promise;
   second = await render(() => createElement(StreamPage, { id: 't2' }));
   releaseLate.release();

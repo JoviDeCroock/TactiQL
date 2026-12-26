@@ -14,7 +14,14 @@ import { renderToPipeableStream } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { Hydrate } from '../src/hydrate.ts';
-import { htmlPassClient, tabClient, visitorsFiled, VISITOR_TTL, fileVisitor, type BrowserClientConfig } from '../src/hydration.ts';
+import {
+  htmlPassClient,
+  tabClient,
+  visitorsFiled,
+  VISITOR_TTL,
+  fileVisitor,
+  type BrowserClientConfig,
+} from '../src/hydration.ts';
 import { Provider, QueryBoundary, startQuery } from '../src/react.ts';
 import { resetHydration } from '../src/testing.ts';
 
@@ -28,7 +35,9 @@ vi.mock('@tactiql/runtime/insert-html', async () => {
   return { Inserting, useInsertHTML: () => useContext(Inserting) };
 });
 // @ts-expect-error: only the mock above has it.
-const { Inserting } = (await import('@tactiql/runtime/insert-html')) as { Inserting: import('react').Context<((render: () => unknown) => void) | undefined> };
+const { Inserting } = (await import('@tactiql/runtime/insert-html')) as {
+  Inserting: import('react').Context<((render: () => unknown) => void) | undefined>;
+};
 
 /** The framework's render store and `after()`, as `@tactiql/next` gives them: set by each test's "request". */
 const framework = vi.hoisted(() => ({
@@ -49,7 +58,13 @@ vi.mock('@tactiql/runtime/request', () => ({
 
 const viewer: CompiledDefinition = {
   arity: 0,
-  artifact: { kind: 'query', name: 'Me_viewerQuery', id: 'viewer', document: 'query Me_viewerQuery { viewer { __typename id name } }', typenames: ['User'] },
+  artifact: {
+    kind: 'query',
+    name: 'Me_viewerQuery',
+    id: 'viewer',
+    document: 'query Me_viewerQuery { viewer { __typename id name } }',
+    typenames: ['User'],
+  },
   variables: () => [{}, undefined],
   read: (data) => (data as { viewer: { name: string } }).viewer,
 };
@@ -81,7 +96,11 @@ function Me() {
  * A server renders a query that failed as its Suspense fallback and leaves it to the browser
  * (React's onError gets the error), so an anonymous visitor's page holds "loading".
  */
-const page = createElement(QueryBoundary, { fallback: createElement('p', { id: 'me' }, 'not signed in') }, createElement(Suspense, { fallback: 'loading' }, createElement(Me)));
+const page = createElement(
+  QueryBoundary,
+  { fallback: createElement('p', { id: 'me' }, 'not signed in') },
+  createElement(Suspense, { fallback: 'loading' }, createElement(Me)),
+);
 
 /** Renders what `<Hydrate>` returned as the HTML pass of one request: its HTML, the scripts its inserted HTML sent, and the errors React left to the browser. */
 function htmlPass(tree: ReactNode): Promise<{ html: string; scripts: string[]; errors: string[] }> {
@@ -138,7 +157,10 @@ function stoppedPass(tree: ReactNode, after = 50): Promise<string> {
 }
 
 /** One request: `<Hydrate api>` in its server components, then its HTML pass; the response ends after it. */
-async function request(api: { client: import('@urql/core').Client }, kind: 'request' | 'private' | 'prerender' | 'cache' = 'request') {
+async function request(
+  api: { client: import('@urql/core').Client },
+  kind: 'request' | 'private' | 'prerender' | 'cache' = 'request',
+) {
   framework.scope = { kind };
   const element = await Hydrate({ api, url: '/api/graphql', children: page });
   framework.scope = undefined;
@@ -149,10 +171,17 @@ async function request(api: { client: import('@urql/core').Client }, kind: 'requ
 
 /** A visitor's api, made per request from their token (as `cache(async () => connect(...))` reading cookies() does). */
 const visitorApi = (fetch: typeof globalThis.fetch, token: string, flag = true) =>
-  connect({ url: 'http://localhost/api/graphql', fetch, preferGetMethod: false, fetchOptions: { headers: { authorization: `Bearer ${token}` } }, ...(flag ? { clientComponentsAsVisitor: true } : {}) });
+  connect({
+    url: 'http://localhost/api/graphql',
+    fetch,
+    preferGetMethod: false,
+    fetchOptions: { headers: { authorization: `Bearer ${token}` } },
+    ...(flag ? { clientComponentsAsVisitor: true } : {}),
+  });
 
 /** The HTML, the scripts and the props one request sent the browser. */
-const everything = (out: { html: string; scripts: string[]; props: Record<string, unknown> }) => out.html + out.scripts.join() + JSON.stringify(out.props, (key, value) => (key === 'children' ? undefined : value));
+const everything = (out: { html: string; scripts: string[]; props: Record<string, unknown> }) =>
+  out.html + out.scripts.join() + JSON.stringify(out.props, (key, value) => (key === 'children' ? undefined : value));
 
 let fetchBefore: typeof globalThis.fetch;
 beforeEach(() => {
@@ -168,7 +197,7 @@ afterEach(() => {
 });
 
 describe('the HTML pass of a signed-in page', () => {
-  it('with clientComponentsAsVisitor: a client component\'s query goes out with the api\'s options, and its answer is in the HTML', async () => {
+  it("with clientComponentsAsVisitor: a client component's query goes out with the api's options, and its answer is in the HTML", async () => {
     const server = membersApi();
     const { html, scripts, props, end } = await request(visitorApi(server.fetch, 'tok-ada'));
     expect(html).toContain('<p id="me">Ada</p>');
@@ -183,7 +212,7 @@ describe('the HTML pass of a signed-in page', () => {
     expect(visitorsFiled()).toBe(0);
   });
 
-  it('without the flag: the HTML pass sends the query without the api\'s options, as before, files nothing, and development says so once per query', async () => {
+  it("without the flag: the HTML pass sends the query without the api's options, as before, files nothing, and development says so once per query", async () => {
     const server = membersApi();
     globalThis.fetch = server.fetch as typeof fetch;
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -197,10 +226,10 @@ describe('the HTML pass of a signed-in page', () => {
     expect(visitorsFiled()).toBe(0);
     const notes = warn.mock.calls.map((call) => String(call[0])).filter((message) => message.includes('HTML pass'));
     expect(notes).toHaveLength(1);
-    expect(notes[0]).toContain('Me_viewerQuery was sent by the server\'s HTML pass');
+    expect(notes[0]).toContain("Me_viewerQuery was sent by the server's HTML pass");
     expect(notes[0]).toContain('the api of http://localhost/api/graphql, with fetchOptions, fetch or exchanges');
     expect(notes[0]).toContain('clientComponentsAsVisitor: true');
-    expect(notes[0]).toContain('never for an api that holds the server\'s own token');
+    expect(notes[0]).toContain("never for an api that holds the server's own token");
     expect(notes[0]).toContain('void api.preload(definition, arg)');
     first.end();
     // Once per query.
@@ -233,7 +262,7 @@ describe('the HTML pass of a signed-in page', () => {
     expect(visitorsFiled()).toBe(0);
   });
 
-  it('streaming, interleaved by hand: the first visitor\'s HTML pass suspended on its query while a second request runs from start to end, then the first one\'s answer arrives: no crossing', async () => {
+  it("streaming, interleaved by hand: the first visitor's HTML pass suspended on its query while a second request runs from start to end, then the first one's answer arrives: no crossing", async () => {
     const server = membersApi();
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
@@ -276,7 +305,12 @@ describe('the HTML pass of a signed-in page', () => {
     const { html, props, end } = await request(api);
     expect(html).toContain('<p id="me">Grace</p>');
     expect(calls).toBeGreaterThan(0);
-    expect(props.config).toEqual({ url: '/api/graphql', serverUrl: 'http://localhost/api/graphql', preferGetMethod: false, requestPolicy: 'cache-and-network' });
+    expect(props.config).toEqual({
+      url: '/api/graphql',
+      serverUrl: 'http://localhost/api/graphql',
+      preferGetMethod: false,
+      requestPolicy: 'cache-and-network',
+    });
     end();
   });
 
@@ -349,13 +383,19 @@ describe('the HTML pass of a signed-in page', () => {
       } finally {
         framework.scope = undefined;
       }
-      expect(server.requests, `released: ${released}`).toEqual([{ operation: 'Me_viewerQuery', authorization: 'Bearer tok-ada', cookie: null }]);
+      expect(server.requests, `released: ${released}`).toEqual([
+        { operation: 'Me_viewerQuery', authorization: 'Bearer tok-ada', cookie: null },
+      ]);
     }
   });
 
-  it('the browser never looks a handle up: its client is the tab\'s for the config', () => {
+  it("the browser never looks a handle up: its client is the tab's for the config", () => {
     const server = membersApi();
-    const config: BrowserClientConfig = { url: '/api/graphql', serverUrl: 'http://localhost/api/graphql', preferGetMethod: false };
+    const config: BrowserClientConfig = {
+      url: '/api/graphql',
+      serverUrl: 'http://localhost/api/graphql',
+      preferGetMethod: false,
+    };
     const handle = fileVisitor(visitorApi(server.fetch, 'tok-ada').client, () => true)!;
     const window = {};
     Object.defineProperty(globalThis, 'window', { value: window, configurable: true });
@@ -367,11 +407,15 @@ describe('the HTML pass of a signed-in page', () => {
     }
   });
 
-  it('a flagged api\'s <Hydrate> under a urql Provider (a client layout giving a session\'s client) renders as the visitor: the boundary\'s api decides, not the client above it', async () => {
+  it("a flagged api's <Hydrate> under a urql Provider (a client layout giving a session's client) renders as the visitor: the boundary's api decides, not the client above it", async () => {
     const server = membersApi();
     // What a 'use client' layout renders on the server when it provides a client of its own
     // (a connect(signal) session's, say): one client for the server process, with no token.
-    const provided = connect({ url: 'http://localhost/api/graphql', fetch: server.fetch, preferGetMethod: false }).client;
+    const provided = connect({
+      url: 'http://localhost/api/graphql',
+      fetch: server.fetch,
+      preferGetMethod: false,
+    }).client;
     framework.scope = { kind: 'request' };
     const element = await Hydrate({ api: visitorApi(server.fetch, 'tok-ada'), url: '/api/graphql', children: page });
     framework.scope = undefined;
@@ -382,12 +426,18 @@ describe('the HTML pass of a signed-in page', () => {
   });
 });
 
-describe('an api that cannot be a visitor\'s', () => {
-  it('in a prerender (or a \'use cache\' scope): refused, and said once; client components render as an anonymous visitor', async () => {
+describe("an api that cannot be a visitor's", () => {
+  it("in a prerender (or a 'use cache' scope): refused, and said once; client components render as an anonymous visitor", async () => {
     const server = membersApi();
     globalThis.fetch = server.fetch as typeof fetch;
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const service = connect({ url: 'http://localhost/api/graphql', fetch: server.fetch, preferGetMethod: false, fetchOptions: { headers: { authorization: 'Bearer tok-service' } }, clientComponentsAsVisitor: true });
+    const service = connect({
+      url: 'http://localhost/api/graphql',
+      fetch: server.fetch,
+      preferGetMethod: false,
+      fetchOptions: { headers: { authorization: 'Bearer tok-service' } },
+      clientComponentsAsVisitor: true,
+    });
     const built = await request(service, 'prerender');
     expect(built.props.visitor).toBeUndefined();
     expect(built.html).not.toContain('Service');
@@ -400,44 +450,54 @@ describe('an api that cannot be a visitor\'s', () => {
     expect(error).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['prerender-runtime', 'private-cache'])("a render for one visitor that is not the response (Next.js's %s: a runtime prefetch, 'use cache: private') renders as the visitor, unrefused", async (name) => {
-    const server = membersApi();
-    globalThis.fetch = server.fetch as typeof fetch;
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    framework.scope = { kind: 'private', name };
-    const element = await Hydrate({ api: visitorApi(server.fetch, 'tok-ada'), url: '/api/graphql', children: page });
-    framework.scope = undefined;
-    expect((element as { props: { visitor?: string } }).props.visitor).toMatch(/^[0-9a-f]{32}$/);
-    const { html } = await htmlPass(element as ReactNode);
-    expect(html).toContain('<p id="me">Ada</p>');
-    expect(server.requests.map((sent) => sent.authorization)).toEqual(['Bearer tok-ada']);
-    expect(error).not.toHaveBeenCalled();
-    framework.released.splice(0).forEach((release) => release());
-  });
+  it.each(['prerender-runtime', 'private-cache'])(
+    "a render for one visitor that is not the response (Next.js's %s: a runtime prefetch, 'use cache: private') renders as the visitor, unrefused",
+    async (name) => {
+      const server = membersApi();
+      globalThis.fetch = server.fetch as typeof fetch;
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      framework.scope = { kind: 'private', name };
+      const element = await Hydrate({ api: visitorApi(server.fetch, 'tok-ada'), url: '/api/graphql', children: page });
+      framework.scope = undefined;
+      expect((element as { props: { visitor?: string } }).props.visitor).toMatch(/^[0-9a-f]{32}$/);
+      const { html } = await htmlPass(element as ReactNode);
+      expect(html).toContain('<p id="me">Ada</p>');
+      expect(server.requests.map((sent) => sent.authorization)).toEqual(['Bearer tok-ada']);
+      expect(error).not.toHaveBeenCalled();
+      framework.released.splice(0).forEach((release) => release());
+    },
+  );
 
   it.each([
     ['cache', "a 'use cache' function or component"],
     ['unstable-cache', 'unstable_cache()'],
-  ])("in a cache shared by every visitor (Next.js's %s), a visitor's api is refused where it is made, fetches or preloads; <Hydrate> refuses it; an api without the flag goes on", async (name, where) => {
-    const server = membersApi();
-    globalThis.fetch = server.fetch as typeof fetch;
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const outside = visitorApi(server.fetch, 'tok-ada');
-    const service = visitorApi(server.fetch, 'tok-service', false);
-    framework.scope = { kind: 'cache', name };
-    try {
-      expect(() => visitorApi(server.fetch, 'tok-ada')).toThrow(`tactiql: an api with clientComponentsAsVisitor: true was made inside ${where}`);
-      await expect(outside.fetch(viewer)).rejects.toThrow(`fetched Me_viewerQuery inside ${where}, whose result is kept for every visitor`);
-      expect(() => outside.preload(viewer)).toThrow("Mark it 'use cache: private'");
-      expect(await service.fetch(viewer)).toMatchObject({ name: 'Service' });
-      const element = await Hydrate({ api: outside, url: '/api/graphql', children: page });
-      expect((element as { props: { visitor?: string } }).props.visitor).toBeUndefined();
-    } finally {
-      framework.scope = undefined;
-    }
-    expect(String(error.mock.calls[0]![0])).toContain(`(Next.js's ${name}:`);
-    expect(server.requests.map((sent) => sent.authorization)).toEqual(['Bearer tok-service']);
-  });
+  ])(
+    "in a cache shared by every visitor (Next.js's %s), a visitor's api is refused where it is made, fetches or preloads; <Hydrate> refuses it; an api without the flag goes on",
+    async (name, where) => {
+      const server = membersApi();
+      globalThis.fetch = server.fetch as typeof fetch;
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const outside = visitorApi(server.fetch, 'tok-ada');
+      const service = visitorApi(server.fetch, 'tok-service', false);
+      framework.scope = { kind: 'cache', name };
+      try {
+        expect(() => visitorApi(server.fetch, 'tok-ada')).toThrow(
+          `tactiql: an api with clientComponentsAsVisitor: true was made inside ${where}`,
+        );
+        await expect(outside.fetch(viewer)).rejects.toThrow(
+          `fetched Me_viewerQuery inside ${where}, whose result is kept for every visitor`,
+        );
+        expect(() => outside.preload(viewer)).toThrow("Mark it 'use cache: private'");
+        expect(await service.fetch(viewer)).toMatchObject({ name: 'Service' });
+        const element = await Hydrate({ api: outside, url: '/api/graphql', children: page });
+        expect((element as { props: { visitor?: string } }).props.visitor).toBeUndefined();
+      } finally {
+        framework.scope = undefined;
+      }
+      expect(String(error.mock.calls[0]![0])).toContain(`(Next.js's ${name}:`);
+      expect(server.requests.map((sent) => sent.authorization)).toEqual(['Bearer tok-service']);
+    },
+  );
 
   it('one api for every request: the first request files it, from the second on it is refused, and said once', async () => {
     const server = membersApi();
@@ -456,7 +516,7 @@ describe('an api that cannot be a visitor\'s', () => {
     expect(String(error.mock.calls[0]![0])).toContain('in two requests');
   });
 
-  it('a visitor\'s api made per request but kept in a module-level Map by member: the member\'s second request is refused, and the message names the fix', async () => {
+  it("a visitor's api made per request but kept in a module-level Map by member: the member's second request is refused, and the message names the fix", async () => {
     const server = membersApi();
     globalThis.fetch = server.fetch as typeof fetch;
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -483,7 +543,9 @@ describe('an api that cannot be a visitor\'s', () => {
   });
 
   it('connect() with clientComponentsAsVisitor and shared throws', () => {
-    expect(() => connect({ url: 'http://localhost/api/graphql', clientComponentsAsVisitor: true, shared: true })).toThrow(/no visitor's/);
+    expect(() =>
+      connect({ url: 'http://localhost/api/graphql', clientComponentsAsVisitor: true, shared: true }),
+    ).toThrow(/no visitor's/);
   });
 });
 
@@ -491,11 +553,19 @@ describe('a prerender (Next.js Cache Components)', () => {
   it('connect(), a fetch, <Hydrate> and the HTML pass read neither Date.now() nor Math.random() on a server: Next.js stops a prerender that does', async () => {
     const server = membersApi();
     globalThis.fetch = server.fetch as typeof fetch;
-    const service = connect({ url: 'http://localhost/api/graphql', fetch: server.fetch, preferGetMethod: false, fetchOptions: { headers: { authorization: 'Bearer tok-service' } } });
+    const service = connect({
+      url: 'http://localhost/api/graphql',
+      fetch: server.fetch,
+      preferGetMethod: false,
+      fetchOptions: { headers: { authorization: 'Bearer tok-service' } },
+    });
     // Calls from tactiql's code and urql's.
     const ours: string[] = [];
     const record = (what: string, real: () => number) => () => {
-      const caller = new Error().stack!.split('\n').slice(2).find((frame) => !/visitor\.test\.ts|vitest|tinyspy/.test(frame));
+      const caller = new Error()
+        .stack!.split('\n')
+        .slice(2)
+        .find((frame) => !/visitor\.test\.ts|vitest|tinyspy/.test(frame));
       if (caller && /\/runtime\/src\/|urql/.test(caller)) ours.push(`${what} at ${caller.trim()}`);
       return real();
     };
@@ -520,11 +590,17 @@ describe('a prerender (Next.js Cache Components)', () => {
 });
 
 describe('shared: true is the same for every visitor (development checks what it can see)', () => {
-  it('fetchOptions as a function that differs from one request to the next (a visitor\'s header read per request): said once, as an error', async () => {
+  it("fetchOptions as a function that differs from one request to the next (a visitor's header read per request): said once, as an error", async () => {
     const server = membersApi();
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     let token = 'tok-ada';
-    const shared = connect({ url: 'http://localhost/shared-fn', fetch: server.fetch, preferGetMethod: false, shared: true, fetchOptions: () => ({ headers: { authorization: `Bearer ${token}` } }) });
+    const shared = connect({
+      url: 'http://localhost/shared-fn',
+      fetch: server.fetch,
+      preferGetMethod: false,
+      shared: true,
+      fetchOptions: () => ({ headers: { authorization: `Bearer ${token}` } }),
+    });
     await shared.fetch(viewer);
     expect(error).not.toHaveBeenCalled();
     token = 'tok-grace';
@@ -538,13 +614,19 @@ describe('shared: true is the same for every visitor (development checks what it
     expect(said[0]).toContain('cache(async () => connect({ url, fetchOptions }))');
   });
 
-  it('made per request with each visitor\'s options (they come back: Ada, Grace, Ada): said once; made again with the same options: nothing', () => {
+  it("made per request with each visitor's options (they come back: Ada, Grace, Ada): said once; made again with the same options: nothing", () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const same = () => connect({ url: 'http://localhost/shared-same', shared: true, fetchOptions: { headers: { 'x-app': 'notes' } } });
+    const same = () =>
+      connect({ url: 'http://localhost/shared-same', shared: true, fetchOptions: { headers: { 'x-app': 'notes' } } });
     same();
     same();
     expect(error).not.toHaveBeenCalled();
-    const as = (token: string) => connect({ url: 'http://localhost/shared-other', shared: true, fetchOptions: { headers: { authorization: `Bearer ${token}` } } });
+    const as = (token: string) =>
+      connect({
+        url: 'http://localhost/shared-other',
+        shared: true,
+        fetchOptions: { headers: { authorization: `Bearer ${token}` } },
+      });
     as('tok-ada');
     as('tok-grace');
     expect(error).not.toHaveBeenCalled();
@@ -558,18 +640,27 @@ describe('shared: true is the same for every visitor (development checks what it
   it('a hot reload in development makes the shared api again with new options, edit after edit: nothing said', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     // Each edit of the module that makes it evaluates it again with the options as they now are.
-    for (const version of ['v1', 'v2', 'v3']) connect({ url: 'http://localhost/shared-reload', shared: true, fetchOptions: { headers: { 'x-app': version } } });
+    for (const version of ['v1', 'v2', 'v3'])
+      connect({ url: 'http://localhost/shared-reload', shared: true, fetchOptions: { headers: { 'x-app': version } } });
     // The same module evaluated again without an edit (a reload of something it imports).
     connect({ url: 'http://localhost/shared-reload', shared: true, fetchOptions: { headers: { 'x-app': 'v3' } } });
     expect(error).not.toHaveBeenCalled();
   });
 
-  it('in production nothing is checked (the promise is the app\'s)', () => {
+  it("in production nothing is checked (the promise is the app's)", () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.stubEnv('NODE_ENV', 'production');
     try {
-      connect({ url: 'http://localhost/shared-prod', shared: true, fetchOptions: { headers: { authorization: 'Bearer tok-ada' } } });
-      connect({ url: 'http://localhost/shared-prod', shared: true, fetchOptions: { headers: { authorization: 'Bearer tok-grace' } } });
+      connect({
+        url: 'http://localhost/shared-prod',
+        shared: true,
+        fetchOptions: { headers: { authorization: 'Bearer tok-ada' } },
+      });
+      connect({
+        url: 'http://localhost/shared-prod',
+        shared: true,
+        fetchOptions: { headers: { authorization: 'Bearer tok-grace' } },
+      });
     } finally {
       vi.unstubAllEnvs();
     }
@@ -597,24 +688,38 @@ describe('one api given to <Hydrate> in two requests', () => {
     expect(warn.mock.calls.filter((call) => String(call[0]).includes('two requests'))).toHaveLength(1);
   });
 
-  it('what it does today: the second request\'s <Hydrate> sends nothing it sent before, and a preload hands the second visitor the first one\'s data', async () => {
+  it("what it does today: the second request's <Hydrate> sends nothing it sent before, and a preload hands the second visitor the first one's data", async () => {
     const server = membersApi();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     let token = 'tok-ada';
     // One api for every request, whose options read "the current visitor" from somewhere global.
-    const everyone = connect({ url: 'http://localhost/api/graphql', fetch: (url, init) => server.fetch(url, { ...init, headers: { authorization: `Bearer ${token}` } }), preferGetMethod: false });
+    const everyone = connect({
+      url: 'http://localhost/api/graphql',
+      fetch: (url, init) => server.fetch(url, { ...init, headers: { authorization: `Bearer ${token}` } }),
+      preferGetMethod: false,
+    });
     framework.scope = { kind: 'request' };
     await everyone.preload(viewer);
-    const first = (await Hydrate({ api: everyone, children: null })) as { props: { results: Record<string, { data: string }> } };
-    expect(Object.values(first.props.results).map((result) => result.data).join()).toContain('Ada');
+    const first = (await Hydrate({ api: everyone, children: null })) as {
+      props: { results: Record<string, { data: string }> };
+    };
+    expect(
+      Object.values(first.props.results)
+        .map((result) => result.data)
+        .join(),
+    ).toContain('Ada');
     token = 'tok-grace';
     framework.scope = { kind: 'request' };
     await everyone.preload(viewer);
-    const second = (await Hydrate({ api: everyone, children: null })) as { props: { results: Record<string, unknown> } };
+    const second = (await Hydrate({ api: everyone, children: null })) as {
+      props: { results: Record<string, unknown> };
+    };
     framework.scope = undefined;
     // Grace's preload was answered from the cache with Ada's data, and nothing is sent to Grace's page.
     expect(server.requests).toHaveLength(1);
-    expect((await everyone.fetch(viewer).catch(() => undefined)) as { name: string } | undefined).toMatchObject({ name: 'Grace' });
+    expect((await everyone.fetch(viewer).catch(() => undefined)) as { name: string } | undefined).toMatchObject({
+      name: 'Grace',
+    });
     expect(second.props.results).toEqual({});
   });
 });

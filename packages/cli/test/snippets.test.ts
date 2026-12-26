@@ -1,6 +1,15 @@
 // Each section is a project on the todos schema. Only sections showing GraphQL need print.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TOPIC_NAMES } from '@tactiql/compiler';
@@ -29,19 +38,38 @@ const tactiql = async (cwd: string, ...args: string[]): Promise<string> => (awai
 function snippetSchema(): string {
   const schema = readFileSync(join(example, 'schema.graphql'), 'utf8');
   const extended = schema
-    .replace('  todoAdded: Todo!', '  todoAdded: Todo!\n  commentAdded(todo: ID!): Comment!\n  commentDeleted(todo: ID!): ID!')
+    .replace(
+      '  todoAdded: Todo!',
+      '  todoAdded: Todo!\n  commentAdded(todo: ID!): Comment!\n  commentDeleted(todo: ID!): ID!',
+    )
     .replace(
       '  deleteTodo(id: ID!): Boolean!\n',
       '  deleteTodo(id: ID!): Boolean!\n  renameTodo(id: ID!, text: String!): RenamePayload!\n  archiveTodo(id: ID!): Boolean!\n  react(todoId: ID!, emoji: String!): Todo!\n' +
         '  retitleTodo(id: ID!, text: String!): RetitleResult!\n  pin(id: ID!): Node\n',
     )
-    .replace('  comments(first: Int): [Comment!]!\n}', '  comments(first: Int): [Comment!]!\n  reactions: [Reaction!]!\n}')
+    .replace(
+      '  comments(first: Int): [Comment!]!\n}',
+      '  comments(first: Int): [Comment!]!\n  reactions: [Reaction!]!\n}',
+    )
     .replace('  avatar(size: Int!): String!\n', '  avatar(size: Int!): String!\n  todoCount: Int!\n')
     // Drag-to-reorder: an order field the list sorts by, and the mutation that writes it.
-    .replace('  comments(first: Int): [Comment!]!\n  reactions', '  comments(first: Int): [Comment!]!\n  position: Float!\n  reactions')
-    .replace('  deleteTodo(id: ID!): Boolean!\n', '  deleteTodo(id: ID!): Boolean!\n  moveTodo(id: ID!, position: Float!): Todo!\n');
-  if (!extended.includes('commentAdded') || !extended.includes('renameTodo') || !extended.includes('openCount') || !extended.includes('todoCount') || !extended.includes('reactions:') ||
-    !extended.includes('position: Float!') || !extended.includes('moveTodo')) {
+    .replace(
+      '  comments(first: Int): [Comment!]!\n  reactions',
+      '  comments(first: Int): [Comment!]!\n  position: Float!\n  reactions',
+    )
+    .replace(
+      '  deleteTodo(id: ID!): Boolean!\n',
+      '  deleteTodo(id: ID!): Boolean!\n  moveTodo(id: ID!, position: Float!): Todo!\n',
+    );
+  if (
+    !extended.includes('commentAdded') ||
+    !extended.includes('renameTodo') ||
+    !extended.includes('openCount') ||
+    !extended.includes('todoCount') ||
+    !extended.includes('reactions:') ||
+    !extended.includes('position: Float!') ||
+    !extended.includes('moveTodo')
+  ) {
     throw new Error('The example schema changed: update snippetSchema()');
   }
   // A type without an id or a Query field that takes its key: a list of it reads later pages by its parent's path.
@@ -49,18 +77,37 @@ function snippetSchema(): string {
   if (boards === extended) throw new Error('The example schema changed: update snippetSchema()');
   // A chat: its messages are read from their end.
   const chat = boards
-    .replace('  viewer: User!\n', '  viewer: User!\n  messages(channel: ID!, last: Int!, before: String): MessageConnection!\n')
+    .replace(
+      '  viewer: User!\n',
+      '  viewer: User!\n  messages(channel: ID!, last: Int!, before: String): MessageConnection!\n',
+    )
     .replace('type Mutation {\n', 'type Mutation {\n  sendMessage(channel: ID!, text: String!): Message!\n')
-    .replace('  hasNextPage: Boolean!\n  endCursor: String\n', '  hasNextPage: Boolean!\n  endCursor: String\n  hasPreviousPage: Boolean!\n  startCursor: String\n');
-  if (!chat.includes('messages(channel') || !chat.includes('sendMessage') || !chat.includes('startCursor')) throw new Error('The example schema changed: update snippetSchema()');
+    .replace(
+      '  hasNextPage: Boolean!\n  endCursor: String\n',
+      '  hasNextPage: Boolean!\n  endCursor: String\n  hasPreviousPage: Boolean!\n  startCursor: String\n',
+    );
+  if (!chat.includes('messages(channel') || !chat.includes('sendMessage') || !chat.includes('startCursor'))
+    throw new Error('The example schema changed: update snippetSchema()');
   // GitHub's labels: an issue's and a repository's, nullable connections of nullable lists;
   // its stargazers, edges with a field of their own (starredAt); labels added and taken off as events.
   const labels = chat
     .replace('  viewer: User!\n', '  viewer: User!\n  repository(owner: String!, name: String!): Repository\n')
-    .replace('type Mutation {\n', 'type Mutation {\n  addLabelsToLabelable(input: LabelsInput!): LabelsPayload\n  removeLabelsFromLabelable(input: LabelsInput!): LabelsPayload\n  addStar(input: StarInput!): StarPayload\n')
-    .replace('type Subscription {\n', 'type Subscription {\n  labelAdded(labelable: ID!): Label!\n  labelRemoved(labelable: ID!): Label!\n');
-  if (!labels.includes('repository(owner') || !labels.includes('addLabelsToLabelable') || !labels.includes('labelAdded')) throw new Error('The example schema changed: update snippetSchema()');
-  return `${labels}\ntype RenamePayload {\n  todo: Todo\n  userErrors: [String!]!\n}\n` +
+    .replace(
+      'type Mutation {\n',
+      'type Mutation {\n  addLabelsToLabelable(input: LabelsInput!): LabelsPayload\n  removeLabelsFromLabelable(input: LabelsInput!): LabelsPayload\n  addStar(input: StarInput!): StarPayload\n',
+    )
+    .replace(
+      'type Subscription {\n',
+      'type Subscription {\n  labelAdded(labelable: ID!): Label!\n  labelRemoved(labelable: ID!): Label!\n',
+    );
+  if (
+    !labels.includes('repository(owner') ||
+    !labels.includes('addLabelsToLabelable') ||
+    !labels.includes('labelAdded')
+  )
+    throw new Error('The example schema changed: update snippetSchema()');
+  return (
+    `${labels}\ntype RenamePayload {\n  todo: Todo\n  userErrors: [String!]!\n}\n` +
     'type Reaction {\n  emoji: String!\n  count: Int!\n  viewerHasReacted: Boolean!\n}\n' +
     'type ValidationError {\n  message: String!\n}\nunion RetitleResult = Todo | ValidationError\n' +
     'type Board {\n  name: String!\n  todoPages(first: Int!, after: String): TodoConnection!\n}\n' +
@@ -72,7 +119,8 @@ function snippetSchema(): string {
     'type Repository implements Node {\n  id: ID!\n  issue(number: Int!): Issue\n  labels(first: Int, after: String): LabelConnection\n  stargazers(first: Int, after: String): StargazerConnection!\n}\n' +
     'type StargazerEdge {\n  cursor: String!\n  node: User!\n  starredAt: String!\n}\ntype StargazerConnection {\n  edges: [StargazerEdge]\n  pageInfo: PageInfo!\n  totalCount: Int!\n}\n' +
     'input StarInput {\n  starrableId: ID!\n}\ntype StarPayload {\n  starrable: Repository\n}\n' +
-    'input LabelsInput {\n  labelableId: ID!\n  labelIds: [ID!]!\n}\ntype LabelsPayload {\n  labelable: Issue\n}\n';
+    'input LabelsInput {\n  labelableId: ID!\n  labelIds: [ID!]!\n}\ntype LabelsPayload {\n  labelable: Issue\n}\n'
+  );
 }
 
 interface Snippets {
@@ -142,12 +190,24 @@ function snippets(markdown: string, heading: string | undefined): Snippets {
   for (const [, language, info, body] of section.matchAll(/```(\w+)([^\n]*)\n([\s\S]*?)```/g)) {
     const quoted = language === 'text' ? /^\$ tactiql print (\S+)\n/.exec(body!) : null;
     if (quoted) {
-      prints.push({ name: quoted[1]!, lines: body!.slice(quoted[0].length).split('\n').filter((line) => line.trim() && line.trim() !== '...') });
+      prints.push({
+        name: quoted[1]!,
+        lines: body!
+          .slice(quoted[0].length)
+          .split('\n')
+          .filter((line) => line.trim() && line.trim() !== '...'),
+      });
       continue;
     }
     const logged = language === 'text' ? /^\$ log (\w+)\n/.exec(body!) : null;
     if (logged) {
-      logs.push({ name: logged[1]!, lines: body!.slice(logged[0].length).split('\n').filter((line) => line.trim()) });
+      logs.push({
+        name: logged[1]!,
+        lines: body!
+          .slice(logged[0].length)
+          .split('\n')
+          .filter((line) => line.trim()),
+      });
       continue;
     }
     // The tutorial shows the schema of its own server.
@@ -182,7 +242,12 @@ function snippets(markdown: string, heading: string | undefined): Snippets {
 
 /** A document on one line without `__typename`, split into its definitions by name. */
 function definitions(document: string): Map<string, string> {
-  const flat = document.replace(/\b__typename\b/g, '').replace(/\s+/g, ' ').replace(/([{}(),:]) /g, '$1').replace(/ ([{}(),:])/g, '$1').trim();
+  const flat = document
+    .replace(/\b__typename\b/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/([{}(),:]) /g, '$1')
+    .replace(/ ([{}(),:])/g, '$1')
+    .trim();
   const out = new Map<string, string>();
   for (const definition of flat.split(/(?=\b(?:query|mutation|subscription|fragment) [A-Za-z_])/)) {
     const name = /^(?:query|mutation|subscription|fragment) ([A-Za-z_]\w*)/.exec(definition.trim())?.[1];
@@ -203,15 +268,35 @@ function writeProject({ files }: Pick<Snippets, 'files'>, options: { serverCompo
   // Samples of operation directives: a schema that declares one (Shopify's @inContext), and the config that names it.
   const directed = [...files.values()].some((text) => text.includes('operationDirectives'));
   const operationDirectives = directed ? { operationDirectives: { inContext: ['language'] } } : {};
-  writeFileSync(join(dir, 'schema.graphql'), snippetSchema() + (directed ? '\nenum LanguageCode {\n  EN\n  FR\n}\ndirective @inContext(language: LanguageCode) on QUERY | MUTATION | SUBSCRIPTION\n' : ''));
+  writeFileSync(
+    join(dir, 'schema.graphql'),
+    snippetSchema() +
+      (directed
+        ? '\nenum LanguageCode {\n  EN\n  FR\n}\ndirective @inContext(language: LanguageCode) on QUERY | MUTATION | SUBSCRIPTION\n'
+        : ''),
+  );
   // Samples of queries as signals: the option, and the signals they import (the runtime's).
   const signals = [...files.values()].some((text) => text.includes('.live('));
   const serverComponents = options.serverComponents ? { serverComponents: true } : {};
   // Samples of <Later>: the example's server answers @defer, its SDL does not declare it.
   const later = [...files.values()].some((text) => text.includes('<Later')) ? { later: 'defer' } : {};
   // Samples of Graphcache's options from the schema: the module next to the generated one.
-  const graphcache = [...files.values()].some((text) => text.includes("from './graphql.cache'")) ? { graphcache: true } : {};
-  writeFileSync(join(dir, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', backend: 'typescript', ...(signals ? { signals } : {}), ...serverComponents, ...later, ...graphcache, ...operationDirectives }));
+  const graphcache = [...files.values()].some((text) => text.includes("from './graphql.cache'"))
+    ? { graphcache: true }
+    : {};
+  writeFileSync(
+    join(dir, 'tactiql.config.json'),
+    JSON.stringify({
+      schema: 'schema.graphql',
+      output: 'src/graphql.ts',
+      backend: 'typescript',
+      ...(signals ? { signals } : {}),
+      ...serverComponents,
+      ...later,
+      ...graphcache,
+      ...operationDirectives,
+    }),
+  );
   // Next.js and the libraries are not installed next to the example: the types of what the samples import from them.
   mkdirSync(join(dir, 'root'), { recursive: true });
   writeFileSync(join(dir, 'root', 'next.d.ts'), NEXT_TYPES);
@@ -220,26 +305,39 @@ function writeProject({ files }: Pick<Snippets, 'files'>, options: { serverCompo
   writeFileSync(join(dir, 'root', 'tanstack-table.d.ts'), TANSTACK_TABLE_TYPES);
   writeFileSync(join(dir, 'root', 'libraries.d.ts'), LIBRARY_TYPES);
   // Samples that wrap a screen in the QueryRoot "tactiql init" writes.
-  const queryRoot = [...files.values()].some((text) => text.includes("from './QueryRoot'")) && !files.has('src/QueryRoot.tsx');
+  const queryRoot =
+    [...files.values()].some((text) => text.includes("from './QueryRoot'")) && !files.has('src/QueryRoot.tsx');
   if (signals) {
     mkdirSync(join(dir, 'node_modules', '@preact'), { recursive: true });
-    symlinkSync(realpathSync(join(repo, 'packages', 'runtime', 'node_modules', '@preact', 'signals-core')), join(dir, 'node_modules', '@preact', 'signals-core'));
+    symlinkSync(
+      realpathSync(join(repo, 'packages', 'runtime', 'node_modules', '@preact', 'signals-core')),
+      join(dir, 'node_modules', '@preact', 'signals-core'),
+    );
   }
   // Samples that read process.env (a server's): Node's types, as the repository has them.
   const nodeTypes = [...files.values()].some((text) => text.includes('process.env'));
   if (nodeTypes) {
     mkdirSync(join(dir, 'node_modules', '@types'), { recursive: true });
-    symlinkSync(realpathSync(join(repo, 'node_modules', '@types', 'node')), join(dir, 'node_modules', '@types', 'node'));
+    symlinkSync(
+      realpathSync(join(repo, 'node_modules', '@types', 'node')),
+      join(dir, 'node_modules', '@types', 'node'),
+    );
   }
   // Samples of Graphcache: the package, as the runtime has it.
   if ([...files.values()].some((text) => text.includes("from '@urql/exchange-graphcache'"))) {
     mkdirSync(join(dir, 'node_modules', '@urql'), { recursive: true });
-    symlinkSync(realpathSync(join(repo, 'packages', 'runtime', 'node_modules', '@urql', 'exchange-graphcache')), join(dir, 'node_modules', '@urql', 'exchange-graphcache'));
+    symlinkSync(
+      realpathSync(join(repo, 'packages', 'runtime', 'node_modules', '@urql', 'exchange-graphcache')),
+      join(dir, 'node_modules', '@urql', 'exchange-graphcache'),
+    );
   }
   // Samples of Preact's signals in a component (useSignal): the package, as the runtime has it.
   if ([...files.values()].some((text) => text.includes("from '@preact/signals'"))) {
     mkdirSync(join(dir, 'node_modules', '@preact'), { recursive: true });
-    symlinkSync(realpathSync(join(repo, 'packages', 'runtime', 'node_modules', '@preact', 'signals')), join(dir, 'node_modules', '@preact', 'signals'));
+    symlinkSync(
+      realpathSync(join(repo, 'packages', 'runtime', 'node_modules', '@preact', 'signals')),
+      join(dir, 'node_modules', '@preact', 'signals'),
+    );
   }
   writeFileSync(
     join(dir, 'tsconfig.json'),
@@ -280,7 +378,8 @@ async function printDocuments(dir: string, sources: string[]) {
   const print = JSON.parse(await tactiql(dir, 'print', ...sources, '--json'));
   const printed = new Map<string, string>();
   // A feed read again by its parent's path is listed with `sent: false` and has no document.
-  for (const operation of print.operations) if (operation.document) for (const [name, text] of definitions(operation.document)) printed.set(name, text);
+  for (const operation of print.operations)
+    if (operation.document) for (const [name, text] of definitions(operation.document)) printed.set(name, text);
   // A fragment as its operations send it (what callbacks read merged in), or as written when none includes it.
   for (const fragment of print.fragments) {
     for (const [name, text] of definitions(fragment.sent[0]?.document ?? fragment.document)) printed.set(name, text);
@@ -449,7 +548,9 @@ declare module 'react-data-grid' {
 
 /** A section of a server-components page: a module marked for one side, or <Hydrate>. */
 const forServer = (files: Map<string, string>) =>
-  [...files.values()].some((text) => /^'use (client|server)';$/m.test(text) || text.includes('<Hydrate') || text.includes("from 'next/"));
+  [...files.values()].some(
+    (text) => /^'use (client|server)';$/m.test(text) || text.includes('<Hydrate') || text.includes("from 'next/"),
+  );
 
 /** A section's project, written before the tests with its schema module, and what the one tsc over every such project said of it. */
 interface Prepared {
@@ -463,7 +564,9 @@ interface Prepared {
  * type-checks them all with one `tsc -b`: each error belongs to the project whose file it
  * names, and an error that names none belongs to every project.
  */
-async function prepare(sections: { key: string; markdown: string; heading: string | undefined; options: { serverComponents?: boolean } }[]): Promise<Map<string, Prepared>> {
+async function prepare(
+  sections: { key: string; markdown: string; heading: string | undefined; options: { serverComponents?: boolean } }[],
+): Promise<Map<string, Prepared>> {
   const prepared = new Map<string, Prepared>();
   for (const { key, markdown, heading, options } of sections) {
     const shown = snippets(markdown, heading);
@@ -474,14 +577,21 @@ async function prepare(sections: { key: string; markdown: string; heading: strin
     prepared.set(key, { dir, sources, tsc: [] });
   }
   const projects = [...prepared.values()];
-  const tsc = run(scratch, join(example, 'node_modules', '.bin', 'tsc'), '-b', ...projects.map((project) => join(project.dir, 'tsconfig.json')));
+  const tsc = run(
+    scratch,
+    join(example, 'node_modules', '.bin', 'tsc'),
+    '-b',
+    ...projects.map((project) => join(project.dir, 'tsconfig.json')),
+  );
   let owner: Prepared[] = projects;
   for (const line of `${tsc.stdout}${tsc.stderr}`.split('\n').filter((line) => line.trim())) {
     // An error starts with the file it is in; the lines after it explain it.
-    if (!/^\s/.test(line)) owner = projects.filter((project) => line.startsWith(`${relative(scratch, project.dir)}/`)).slice(0, 1);
+    if (!/^\s/.test(line))
+      owner = projects.filter((project) => line.startsWith(`${relative(scratch, project.dir)}/`)).slice(0, 1);
     for (const project of owner.length ? owner : projects) project.tsc.push(line);
   }
-  if (tsc.status !== 0 && projects.every((project) => !project.tsc.length)) for (const project of projects) project.tsc.push(`tsc -b exited with ${tsc.status}`);
+  if (tsc.status !== 0 && projects.every((project) => !project.tsc.length))
+    for (const project of projects) project.tsc.push(`tsc -b exited with ${tsc.status}`);
   return prepared;
 }
 
@@ -489,7 +599,12 @@ async function prepare(sections: { key: string; markdown: string; heading: strin
  * Compiles a section's samples and checks what it shows of them; the project's directory, when it has samples. A section
  * `prepare` wrote is checked in its project, with what tsc said of it.
  */
-async function expectCompiles(markdown: string, heading: string | undefined, options: { serverComponents?: boolean } = {}, prepared?: Prepared): Promise<string | undefined> {
+async function expectCompiles(
+  markdown: string,
+  heading: string | undefined,
+  options: { serverComponents?: boolean } = {},
+  prepared?: Prepared,
+): Promise<string | undefined> {
   const shown = snippets(markdown, heading);
   let project: string | undefined;
   expect(shown.files.size + shown.errors.length).toBeGreaterThan(0);
@@ -497,7 +612,9 @@ async function expectCompiles(markdown: string, heading: string | undefined, opt
   // Documents describe code that compiles.
   if (shown.documents.length) expect(shown.files.size).toBeGreaterThan(0);
   if (shown.files.size) {
-    const { dir, check, sources } = prepared ? { ...prepared, check: JSON.parse(await tactiql(prepared.dir, 'check', '--json')) } : await compile(shown, options);
+    const { dir, check, sources } = prepared
+      ? { ...prepared, check: JSON.parse(await tactiql(prepared.dir, 'check', '--json')) }
+      : await compile(shown, options);
     project = dir;
     expect(check.diagnostics).toEqual([]);
     expect(check.ok).toBe(true);
@@ -519,7 +636,10 @@ async function expectCompiles(markdown: string, heading: string | undefined, opt
     // What the guide quotes of `tactiql print` is what it prints for the samples above it.
     for (const { name, lines } of shown.prints) {
       const output = (await tactiql(dir, 'print', name)).split('\n').map((line) => line.trimEnd());
-      expect(lines.filter((line) => !output.includes(line.trimEnd())), `lines the guide quotes of tactiql print ${name} that it does not print`).toEqual([]);
+      expect(
+        lines.filter((line) => !output.includes(line.trimEnd())),
+        `lines the guide quotes of tactiql print ${name} that it does not print`,
+      ).toEqual([]);
     }
   } else {
     expect(shown.prints, 'a quoted tactiql print needs the samples it prints').toEqual([]);
@@ -551,14 +671,16 @@ async function expectLogs(markdown: string, heading: string | undefined, dir: st
       if (!/\.tsx?$/.test(file)) continue;
       const path = join(dir!, 'src', file);
       const source = readFileSync(path, 'utf8');
-      const code = /(^|\/)graphql(\.\w+)?\.ts$/.test(file) ? source : compiler.transform(path)?.code ?? source;
+      const code = /(^|\/)graphql(\.\w+)?\.ts$/.test(file) ? source : (compiler.transform(path)?.code ?? source);
       mkdirSync(dirname(join(out, file)), { recursive: true });
       writeFileSync(join(out, file), code);
       modules.set(join(out, file), source);
     }
   }
   for (const { name, lines } of logs) {
-    const module = [...modules].find(([, source]) => new RegExp(`export (async )?function ${name}\\b`).test(source))?.[0];
+    const module = [...modules].find(([, source]) =>
+      new RegExp(`export (async )?function ${name}\\b`).test(source),
+    )?.[0];
     expect(module, `a sample exports ${name}()`).toBeDefined();
     const run = (await import(pathToFileURL(module!).href))[name] as () => Promise<string[]>;
     expect(await run(), `the lines the guide quotes of ${name}()`).toEqual(lines);
@@ -577,28 +699,43 @@ describe('documented patterns compile and print the documents shown', { timeout:
   it('compiles every section of the agent guide that shows code', () => {
     expect(guideSections).toContain('## Patterns');
   });
-  it.each(guideSections.map((heading) => [heading ?? 'the introduction', heading]))('tactiql agents: %s', async (_, heading) => {
-    await expectCompiles(guide, heading, {}, projects.get(`agents.md: ${heading}`));
-  });
+  it.each(guideSections.map((heading) => [heading ?? 'the introduction', heading]))(
+    'tactiql agents: %s',
+    async (_, heading) => {
+      await expectCompiles(guide, heading, {}, projects.get(`agents.md: ${heading}`));
+    },
+  );
 
   // Each topic of `tactiql agents <topic>`; a section of a server-components page compiles with serverComponents.
   const topics = TOPIC_NAMES.flatMap((topic) => {
     const text = readFileSync(join(here, '..', 'topics', `${topic}.md`), 'utf8');
-    return headings(text).filter((heading) => showsCode(text, heading)).map((heading) => ({ topic, text, heading }));
+    return headings(text)
+      .filter((heading) => showsCode(text, heading))
+      .map((heading) => ({ topic, text, heading }));
   });
   it('compiles a section of every topic', () => {
     expect(new Set(topics.map(({ topic }) => topic))).toEqual(new Set(TOPIC_NAMES));
   });
-  it.each(topics.map(({ topic, text, heading }) => [`${topic}: ${heading ?? 'the introduction'}`, text, heading, topic]))('tactiql agents %s', async (_, text, heading, topic) => {
-    await expectCompiles(text, heading, { serverComponents: forServer(snippets(text, heading).files) }, projects.get(`topics/${topic}.md: ${heading}`));
+  it.each(
+    topics.map(({ topic, text, heading }) => [`${topic}: ${heading ?? 'the introduction'}`, text, heading, topic]),
+  )('tactiql agents %s', async (_, text, heading, topic) => {
+    await expectCompiles(
+      text,
+      heading,
+      { serverComponents: forServer(snippets(text, heading).files) },
+      projects.get(`topics/${topic}.md: ${heading}`),
+    );
   });
 
   it('later-parts shows the todos example as it is, which its own test runs', () => {
     const text = readFileSync(join(here, '..', 'topics', 'later-parts.md'), 'utf8');
     const { files } = snippets(text, '## A header at once, a slow panel later');
-    for (const file of ['src/details.ts', 'src/pageQueries.ts', 'src/TodoPage.tsx']) expect(files.get(file), file).toBe(readFileSync(join(example, file), 'utf8') + '\n');
+    for (const file of ['src/details.ts', 'src/pageQueries.ts', 'src/TodoPage.tsx'])
+      expect(files.get(file), file).toBe(readFileSync(join(example, file), 'utf8') + '\n');
     const test = readFileSync(join(example, 'test', 'TodoPage.test.tsx'), 'utf8');
-    expect(files.get('src/TodoPage.test.tsx')).toBe(test.slice(test.indexOf('import ')).replaceAll("'../src/", "'./") + '\n');
+    expect(files.get('src/TodoPage.test.tsx')).toBe(
+      test.slice(test.indexOf('import ')).replaceAll("'../src/", "'./") + '\n',
+    );
   });
 
   // The README and every file of the guide (docs/guide), each section on its own.
@@ -611,9 +748,14 @@ describe('documented patterns compile and print the documents shown', { timeout:
       .map((name) => ({ file: `docs/guide/${name}`, text: readFileSync(join(guideDir, name), 'utf8') })),
   ];
   const doc = (file: string) => manual.find((entry) => entry.file === file)!.text;
-  const sections = manual.flatMap(({ file, text }) => headings(text).filter((heading) => showsCode(text, heading)).map((heading) => ({ file, text, heading })));
+  const sections = manual.flatMap(({ file, text }) =>
+    headings(text)
+      .filter((heading) => showsCode(text, heading))
+      .map((heading) => ({ file, text, heading })),
+  );
   it('compiles every section of the README and the guide that shows code', () => {
-    const shown = (file: string) => sections.filter((section) => section.file === file).map((section) => section.heading);
+    const shown = (file: string) =>
+      sections.filter((section) => section.file === file).map((section) => section.heading);
     expect(shown('README.md')).toEqual(expect.arrayContaining([undefined]));
     expect(shown('docs/guide/setup.md')).toEqual(expect.arrayContaining(['## Setup']));
     expect(shown('docs/guide/queries.md')).toEqual(expect.arrayContaining(['## Queries']));
@@ -636,32 +778,66 @@ describe('documented patterns compile and print the documents shown', { timeout:
   beforeAll(async () => {
     projects = await prepare([
       ...guideSections.map((heading) => ({ key: `agents.md: ${heading}`, markdown: guide, heading, options: {} })),
-      ...topics.map(({ topic, text, heading }) => ({ key: `topics/${topic}.md: ${heading}`, markdown: text, heading, options: { serverComponents: forServer(snippets(text, heading).files) } })),
-      ...sections.map(({ file, text, heading }) => ({ key: `${file}: ${heading}`, markdown: text, heading, options: { serverComponents: SERVER_PAGES.has(file) } })),
+      ...topics.map(({ topic, text, heading }) => ({
+        key: `topics/${topic}.md: ${heading}`,
+        markdown: text,
+        heading,
+        options: { serverComponents: forServer(snippets(text, heading).files) },
+      })),
+      ...sections.map(({ file, text, heading }) => ({
+        key: `${file}: ${heading}`,
+        markdown: text,
+        heading,
+        options: { serverComponents: SERVER_PAGES.has(file) },
+      })),
     ]);
   }, compileLimit(5));
-  it.each(sections.map(({ file, text, heading }) => [`${file}: ${heading ?? 'the introduction'}`, text, heading, file]))('%s', async (_, text, heading, file) => {
-    await expectLogs(text, heading, await expectCompiles(text, heading, { serverComponents: SERVER_PAGES.has(file) }, projects.get(`${file}: ${heading}`)));
+  it.each(
+    sections.map(({ file, text, heading }) => [`${file}: ${heading ?? 'the introduction'}`, text, heading, file]),
+  )('%s', async (_, text, heading, file) => {
+    await expectLogs(
+      text,
+      heading,
+      await expectCompiles(
+        text,
+        heading,
+        { serverComponents: SERVER_PAGES.has(file) },
+        projects.get(`${file}: ${heading}`),
+      ),
+    );
   });
 
   it('the guide shows the same part that may come later as the topic (where a reader looks for @defer)', () => {
-    const topic = snippets(readFileSync(join(here, '..', 'topics', 'later-parts.md'), 'utf8'), '## A header at once, a slow panel later');
+    const topic = snippets(
+      readFileSync(join(here, '..', 'topics', 'later-parts.md'), 'utf8'),
+      '## A header at once, a slow panel later',
+    );
     const later = doc('docs/guide/later.md');
     // The topic also shows the test an agent writes for it.
-    const app = (files: Map<string, string>) => [...files].filter(([file]) => !file.includes('.test.')).map(([file, text]) => [file, text.trimEnd()]);
+    const app = (files: Map<string, string>) =>
+      [...files].filter(([file]) => !file.includes('.test.')).map(([file, text]) => [file, text.trimEnd()]);
     expect(app(snippets(later, '## Without `@defer`: a query of its own').files)).toEqual(app(topic.files));
-    expect(later).toContain('Give the slow part its own component with its own query, and preload both queries together. For a\nlist that arrives page by page, use a [feed]');
+    expect(later).toContain(
+      'Give the slow part its own component with its own query, and preload both queries together. For a\nlist that arrives page by page, use a [feed]',
+    );
   });
 
-  it('a block marked as an example\'s is that example\'s file, whole', () => {
-    const shown = manual.flatMap(({ file, text }) => headings(text).flatMap((heading) => snippets(text, heading).examples.map((example) => ({ ...example, page: file }))));
-    // The recipe of directive values from a cookie (the signed-in apps guide) is one.
-    expect(shown.filter((example) => example.page === 'docs/guide/signed-in.md').map((example) => example.file)).toEqual(
-      expect.arrayContaining(['src/country.ts', 'src/app/shop/[id]/page.tsx', 'src/app/shop/[id]/Shop.tsx']),
+  it("a block marked as an example's is that example's file, whole", () => {
+    const shown = manual.flatMap(({ file, text }) =>
+      headings(text).flatMap((heading) =>
+        snippets(text, heading).examples.map((example) => ({ ...example, page: file })),
+      ),
     );
+    // The recipe of directive values from a cookie (the signed-in apps guide) is one.
+    expect(
+      shown.filter((example) => example.page === 'docs/guide/signed-in.md').map((example) => example.file),
+    ).toEqual(expect.arrayContaining(['src/country.ts', 'src/app/shop/[id]/page.tsx', 'src/app/shop/[id]/Shop.tsx']));
     for (const { dir, file, text, page } of shown) {
       // A file of a block ends with a blank line when one is before the next file (or, the last one, the fence).
-      expect(text.endsWith('\n\n') ? text.slice(0, -1) : text, `${page}: ${file} is not the file of examples/${dir}`).toBe(readFileSync(join(repo, 'examples', dir, file), 'utf8'));
+      expect(
+        text.endsWith('\n\n') ? text.slice(0, -1) : text,
+        `${page}: ${file} is not the file of examples/${dir}`,
+      ).toBe(readFileSync(join(repo, 'examples', dir, file), 'utf8'));
     }
   });
 
@@ -685,15 +861,22 @@ describe('documented patterns compile and print the documents shown', { timeout:
     const markdown = (code: string) =>
       `\n## Errors\n\n\`\`\`ts error ${code}\n// src/Title.ts\nimport { startQuery } from './graphql';\nexport function Title() {\n  return startQuery().search;\n}\n\`\`\`\n`;
     await expectCompiles(markdown('TACTIQL1002'), '## Errors');
-    await expect(expectCompiles(markdown('TACTIQL1001'), '## Errors')).rejects.toThrow('the error sample for TACTIQL1001');
+    await expect(expectCompiles(markdown('TACTIQL1001'), '## Errors')).rejects.toThrow(
+      'the error sample for TACTIQL1001',
+    );
   });
 
   it('a document that differs from what print prints fails', async () => {
-    const markdown = "\n## Patterns\n\n```ts\n// src/Viewer.ts\nimport { startQuery } from './graphql';\nexport function Viewer() {\n  return startQuery().viewer.name;\n}\n```\n";
+    const markdown =
+      "\n## Patterns\n\n```ts\n// src/Viewer.ts\nimport { startQuery } from './graphql';\nexport function Viewer() {\n  return startQuery().viewer.name;\n}\n```\n";
     const { dir, sources } = await compile(snippets(markdown, '## Patterns'));
     const printed = await printDocuments(dir, sources);
     expect([...printed.keys()]).toEqual(['ViewerQuery']);
-    expect(printed.get('ViewerQuery')).toBe(definitions('query ViewerQuery {\n  viewer {\n    __typename\n    id\n    name\n  }\n}').get('ViewerQuery'));
-    expect(printed.get('ViewerQuery')).not.toBe(definitions('query ViewerQuery { viewer { name } }').get('ViewerQuery'));
+    expect(printed.get('ViewerQuery')).toBe(
+      definitions('query ViewerQuery {\n  viewer {\n    __typename\n    id\n    name\n  }\n}').get('ViewerQuery'),
+    );
+    expect(printed.get('ViewerQuery')).not.toBe(
+      definitions('query ViewerQuery { viewer { name } }').get('ViewerQuery'),
+    );
   });
 });

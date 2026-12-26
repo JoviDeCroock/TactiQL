@@ -26,11 +26,19 @@ vi.mock('@tactiql/runtime/insert-html', async () => {
   return { Inserting, useInsertHTML: () => useContext(Inserting) };
 });
 // @ts-expect-error: only the mock above has it.
-const { Inserting } = (await import('@tactiql/runtime/insert-html')) as { Inserting: import('react').Context<((render: () => unknown) => void) | undefined> };
+const { Inserting } = (await import('@tactiql/runtime/insert-html')) as {
+  Inserting: import('react').Context<((render: () => unknown) => void) | undefined>;
+};
 
 const definition = (name: string, field: string): CompiledDefinition => ({
   arity: 0,
-  artifact: { kind: 'query', name, id: name, document: `query ${name} { ${field} { __typename id name } }`, typenames: ['User'] },
+  artifact: {
+    kind: 'query',
+    name,
+    id: name,
+    document: `query ${name} { ${field} { __typename id name } }`,
+    typenames: ['User'],
+  },
   variables: () => [{}, undefined],
   read: (data) => (data as Record<string, { name: string }>)[field]!.name,
 });
@@ -39,7 +47,11 @@ const friend = definition('StreamTwoFriendQuery', 'friend');
 const Viewer = () => createElement('span', null, startQuery(viewer) as string);
 const Friend = () => createElement('span', null, startQuery(friend) as string);
 
-const config: BrowserClientConfig = { url: '/graphql', serverUrl: 'http://localhost/graphql-stream-two', preferGetMethod: false };
+const config: BrowserClientConfig = {
+  url: '/graphql',
+  serverUrl: 'http://localhost/graphql-stream-two',
+  preferGetMethod: false,
+};
 const user = (name: string) => ({ __typename: 'User', id: name, name });
 /** A client of the account: each request named by the client that sent it, answered with `answer`'s users. */
 const client = (name: string, answer: string, requests: string[]): Client =>
@@ -54,8 +66,17 @@ const client = (name: string, answer: string, requests: string[]): Client =>
   }).client;
 
 const side = (of: Client, child: ReactNode) =>
-  createElement(Provider, { value: of }, createElement(HydrateClient, { config, results: {}, sentAt: Date.now() }, createElement(Suspense, { fallback: 'loading' }, child)));
-const page = (shell: Client, widget: Client) => createElement('main', null, side(shell, createElement(Viewer)), side(widget, createElement(Friend)));
+  createElement(
+    Provider,
+    { value: of },
+    createElement(
+      HydrateClient,
+      { config, results: {}, sentAt: Date.now() },
+      createElement(Suspense, { fallback: 'loading' }, child),
+    ),
+  );
+const page = (shell: Client, widget: Client) =>
+  createElement('main', null, side(shell, createElement(Viewer)), side(widget, createElement(Friend)));
 
 /** Renders a tree as one request of a server: its HTML, and the scripts its inserted HTML sent (see hydrate-stream.test.ts). */
 function renderRequest(tree: ReactNode): Promise<{ html: string; scripts: string[] }> {
@@ -88,9 +109,11 @@ function renderRequest(tree: ReactNode): Promise<{ html: string; scripts: string
 const streamed: { html?: string; scripts?: string[] } = {};
 
 describe('on the server', () => {
-  it('each Provider\'s client streams what was rendered under its boundary', async () => {
+  it("each Provider's client streams what was rendered under its boundary", async () => {
     const requests: string[] = [];
-    const { html, scripts } = await renderRequest(page(client('shell', 'server', requests), client('widget', 'server', requests)));
+    const { html, scripts } = await renderRequest(
+      page(client('shell', 'server', requests), client('widget', 'server', requests)),
+    );
     expect(html).toContain('viewer (server)');
     expect(html).toContain('friend (server)');
     expect(requests.sort()).toEqual(['shell:StreamTwoViewerQuery', 'widget:StreamTwoFriendQuery']);
@@ -110,14 +133,18 @@ describe('in the browser', () => {
     const { Window } = await import('happy-dom');
     const window = new Window({ url: 'http://localhost/' });
     for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-      Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+      Object.defineProperty(globalThis, key, {
+        value: key === 'window' ? window : window[key],
+        configurable: true,
+        writable: true,
+      });
     }
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     React = await import('react');
     ReactDOM = await import('react-dom/client');
   });
 
-  it('each boundary\'s client reads what the server streamed for what is under it: the server\'s data, no request, nothing said', async () => {
+  it("each boundary's client reads what the server streamed for what is under it: the server's data, no request, nothing said", async () => {
     expect(streamed.scripts?.length).toBeGreaterThan(0);
     for (const script of streamed.scripts!) new Function(script)();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -128,12 +155,21 @@ describe('in the browser', () => {
     let root!: ReturnType<typeof ReactDOM.hydrateRoot>;
     try {
       await React.act(async () => {
-        root = ReactDOM.hydrateRoot(container as unknown as Element, page(client('shell', 'browser', requests), client('widget', 'browser', requests)), {
-          onRecoverableError: (error) => errors.push(error),
-        });
+        root = ReactDOM.hydrateRoot(
+          container as unknown as Element,
+          page(client('shell', 'browser', requests), client('widget', 'browser', requests)),
+          {
+            onRecoverableError: (error) => errors.push(error),
+          },
+        );
       });
       await React.act(async () => {});
-      expect({ shown: container.textContent, requests, errors, said: warn.mock.calls.map((call) => String(call[0])) }).toEqual({
+      expect({
+        shown: container.textContent,
+        requests,
+        errors,
+        said: warn.mock.calls.map((call) => String(call[0])),
+      }).toEqual({
         shown: 'viewer (server)friend (server)',
         requests: [],
         errors: [],

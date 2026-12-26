@@ -12,8 +12,9 @@ export function manifest(suite: Suite): void {
     // A nested feed read again by each parent's path is never sent (see derived routes): not among the operations,
     // each of which has a document; `unsent` names it with the pages operations of its routes, which are.
     expect(all.filter((operation) => operation.derived || !operation.document || !operation.id)).toEqual([]);
-    expect(unsent.find((operation) => operation.name === 'derived_DerivedTodos_feedPagesQuery')?.sentBy)
-      .toEqual(expect.arrayContaining(['derived_NamedBoard_DerivedTodos_feedPagesQuery']));
+    expect(unsent.find((operation) => operation.name === 'derived_DerivedTodos_feedPagesQuery')?.sentBy).toEqual(
+      expect.arrayContaining(['derived_NamedBoard_DerivedTodos_feedPagesQuery']),
+    );
     // Board has no lookup and no parent of NoPath selects page one: never sent, by no route.
     expect(unsent.find((operation) => operation.name === 'nestedErrors_NoPath_feedPagesQuery')?.sentBy).toEqual([]);
     expect(Object.keys(manifest)).not.toContain('');
@@ -22,7 +23,12 @@ export function manifest(suite: Suite): void {
       expect(createHash('sha256').update(operation.sent).digest('hex')).toBe(operation.id);
     }
     // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/, src/named/, src/registry/, src/computed/, src/fields/ (fields.test.ts) and src/derived/ are covered by their own tests.
-    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry|computed|fields|derived)\//.test(operation.file));
+    const operations = all.filter(
+      (operation) =>
+        !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry|computed|fields|derived)\//.test(
+          operation.file,
+        ),
+    );
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',

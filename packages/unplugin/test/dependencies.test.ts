@@ -10,8 +10,21 @@ import type { BackendName } from '@tactiql/compiler';
 import tactiqlEsbuild from '../src/esbuild.ts';
 import tactiqlRolldown from '../src/rolldown.ts';
 import tactiqlRollup from '../src/rollup.ts';
-import { depsProject, describeFailure, documentsIn, eventually, holds, membershipSteps, scratch, typeSteps } from '../../vite-plugin/test/deps.ts';
-import { rolldownWatch as rolldownPolling, rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watching.ts';
+import {
+  depsProject,
+  describeFailure,
+  documentsIn,
+  eventually,
+  holds,
+  membershipSteps,
+  scratch,
+  typeSteps,
+} from '../../vite-plugin/test/deps.ts';
+import {
+  rolldownWatch as rolldownPolling,
+  rollupWatch as rollupPolling,
+  touch,
+} from '../../vite-plugin/test/watching.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -26,7 +39,9 @@ interface ChokidarWatcher {
   on(event: 'all', listener: (event: string, path: string) => void): ChokidarWatcher;
   getWatched(): Record<string, string[]>;
 }
-const { chokidar } = require(join(dirname(require.resolve('rollup')), 'shared', 'index.js')) as { chokidar: { watch(paths: unknown, options?: unknown): ChokidarWatcher } };
+const { chokidar } = require(join(dirname(require.resolve('rollup')), 'shared', 'index.js')) as {
+  chokidar: { watch(paths: unknown, options?: unknown): ChokidarWatcher };
+};
 const rollupFiles: { watchers: ChokidarWatcher[]; note?: (line: string) => void } = { watchers: [] };
 const chokidarWatch = chokidar.watch;
 chokidar.watch = (paths, options) => {
@@ -36,11 +51,19 @@ chokidar.watch = (paths, options) => {
   return watcher;
 };
 /** Whether one of Rollup's chokidar watchers has the file in its set. */
-const watchedByRollup = (file: string) => rollupFiles.watchers.some((watcher) => (watcher.getWatched()[dirname(file)] ?? []).includes(basename(file)));
+const watchedByRollup = (file: string) =>
+  rollupFiles.watchers.some((watcher) => (watcher.getWatched()[dirname(file)] ?? []).includes(basename(file)));
 
 const steps = [...typeSteps, ...membershipSteps];
 const entries = ['queries', 'provider', 'list', 'contact', 'reader', 'badge'];
-const files: Record<string, string> = { queries: 'queries.ts', provider: 'provider.tsx', list: 'list.ts', contact: 'contact.ts', reader: 'reader.tsx', badge: 'badge.ts' };
+const files: Record<string, string> = {
+  queries: 'queries.ts',
+  provider: 'provider.tsx',
+  list: 'list.ts',
+  contact: 'contact.ts',
+  reader: 'reader.tsx',
+  badge: 'badge.ts',
+};
 const external = (id: string) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0');
 
 /** Rollup reads neither TypeScript nor imports without extensions. */
@@ -53,14 +76,22 @@ const typescript: RollupPlugin = {
   },
   transform(code, id) {
     if (!/\.tsx?$/.test(id)) return null;
-    const result = esbuild.transformSync(code, { loader: id.endsWith('.tsx') ? 'tsx' : 'ts', jsx: 'automatic', format: 'esm', sourcemap: true });
+    const result = esbuild.transformSync(code, {
+      loader: id.endsWith('.tsx') ? 'tsx' : 'ts',
+      jsx: 'automatic',
+      format: 'esm',
+      sourcemap: true,
+    });
     return { code: result.code, map: result.map };
   },
 };
 
 /** Watcher events of Rollup and Rolldown. */
 interface Watcher {
-  on(event: 'event', listener: (event: { code: string; error?: unknown; result?: { close(): Promise<void> | void } }) => void): unknown;
+  on(
+    event: 'event',
+    listener: (event: { code: string; error?: unknown; result?: { close(): Promise<void> | void } }) => void,
+  ): unknown;
   on(event: 'change', listener: (id: string) => void): unknown;
   close(): Promise<void> | void;
 }
@@ -83,7 +114,16 @@ interface State {
   trace: string[];
 }
 
-const newState = (): State => ({ code: '', failure: undefined, idle: false, changed: new Set(), changes: 0, started: 0, builds: [], trace: [] });
+const newState = (): State => ({
+  code: '',
+  failure: undefined,
+  idle: false,
+  changed: new Set(),
+  changes: 0,
+  started: 0,
+  builds: [],
+  trace: [],
+});
 const started = Date.now();
 const note = (state: State, line: string) => state.trace.push(`${Date.now() - started} ms ${line}`);
 
@@ -143,7 +183,9 @@ function capture(state: State) {
   return {
     name: 'capture',
     generateBundle(_: unknown, bundle: Record<string, { type: string; code?: string }>) {
-      state.code = Object.values(bundle).map((chunk) => chunk.code ?? '').join('\n');
+      state.code = Object.values(bundle)
+        .map((chunk) => chunk.code ?? '')
+        .join('\n');
     },
   };
 }
@@ -172,7 +214,10 @@ async function watches(root: string, state: State, rollup = false): Promise<void
     const saved: string[] = [];
     if (rollup) {
       for (const file of created) {
-        expect(await eventually(() => reported(file) || watchedByRollup(file)), `${basename(file)} in Rollup's watcher`).toBe(true);
+        expect(
+          await eventually(() => reported(file) || watchedByRollup(file)),
+          `${basename(file)} in Rollup's watcher`,
+        ).toBe(true);
         if (reported(file)) continue;
         changes = state.changes;
         writeFileSync(file, readFileSync(file));
@@ -183,10 +228,21 @@ async function watches(root: string, state: State, rollup = false): Promise<void
     const built = () => !!state.failure || !!first();
     if (!(await eventually(built))) {
       const trace = state.trace.slice(traced);
-      const what = !trace.some((line) => / (chokidar|change) /.test(line)) ? 'no event' : !trace.some((line) => / START$/.test(line)) ? 'event, no START' : 'START, no END';
-      const edited = [...new Set([...before.keys(), ...after.keys()])].filter((file) => before.get(file) !== after.get(file));
-      const files = edited.map((file) => `${basename(file)}: ${existsSync(file) ? 'on disk' : 'gone'}${rollup ? `, ${watchedByRollup(file) ? 'in' : 'not in'} the watcher's set` : ''}`);
-      expect.fail(`a build after: ${step.name}: ${what} (${files.join('; ')}${saved.length ? `; saved again: ${saved.join(', ')}` : ''})\n${trace.join('\n')}`);
+      const what = !trace.some((line) => / (chokidar|change) /.test(line))
+        ? 'no event'
+        : !trace.some((line) => / START$/.test(line))
+          ? 'event, no START'
+          : 'START, no END';
+      const edited = [...new Set([...before.keys(), ...after.keys()])].filter(
+        (file) => before.get(file) !== after.get(file),
+      );
+      const files = edited.map(
+        (file) =>
+          `${basename(file)}: ${existsSync(file) ? 'on disk' : 'gone'}${rollup ? `, ${watchedByRollup(file) ? 'in' : 'not in'} the watcher's set` : ''}`,
+      );
+      expect.fail(
+        `a build after: ${step.name}: ${what} (${files.join('; ')}${saved.length ? `; saved again: ${saved.join(', ')}` : ''})\n${trace.join('\n')}`,
+      );
     }
     if (state.failure) throw state.failure;
     const documents = documentsIn(first()!.code);
@@ -201,7 +257,12 @@ async function watches(root: string, state: State, rollup = false): Promise<void
  * same way whichever tool reported it, and the compiler's edit matrix
  * (`editMatrixCut.test.ts`) compares the session's compiles with cold builds on both backends.
  */
-const backendOf = { rollup: 'tsrs', rolldown: 'typescript', rebuild: 'typescript', watch: 'tsrs' } as const satisfies Record<string, BackendName>;
+const backendOf = {
+  rollup: 'tsrs',
+  rolldown: 'typescript',
+  rebuild: 'typescript',
+  watch: 'tsrs',
+} as const satisfies Record<string, BackendName>;
 
 describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depends on, on %s', (backend) => {
   const config = { schema: 'schema.graphql', backend };
@@ -307,17 +368,25 @@ export async function read(client: Client) { return (await connect(client).fetch
       expect(finished, viewer).toBe(true);
     }
     const context = await esbuild.context({
-      absWorkingDir: root, entryPoints: ['src/queries.ts'], bundle: true, format: 'esm',
-      write: false, packages: 'external', logLevel: 'silent',
-      plugins: [tactiqlEsbuild({ config }), {
-        name: 'capture',
-        setup(build) {
-          build.onEnd((result) => {
-            errors = result.errors;
-            viewer = documentsIn(result.outputFiles?.[0]?.text ?? '').viewer;
-          });
+      absWorkingDir: root,
+      entryPoints: ['src/queries.ts'],
+      bundle: true,
+      format: 'esm',
+      write: false,
+      packages: 'external',
+      logLevel: 'silent',
+      plugins: [
+        tactiqlEsbuild({ config }),
+        {
+          name: 'capture',
+          setup(build) {
+            build.onEnd((result) => {
+              errors = result.errors;
+              viewer = documentsIn(result.outputFiles?.[0]?.text ?? '').viewer;
+            });
+          },
         },
-      }],
+      ],
     });
     try {
       await context.watch();
@@ -361,7 +430,11 @@ it('Rollup picks up an unreported reader on the next edit in one build', { timeo
   const watcher = rollupWatch({
     input: Object.fromEntries(entries.map((name) => [name, join(src, files[name]!)])),
     external,
-    plugins: [tactiqlRollup({ root, config: { schema: 'schema.graphql', backend: 'typescript' } }), typescript, capture(state)],
+    plugins: [
+      tactiqlRollup({ root, config: { schema: 'schema.graphql', backend: 'typescript' } }),
+      typescript,
+      capture(state),
+    ],
     output: { dir: join(root, 'dist'), format: 'esm' },
     watch: { chokidar: { ...rollupPolling.chokidar, ignored: file } },
   }) as unknown as Watcher;

@@ -17,7 +17,13 @@ const M = gql`mutation M { addUser { __typename id name } }`;
 const P = gql`query P { viewer { __typename id } }`;
 const viewerOfK: CompiledDefinition = {
   arity: 0,
-  artifact: { kind: 'query', id: 'K', name: 'K', document: 'query K { viewer { __typename id name friends { __typename id name } } }', typenames: ['User'] },
+  artifact: {
+    kind: 'query',
+    id: 'K',
+    name: 'K',
+    document: 'query K { viewer { __typename id name friends { __typename id name } } }',
+    typenames: ['User'],
+  },
   variables: () => [{}, undefined],
   read: (data) => (data as { viewer: unknown }).viewer,
 };
@@ -32,7 +38,8 @@ function setup(exchanges: (cache: Exchange) => Exchange[]) {
     fetch: async (_url, init) => {
       const { operationName } = JSON.parse(String(init?.body)) as { operationName: string };
       sent.push(operationName);
-      if (operationName === 'M') return Response.json({ data: { addUser: { __typename: 'User', id: 'new', name: 'New' } } });
+      if (operationName === 'M')
+        return Response.json({ data: { addUser: { __typename: 'User', id: 'new', name: 'New' } } });
       if (operationName === 'P') return Response.json({ data: { viewer: { __typename: 'User', id: '1' } } });
       return Response.json({ data: { viewer: { __typename: 'User', id: '1', name: 'Ada', friends: [] } } });
     },
@@ -41,11 +48,17 @@ function setup(exchanges: (cache: Exchange) => Exchange[]) {
 }
 
 /** An exchange that holds each operation for a task before it passes it on. */
-const later = () => mapExchange({ onOperation: async (operation) => (await new Promise((resolve) => setTimeout(resolve, 0)), operation) });
+const later = () =>
+  mapExchange({
+    onOperation: async (operation) => (await new Promise((resolve) => setTimeout(resolve, 0)), operation),
+  });
 
 describe.each([
   ['synchronous exchanges', (cache: Exchange) => [cache, afterCacheExchange(), fetchExchange]],
-  ['an async mapExchange between Graphcache and fetch', (cache: Exchange) => [cache, afterCacheExchange(), later(), fetchExchange]],
+  [
+    'an async mapExchange between Graphcache and fetch',
+    (cache: Exchange) => [cache, afterCacheExchange(), later(), fetchExchange],
+  ],
 ] as const)('%s', (_name, exchanges) => {
   it('a mutation that returns a new object (Graphcache asks K again and forwards it): K is sent once', async () => {
     const { client, sent } = setup(exchanges as (cache: Exchange) => Exchange[]);

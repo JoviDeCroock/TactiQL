@@ -8,12 +8,31 @@ import { temporaryId, type Pages } from '../../src/index.ts';
 import { overlayCount } from '../../src/optimistic.ts';
 import type { Bindings } from '../scenarios.ts';
 import { until } from '../scenarios.ts';
-import { addComment, CONNECTION, type Connection, createServer, deleteComment, issueQuery, pagesQuery, query, sleep } from './server.ts';
+import {
+  addComment,
+  CONNECTION,
+  type Connection,
+  createServer,
+  deleteComment,
+  issueQuery,
+  pagesQuery,
+  query,
+  sleep,
+} from './server.ts';
 import type { NestedSuite } from './suite.ts';
 
-export function calledFor(suite: NestedSuite, cacheName: NestedSuite['caches'][number][0], exchange: NestedSuite['caches'][number][1]): void {
+export function calledFor(
+  suite: NestedSuite,
+  cacheName: NestedSuite['caches'][number][0],
+  exchange: NestedSuite['caches'][number][1],
+): void {
   const { view, bindings, pathOf, it, h, startQuery, startPages, startMutation, app, seen, Issue, strictApp } = suite;
-  for (const [partial, wrapped] of [[true, false], [false, false], [true, true], [false, true]] as const) {
+  for (const [partial, wrapped] of [
+    [true, false],
+    [false, false],
+    [true, true],
+    [false, true],
+  ] as const) {
     // A page function that returns an object holding the list: the same list's errors.
     it(`a nested feed${partial ? ' with partial' : ''} ${partial ? 'reports' : 'throws'} the errors inside its list of the page its parent brought${wrapped ? ', its page function returning { list }' : ''} (${cacheName})`, async () => {
       const server = createServer();
@@ -21,18 +40,27 @@ export function calledFor(suite: NestedSuite, cacheName: NestedSuite['caches'][n
       const client = server.client(exchange());
       const connection = CONNECTION.replace('id body', 'id body note');
       // The parent reads another list with the same comment: its error there is not the feed's.
-      const parent = query('IssueNotesQuery', `query IssueNotesQuery($id: ID!) { issue(id: $id) { __typename id list_k: list(limit: 1, offset: 0) { __typename id note } comments_k: comments(after: null, first: 2) ${connection} } }`);
-      const pages = query('IssueNotes_feedPagesQuery',
+      const parent = query(
+        'IssueNotesQuery',
+        `query IssueNotesQuery($id: ID!) { issue(id: $id) { __typename id list_k: list(limit: 1, offset: 0) { __typename id note } comments_k: comments(after: null, first: 2) ${connection} } }`,
+      );
+      const pages = query(
+        'IssueNotes_feedPagesQuery',
         `query IssueNotes_feedPagesQuery($id: ID!, $after: String) { node(id: $id) { __typename ... on Issue { id comments_k: comments(after: $after, first: 2) ${connection} } } }`,
-        { feed: { path: ['node'], keys: ['id'], type: 'Issue', via: 'node' } });
-      const { errorsOf } = bindings as Bindings & { errorsOf(target: unknown): readonly { message: string; path?: readonly unknown[] }[] };
+        { feed: { path: ['node'], keys: ['id'], type: 'Issue', via: 'node' } },
+      );
+      const { errorsOf } = bindings as Bindings & {
+        errorsOf(target: unknown): readonly { message: string; path?: readonly unknown[] }[];
+      };
       let firstPageErrors: ReturnType<typeof errorsOf> = [];
       let queryErrors: ReturnType<typeof errorsOf> = [];
       function Screen() {
         const data = startQuery(parent, { id: '1' }, { partial: true });
         queryErrors = errorsOf(data);
         const feed = startPages(
-          pages, (after: string | null = null) => [{ after, id: data.issue.id }, after], data.issue,
+          pages,
+          (after: string | null = null) => [{ after, id: data.issue.id }, after],
+          data.issue,
           (source: Record<string, unknown>) => (wrapped ? { list: source.comments_k } : source.comments_k),
           (page: unknown) => {
             const connection = (wrapped ? (page as { list: Connection }).list : page) as Connection;
@@ -51,10 +79,16 @@ export function calledFor(suite: NestedSuite, cacheName: NestedSuite['caches'][n
           { message: 'note resolver failed', path: pathOf(['issue', 'list', 0, 'note']) },
           { message: 'note resolver failed', path: pathOf(['issue', 'comments', 'edges', 0, 'node', 'note']) },
         ]);
-        expect(firstPageErrors).toMatchObject([{ message: 'note resolver failed', path: pathOf(['issue', 'comments', 'edges', 0, 'node', 'note']) }]);
+        expect(firstPageErrors).toMatchObject([
+          { message: 'note resolver failed', path: pathOf(['issue', 'comments', 'edges', 0, 'node', 'note']) },
+        ]);
       } else {
         // As a feed's own first page with errors: to the error boundary.
-        await until(() => expect(view.text()).toBe(`error: IssueNotesQuery failed at ${pathOf(['issue', 'comments', 'edges', 0, 'node', 'note']).join('.')}: note resolver failed`));
+        await until(() =>
+          expect(view.text()).toBe(
+            `error: IssueNotesQuery failed at ${pathOf(['issue', 'comments', 'edges', 0, 'node', 'note']).join('.')}: note resolver failed`,
+          ),
+        );
       }
       expect(server.requests.every(({ operation }) => operation === 'IssueNotesQuery')).toBe(true);
     });
@@ -97,13 +131,15 @@ export function calledFor(suite: NestedSuite, cacheName: NestedSuite['caches'][n
       for (const entry of server.held.splice(0)) entry.go();
     }
     await until(() => expect(view.text()).toBe('2c1,2c2 +'));
-    for (const ids of seen.renders) expect(ids.every((id) => id.startsWith('1c')) || ids.every((id) => id.startsWith('2c'))).toBe(true);
+    for (const ids of seen.renders)
+      expect(ids.every((id) => id.startsWith('1c')) || ids.every((id) => id.startsWith('2c'))).toBe(true);
   });
 
   it(`a later page of the pages operation answered with neither data nor errors is asked once, shows feed.error, and loadMore() asks again (${cacheName})`, async () => {
     const server = createServer();
     let empty = true;
-    server.emptyIf = (operation, variables) => empty && operation === 'IssueComments_feedPagesQuery' && variables.after === '1c2';
+    server.emptyIf = (operation, variables) =>
+      empty && operation === 'IssueComments_feedPagesQuery' && variables.after === '1c2';
     const client = server.client(exchange());
     view.render(strictApp(client, h(Issue, { id: '1' })));
     await until(() => expect(view.text()).toBe('1c1,1c2 +'));
@@ -139,9 +175,20 @@ export function calledFor(suite: NestedSuite, cacheName: NestedSuite['caches'][n
           (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
         ) as Pages<Connection>;
         feeds[name] = feed;
-        return h('p', null, `${name}: ${feed.pages.flatMap((page) => page.edges).map((edge) => edge.node.body).join(',')}; `);
+        return h(
+          'p',
+          null,
+          `${name}: ${feed.pages
+            .flatMap((page) => page.edges)
+            .map((edge) => edge.node.body)
+            .join(',')}; `,
+        );
       }
-      const screen = (id: string) => strictApp(client, [h(Reader, { key: 'other', name: 'other', id: '1' }), h(Reader, { key: 'caller', name: 'caller', id })]);
+      const screen = (id: string) =>
+        strictApp(client, [
+          h(Reader, { key: 'other', name: 'other', id: '1' }),
+          h(Reader, { key: 'caller', name: 'caller', id }),
+        ]);
       view.render(screen('1'));
       await until(() => expect(view.text()).toBe('other: 1c1,1c2; caller: 1c1,1c2; '));
       for (const name of ['other', 'caller']) {
@@ -152,14 +199,34 @@ export function calledFor(suite: NestedSuite, cacheName: NestedSuite['caches'][n
       await until(() => expect(view.text()).toBe(`other: ${all}; caller: ${all}; `));
       server.hold = (operation) => operation === 'AddMutation' || operation === 'DeleteMutation';
       const from = { feed: feeds.caller, type: 'Comment', edge: 'CommentEdge' };
-      const changed = (change === 'a remove'
-        ? mutate(deleteComment, 'deleteComment', { id: '1c5' }, { remove: { from, value: { __typename: 'Comment', id: '1c5' } }, refetch: false })
-        : mutate(addComment, 'addComment', { issueId: '1', body: 'draft' }, {
-            insert: { into: from, value: { __typename: 'Comment', id: temporaryId(), body: 'draft' }, ...(change === 'an insert at the end' ? { at: 'end' } : {}) },
-            refetch: false,
-          })
+      const changed = (
+        change === 'a remove'
+          ? mutate(
+              deleteComment,
+              'deleteComment',
+              { id: '1c5' },
+              { remove: { from, value: { __typename: 'Comment', id: '1c5' } }, refetch: false },
+            )
+          : mutate(
+              addComment,
+              'addComment',
+              { issueId: '1', body: 'draft' },
+              {
+                insert: {
+                  into: from,
+                  value: { __typename: 'Comment', id: temporaryId(), body: 'draft' },
+                  ...(change === 'an insert at the end' ? { at: 'end' } : {}),
+                },
+                refetch: false,
+              },
+            )
       ).catch((error: unknown) => error);
-      const during = change === 'a remove' ? '1c1,1c2,1c3,1c4,1c6' : change === 'an insert at the end' ? `${all},draft` : `draft,${all}`;
+      const during =
+        change === 'a remove'
+          ? '1c1,1c2,1c3,1c4,1c6'
+          : change === 'an insert at the end'
+            ? `${all},draft`
+            : `draft,${all}`;
       try {
         await until(() => expect(view.text()).toBe(`other: ${during}; caller: ${during}; `));
         view.render(screen('2'));
@@ -205,15 +272,29 @@ export function calledFor(suite: NestedSuite, cacheName: NestedSuite['caches'][n
       await until(() => expect(view.text()).toBe('1c1,1c2'));
       await seen.feed!.loadMore();
       await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4'));
-      server.hold = (operation, variables) => operation === (change === 'insert' ? 'AddMutation' : 'DeleteMutation') || (operation === 'IssueQuery' && variables.id === '2');
+      server.hold = (operation, variables) =>
+        operation === (change === 'insert' ? 'AddMutation' : 'DeleteMutation') ||
+        (operation === 'IssueQuery' && variables.id === '2');
       server.failMutations = true;
       const feed = seen.feed;
-      const changed = (change === 'insert'
-        ? mutate(addComment, 'addComment', { issueId: '1', body: 'draft' }, {
-            insert: { into: { feed, type: 'Comment', edge: 'CommentEdge' }, value: { __typename: 'Comment', id: temporaryId(), body: 'draft' } },
-          })
-        : mutate(deleteComment, 'deleteComment', { id: '1c3' }, { remove: { __typename: 'Comment', id: '1c3' } })
-      ).then(() => 'resolved', () => 'rejected');
+      const changed = (
+        change === 'insert'
+          ? mutate(
+              addComment,
+              'addComment',
+              { issueId: '1', body: 'draft' },
+              {
+                insert: {
+                  into: { feed, type: 'Comment', edge: 'CommentEdge' },
+                  value: { __typename: 'Comment', id: temporaryId(), body: 'draft' },
+                },
+              },
+            )
+          : mutate(deleteComment, 'deleteComment', { id: '1c3' }, { remove: { __typename: 'Comment', id: '1c3' } })
+      ).then(
+        () => 'resolved',
+        () => 'rejected',
+      );
       const during = change === 'insert' ? 'draft,1c1,1c2,1c3,1c4' : '1c1,1c2,1c4';
       try {
         await until(() => expect(view.text()).toBe(during));
@@ -241,18 +322,27 @@ export function calledFor(suite: NestedSuite, cacheName: NestedSuite['caches'][n
       server.failNoteFor = '1c3';
       const client = server.client(exchange());
       const connection = CONNECTION.replace('id body', 'id body note');
-      const parent = query('IssueNotesQuery', `query IssueNotesQuery($id: ID!) { issue(id: $id) { __typename id comments_k: comments(after: null, first: 2) ${connection} } }`);
-      const pages = query('IssueNotes_feedPagesQuery',
+      const parent = query(
+        'IssueNotesQuery',
+        `query IssueNotesQuery($id: ID!) { issue(id: $id) { __typename id comments_k: comments(after: null, first: 2) ${connection} } }`,
+      );
+      const pages = query(
+        'IssueNotes_feedPagesQuery',
         `query IssueNotes_feedPagesQuery($id: ID!, $after: String) { node(id: $id) { __typename ... on Issue { id comments_k: comments(after: $after, first: 2) ${connection} } } }`,
-        { feed: { path: ['node'], keys: ['id'], type: 'Issue', via: 'node' } });
-      const { errorsOf } = bindings as Bindings & { errorsOf(target: unknown): readonly { message: string; path?: readonly unknown[] }[] };
+        { feed: { path: ['node'], keys: ['id'], type: 'Issue', via: 'node' } },
+      );
+      const { errorsOf } = bindings as Bindings & {
+        errorsOf(target: unknown): readonly { message: string; path?: readonly unknown[] }[];
+      };
       let errors: ReturnType<typeof errorsOf> = [];
       function Screen() {
         const data = startQuery(parent, { id: '1' });
         const feed = startPages(
-          pages, (after: string | null = null) => [{ after, id: data.issue.id }, after], data.issue,
+          pages,
+          (after: string | null = null) => [{ after, id: data.issue.id }, after],
+          data.issue,
           (source: Record<string, unknown>) => source.comments_k,
-          (page: Connection) => page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined,
+          (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
           partial ? { partial: true } : undefined,
         );
         seen.feed = feed;
@@ -265,11 +355,12 @@ export function calledFor(suite: NestedSuite, cacheName: NestedSuite['caches'][n
       await seen.feed!.loadMore();
       if (partial) {
         await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4 +'));
-        expect(errors).toMatchObject([{ message: 'note resolver failed', path: pathOf(['node', 'comments', 'edges', 0, 'node', 'note']) }]);
+        expect(errors).toMatchObject([
+          { message: 'note resolver failed', path: pathOf(['node', 'comments', 'edges', 0, 'node', 'note']) },
+        ]);
       } else {
         await until(() => expect(view.text()).toBe('1c1,1c2 + !'));
       }
     });
   }
-
 }

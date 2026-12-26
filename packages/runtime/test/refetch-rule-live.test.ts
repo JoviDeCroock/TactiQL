@@ -29,7 +29,12 @@ const byId = (artifact: OperationArtifact): CompiledDefinition => ({
   variables: (id) => [{ id }, id],
   read: (data) => (data as { ticket: Shown }).ticket,
 });
-const tickets: CompiledDefinition = { artifact: ticketsQuery, arity: 0, variables: () => [{}, undefined], read: (data) => (data as { tickets: Shown[] }).tickets };
+const tickets: CompiledDefinition = {
+  artifact: ticketsQuery,
+  arity: 0,
+  variables: () => [{}, undefined],
+  read: (data) => (data as { tickets: Shown[] }).tickets,
+};
 
 /** A reader of one definition without a component: what it shows now, and how to stop it. */
 interface Reader {
@@ -44,7 +49,11 @@ const readers: Record<string, (client: Client, definition: CompiledDefinition, a
   },
   'api.watch()': (client, definition, arg) => {
     let data: unknown;
-    const stop = connect(client).watch(definition, ...(definition.arity ? [arg] : []), (state: { data: unknown }) => void (data = state.data)) as () => void;
+    const stop = connect(client).watch(
+      definition,
+      ...(definition.arity ? [arg] : []),
+      (state: { data: unknown }) => void (data = state.data),
+    ) as () => void;
     return { value: () => data, stop };
   },
 };
@@ -95,7 +104,9 @@ describe.each(Object.keys(readers))('what %s asks again after a mutation', (name
     const server = helpdeskServer();
     const client = server.client();
     const reader = read(client, tickets);
-    await until(() => expect((reader.value() as Shown[] | undefined)?.map(describeTicket).join(', ')).toBe('t1 OPEN, t2 OPEN'));
+    await until(() =>
+      expect((reader.value() as Shown[] | undefined)?.map(describeTicket).join(', ')).toBe('t1 OPEN, t2 OPEN'),
+    );
     const log = requestLog(client);
     await mutationExecutor(client)(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
     await until(() => expect(server.after('TicketsQuery')).toHaveLength(1));

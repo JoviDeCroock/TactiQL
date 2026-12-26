@@ -45,9 +45,16 @@ export interface View {
    */
   frames?(): { paint(): void; release(): void };
   /** The framework's `useLayoutEffect` (runs as the render commits) and `useEffect` (after, where urql's hooks subscribe). */
-  effects?: { useLayoutEffect(effect: () => void, deps: readonly unknown[]): void; useEffect(effect: () => void, deps: readonly unknown[]): void };
+  effects?: {
+    useLayoutEffect(effect: () => void, deps: readonly unknown[]): void;
+    useEffect(effect: () => void, deps: readonly unknown[]): void;
+  };
   /** `createContext`, `useContext` and `useState` of the framework. */
-  hooks?: { createContext(value: unknown): unknown; useContext(context: unknown): unknown; useState<T>(value: T): [T, (value: T) => void] };
+  hooks?: {
+    createContext(value: unknown): unknown;
+    useContext(context: unknown): unknown;
+    useState<T>(value: T): [T, (value: T) => void];
+  };
 }
 
 const schema = buildSchema(`
@@ -110,7 +117,11 @@ export function createServer(count = 7) {
      * `before` sees every operation first.
      */
     client(cache: boolean | Exchange = true, before: Exchange[] = []): Client {
-      const exchanges = [...before, ...(cache === false ? [] : [cache === true ? cacheExchange : cache, afterCacheExchange()]), fetchExchange];
+      const exchanges = [
+        ...before,
+        ...(cache === false ? [] : [cache === true ? cacheExchange : cache, afterCacheExchange()]),
+        fetchExchange,
+      ];
       return new Client({ url: 'http://localhost/graphql', exchanges, fetch, preferGetMethod: false });
     },
     /** The server behind `fetch`, for a client with exchanges of its own. */
@@ -124,7 +135,12 @@ export function createServer(count = 7) {
       const slice = list.slice(start, start + first);
       return {
         edges: slice.map((node) => ({ cursor: node.id, node })),
-        pageInfo: { hasNextPage: start + first < list.length, endCursor: slice.at(-1)?.id ?? null, hasPreviousPage: start > 0, startCursor: slice[0]?.id ?? null },
+        pageInfo: {
+          hasNextPage: start + first < list.length,
+          endCursor: slice.at(-1)?.id ?? null,
+          hasPreviousPage: start > 0,
+          startCursor: slice[0]?.id ?? null,
+        },
       };
     },
     todoList: ({ offset, limit }: { offset: number; limit: number }) => server.todos.slice(offset, offset + limit),
@@ -138,7 +154,12 @@ export function createServer(count = 7) {
       const slice = list.slice(start, end < 0 ? list.length : end);
       return {
         edges: slice.map((node) => ({ cursor: node.id, node })),
-        pageInfo: { hasNextPage: false, endCursor: slice.at(-1)?.id ?? null, hasPreviousPage: start > 0, startCursor: slice[0]?.id ?? null },
+        pageInfo: {
+          hasNextPage: false,
+          endCursor: slice.at(-1)?.id ?? null,
+          hasPreviousPage: start > 0,
+          startCursor: slice[0]?.id ?? null,
+        },
       };
     },
     todoTail: ({ skip, limit }: { skip: number; limit: number }) => {
@@ -157,7 +178,11 @@ export function createServer(count = 7) {
     },
   };
   const fetch = async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
-    const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
+    const body = JSON.parse(String(init?.body)) as {
+      query: string;
+      operationName: string;
+      variables?: Record<string, unknown>;
+    };
     const variables = body.variables ?? {};
     const number = server.requests.push({ operation: body.operationName, variables });
     const mutation = body.query.trimStart().startsWith('mutation');
@@ -186,14 +211,25 @@ export function createServer(count = 7) {
         if (mutation && server.mutationTextFailure && info.parentType.name === 'Todo' && info.fieldName === 'text') {
           throw new Error('Mutation text failed');
         }
-        if (server.partialFailure && info.parentType.name === 'Todo' && info.fieldName === 'text' && source === server.todos[0]) {
+        if (
+          server.partialFailure &&
+          info.parentType.name === 'Todo' &&
+          info.fieldName === 'text' &&
+          source === server.todos[0]
+        ) {
           throw new Error('Text resolver failed');
         }
-        if (server.partialFailure && info.parentType.name === 'Todo' && info.fieldName === 'text' && source === server.todos[2]) {
+        if (
+          server.partialFailure &&
+          info.parentType.name === 'Todo' &&
+          info.fieldName === 'text' &&
+          source === server.todos[2]
+        ) {
           throw new Error('Text resolver failed');
         }
         // Every todo costs its number, in the currency asked for.
-        if (info.parentType.name === 'Todo' && info.fieldName === 'price') return `${String(source.id).slice(1)} ${String(args.currency)}`;
+        if (info.parentType.name === 'Todo' && info.fieldName === 'price')
+          return `${String(source.id).slice(1)} ${String(args.currency)}`;
         const value = source[info.fieldName];
         return typeof value === 'function' ? value.call(source, args, context, info) : value;
       },
@@ -207,14 +243,23 @@ export function createServer(count = 7) {
 }
 
 /** A query as the compiler writes it: a pages operation lists the key fields of what its pages contain. */
-export const artifact = (name: string, document: string): OperationArtifact =>
-  ({ kind: 'query', name, id: name, document, typenames: ['Todo'], ...(name.endsWith('PagesQuery') ? { keys: { Todo: ['id'] } } : {}) });
+export const artifact = (name: string, document: string): OperationArtifact => ({
+  kind: 'query',
+  name,
+  id: name,
+  document,
+  typenames: ['Todo'],
+  ...(name.endsWith('PagesQuery') ? { keys: { Todo: ['id'] } } : {}),
+});
 
 /** A Graphcache that knows the schema: it hands out what it has of a query, marked `partial`, where the missing fields may be null. */
 export const schemaGraphcache = () => graphcache({ schema: introspectionFromSchema(schema) });
 
 /** What the compiler makes of `startQuery().todos({ limit })`, reading `text`. */
-export const todosQuery = artifact('TodosQuery', 'query TodosQuery($limit: Int) { todos(limit: $limit) { __typename id text } }');
+export const todosQuery = artifact(
+  'TodosQuery',
+  'query TodosQuery($limit: Int) { todos(limit: $limit) { __typename id text } }',
+);
 
 /** `startPages((query, after: string | null = null) => query.todoPages({ first: 2, after, prefix }), ...)`. */
 export const feedQuery = artifact(
@@ -264,7 +309,8 @@ export const quiet = (ms = 50) => sleep(ms);
  * `ms`, the time something that must not come had before. A busy machine makes the first part longer, never the check
  * fail.
  */
-export const steady = (check: () => void, ms = 30, timeout = 2000) => untilSteady(check, { timeout, every: 2, quiet: () => sleep(ms) });
+export const steady = (check: () => void, ms = 30, timeout = 2000) =>
+  untilSteady(check, { timeout, every: 2, quiet: () => sleep(ms) });
 
 /**
  * A promise the test releases: the server holds an answer on it (`server.hold`) until the
@@ -282,7 +328,13 @@ export function gate(): { promise: Promise<void>; release(): void } {
  * shorter, and run as usual). A test counts the requests each tick causes, and the timers that
  * wait, however busy the machine is.
  */
-export function heldTimers(atLeast: number): { pending(): number; fire(): void; advance(ms: number): void; until(check: () => void): Promise<void>; restore(): void } {
+export function heldTimers(atLeast: number): {
+  pending(): number;
+  fire(): void;
+  advance(ms: number): void;
+  until(check: () => void): Promise<void>;
+  restore(): void;
+} {
   const realSet = globalThis.setTimeout;
   const realClear = globalThis.clearTimeout;
   const realNow = Date.now;
@@ -331,6 +383,12 @@ export function heldTimers(atLeast: number): { pending(): number; fire(): void; 
  * keys and variable names of the forward one (see mirror.ts).
  */
 export const mirror = mirrorWith([
-  [/(\b\w+: )?todoPages\(first: \$first, after: \$after/g, (alias) => `${alias ?? 'todoPages: '}todoHistory(last: $first, before: $after`],
-  [/(\b\w+: )?todoList\(offset: \$offset, limit: \$limit\)/g, (alias) => `${alias ?? 'todoList: '}todoTail(skip: $offset, limit: $limit)`],
+  [
+    /(\b\w+: )?todoPages\(first: \$first, after: \$after/g,
+    (alias) => `${alias ?? 'todoPages: '}todoHistory(last: $first, before: $after`,
+  ],
+  [
+    /(\b\w+: )?todoList\(offset: \$offset, limit: \$limit\)/g,
+    (alias) => `${alias ?? 'todoList: '}todoTail(skip: $offset, limit: $limit)`,
+  ],
 ]);

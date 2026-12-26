@@ -18,7 +18,9 @@ import { Later, Provider, startMutation, startQuery } from '../../src/react.ts';
 import { todoPage } from '../later.ts';
 
 // @ts-expect-error: only the test file's mock has it.
-const { Inserting } = (await import('@tactiql/runtime/insert-html')) as { Inserting: Context<((render: () => unknown) => void) | undefined> };
+const { Inserting } = (await import('@tactiql/runtime/insert-html')) as {
+  Inserting: Context<((render: () => unknown) => void) | undefined>;
+};
 
 /** `defineQuery((query, id: string) => query.todo({ id }))` over an operation, for `api.fetch` and `api.preload`. */
 export const definitionOf = (artifact: OperationArtifact): CompiledDefinition => ({
@@ -29,9 +31,15 @@ export const definitionOf = (artifact: OperationArtifact): CompiledDefinition =>
 });
 export const page = definitionOf(todoPage);
 
-export type Data = { todo: { text: string; comments: { body: string }[]; note?: string | null }; viewer: { name: string } };
+export type Data = {
+  todo: { text: string; comments: { body: string }[]; note?: string | null };
+  viewer: { name: string };
+};
 
-export const COMMENTS = [['comments', '*', 'body'], ['comments', '*', 'id']];
+export const COMMENTS = [
+  ['comments', '*', 'body'],
+  ['comments', '*', 'id'],
+];
 
 /** What the page's last render had, for a test to act on. */
 export const seen: {
@@ -43,7 +51,11 @@ export const seen: {
 } = { texts: [], renders: 0 };
 
 function Comments({ todo }: { todo: Data['todo'] }) {
-  return createElement('ul', null, ...todo.comments.map((comment) => createElement('li', { key: comment.body }, comment.body)));
+  return createElement(
+    'ul',
+    null,
+    ...todo.comments.map((comment) => createElement('li', { key: comment.body }, comment.body)),
+  );
 }
 
 /** The todo's page: its text and the viewer with the first part, the comments in a `<Later>`. */
@@ -51,7 +63,9 @@ export function TodoPage({ id, options }: { id: string; options?: object }) {
   const data = startQuery(todoPage, { id }, options as never) as Data;
   seen.data = data;
   seen.renders++;
-  seen.texts.push(`${data.todo.text}${'comments' in (JSON.parse(JSON.stringify(data.todo)) as object) ? '' : ' (no comments)'}`);
+  seen.texts.push(
+    `${data.todo.text}${'comments' in (JSON.parse(JSON.stringify(data.todo)) as object) ? '' : ' (no comments)'}`,
+  );
   return createElement(
     'article',
     null,
@@ -75,10 +89,17 @@ export function Mutator() {
   return null;
 }
 
-export const config: BrowserClientConfig = { url: '/graphql', serverUrl: 'http://localhost/graphql', preferGetMethod: false };
+export const config: BrowserClientConfig = {
+  url: '/graphql',
+  serverUrl: 'http://localhost/graphql',
+  preferGetMethod: false,
+};
 
 /** An api of `connect(options)` over a test server's `fetch`. */
-export const apiOf = (fetch: typeof globalThis.fetch, options: { stream?: boolean; exchanges?: Exchange[]; signal?: ConnectOptions['signal'] } = {}) =>
+export const apiOf = (
+  fetch: typeof globalThis.fetch,
+  options: { stream?: boolean; exchanges?: Exchange[]; signal?: ConnectOptions['signal'] } = {},
+) =>
   connect({
     url: 'http://localhost/graphql',
     fetch,
@@ -89,8 +110,17 @@ export const apiOf = (fetch: typeof globalThis.fetch, options: { stream?: boolea
   });
 
 /** The tree of a page under `<Hydrate>` (its client component), under the app's Provider. */
-export const under = (client: Client, children: ReactNode, results: HydrationPayload['results'] = {}, more: object = {}) =>
-  createElement(Provider, { value: client }, createElement(HydrateClient, { config, results, sentAt: Date.now(), ...more }, children));
+export const under = (
+  client: Client,
+  children: ReactNode,
+  results: HydrationPayload['results'] = {},
+  more: object = {},
+) =>
+  createElement(
+    Provider,
+    { value: client },
+    createElement(HydrateClient, { config, results, sentAt: Date.now(), ...more }, children),
+  );
 
 /** One flush of a streaming render: its HTML, and the scripts inserted ahead of it (as Next.js does). */
 export interface Flush {
@@ -103,7 +133,13 @@ export interface Flush {
  * each flush React makes, with the scripts the inserted HTML sends ahead of it. `abort` is the
  * renderer's (the visitor left, or the server's own timeout).
  */
-export function streamRequest(tree: ReactNode): { flushes: Flush[]; flushed: (count: number) => Promise<void>; done: Promise<void>; abort: (reason?: unknown) => void; errors: unknown[] } {
+export function streamRequest(tree: ReactNode): {
+  flushes: Flush[];
+  flushed: (count: number) => Promise<void>;
+  done: Promise<void>;
+  abort: (reason?: unknown) => void;
+  errors: unknown[];
+} {
   const renders: (() => unknown)[] = [];
   const insert = (render: () => unknown) => void renders.push(render);
   const scripts = () =>
@@ -152,7 +188,8 @@ export function streamRequest(tree: ReactNode): { flushes: Flush[]; flushed: (co
       waiting.add(check);
       check();
       done.then(() => {
-        if (flushes.length < count) reject(new Error(`the render ended after ${flushes.length} flush(es); the test waited for flush ${count}`));
+        if (flushes.length < count)
+          reject(new Error(`the render ended after ${flushes.length} flush(es); the test waited for flush ${count}`));
       }, reject);
     });
   return { flushes, flushed, done, abort, errors };
@@ -187,7 +224,9 @@ export async function asServer<T>(run: () => Promise<T>): Promise<T> {
   } finally {
     // The server's renderer leaves the context values of its last render in place: a render without providers takes them back.
     await new Promise<void>((resolve) => {
-      const stream = renderToPipeableStream(createElement('p'), { onAllReady: () => (stream.pipe(new PassThrough().resume()), resolve()) });
+      const stream = renderToPipeableStream(createElement('p'), {
+        onAllReady: () => (stream.pipe(new PassThrough().resume()), resolve()),
+      });
     });
     for (const key of DOM_KEYS) Object.defineProperty(globalThis, key, dom[key]!);
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -238,4 +277,5 @@ export const newPage = () => {
 };
 
 /** The `tactiql:` lines a spy on `console.error` or `console.warn` heard. */
-export const tactiqlLines = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map((call) => String(call[0])).filter((line) => line.startsWith('tactiql:'));
+export const tactiqlLines = (spy: { mock: { calls: unknown[][] } }) =>
+  spy.mock.calls.map((call) => String(call[0])).filter((line) => line.startsWith('tactiql:'));

@@ -14,10 +14,13 @@ function project(name: string, runtime: string): string {
   const root = join(scratch, name);
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'schema.graphql'), 'type Query { hello: String }\n');
-  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-    compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', target: 'es2022', noEmit: true },
-    include: ['src'],
-  }));
+  writeFileSync(
+    join(root, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', target: 'es2022', noEmit: true },
+      include: ['src'],
+    }),
+  );
   writeFileSync(join(root, 'src', 'runtime.ts'), runtime);
   return root;
 }
@@ -76,41 +79,65 @@ describe('runtime setting', () => {
         '(no view library: definitions and connect(), for Workers and scripts), or to a module of your own that exports the same functions and types.',
     );
     // The package itself has no hooks: the generated module then has definitions and connect() only.
-    expect(resolveConfig({ schema: 'schema.graphql', runtime: '@tactiql/runtime' }, scratch).runtime).toBe('@tactiql/runtime');
+    expect(resolveConfig({ schema: 'schema.graphql', runtime: '@tactiql/runtime' }, scratch).runtime).toBe(
+      '@tactiql/runtime',
+    );
   });
 
   it('knows every entry of the runtime package that the generated module can import from', () => {
-    const exports = JSON.parse(readFileSync(join(here, '..', '..', 'runtime', 'package.json'), 'utf8')).exports as Record<string, unknown>;
+    const exports = JSON.parse(readFileSync(join(here, '..', '..', 'runtime', 'package.json'), 'utf8'))
+      .exports as Record<string, unknown>;
     // `./package.json` is for tools that read the package's version. `./testing` has fixtures for tests: it starts no queries, and is no runtime for the generated module;
     // `./insert-html` and `./request` are where a framework puts its HTML streaming hook, its render store and
     // `after()` (Next.js's), for `<Hydrate>`. `./feeds`, `./mutations`, `./lists`, `./patches`, `./later`, `./lazy-code` and `./api-calls` are features compiled code installs where they are used (features.ts);
     // `./graphcache` is the normalized cache an app opts into in its client's exchanges.
-    expect(Object.keys(RUNTIME_ENTRIES).sort()).toEqual(Object.keys(exports).filter((entry) => entry !== './package.json').filter((entry) => RUNTIME_ENTRIES[`@tactiql/runtime${entry.slice(1)}`] || !/testing|signals|insert-html|request|feeds|mutations|lists|patches|later|lazy-code|api-calls|graphcache/.test(entry)).map((entry) => `@tactiql/runtime${entry.slice(1)}`).sort());
+    expect(Object.keys(RUNTIME_ENTRIES).sort()).toEqual(
+      Object.keys(exports)
+        .filter((entry) => entry !== './package.json')
+        .filter(
+          (entry) =>
+            RUNTIME_ENTRIES[`@tactiql/runtime${entry.slice(1)}`] ||
+            !/testing|signals|insert-html|request|feeds|mutations|lists|patches|later|lazy-code|api-calls|graphcache/.test(
+              entry,
+            ),
+        )
+        .map((entry) => `@tactiql/runtime${entry.slice(1)}`)
+        .sort(),
+    );
   });
 
   it('rejects a module of your own that lacks what the generated module imports', async () => {
     const partial = project('partial', 'export function startQuery(): never { throw new Error(); }\n');
-    await expect(Compiler.create(resolveConfig({ root: partial, schema: 'schema.graphql', runtime: './runtime', backend: 'typescript' }))).rejects.toThrow(
+    await expect(
+      Compiler.create(
+        resolveConfig({ root: partial, schema: 'schema.graphql', runtime: './runtime', backend: 'typescript' }),
+      ),
+    ).rejects.toThrow(
       'tactiql: the runtime "./runtime" does not export useAction, defineQuery, definePages, startPages, refetch, errorsOf, isStale, isRefreshing, connect, FetchOptions, ' +
         'WatchState, Watching, Pages, PreviousPages, PagesOptions, QueryErrorEntry, QueryOptions, RefetchOptions, Client, QueryBoundary, which the generated module imports.',
     );
-    const complete = project('complete', [
-      'export function startQuery(): never { throw new Error(); }',
-      'export const startPages = startQuery, refetch = startQuery, defineQuery = startQuery, definePages = startQuery, connect = startQuery;',
-      'export const errorsOf = startQuery, isStale = startQuery, isRefreshing = startQuery, useAction = startQuery;',
-      'export const QueryBoundary = startQuery;',
-      'export type Pages<T> = { pages: T[] };',
-      'export type PreviousPages<T> = { pages: T[] };',
-      'export type PagesOptions = {};',
-      'export type QueryErrorEntry = {};',
-      'export type QueryOptions = {};',
-      'export type RefetchOptions = {};',
-      'export type FetchOptions = {};',
-      'export type WatchState<T> = { data: T | undefined };',
-      'export type Watching<A> = { update(arg: A): void };',
-      'export type Client = {};',
-    ].join('\n'));
-    const compiler = await Compiler.create(resolveConfig({ root: complete, schema: 'schema.graphql', runtime: './runtime', backend: 'typescript' }));
+    const complete = project(
+      'complete',
+      [
+        'export function startQuery(): never { throw new Error(); }',
+        'export const startPages = startQuery, refetch = startQuery, defineQuery = startQuery, definePages = startQuery, connect = startQuery;',
+        'export const errorsOf = startQuery, isStale = startQuery, isRefreshing = startQuery, useAction = startQuery;',
+        'export const QueryBoundary = startQuery;',
+        'export type Pages<T> = { pages: T[] };',
+        'export type PreviousPages<T> = { pages: T[] };',
+        'export type PagesOptions = {};',
+        'export type QueryErrorEntry = {};',
+        'export type QueryOptions = {};',
+        'export type RefetchOptions = {};',
+        'export type FetchOptions = {};',
+        'export type WatchState<T> = { data: T | undefined };',
+        'export type Watching<A> = { update(arg: A): void };',
+        'export type Client = {};',
+      ].join('\n'),
+    );
+    const compiler = await Compiler.create(
+      resolveConfig({ root: complete, schema: 'schema.graphql', runtime: './runtime', backend: 'typescript' }),
+    );
     compiler.close();
   });
 });

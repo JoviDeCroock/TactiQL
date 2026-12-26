@@ -4,9 +4,9 @@ import type { Case } from './case.ts';
 export const functions: Record<string, Case> = {
   // A component picked from a list typed with the components' type: the type dropped, the list's components are rendered.
   K1055t: {
-    reported: ["TACTIQL1055[drop-the-holder-type]"],
+    reported: ['TACTIQL1055[drop-the-holder-type]'],
     says: 'const steps = [$Owner, $Text]',
-    reads: ["Todo.author", "Todo.text", "User.name"],
+    reads: ['Todo.author', 'Todo.text', 'User.name'],
     before: `import type { ComponentType } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -47,10 +47,10 @@ export function $Wizard({ i }: { i: number }) {
   },
   // A function of an object another module exports as default, written in the export: the object declared in a const.
   K1055x: {
-    reported: ["TACTIQL1055[const-before-export]"],
+    reported: ['TACTIQL1055[const-before-export]'],
     says: '`const formats = { ... }; export default formats;`',
     applied: { '`const formats = { ... }; export default formats;`': 'export default formats;' },
-    reads: ["Todo.author", "User.name"],
+    reads: ['Todo.author', 'User.name'],
     before: {
       'Formats.ts': `import type { Todo } from './graphql';
 
@@ -83,11 +83,13 @@ export function $Owner() {
   },
   // A function by name to a declared function that hands it Todo data.
   K1018a: {
-    reported: ["TACTIQL1007[type-with-fields]", "TACTIQL1018[make-callee-generic]"],
-    reads: ["Todo.author", "Todo.text", "User.name"],
-    before: { 'Lib.ts': `import type { Todo } from './graphql';
+    reported: ['TACTIQL1007[type-with-fields]', 'TACTIQL1018[make-callee-generic]'],
+    reads: ['Todo.author', 'Todo.text', 'User.name'],
+    before: {
+      'Lib.ts': `import type { Todo } from './graphql';
 export declare function eachTodo(todos: readonly Todo[], visit: (todo: Todo) => void): void;
-`, '.tsx': `import { startQuery, type Todo } from './graphql';
+`,
+      '.tsx': `import { startQuery, type Todo } from './graphql';
 import { eachTodo } from './$Lib';
 
 function logLine(todo: Todo) {
@@ -98,9 +100,12 @@ export function $Log() {
   const todos = startQuery().todos({ limit: 20 });
   return <button onClick={() => eachTodo(todos, logLine)}>Log</button>;
 }
-` },
-    after: { 'Lib.ts': `export declare function eachTodo<T>(todos: readonly T[], visit: (todo: T) => void): void;
-`, '.tsx': `import { startQuery, type Todo } from './graphql';
+`,
+    },
+    after: {
+      'Lib.ts': `export declare function eachTodo<T>(todos: readonly T[], visit: (todo: T) => void): void;
+`,
+      '.tsx': `import { startQuery, type Todo } from './graphql';
 import { eachTodo } from './$Lib';
 
 function logLine(todo: Todo) {
@@ -111,12 +116,13 @@ export function $Log() {
   const todos = startQuery().todos({ limit: 20 });
   return <button onClick={() => eachTodo(todos, logLine)}>Log</button>;
 }
-` },
+`,
+    },
   },
   // A function handed to an event bus with nothing that carries its data.
   K1018c: {
-    reported: ["TACTIQL1018[call-where-data]"],
-    reads: ["Todo.text"],
+    reported: ['TACTIQL1018[call-where-data]'],
+    reads: ['Todo.text'],
     before: `import { useEffect } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -150,9 +156,9 @@ export function $Listener() {
   },
   // A function handed to a wrapper of the project that calls it through a rest parameter: its reads land in no query.
   K1020a: {
-    reported: ["TACTIQL1020[call-by-name]"],
+    reported: ['TACTIQL1020[call-by-name]'],
     says: 'Hold it in a const and call that by its name where the data is',
-    reads: ["Todo.author", "Todo.text", "User.name"],
+    reads: ['Todo.author', 'Todo.text', 'User.name'],
     before: `import { startQuery, type Todo } from './graphql';
 
 function $wrap<A extends unknown[], R>(f: (...args: A) => R) {
@@ -177,10 +183,10 @@ export function $Card() {
   // A function handed to a debounce of the project, typed with the plain values it reads: the data is selected where
   // it is handed to that type.
   K1020b: {
-    reported: ["TACTIQL1020[call-by-name]"],
+    reported: ['TACTIQL1020[call-by-name]'],
     says: '(t: { text: string })',
     applied: {},
-    reads: ["Todo.text"],
+    reads: ['Todo.text'],
     before: `import { startQuery, type Todo } from './graphql';
 
 function $debounce<A extends unknown[]>(f: (...args: A) => void, ms: number) {
@@ -217,10 +223,10 @@ export function $Editor() {
   // A handler of a bus whose events carry the data, typed with the plain values it reads: the bus gives it the data
   // whatever it says, so plain values select nothing there and are not offered.
   K1020c: {
-    reported: ["TACTIQL1020[call-by-name]"],
+    reported: ['TACTIQL1020[call-by-name]'],
     says: 'or write its reads there',
     omits: 'plain values',
-    reads: ["Todo.text"],
+    reads: ['Todo.text'],
     before: `import { useEffect } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -271,10 +277,10 @@ export function $Picker() {
   // A registry of formats by key that a function of the project makes, called later with the data: its type comes from
   // the formats, so typed with the plain values they read they select them where the data is handed to it.
   K1020d: {
-    reported: ["TACTIQL1020[call-by-name]"],
+    reported: ['TACTIQL1020[call-by-name]'],
     says: '(t: { text: string })',
     applied: {},
-    reads: ["Todo.text"],
+    reads: ['Todo.text'],
     before: `import { startQuery, type Todo } from './graphql';
 
 function $registry<V>(formats: { [key: string]: (value: V) => string }) {
@@ -303,10 +309,10 @@ export function $Label() {
   // An object of callbacks handed with the data to a function generic in both: the data's type wins, so plain values
   // select nothing and are not offered.
   K1020e: {
-    reported: ["TACTIQL1020[call-by-name]"],
+    reported: ['TACTIQL1020[call-by-name]'],
     says: 'Call "text" by its name where the data is',
     omits: 'plain values',
-    reads: ["Todo.text"],
+    reads: ['Todo.text'],
     before: `import { startQuery, type Todo } from './graphql';
 
 function $formatAll<V>(formats: { [key: string]: (value: V) => string }, value: V) {
@@ -330,9 +336,9 @@ export function $Labels() {
   },
   // A handler picked from an object typed Record<string, ...>.
   K1055a: {
-    reported: ["TACTIQL1055[pass-function-written]"],
-    says: "onOpen={handlers[kind as keyof typeof handlers]}",
-    reads: ["Todo.author", "Todo.text", "User.name"],
+    reported: ['TACTIQL1055[pass-function-written]'],
+    says: 'onOpen={handlers[kind as keyof typeof handlers]}',
+    reads: ['Todo.author', 'Todo.text', 'User.name'],
     before: `import { startQuery, type Todo } from './graphql';
 
 function $Row({ todo, onOpen }: { todo: Todo; onOpen: (todo: Todo) => void }) {
@@ -366,10 +372,10 @@ export function $List({ kind }: { kind: string }) {
   },
   // A handler in props spread from a function out of sight.
   K1055c: {
-    reported: ["TACTIQL1055[pass-callback-explicitly]"],
+    reported: ['TACTIQL1055[pass-callback-explicitly]'],
     says: "Pick<Todo, '<field>'>",
     applied: { "'<field>'": "'text' | 'status'" },
-    reads: ["Todo.status", "Todo.text"],
+    reads: ['Todo.status', 'Todo.text'],
     before: `import { startQuery, type Todo } from './graphql';
 
 function $Row({ todo, onOpen }: { todo: Todo; onOpen: (todo: Todo) => void }) {
@@ -397,9 +403,9 @@ export function $List({ kind }: { kind: string }) {
   },
   // A row component picked from an object by density.
   K1055d: {
-    reported: ["TACTIQL1055[render-each-by-name]"],
-    says: "? <$Compact ... /> : <$Wide ... />",
-    reads: ["Todo.author", "Todo.status", "Todo.text", "User.name"],
+    reported: ['TACTIQL1055[render-each-by-name]'],
+    says: '? <$Compact ... /> : <$Wide ... />',
+    reads: ['Todo.author', 'Todo.status', 'Todo.text', 'User.name'],
     before: `import { startQuery, type Todo } from './graphql';
 
 function $Compact({ todo, onOpen }: { todo: Todo; onOpen: (todo: Todo) => void }) {
@@ -433,8 +439,8 @@ export function $List({ density }: { density: string }) {
   },
   // Columns pushed after the list is declared.
   K1055b: {
-    reported: ["TACTIQL1055[write-holder-out]"],
-    reads: ["Todo.author", "Todo.text", "User.name"],
+    reported: ['TACTIQL1055[write-holder-out]'],
+    reads: ['Todo.author', 'Todo.text', 'User.name'],
     before: `import type { ReactNode } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -460,8 +466,8 @@ export function $Table() {
   },
   // Columns made by a function out of sight.
   K1055e: {
-    reported: ["TACTIQL1055[const-written-list]"],
-    reads: ["Todo.author", "Todo.text", "User.name"],
+    reported: ['TACTIQL1055[const-written-list]'],
+    reads: ['Todo.author', 'Todo.text', 'User.name'],
     before: `import type { ReactNode } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -490,9 +496,9 @@ export function $Page({ withAuthor }: { withAuthor: boolean }) {
   },
   // A predicate lodash makes from a path, held in a const.
   K1055h: {
-    reported: ["TACTIQL1055[write-the-function]"],
-    says: "Write the function here, reading the fields it needs by name: `(item) => item.<field>`",
-    reads: ["Todo.status", "Todo.text"],
+    reported: ['TACTIQL1055[write-the-function]'],
+    says: 'Write the function here, reading the fields it needs by name: `(item) => item.<field>`',
+    reads: ['Todo.status', 'Todo.text'],
     before: `import { matchesProperty } from 'lodash';
 import { startQuery } from './graphql';
 
@@ -510,9 +516,9 @@ export function $Open() {
   },
   // A lodash/fp curried filter given a pattern lodash made, then the data.
   K1055g: {
-    reported: ["TACTIQL1055[write-the-function]"],
-    says: "hand it the data in the same call: fp.filter((item: Todo) => item.<field>, todos)",
-    reads: ["Todo.status"],
+    reported: ['TACTIQL1055[write-the-function]'],
+    says: 'hand it the data in the same call: fp.filter((item: Todo) => item.<field>, todos)',
+    reads: ['Todo.status'],
     before: `import fp from 'lodash/fp';
 import { startQuery } from './graphql';
 
@@ -533,10 +539,10 @@ export function $Count() {
   },
   // A lodash/fp composition whose steps read the rows: the composed function is handed plain rows, its steps typed by them.
   K1055i: {
-    reported: ["TACTIQL1001[plain-rows]", "TACTIQL1001[plain-rows]", "TACTIQL1352[map-to-fields]"],
+    reported: ['TACTIQL1001[plain-rows]', 'TACTIQL1001[plain-rows]', 'TACTIQL1352[map-to-fields]'],
     says: 'todos.map((todo) => ({ id: todo.id, <field>: todo.<field> }))',
     applied: { '<field>: todo.<field>': 'status: todo.status, author: { name: todo.author.name }' },
-    reads: ["Todo.author", "Todo.id", "Todo.status", "User.name"],
+    reads: ['Todo.author', 'Todo.id', 'Todo.status', 'User.name'],
     before: `import fp from 'lodash/fp';
 import { startQuery, type Todo } from './graphql';
 
@@ -559,9 +565,9 @@ export function $Open() {
   // An object of functions under a type that lets it hold any (`Record<string, ...>`): the type is the cause, not how it is
   // called, so the fix drops the type and types each function's parameter.
   K1055f: {
-    reported: ["TACTIQL1055[call-function-list]"],
+    reported: ['TACTIQL1055[call-function-list]'],
     says: 'Declare "columns" without that type, with each function\'s parameter typed instead (`const columns = { text: (todo: Todo) => ... }`)',
-    reads: ["Todo.author", "Todo.text", "User.name"],
+    reads: ['Todo.author', 'Todo.text', 'User.name'],
     before: `import { startQuery, type Todo } from './graphql';
 
 const columns: Record<string, (todo: Todo) => string> = { text: (todo) => todo.text, author: (todo) => todo.author.name };
@@ -584,9 +590,9 @@ export function $Cells() {
   // A function composed of two callbacks and handed to map: no data can be passed to compose, so the fix is the made
   // function written out as one of the project, passed by its name.
   K1018d: {
-    reported: ["TACTIQL1018[type-callback-parameter]"],
+    reported: ['TACTIQL1018[type-callback-parameter]'],
     says: 'Write the function it makes as a function of this project that reads the fields itself, and pass that by its name (`todos.map(format)`',
-    reads: ["Todo.author", "User.name"],
+    reads: ['Todo.author', 'User.name'],
     before: `import { startQuery, type Todo, type User } from './graphql';
 
 const compose = <A, B, C>(f: (b: B) => C, g: (a: A) => B) => (a: A) => f(g(a));
@@ -610,9 +616,9 @@ export function $Authors() {
   },
   // A typed list of components mapped in JSX: the type is what makes it any component, so the fix drops it.
   K1055tm: {
-    reported: ["TACTIQL1055[drop-the-holder-type]"],
+    reported: ['TACTIQL1055[drop-the-holder-type]'],
     says: 'Drop the type, const $STEPS = [$Owner, $Summary]',
-    reads: ["Todo.text", "Todo.author", "User.name"],
+    reads: ['Todo.text', 'Todo.author', 'User.name'],
     before: `import type { ComponentType } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -647,9 +653,9 @@ export function $Steps() {
   },
   // A registry typed to take any function and filled at run time: the fix drops the type and picks by keyof at once.
   K1055rb: {
-    reported: ["TACTIQL1055[write-holder-out]"],
+    reported: ['TACTIQL1055[write-holder-out]'],
     says: 'Write every function where "handlers" is declared, without its type (Record<string, (t: Todo) => string>) and with each function\'s parameter typed instead (`const handlers = { key: (todo: Todo) => ... }`), pick handlers[name as keyof typeof handlers], and have no module change it',
-    reads: ["User.name"],
+    reads: ['User.name'],
     before: `import { startQuery, type Todo } from './graphql';
 
 const handlers: Record<string, (t: Todo) => string> = {};

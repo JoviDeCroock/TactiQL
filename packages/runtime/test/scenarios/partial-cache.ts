@@ -57,7 +57,11 @@ export function partialCache(suite: ScenariosSuite): void {
     seen.feed = feed as Pages<unknown>;
     const ids = feed.pages.flat().map((todo) => `${todo.text}=${todo.price ?? '-'}`);
     seen.renders.push(ids);
-    return h('p', null, `${ids.join(',')}${feed.hasMore ? ' +' : ''}${feed.loading ? ' …' : ''}${feed.error ? ' !' : ''}`);
+    return h(
+      'p',
+      null,
+      `${ids.join(',')}${feed.hasMore ? ' +' : ''}${feed.loading ? ' …' : ''}${feed.error ? ' !' : ''}`,
+    );
   }
   const warmList = async (server: ReturnType<typeof createServer>) => {
     const client = server.client(schemaGraphcache());
@@ -121,5 +125,4 @@ export function partialCache(suite: ScenariosSuite): void {
     expect(seen.renders).toEqual([]);
     expect(server.requests.length).toBe(requests);
   });
-
 }

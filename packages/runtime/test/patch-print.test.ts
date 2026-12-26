@@ -26,7 +26,11 @@ import { until } from './scenarios.ts';
 // react-dom decides whether it can use the DOM when it loads, so the window comes first.
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 const { Component, Suspense, createElement: h } = await import('react');
 const { createRoot } = await import('react-dom/client');
@@ -50,7 +54,13 @@ async function compile(graphcache: boolean) {
   writeFileSync(join(root, 'schema.graphql'), readFileSync(join(fixture, 'schema.graphql'), 'utf8'));
   writeFileSync(join(root, 'tsconfig.json'), readFileSync(join(fixture, 'tsconfig.json'), 'utf8'));
   for (const file of files) writeFileSync(join(root, 'src', file), readFileSync(join(fixture, 'src', file), 'utf8'));
-  const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache, mutationResults: 'shared' });
+  const config = resolveConfig({
+    root,
+    schema: 'schema.graphql',
+    backend: 'typescript',
+    graphcache,
+    mutationResults: 'shared',
+  });
   const compiler = await Compiler.create(config);
   try {
     const result = compiler.check();
@@ -58,8 +68,14 @@ async function compile(graphcache: boolean) {
     mkdirSync(out, { recursive: true });
     for (const file of ['graphql.ts', ...files]) {
       const path = join(root, 'src', file);
-      const code = (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8');
-      const resolved = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
+      const code =
+        (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
+        readFileSync(path, 'utf8');
+      const resolved = code.replace(
+        /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
+        (_match, quote: string, entry: string | undefined) =>
+          `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
+      );
       writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
     }
     const queries = result.operations.filter((each) => each.kind === 'query');
@@ -70,9 +86,15 @@ async function compile(graphcache: boolean) {
      * again itself when that object is new to it, whatever `refetch` says (9.0.3): beside what
      * print says (tactiql's ask of an empty list of the type), not in its place.
      */
-    const rules = new Map(result.operations.filter((each) => each.kind === 'mutation').map((each) => [each.name, compiler.afterMutation(each, queries)] as const));
+    const rules = new Map(
+      result.operations
+        .filter((each) => each.kind === 'mutation')
+        .map((each) => [each.name, compiler.afterMutation(each, queries)] as const),
+    );
     const verdicts = (operation: LinkedOperation) => {
-      const reaches = operation.patch ? patchReaches(compiler.schema, operation.patch, operation.entities, queries) : [];
+      const reaches = operation.patch
+        ? patchReaches(compiler.schema, operation.patch, operation.entities, queries)
+        : [];
       const said = mutationAsks(operation, queries, reaches, rules.get(operation.name));
       if (!graphcache) return said;
       return said.map((verdict) => {
@@ -84,8 +106,14 @@ async function compile(graphcache: boolean) {
           : verdict;
       });
     };
-    const load = async <T,>(file: string) => (await import(pathToFileURL(join(out, file)).href)) as T;
-    return { diagnostics: result.diagnostics, operations: result.operations, verdicts, load, schema: readFileSync(join(fixture, 'schema.graphql'), 'utf8') };
+    const load = async <T>(file: string) => (await import(pathToFileURL(join(out, file)).href)) as T;
+    return {
+      diagnostics: result.diagnostics,
+      operations: result.operations,
+      verdicts,
+      load,
+      schema: readFileSync(join(fixture, 'schema.graphql'), 'utf8'),
+    };
   } finally {
     compiler.close();
   }
@@ -146,8 +174,16 @@ const LISTS: Record<string, readonly string[]> = { TicketsQuery: ['Ticket'], Com
  * patched field once no mutation that writes it runs any more.
  */
 const asked = (log: RequestLog) =>
-  new Map(log.filter((entry) => entry.kind === 'query' && entry.outcome === 'network' && (entry.reason === 'mutation' || (entry.reason === 'stale' && entry.cause?.name === 'patch')))
-    .map((entry) => [entry.operation, entry.reason === 'stale' ? 'stale: patch' : entry.cause?.rule ?? '-']));
+  new Map(
+    log
+      .filter(
+        (entry) =>
+          entry.kind === 'query' &&
+          entry.outcome === 'network' &&
+          (entry.reason === 'mutation' || (entry.reason === 'stale' && entry.cause?.name === 'patch')),
+      )
+      .map((entry) => [entry.operation, entry.reason === 'stale' ? 'stale: patch' : (entry.cause?.rule ?? '-')]),
+  );
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
 
 describe('tactiql print <mutation> against the request log, for each patch scenario', () => {
@@ -155,7 +191,13 @@ describe('tactiql print <mutation> against the request log, for each patch scena
     expect(apps.document.diagnostics).toEqual([]);
     expect(apps.Graphcache.diagnostics).toEqual([]);
     // The help desk's schema, but for `run`, which only the hand-written scenarios give.
-    const strip = (sdl: string) => sdl.replace(/^#.*\n/gm, '').replace(/\(run: Int\)|, run: Int/g, '').replace(/\s*"Nothing[^"]*"\s*ping: Boolean/, '').replace(/\s+/g, ' ').trim();
+    const strip = (sdl: string) =>
+      sdl
+        .replace(/^#.*\n/gm, '')
+        .replace(/\(run: Int\)|, run: Int/g, '')
+        .replace(/\s*"Nothing[^"]*"\s*ping: Boolean/, '')
+        .replace(/\s+/g, ' ')
+        .trim();
     expect(strip(apps.document.schema)).toBe(strip(helpdeskSDL));
   });
 
@@ -174,8 +216,20 @@ describe('tactiql print <mutation> against the request log, for each patch scena
         }
         const container = window.document.createElement('div') as unknown as HTMLElement;
         const root = createRoot(container);
-        const tree = h(Provider, { value: client } as never, h(Boundary, null, h(Suspense, { fallback: h('p', null, 'Loading') },
-          ...views.map(([name, View, props]) => h('p', { key: name }, h(View as never, props))), h(Host, { key: 'host' }))));
+        const tree = h(
+          Provider,
+          { value: client } as never,
+          h(
+            Boundary,
+            null,
+            h(
+              Suspense,
+              { fallback: h('p', null, 'Loading') },
+              ...views.map(([name, View, props]) => h('p', { key: name }, h(View as never, props))),
+              h(Host, { key: 'host' }),
+            ),
+          ),
+        );
         try {
           root.render(tree);
           await until(() => expect(held.calls && !container.textContent!.includes('Loading')).toBe(true));
@@ -183,7 +237,9 @@ describe('tactiql print <mutation> against the request log, for each patch scena
           expect(before).not.toMatch(/error/);
           const log = requestLog(client);
           const call = held.calls![scenario.call]!;
-          const operation = operations.find((each) => each.kind === 'mutation' && each.name.startsWith(`calls_${scenario.call}_`))!;
+          const operation = operations.find(
+            (each) => each.kind === 'mutation' && each.name.startsWith(`calls_${scenario.call}_`),
+          )!;
           const verdicts = verdictsOf(operation);
 
           if (scenario.ends === 'fails') {
@@ -192,7 +248,8 @@ describe('tactiql print <mutation> against the request log, for each patch scena
           } else if (scenario.ends === 'twice') {
             const first = gate();
             let calls = 0;
-            server.hold = (request) => (request.operation === operation.name && calls++ === 0 ? first.promise : undefined);
+            server.hold = (request) =>
+              request.operation === operation.name && calls++ === 0 ? first.promise : undefined;
             const a = call();
             const b = call();
             first.release();
@@ -201,7 +258,10 @@ describe('tactiql print <mutation> against the request log, for each patch scena
             await call();
           }
           // Wait for what print says will be asked, then for anything else.
-          const expected = scenario.ends === 'fails' ? [] : verdicts.filter((verdict) => verdict.asked === 'yes').map((verdict) => verdict.query);
+          const expected =
+            scenario.ends === 'fails'
+              ? []
+              : verdicts.filter((verdict) => verdict.asked === 'yes').map((verdict) => verdict.query);
           await until(() => expect(expected.filter((name) => !asked(log).has(name))).toEqual([]), 3000);
           await settle();
           const sent = asked(log);
@@ -210,9 +270,19 @@ describe('tactiql print <mutation> against the request log, for each patch scena
           for (const verdict of verdicts) {
             const was = sent.has(verdict.query);
             const say = scenario.ends === 'fails' ? 'no' : verdict.asked;
-            rows.push(`${scenario.name} | ${verdict.query}: ${say}${say === 'no' || !verdict.why.length ? '' : ` (${verdict.why.join('; ')})`}`);
-            if (say === 'yes') expect(was, `${verdict.query}: print says it is asked (${verdict.why.join('; ')}); the log does not`).toBe(true);
-            if (say === 'no') expect(was, `${verdict.query}: print says it is not asked; the log says it was (${sent.get(verdict.query)})`).toBe(false);
+            rows.push(
+              `${scenario.name} | ${verdict.query}: ${say}${say === 'no' || !verdict.why.length ? '' : ` (${verdict.why.join('; ')})`}`,
+            );
+            if (say === 'yes')
+              expect(
+                was,
+                `${verdict.query}: print says it is asked (${verdict.why.join('; ')}); the log does not`,
+              ).toBe(true);
+            if (say === 'no')
+              expect(
+                was,
+                `${verdict.query}: print says it is not asked; the log says it was (${sent.get(verdict.query)})`,
+              ).toBe(false);
           }
           // No request print does not know of: every query the mutation asked is one of the project's.
           expect([...sent.keys()].filter((name) => !verdicts.some((verdict) => verdict.query === name))).toEqual([]);

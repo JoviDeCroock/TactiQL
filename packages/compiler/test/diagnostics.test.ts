@@ -1,11 +1,29 @@
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Kind, parse, visit } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, codes, formatDiagnostic, registry, resolveConfig, undocumentedCodes, type BackendName } from '../src/index.ts';
+import {
+  Compiler,
+  codes,
+  formatDiagnostic,
+  registry,
+  resolveConfig,
+  undocumentedCodes,
+  type BackendName,
+} from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
@@ -16,7 +34,8 @@ const small = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'optimis
 /** One compiler of the fixture app per backend, for every describe below that transforms its modules. */
 const appCompilers = new Map<BackendName, Promise<Compiler>>();
 const appCompiler = (backend: BackendName) => {
-  if (!appCompilers.has(backend)) appCompilers.set(backend, Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend })));
+  if (!appCompilers.has(backend))
+    appCompilers.set(backend, Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend })));
   return appCompilers.get(backend)!;
 };
 afterAll(async () => {
@@ -38,7 +57,9 @@ describe('diagnostics registry', () => {
     // `entries` spreads the registry-*.ts files into one object: a code in two of them would
     // not be a type error, and the later file's entry would replace the other without a word.
     const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'diagnostics');
-    const files = readdirSync(src).filter((name) => /^registry-\d+\.ts$/.test(name)).sort();
+    const files = readdirSync(src)
+      .filter((name) => /^registry-\d+\.ts$/.test(name))
+      .sort();
     const holder = new Map<string, string>();
     const twice: string[] = [];
     for (const name of files) {
@@ -144,16 +165,22 @@ describe('one mistake, one diagnostic', () => {
     );
     expect(diagnostic!.message).not.toContain('`let`');
     expect(diagnostic!.help).toContain('+ const idValue = idOfSlug(id);\n  + const query = startQuery();');
-    expect(compiler.check([file('cascade/numberArgument.tsx')]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1004']);
+    expect(
+      compiler.check([file('cascade/numberArgument.tsx')]).diagnostics.map((diagnostic) => diagnostic.code),
+    ).toEqual(['TACTIQL1004']);
   });
 
   it('reports data lost once, however often it is read, with the other reads as related', () => {
     // A value from useState read four times, through a nested object and a callback of map().
     const diagnostics = compiler.transform(file('cascade/context.tsx'))!.diagnostics;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['15:12 TACTIQL1001']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '15:12 TACTIQL1001',
+    ]);
     const [diagnostic] = diagnostics;
     expect(diagnostic!.message).toContain('"todo" keeps a Todo across renders (useState)');
-    expect(diagnostic!.message).toContain('It is read or set in 5 other places (listed as related), which this fixes too.');
+    expect(diagnostic!.message).toContain(
+      'It is read or set in 5 other places (listed as related), which this fixes too.',
+    );
     expect(diagnostic!.related!.map((related) => `${related.line}:${related.column} ${related.message}`)).toEqual([
       '16:39 also read here, from the same data: "todo"',
       '17:14 also read here, from the same data: "todo"',
@@ -186,16 +213,34 @@ describe.each(['typescript', 'tsrs'] as const)('one mistake, one diagnostic, at 
   });
 
   const mistakes: [string, string][] = [
-    ['OpaqueCall', 'TACTIQL1001'], ['UnknownCallbackSource', 'TACTIQL1001'], ['NullableMethodPlain', 'TACTIQL1002'], ['RequiredMethodPlain', 'TACTIQL1002'],
-    ['SpreadArguments', 'TACTIQL1003'], ['NonliteralArguments', 'TACTIQL1003'], ['CallArgument', 'TACTIQL1004'], ['ChangedArgument', 'TACTIQL1004'],
-    ['ReadInExecutor', 'TACTIQL1010'], ['SpreadExecutor', 'TACTIQL1032'], ['DynamicKey', 'TACTIQL1013'], ['RefetchPart', 'TACTIQL1066'],
-    ['ErrorsWithoutPartial', 'TACTIQL1100'], ['PageNoRead', 'TACTIQL1064'], ['AsyncPage', 'TACTIQL1063'], ['PassingPage', 'TACTIQL1062'],
-    ['SubscriptionReducer', 'TACTIQL1031'], ['DetachedFetch', 'TACTIQL1120'], ['NonlocalDefinition', 'TACTIQL1092'], ['InlineDefinition', 'TACTIQL1090'],
+    ['OpaqueCall', 'TACTIQL1001'],
+    ['UnknownCallbackSource', 'TACTIQL1001'],
+    ['NullableMethodPlain', 'TACTIQL1002'],
+    ['RequiredMethodPlain', 'TACTIQL1002'],
+    ['SpreadArguments', 'TACTIQL1003'],
+    ['NonliteralArguments', 'TACTIQL1003'],
+    ['CallArgument', 'TACTIQL1004'],
+    ['ChangedArgument', 'TACTIQL1004'],
+    ['ReadInExecutor', 'TACTIQL1010'],
+    ['SpreadExecutor', 'TACTIQL1032'],
+    ['DynamicKey', 'TACTIQL1013'],
+    ['RefetchPart', 'TACTIQL1066'],
+    ['ErrorsWithoutPartial', 'TACTIQL1100'],
+    ['PageNoRead', 'TACTIQL1064'],
+    ['AsyncPage', 'TACTIQL1063'],
+    ['PassingPage', 'TACTIQL1062'],
+    ['SubscriptionReducer', 'TACTIQL1031'],
+    ['DetachedFetch', 'TACTIQL1120'],
+    ['NonlocalDefinition', 'TACTIQL1092'],
+    ['InlineDefinition', 'TACTIQL1090'],
   ];
 
   it.each(mistakes)('%s: %s', (name, code) => {
     const path = file(`cascade/mistakes/${name}.ts`);
-    const line = readFileSync(path, 'utf8').split('\n').findIndex((text) => text.includes('// mistake')) + 1;
+    const line =
+      readFileSync(path, 'utf8')
+        .split('\n')
+        .findIndex((text) => text.includes('// mistake')) + 1;
     const diagnostics = compiler.transform(path)!.diagnostics;
     expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual([code]);
     const [diagnostic] = diagnostics;
@@ -250,28 +295,41 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
     expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual([code]);
     const [diagnostic] = diagnostics;
     expect(diagnostic!.line).toBe(13);
-    expect(readFileSync(path, 'utf8').split('\n')[12]!.slice(diagnostic!.column - 1)).toMatch(new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+    expect(
+      readFileSync(path, 'utf8')
+        .split('\n')[12]!
+        .slice(diagnostic!.column - 1),
+    ).toMatch(new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
     expect(compiler.check([path]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual([code]);
   });
 
-  it('reports a mutation call whose arguments and options are not where they go, one diagnostic each, with help for its cause', async () => {
-    const values = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend }));
-    expect(values.check([join(small, 'src', 'calls/Calls.tsx')]).diagnostics).toEqual([]);
-    const { diagnostics } = values.check([join(small, 'src', 'calls/CallErrors.tsx')]);
-    values.close();
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.title}: ${diagnostic.help!.split('\n')[0]}`)).toEqual([
-      '7:35 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass only the options to a mutation without arguments:',
-      '8:35 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass only the options to a mutation without arguments:',
-      '9:63 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass the arguments object, then one options object:',
-      '10:31 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass the options second, after the arguments:',
-      '11:43 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
-      '12:48 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
-      '13:48 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
-    ]);
-    expect(diagnostics[0]!.message).toContain('clearCompleted({ optimistic: ... })');
-    expect(diagnostics[5]!.message).toContain('optimistc for optimistic?');
-    expect(diagnostics[6]!.message).toContain('optimsitc for optimistic?');
-  }, compileLimit(1)); // it starts a compiler of its own
+  it(
+    'reports a mutation call whose arguments and options are not where they go, one diagnostic each, with help for its cause',
+    async () => {
+      const values = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend }));
+      expect(values.check([join(small, 'src', 'calls/Calls.tsx')]).diagnostics).toEqual([]);
+      const { diagnostics } = values.check([join(small, 'src', 'calls/CallErrors.tsx')]);
+      values.close();
+      expect(
+        diagnostics.map(
+          (diagnostic) =>
+            `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.title}: ${diagnostic.help!.split('\n')[0]}`,
+        ),
+      ).toEqual([
+        '7:35 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass only the options to a mutation without arguments:',
+        '8:35 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass only the options to a mutation without arguments:',
+        '9:63 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass the arguments object, then one options object:',
+        '10:31 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass the options second, after the arguments:',
+        '11:43 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
+        '12:48 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
+        '13:48 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
+      ]);
+      expect(diagnostics[0]!.message).toContain('clearCompleted({ optimistic: ... })');
+      expect(diagnostics[5]!.message).toContain('optimistc for optimistic?');
+      expect(diagnostics[6]!.message).toContain('optimsitc for optimistic?');
+    },
+    compileLimit(1),
+  ); // it starts a compiler of its own
 
   it('names every option that options of type any may hide', () => {
     const [diagnostic] = compiler.transform(file('executors/review/Diagnostic19.tsx'))!.diagnostics;
@@ -281,69 +339,91 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
   it('reads a computed name typed as one option name as that option', () => {
     const removed = compiler.check([file('executors/review/Diagnostic12.tsx')]);
     expect(removed.diagnostics).toEqual([]);
-    expect(removed.operations.find((operation) => operation.name === 'Diagnostic12_deleteTodoMutation')!.entities).toEqual({ Todo: { keys: ['id'], fields: [] } });
+    expect(
+      removed.operations.find((operation) => operation.name === 'Diagnostic12_deleteTodoMutation')!.entities,
+    ).toEqual({ Todo: { keys: ['id'], fields: [] } });
     const inserted = compiler.transform(file('executors/review/Diagnostic15.tsx'))!;
     expect(inserted.diagnostics).toEqual([]);
-    expect(inserted.code).toContain(`{ [props.insertName]: { into: { parent: null, key: "todos_40b2a072", type: "Todo", args: {"limit":10} }, value: { id, text: 'a', done: false, author: null, comments: [] } } }`);
+    expect(inserted.code).toContain(
+      `{ [props.insertName]: { into: { parent: null, key: "todos_40b2a072", type: "Todo", args: {"limit":10} }, value: { id, text: 'a', done: false, author: null, comments: [] } } }`,
+    );
   });
 });
 
 describe('help written for the site', () => {
-  it('names the import of the type to write, wraps the stored field with its own arguments, and gives one example in help and recipe', { timeout: compileLimit(5) }, async () => {
-    const project = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-site-help-')));
-    try {
-      writeFileSync(join(project, 'schema.graphql'), readFileSync(join(root, 'schema.graphql')));
-      writeFileSync(join(project, 'tsconfig.json'), readFileSync(join(root, 'tsconfig.json')));
-      mkdirSync(join(project, 'src', 'screens'), { recursive: true });
-      copyFileSync(runtimeStub, join(project, 'src', 'runtime.d.ts'));
-      writeFileSync(join(project, 'src', 'screens', 'list.ts'), [
-        "import { startMutation, startQuery } from '../graphql';",
-        '',
-        'const pageSize = (count: string) => Number(count) * 10;',
-        '',
-        'function textOf(todo: any) {',
-        '  return todo.text;',
-        '}',
-        '',
-        'export function useList(count: string) {',
-        '  const mutation = startMutation();',
-        '  const add = mutation.addTodo;',
-        '  return [add, startQuery().todos({ limit: pageSize(count) }).map((todo) => textOf(todo))];',
-        '}',
-        '',
-      ].join('\n'));
-      const compiler = await Compiler.create(resolveConfig({ root: project, schema: 'schema.graphql', backend: 'typescript' }));
+  it(
+    'names the import of the type to write, wraps the stored field with its own arguments, and gives one example in help and recipe',
+    { timeout: compileLimit(5) },
+    async () => {
+      const project = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-site-help-')));
       try {
-        const diagnostics = compiler.check().diagnostics;
-        const of = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!;
-        expect(diagnostics.map((diagnostic) => diagnostic.code).sort()).toEqual(['TACTIQL1004', 'TACTIQL1010', 'TACTIQL1160']);
-        // TACTIQL1160: the type to write, and where it is imported from, from this module.
-        expect(of('TACTIQL1160').message).toContain('Type "todo" as Todo (import type { Todo } from \'../graphql\').');
-        // TACTIQL1010: the stored field as a function with its required arguments (done has a default).
-        expect(of('TACTIQL1010').example).toEqual({ before: 'const add = mutation.addTodo;', after: 'const add = (text: string) => mutation.addTodo({ text });' });
-        expect(of('TACTIQL1010').help).toBe(
-          'Call the field where it is used; wrap the call in a function to pass it around:\n' +
-            '  - const add = mutation.addTodo;\n  + const add = (text: string) => mutation.addTodo({ text });',
+        writeFileSync(join(project, 'schema.graphql'), readFileSync(join(root, 'schema.graphql')));
+        writeFileSync(join(project, 'tsconfig.json'), readFileSync(join(root, 'tsconfig.json')));
+        mkdirSync(join(project, 'src', 'screens'), { recursive: true });
+        copyFileSync(runtimeStub, join(project, 'src', 'runtime.d.ts'));
+        writeFileSync(
+          join(project, 'src', 'screens', 'list.ts'),
+          [
+            "import { startMutation, startQuery } from '../graphql';",
+            '',
+            'const pageSize = (count: string) => Number(count) * 10;',
+            '',
+            'function textOf(todo: any) {',
+            '  return todo.text;',
+            '}',
+            '',
+            'export function useList(count: string) {',
+            '  const mutation = startMutation();',
+            '  const add = mutation.addTodo;',
+            '  return [add, startQuery().todos({ limit: pageSize(count) }).map((todo) => textOf(todo))];',
+            '}',
+            '',
+          ].join('\n'),
         );
-        // TACTIQL1004: the value named after the argument, passed by shorthand; the same example in help and recipe.
-        expect(of('TACTIQL1004').example).toEqual({
-          before: 'const query = startQuery();\n... { limit: pageSize(count) } ...',
-          after: 'const limit = pageSize(count);\nconst query = startQuery();\n... { limit } ...',
-          note: 'When it needs data of this query, read that in a child component with a query of its own, and pass it as a prop.',
-        });
-        expect(of('TACTIQL1004').help).toBe(
-          'Compute the value before the query starts, and pass the result:\n' +
-            '  - const query = startQuery();\n  - ... { limit: pageSize(count) } ...\n' +
-            '  + const limit = pageSize(count);\n  + const query = startQuery();\n  + ... { limit } ...\n' +
-            'When it needs data of this query, read that in a child component with a query of its own, and pass it as a prop.',
+        const compiler = await Compiler.create(
+          resolveConfig({ root: project, schema: 'schema.graphql', backend: 'typescript' }),
         );
+        try {
+          const diagnostics = compiler.check().diagnostics;
+          const of = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!;
+          expect(diagnostics.map((diagnostic) => diagnostic.code).sort()).toEqual([
+            'TACTIQL1004',
+            'TACTIQL1010',
+            'TACTIQL1160',
+          ]);
+          // TACTIQL1160: the type to write, and where it is imported from, from this module.
+          expect(of('TACTIQL1160').message).toContain(
+            'Type "todo" as Todo (import type { Todo } from \'../graphql\').',
+          );
+          // TACTIQL1010: the stored field as a function with its required arguments (done has a default).
+          expect(of('TACTIQL1010').example).toEqual({
+            before: 'const add = mutation.addTodo;',
+            after: 'const add = (text: string) => mutation.addTodo({ text });',
+          });
+          expect(of('TACTIQL1010').help).toBe(
+            'Call the field where it is used; wrap the call in a function to pass it around:\n' +
+              '  - const add = mutation.addTodo;\n  + const add = (text: string) => mutation.addTodo({ text });',
+          );
+          // TACTIQL1004: the value named after the argument, passed by shorthand; the same example in help and recipe.
+          expect(of('TACTIQL1004').example).toEqual({
+            before: 'const query = startQuery();\n... { limit: pageSize(count) } ...',
+            after: 'const limit = pageSize(count);\nconst query = startQuery();\n... { limit } ...',
+            note: 'When it needs data of this query, read that in a child component with a query of its own, and pass it as a prop.',
+          });
+          expect(of('TACTIQL1004').help).toBe(
+            'Compute the value before the query starts, and pass the result:\n' +
+              '  - const query = startQuery();\n  - ... { limit: pageSize(count) } ...\n' +
+              '  + const limit = pageSize(count);\n  + const query = startQuery();\n  + ... { limit } ...\n' +
+              'When it needs data of this query, read that in a child component with a query of its own, and pass it as a prop.',
+          );
+        } finally {
+          compiler.close();
+        }
       } finally {
-        compiler.close();
+        rmSync(project, { recursive: true, force: true });
       }
-    } finally {
-      rmSync(project, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 });
 
 describe('an invalid document', () => {
@@ -359,9 +439,12 @@ describe('an invalid document', () => {
       writeFileSync(join(project, 'tsconfig.json'), readFileSync(join(root, 'tsconfig.json')));
       mkdirSync(join(project, 'src'));
       copyFileSync(runtimeStub, join(project, 'src', 'runtime.d.ts'));
-      const source = "import { startQuery } from './graphql';\n\nexport function Sizes() {\n  return startQuery().attachments.map((attachment) => attachment.size);\n}\n";
+      const source =
+        "import { startQuery } from './graphql';\n\nexport function Sizes() {\n  return startQuery().attachments.map((attachment) => attachment.size);\n}\n";
       writeFileSync(join(project, 'src', 'sizes.ts'), source);
-      const compiler = await Compiler.create(resolveConfig({ root: project, schema: 'schema.graphql', backend: 'typescript' }));
+      const compiler = await Compiler.create(
+        resolveConfig({ root: project, schema: 'schema.graphql', backend: 'typescript' }),
+      );
       try {
         const [diagnostic, ...rest] = compiler.check().diagnostics;
         expect(rest).toEqual([]);
@@ -394,7 +477,9 @@ const inlineFields = (document: string, field: string) => {
       if (node.name.value !== field) return;
       for (const selection of node.selectionSet?.selections ?? []) {
         if (selection.kind !== Kind.INLINE_FRAGMENT) continue;
-        found[selection.typeCondition!.name.value] = selection.selectionSet.selections.flatMap((each) => (each.kind === Kind.FIELD ? [each.name.value] : []));
+        found[selection.typeCondition!.name.value] = selection.selectionSet.selections.flatMap((each) =>
+          each.kind === Kind.FIELD ? [each.name.value] : [],
+        );
       }
     },
   });
@@ -409,11 +494,14 @@ describe('abstract payloads', () => {
   beforeAll(() => {
     project = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-abstract-')));
     cpSync(root, project, { recursive: true });
-    const schema = readFileSync(join(project, 'schema.graphql'), 'utf8') +
+    const schema =
+      readFileSync(join(project, 'schema.graphql'), 'utf8') +
       '\nextend type Mutation { saveAbstract(id: ID!): AbstractPayload! }\n' +
       'type AbstractPayload { node: Node, result: SearchResult, nodes: [Node!]! }\n';
     writeFileSync(join(project, 'schema.graphql'), schema);
-    writeFileSync(join(project, 'src', 'executors', 'abstractPayload.tsx'), `import { startMutation, startQuery } from '../graphql';
+    writeFileSync(
+      join(project, 'src', 'executors', 'abstractPayload.tsx'),
+      `import { startMutation, startQuery } from '../graphql';
 
 // Nothing read from the payload: the keyed objects of its interface and union fields are selected.
 export function Payload({ id }: { id: string }) {
@@ -431,21 +519,33 @@ export function Shared({ id }: { id: string }) {
     if (result?.__typename === 'Comment') return result.body;
   }];
 }
-`);
+`,
+    );
   });
   afterAll(() => rmSync(project, { recursive: true, force: true }));
 
   // With Graphcache, the result carries for other queries what any query reads of a type; with
   // urql's document cache, only what spares a query a request.
-  it.each([['shared', false], ['own', false], ['shared', true]] as const)('compile with mutationResults: %s (Graphcache: %s)', async (mutationResults, graphcache) => {
-    const compiler = await Compiler.create(resolveConfig({ root: project, schema: 'schema.graphql', backend, mutationResults, graphcache }));
+  it.each([
+    ['shared', false],
+    ['own', false],
+    ['shared', true],
+  ] as const)('compile with mutationResults: %s (Graphcache: %s)', async (mutationResults, graphcache) => {
+    const compiler = await Compiler.create(
+      resolveConfig({ root: project, schema: 'schema.graphql', backend, mutationResults, graphcache }),
+    );
     try {
       const { diagnostics, operations } = compiler.check();
       expect(diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL2003')).toEqual([]);
       expect(operations.filter((operation) => operation.kind === 'mutation').length).toBeGreaterThan(20);
-      const payload = operations.find((operation) => operation.name === 'abstractPayload_Payload_saveAbstractMutation')!.document;
+      const payload = operations.find(
+        (operation) => operation.name === 'abstractPayload_Payload_saveAbstractMutation',
+      )!.document;
       // The union's members have no key fields in common: each is selected with its own.
-      expect(inlineFields(payload, 'result')).toMatchObject({ Todo: expect.arrayContaining(['id']), User: expect.arrayContaining(['id']) });
+      expect(inlineFields(payload, 'result')).toMatchObject({
+        Todo: expect.arrayContaining(['id']),
+        User: expect.arrayContaining(['id']),
+      });
       const pin = operations.find((operation) => operation.name === 'abstractPayload_Shared_pinMutation')!.document;
       // Carried for other queries on both members, author would be one response key of two types: it is left out. With
       // the document cache only the Todo carries it (a query holds the todo by its id and reads its author; none a comment).

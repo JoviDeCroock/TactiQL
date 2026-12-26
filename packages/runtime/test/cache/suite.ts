@@ -17,7 +17,22 @@ import { mirroredBindings } from '../mirror.ts';
 import { createServer, show, watchdog } from '../optimistic.ts';
 import type { Bindings, View } from '../scenarios.ts';
 import { afterPatches } from './after-patches.ts';
-import { authorsQuery, boundedQuery, changed, type Connection, FEED_TEST, feedQuery, feedRuled, firstQuery, mirrorFeed, type Mutate, type Subscribe, type Todo, todoQuery, todosQuery } from './artifacts.ts';
+import {
+  authorsQuery,
+  boundedQuery,
+  changed,
+  type Connection,
+  FEED_TEST,
+  feedQuery,
+  feedRuled,
+  firstQuery,
+  mirrorFeed,
+  type Mutate,
+  type Subscribe,
+  type Todo,
+  todoQuery,
+  todosQuery,
+} from './artifacts.ts';
 import { subscriptionEvents } from './events.ts';
 import { insertsAndRemoves } from './inserts-and-removes.ts';
 import { pendingMutations } from './pending-mutations.ts';
@@ -31,7 +46,11 @@ import { settling } from './settling.ts';
  * `direction: 'previous'` runs the feed's tests again as a `{ previous }` feed over the mirrored
  * list, case for case (see mirror.ts): what it shows, read the other way, is what the forward feed shows.
  */
-export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { startSubscription: unknown }, direction: 'next' | 'previous' = 'next'): void {
+export function cacheScenarios(
+  view: Omit<View, 'reset'>,
+  forward: Bindings & { startSubscription: unknown },
+  direction: 'next' | 'previous' = 'next',
+): void {
   const suite = createCacheSuite(view, forward, direction);
   results(suite);
   insertsAndRemoves(suite);
@@ -46,36 +65,52 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
 }
 
 /** The components, what they saw and the helpers the parts share, with the hooks that unmount the view and watch the event loop after each test. */
-function createCacheSuite(view: Omit<View, 'reset'>, forward: Bindings & { startSubscription: unknown }, direction: 'next' | 'previous' = 'next') {
+function createCacheSuite(
+  view: Omit<View, 'reset'>,
+  forward: Bindings & { startSubscription: unknown },
+  direction: 'next' | 'previous' = 'next',
+) {
   const { h, Suspense, Boundary } = view;
   const mirrored = direction === 'previous';
   const bindings = mirrored ? mirroredBindings(forward, mirrorFeed) : forward;
   // Inside a group of feed tests (a describe whose body names the feed), every test runs.
   let feedGroup = false;
   const mirroredIt = (skip: boolean) => (name: string, fn: () => unknown, timeout?: number) => {
-    if (feedGroup || FEED_TEST.test(String(fn))) vitestIt.skipIf(skip)(`${name} (a { previous } feed)`, fn as () => Promise<void>, timeout);
+    if (feedGroup || FEED_TEST.test(String(fn)))
+      vitestIt.skipIf(skip)(`${name} (a { previous } feed)`, fn as () => Promise<void>, timeout);
   };
   const it = (mirrored ? Object.assign(mirroredIt(false), { skipIf: mirroredIt }) : vitestIt) as typeof vitestIt;
-  const describe = (mirrored
-    ? (name: string, fn: () => void) => {
-        if (!FEED_TEST.test(String(fn))) return;
-        vitestDescribe(name, () => {
-          feedGroup = true;
-          try {
-            fn();
-          } finally {
-            feedGroup = false;
-          }
-        });
-      }
-    : vitestDescribe) as typeof vitestDescribe;
+  const describe = (
+    mirrored
+      ? (name: string, fn: () => void) => {
+          if (!FEED_TEST.test(String(fn))) return;
+          vitestDescribe(name, () => {
+            feedGroup = true;
+            try {
+              fn();
+            } finally {
+              feedGroup = false;
+            }
+          });
+        }
+      : vitestDescribe
+  ) as typeof vitestDescribe;
   const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object) => { todos: Todo[] };
-  const startPages = bindings.startPages as <T>(artifact: OperationArtifact, variables: PageVariables, page: PageCallback, next: NextCallback) => Pages<T>;
+  const startPages = bindings.startPages as <T>(
+    artifact: OperationArtifact,
+    variables: PageVariables,
+    page: PageCallback,
+    next: NextCallback,
+  ) => Pages<T>;
   const startMutation = bindings.startMutation as () => Mutate;
   const startSubscription = bindings.startSubscription as () => Subscribe;
 
   const app = (client: Client, children: unknown[]) =>
-    h(bindings.Provider, { value: client }, h(Boundary, null, h(Suspense, { fallback: h('p', null, 'Loading') }, ...children)));
+    h(
+      bindings.Provider,
+      { value: client },
+      h(Boundary, null, h(Suspense, { fallback: h('p', null, 'Loading') }, ...children)),
+    );
 
   const seen = {
     texts: [] as string[],
@@ -102,7 +137,8 @@ function createCacheSuite(view: Omit<View, 'reset'>, forward: Bindings & { start
       typeof ruled === 'object' ? ruled : ruled ? feedRuled : feedQuery,
       (after: string | null = null) => [{ first: 2, after }, after],
       (data: unknown) => (data as { todoPages: Connection }).todoPages,
-      (page: unknown) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : undefined),
+      (page: unknown) =>
+        (page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : undefined,
       ...(stableUnder ? [{ stableUnder }] : []),
     );
     seen.feed = feed;
@@ -123,7 +159,9 @@ function createCacheSuite(view: Omit<View, 'reset'>, forward: Bindings & { start
     return h('p', null, `list ${show(data.todos)}`);
   }
   function Authors() {
-    const data = startQuery(authorsQuery, { limit: run }) as unknown as { todos: (Todo & { author: { name: string } | null })[] };
+    const data = startQuery(authorsQuery, { limit: run }) as unknown as {
+      todos: (Todo & { author: { name: string } | null })[];
+    };
     return h('p', null, data.todos.map((todo) => `${todo.id}:${todo.author?.name ?? '-'}`).join(' '));
   }
   function Mutator() {
@@ -135,7 +173,9 @@ function createCacheSuite(view: Omit<View, 'reset'>, forward: Bindings & { start
     return h('p', null, `detail ${data.todo ? show([data.todo]) : 'gone'}`);
   }
   function Events({ refetch }: { refetch?: string[] }) {
-    const event = startSubscription()(changed, 'todoChanged', {}, undefined, refetch ? { refetch } : undefined) as Todo | undefined;
+    const event = startSubscription()(changed, 'todoChanged', {}, undefined, refetch ? { refetch } : undefined) as
+      | Todo
+      | undefined;
     return h('p', null, `event ${event ? show([event]) : '-'}`);
   }
 
@@ -162,13 +202,46 @@ function createCacheSuite(view: Omit<View, 'reset'>, forward: Bindings & { start
   const after = (server: ReturnType<typeof createServer>, operation: string, answered: number) =>
     server.requests.filter((request) => request.operation === operation && request.after >= answered);
   const ALL = 't1:o t2:o t3:o t4:o t5:o';
-  const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+  const caches = [
+    ['document cache', () => cacheExchange],
+    ['Graphcache', () => graphcache()],
+  ] as const;
   return {
-    view, forward, h, mirrored, bindings, it, describe, startQuery, startPages, startMutation, startSubscription, app,
-    seen, Todos, First, Feed, Bounded, List, Authors, Mutator, Detail, Events, start, text, list, plain, after, ALL,
+    view,
+    forward,
+    h,
+    mirrored,
+    bindings,
+    it,
+    describe,
+    startQuery,
+    startPages,
+    startMutation,
+    startSubscription,
+    app,
+    seen,
+    Todos,
+    First,
+    Feed,
+    Bounded,
+    List,
+    Authors,
+    Mutator,
+    Detail,
+    Events,
+    start,
+    text,
+    list,
+    plain,
+    after,
+    ALL,
     caches,
-    get run() { return run; },
-    set run(value) { run = value; },
+    get run() {
+      return run;
+    },
+    set run(value) {
+      run = value;
+    },
   };
 }
 

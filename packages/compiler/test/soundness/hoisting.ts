@@ -25,7 +25,8 @@ export function hoisting(suite: Suite): void {
         }
         try {
           const { value } = await runCode(result.code!, 'Run');
-          if (JSON.stringify(value) !== JSON.stringify(cell.expected)) problems.push(`${cell.id}: reads ${JSON.stringify(value)}, the source ${JSON.stringify(cell.expected)}`);
+          if (JSON.stringify(value) !== JSON.stringify(cell.expected))
+            problems.push(`${cell.id}: reads ${JSON.stringify(value)}, the source ${JSON.stringify(cell.expected)}`);
         } catch (error) {
           problems.push(`${cell.id}: throws when run: ${(error as Error).message}`);
         }
@@ -54,7 +55,9 @@ export function hoisting(suite: Suite): void {
     expect((await run('guards.ts', 'TypeGuardExit', undefined)).value).toBeNull();
     expect((await run('guards.ts', 'TypeGuardExit', { on: true })).value).toBe('user 0');
     // Operands keep their order, made optional where the source relies on narrowing.
-    const order = compile('guards.ts').operations.find((operation) => operation.name === 'soundness_guards_OperandOrderQuery')!;
+    const order = compile('guards.ts').operations.find(
+      (operation) => operation.name === 'soundness_guards_OperandOrderQuery',
+    )!;
     expect(order.variables.map((variable) => variable.expr)).toEqual([
       '!!(p.opts) && !!(p.opts.size > 0)',
       '!!(p.opts) && !!(p.opts.size > 0) ? p.opts?.size : 0',
@@ -63,7 +66,9 @@ export function hoisting(suite: Suite): void {
 
   it('evaluates hoisted values that can throw only where the guards of their read hold', async () => {
     expect((await run('throwing.ts', 'Divided', false, 0n)).value).toBe(false);
-    expect((await run('throwing.ts', 'Divided', true, 1n)).sent).toEqual([{ operation: 'throwing_DividedQuery', variables: { limit: 1, on: true } }]);
+    expect((await run('throwing.ts', 'Divided', true, 1n)).sent).toEqual([
+      { operation: 'throwing_DividedQuery', variables: { limit: 1, on: true } },
+    ]);
     expect((await run('throwing.ts', 'Fallback', 5, 0n)).value).toBe(5);
     expect((await run('throwing.ts', 'Fallback', undefined, 1n)).value).toBe(1);
     expect((await run('throwing.ts', 'KeyIn', { o: 1 })).value).toBe(false);
@@ -74,15 +79,25 @@ export function hoisting(suite: Suite): void {
     expect((await run('throwing.ts', 'Passed', true, 1n)).value).toBe('avatar-1');
     // Where the guards cannot be evaluated as the query starts: a loop, a call, `try`,
     // an exit that is not an `if` of its own.
-    expect(errors('throwingErrors.ts')).toEqual(['8:29 TACTIQL1015', '20:41 TACTIQL1015', '28:29 TACTIQL1015', '40:27 TACTIQL1015']);
-    expect(compile('throwingErrors.ts').diagnostics[0]!.message).toContain('whether it runs depends on "for (const on of [false])"');
+    expect(errors('throwingErrors.ts')).toEqual([
+      '8:29 TACTIQL1015',
+      '20:41 TACTIQL1015',
+      '28:29 TACTIQL1015',
+      '40:27 TACTIQL1015',
+    ]);
+    expect(compile('throwingErrors.ts').diagnostics[0]!.message).toContain(
+      'whether it runs depends on "for (const on of [false])"',
+    );
   });
 
   it('keeps a hoisted value that can throw behind its guards and the calls before it, however it is written', async () => {
     // A symbol interpolated in a template: through a dot, a literal key, a conditional,
     // `??`, `&&`, a comma, a nested template. Behind the typeof guard, none throws.
     for (const form of ['Dot', 'Bracket', 'Conditional', 'Nullish', 'Or', 'Comma', 'Nested']) {
-      expect([form, (await run('throwingSyntax.ts', `Template${form}`, { x: Symbol('s') }, true)).value]).toEqual([form, false]);
+      expect([form, (await run('throwingSyntax.ts', `Template${form}`, { x: Symbol('s') }, true)).value]).toEqual([
+        form,
+        false,
+      ]);
       expect([form, (await run('throwingSyntax.ts', `Template${form}`, { x: 'ab' }, true)).value]).toEqual([form, 2]);
     }
     // A bigint operator with a literal on the right that cannot throw needs no guard.
@@ -119,8 +134,16 @@ export function hoisting(suite: Suite): void {
       'tactiql: "todos" is read from the data of verify_OutOfSightQuery with limit = 2, but verify_OutOfSightQuery was started with $n = 1 for it',
     );
     let reads = 0;
-    await expect(run('verify.ts', 'Getter', { get n() { return ++reads; } })).rejects.toThrow(stale);
-    await expect(run('verify.ts', 'Nested', { done: false }, touch)).rejects.toThrow('with filter.done = true, but verify_NestedQuery was started with $done = false');
+    await expect(
+      run('verify.ts', 'Getter', {
+        get n() {
+          return ++reads;
+        },
+      }),
+    ).rejects.toThrow(stale);
+    await expect(run('verify.ts', 'Nested', { done: false }, touch)).rejects.toThrow(
+      'with filter.done = true, but verify_NestedQuery was started with $done = false',
+    );
     await expect(run('verify.ts', 'AfterMutation', { n: 1 }, touch)).rejects.toThrow(
       'with first = 2, but the mutation verify_AfterMutation_addTodoMutation was sent with $n = 1 for it',
     );
@@ -150,7 +173,13 @@ export function hoisting(suite: Suite): void {
     // A guard that changed where the compiler cannot see: the field is not in the response,
     // and the message says why.
     let shown = 0;
-    await expect(run('verify.ts', 'GuardedGetter', { get show() { return shown++ > 0; } })).rejects.toThrow(
+    await expect(
+      run('verify.ts', 'GuardedGetter', {
+        get show() {
+          return shown++ > 0;
+        },
+      }),
+    ).rejects.toThrow(
       /selects it only under a condition, and verify_GuardedGetterQuery was started with \$\w+ = false/,
     );
     // A function the compiler cannot see is handed what the guard reads: the guard is widened.
@@ -167,8 +196,9 @@ export function hoisting(suite: Suite): void {
     // Without the option the compiled read is the plain key, and the documents are the same.
     expect(compile('verify.ts').code).not.toContain('$tactiqlVerify(');
     expect(compile('verify.ts', true).code).toContain('q[$tactiqlVerify(q, "todos_');
-    expect(compile('verify.ts', true).operations.map((operation) => [operation.id, operation.document]))
-      .toEqual(compile('verify.ts').operations.map((operation) => [operation.id, operation.document]));
+    expect(compile('verify.ts', true).operations.map((operation) => [operation.id, operation.document])).toEqual(
+      compile('verify.ts').operations.map((operation) => [operation.id, operation.document]),
+    );
   });
 
   it('follows elements through built-ins that box them again, and copies', async () => {
@@ -180,9 +210,17 @@ export function hoisting(suite: Suite): void {
       ['SetIteration', [], ['todo 1', 'todo 2', 'todo 3']],
       ['Entries', [], ['todo 1', [false, true, false], ['u1', 'u2', 'u3']]],
       ['Cloned', [], ['todo 1', 'todo 2', 'todo 3']],
-      ['GroupedFromEntries', [], [['OPEN', ['user 1', 'user 3']], ['DONE', ['user 2']]]],
+      [
+        'GroupedFromEntries',
+        [],
+        [
+          ['OPEN', ['user 1', 'user 3']],
+          ['DONE', ['user 2']],
+        ],
+      ],
     ];
-    for (const [fn, args, value] of table) expect([fn, (await run('reboxed.ts', fn, ...args)).value]).toEqual([fn, value]);
+    for (const [fn, args, value] of table)
+      expect([fn, (await run('reboxed.ts', fn, ...args)).value]).toEqual([fn, value]);
   });
 
   it('widens a guard across a call that runs, or is handed, a function whose code is out of sight, and only there', async () => {
@@ -202,14 +240,18 @@ export function hoisting(suite: Suite): void {
     const kept = names.filter((name) => name.startsWith('Kept'));
     expect(kept).toHaveLength(7);
     for (const name of kept) {
-      expect([name, operations[`hiddenCalls_${name}Query`]]).toEqual([name, expect.stringContaining('viewer @include(if: $on)')]);
+      expect([name, operations[`hiddenCalls_${name}Query`]]).toEqual([
+        name,
+        expect.stringContaining('viewer @include(if: $on)'),
+      ]);
       const p = { on: false };
       expect([name, (await run('hiddenCalls.ts', name, p, () => ((p.on = true), 0))).value]).toEqual([name, null]);
     }
     // `using` and `await using` run `Symbol.dispose` where the block ends (compiled only: Node 22 does not run `using`).
     const using = documents('hiddenUsing.ts');
     expect(exported('hiddenUsing.ts')).toHaveLength(3);
-    for (const name of exported('hiddenUsing.ts')) expect([name, using[`hiddenUsing_${name}Query`]]).toEqual([name, expect.not.stringContaining('@include')]);
+    for (const name of exported('hiddenUsing.ts'))
+      expect([name, using[`hiddenUsing_${name}Query`]]).toEqual([name, expect.not.stringContaining('@include')]);
   });
 
   it('reads a non-null field whose arguments are optional as a plain property, without arguments', async () => {
@@ -220,7 +262,12 @@ export function hoisting(suite: Suite): void {
   });
 
   it('runs a component on a fixture of mock(): aliased reads answered from the field, with the arguments passed', async () => {
-    type Todo = { text: string; comments: (args: { first?: number }) => { body: string }[]; note: unknown; author: unknown };
+    type Todo = {
+      text: string;
+      comments: (args: { first?: number }) => { body: string }[];
+      note: unknown;
+      author: unknown;
+    };
     const seen: unknown[] = [];
     const todo = mock<Todo>({
       text: 'Write tests',
@@ -229,7 +276,12 @@ export function hoisting(suite: Suite): void {
       author: { avatar: (args: { size: number }) => `/avatar-${args.size}.png` },
       note: (args: unknown) => (seen.push(args), 'Notitie'),
     });
-    expect((await run('fixtures.ts', 'Card', todo, 32)).value).toEqual(['Write tests', ['Soon'], '/avatar-32.png', 'Notitie']);
+    expect((await run('fixtures.ts', 'Card', todo, 32)).value).toEqual([
+      'Write tests',
+      ['Soon'],
+      '/avatar-32.png',
+      'Notitie',
+    ]);
     expect(seen).toEqual([{ locale: 'nl' }]);
     // A field the fixture lacks throws, naming it.
     await expect(run('fixtures.ts', 'Card', mock<Todo>({ text: 'x', comments: [] }), 1)).rejects.toThrow(
@@ -270,7 +322,7 @@ export function hoisting(suite: Suite): void {
     }
   });
 
-  it('starts the query with the child\'s literal default where a value every query computes is undefined, at every level', async () => {
+  it("starts the query with the child's literal default where a value every query computes is undefined, at every level", async () => {
     const rows = async (fn: string, settings: Record<string, unknown>) => {
       const { value, sent } = await run('passedDefaults.ts', fn, settings);
       return [value, sent.map((each) => each.variables)];
@@ -307,13 +359,15 @@ export function hoisting(suite: Suite): void {
     await expect(run('verifyExact.ts', 'Receivers', { id: null, first: 1 }, touch)).rejects.toThrow(stale);
     // A read inside another read's computed key or callback keeps its check.
     expect((await run('verifyExact.ts', 'NestedKey', { n: 1, m: 2 }, () => {}, [])).value).toBe(1);
-    await expect(run('verifyExact.ts', 'NestedKey', { n: 1, m: 2 }, (o: { n: number }) => void o.n++, [])).rejects.toThrow(
-      'with limit = 2, but verifyExact_NestedKeyQuery was started with $n = 1 for it',
-    );
+    await expect(
+      run('verifyExact.ts', 'NestedKey', { n: 1, m: 2 }, (o: { n: number }) => void o.n++, []),
+    ).rejects.toThrow('with limit = 2, but verifyExact_NestedKeyQuery was started with $n = 1 for it');
     await expect(run('verifyExact.ts', 'NestedCallback', { n: 1 }, touch)).rejects.toThrow(stale);
     // An input object changed in place is compared with what was sent.
     expect((await run('verifyExact.ts', 'InPlace', { done: false }, () => {})).value).toBe(3);
-    await expect(run('verifyExact.ts', 'InPlace', { done: false }, (filter: { done: boolean }) => void (filter.done = true))).rejects.toThrow(
+    await expect(
+      run('verifyExact.ts', 'InPlace', { done: false }, (filter: { done: boolean }) => void (filter.done = true)),
+    ).rejects.toThrow(
       'with filter = {"done":true}, but verifyExact_InPlaceQuery was started with $filter = {"done":false} for it',
     );
     // Values as they are sent.
@@ -328,7 +382,9 @@ export function hoisting(suite: Suite): void {
     const names = compile('verifyNames.ts', true).code!;
     expect(names).toContain('import { verifyArguments as $tactiqlVerify$1 }');
     expect(names).toContain('let $tactiqlReceiver$1;const $tactiql_verifyNames_CollidesQuery$1 = ');
-    expect(names).toContain('($tactiql_param$1: string | null = null) => [{ after: $tactiql_param$1 }, $tactiql_param$1]');
+    expect(names).toContain(
+      '($tactiql_param$1: string | null = null) => [{ after: $tactiql_param$1 }, $tactiql_param$1]',
+    );
     // Spelled with Unicode escapes, they are the same names.
     expect((await run('verifyEscapedNames.ts', 'Escaped')).value).toBe(1 + 40 + 1);
     const escaped = compile('verifyEscapedNames.ts', true).code!;
@@ -338,6 +394,8 @@ export function hoisting(suite: Suite): void {
 
   it('runs a getter that may throw before the read like a call that may', async () => {
     expect(errors('throwingGetterErrors.ts')).toEqual(['15:27 TACTIQL1015']);
-    expect(compile('throwingGetterErrors.ts').diagnostics[0]!.message).toContain('whether it runs depends on "void o.check;"');
+    expect(compile('throwingGetterErrors.ts').diagnostics[0]!.message).toContain(
+      'whether it runs depends on "void o.check;"',
+    );
   });
 }

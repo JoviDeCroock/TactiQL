@@ -16,7 +16,8 @@ export function polling(suite: ScenariosSuite): void {
   // mutation, the list kept on screen meanwhile, each object once; never while `loadMore()`
   // or a refresh runs; a failure in `feed.error`, the next tick asking again; only while shown.
   for (const cacheName of ['document cache', 'Graphcache', 'without a cache'] as const) {
-    const clientOf = (server: ReturnType<typeof createServer>) => server.client(cacheName === 'Graphcache' ? graphcache() : cacheName === 'document cache');
+    const clientOf = (server: ReturnType<typeof createServer>) =>
+      server.client(cacheName === 'Graphcache' ? graphcache() : cacheName === 'document cache');
     function Polled({ interval }: { interval: number }) {
       const feed = startPages<Todo[]>(
         listQuery,
@@ -26,11 +27,15 @@ export function polling(suite: ScenariosSuite): void {
         { pollInterval: interval },
       );
       seen.feed = feed as Pages<unknown>;
-      const text = feed.pages.flat().map((todo) => todo.text).join(',');
+      const text = feed.pages
+        .flat()
+        .map((todo) => todo.text)
+        .join(',');
       seen.renders.push(text.split(','));
       return h('p', null, `${text}${feed.error ? ' !' : ''}`);
     }
-    const offsets = (server: ReturnType<typeof createServer>, from: number) => server.requests.slice(from).map(({ variables }) => variables.offset);
+    const offsets = (server: ReturnType<typeof createServer>, from: number) =>
+      server.requests.slice(from).map(({ variables }) => variables.offset);
 
     it(`${cacheName}: pollInterval refreshes every loaded page, each object once, and stops when the feed is not shown`, async () => {
       const interval = 60_000;
@@ -48,13 +53,23 @@ export function polling(suite: ScenariosSuite): void {
         server.revise('!');
         await ticks.until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4!'));
         // Every page a tick asks for, the first one too, is a refetch by the poll (not a mount).
-        expect(log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.cause?.name])).toContainEqual(['refetch', 'poll']);
-        expect(log.filter((entry) => entry.outcome === 'network' && (entry.reason !== 'refetch' || entry.cause?.name !== 'poll'))).toEqual([]);
+        expect(
+          log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.cause?.name]),
+        ).toContainEqual(['refetch', 'poll']);
+        expect(
+          log.filter(
+            (entry) => entry.outcome === 'network' && (entry.reason !== 'refetch' || entry.cause?.name !== 'poll'),
+          ),
+        ).toEqual([]);
         // A row ahead of the list: the pages the poll brings are one list, each object once.
         server.todos.unshift({ id: 't0', text: 't0!' });
         await ticks.until(() => expect(view.text()).toBe('t0!,t1!,t2!,t3!'));
         expect(seen.renders.filter((items) => new Set(items).size !== items.length)).toEqual([]);
-        expect(log.filter((entry) => entry.reason === 'refetch').every((entry) => (entry.cause as { name: string }).name === 'poll')).toBe(true);
+        expect(
+          log
+            .filter((entry) => entry.reason === 'refetch')
+            .every((entry) => (entry.cause as { name: string }).name === 'poll'),
+        ).toBe(true);
         expect(log.some((entry) => entry.reason === 'refetch')).toBe(true);
         log.stop();
         // Not shown: its timer is gone once a poll that was on its way settled.
@@ -109,7 +124,10 @@ export function polling(suite: ScenariosSuite): void {
         const before = server.requests.length;
         // A tick while hidden sends nothing and sets no timer: becoming visible resumes the poll.
         ticks.fire();
-        expect({ requests: server.requests.length - before, timers: ticks.pending() }).toEqual({ requests: 0, timers: 0 });
+        expect({ requests: server.requests.length - before, timers: ticks.pending() }).toEqual({
+          requests: 0,
+          timers: 0,
+        });
         ticks.advance(interval);
         Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
         document.dispatchEvent(new (globalThis as unknown as { Event: typeof Event }).Event('visibilitychange'));
@@ -147,7 +165,9 @@ export function polling(suite: ScenariosSuite): void {
         expect(server.requests.length - before).toBe(1);
         expect(seen.feed!.error).toMatchObject({ name: 'FeedError', during: 'poll' });
         // The failed request, as the log names it: the poll's.
-        expect(log.filter((entry) => entry.outcome === 'failed').map((entry) => [entry.reason, entry.cause?.name])).toEqual([['refetch', 'poll']]);
+        expect(
+          log.filter((entry) => entry.outcome === 'failed').map((entry) => [entry.reason, entry.cause?.name]),
+        ).toEqual([['refetch', 'poll']]);
         await until(() => expect(ticks.pending()).toBe(1));
         failing = false;
         server.revise('!');
@@ -155,22 +175,34 @@ export function polling(suite: ScenariosSuite): void {
         let requests = server.requests.length;
         await seen.feed!.retry();
         // The retry asked once, no tick fired, and the poll still waits on its one timer.
-        expect({ requests: server.requests.length - requests, ticks: ticks.pending() }).toEqual({ requests: 1, ticks: 1 });
+        expect({ requests: server.requests.length - requests, ticks: ticks.pending() }).toEqual({
+          requests: 1,
+          ticks: 1,
+        });
         await until(() => expect(view.text()).toBe('t1!,t2!'));
         expect(seen.feed!.error).toBeUndefined();
-        expect(log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.cause?.name])).toEqual([['refetch', 'retry']]);
+        expect(
+          log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.cause?.name]),
+        ).toEqual([['refetch', 'retry']]);
         // One tick from here: one request, the poll's, and its one timer again after it.
         log.clear();
         requests = server.requests.length;
         ticks.fire();
-        await until(() => expect(log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.cause?.name])).toEqual([['refetch', 'poll']]));
+        await until(() =>
+          expect(
+            log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.cause?.name]),
+          ).toEqual([['refetch', 'poll']]),
+        );
         await until(() => expect(ticks.pending()).toBe(1));
         expect(server.requests.length - requests).toBe(1);
         log.stop();
         // Nothing failed: retry() does nothing.
         requests = server.requests.length;
         await seen.feed!.retry();
-        expect({ requests: server.requests.length - requests, ticks: ticks.pending() }).toEqual({ requests: 0, ticks: 1 });
+        expect({ requests: server.requests.length - requests, ticks: ticks.pending() }).toEqual({
+          requests: 0,
+          ticks: 1,
+        });
         view.unmount();
         expect(ticks.pending()).toBe(0);
       } finally {

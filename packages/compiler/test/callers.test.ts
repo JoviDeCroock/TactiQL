@@ -162,12 +162,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('callers on %s', (backend) =>
 
   /** Every function with a body in the project's modules. */
   const functionsOf = (compiler: Compiler) => {
-    const internal = compiler as unknown as { program: { getSourceFile(file: string): { forEachChild(visit: (node: any) => void): void } } };
+    const internal = compiler as unknown as {
+      program: { getSourceFile(file: string): { forEachChild(visit: (node: any) => void): void } };
+    };
     const k = compiler.backend.ast.SyntaxKind;
     const fns: any[] = [];
     for (const file of compiler.sourceFiles()) {
       const walk = (node: any) => {
-        if ((node.kind === k.FunctionDeclaration || node.kind === k.MethodDeclaration || node.kind === k.ArrowFunction || node.kind === k.FunctionExpression) && node.body) fns.push(node);
+        if (
+          (node.kind === k.FunctionDeclaration ||
+            node.kind === k.MethodDeclaration ||
+            node.kind === k.ArrowFunction ||
+            node.kind === k.FunctionExpression) &&
+          node.body
+        )
+          fns.push(node);
         node.forEachChild(walk);
       };
       internal.program.getSourceFile(file).forEachChild(walk);
@@ -185,7 +194,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('callers on %s', (backend) =>
       const truth = new Set<string>();
       for (const file of compiler.sourceFiles()) {
         const analysis = compiler.analyze(file);
-        for (const { base } of analysis?.callersOf(fn) ?? []) truth.add(`${analysis!.file.slice(root.length + 5)}#${base}`);
+        for (const { base } of analysis?.callersOf(fn) ?? [])
+          truth.add(`${analysis!.file.slice(root.length + 5)}#${base}`);
       }
       const label = `${fn.getSourceFile().fileName.slice(root.length + 5)}:${fn.name?.text ?? fn.pos}`;
       expect(new Set(found(compiler, root, fn)), label).toEqual(truth);
@@ -209,7 +219,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('callers on %s', (backend) =>
       const callers = compareWithBruteForce(compiler, root);
       // Each consumer module calls through its shape: none of them may be missing from the truth either.
       expect([...callers].filter((file) => file.startsWith('c_')).sort()).toEqual(
-        Object.keys(EDGE_FILES).filter((file) => file.startsWith('c_')).sort(),
+        Object.keys(EDGE_FILES)
+          .filter((file) => file.startsWith('c_'))
+          .sort(),
       );
     } finally {
       compiler.close();
@@ -222,17 +234,41 @@ describe.each<BackendName>(['typescript', 'tsrs'])('callers on %s', (backend) =>
       const fn = functionsOf(compiler).find((node) => node.name?.text === 'useT')!;
       const files = new Set(found(compiler, root, fn).map((consumer) => consumer.split('#')[0]));
       expect([...files].sort()).toEqual([
-        'c_alias.ts', 'c_barrel.ts', 'c_dynamic.ts', 'c_escape.ts', 'c_importeq.ts', 'c_localalias.ts', 'c_named.ts',
-        'c_namespace.ts', 'c_rechain.ts', 'c_renamed.ts',
+        'c_alias.ts',
+        'c_barrel.ts',
+        'c_dynamic.ts',
+        'c_escape.ts',
+        'c_importeq.ts',
+        'c_localalias.ts',
+        'c_named.ts',
+        'c_namespace.ts',
+        'c_rechain.ts',
+        'c_renamed.ts',
       ]);
       const useDef = functionsOf(compiler).find((node) => node.name?.text === 'useDef')!;
-      expect(found(compiler, root, useDef).map((consumer) => consumer.split('#')[0]).sort()).toEqual(
-        ['c_barrel.ts', 'c_barrel.ts', 'c_barrel.ts', 'c_default.ts', 'c_namespace.ts', 'c_rechain.ts', 'c_rechain.ts', 'c_rechain.ts', 'c_rechain.ts'],
-      );
+      expect(
+        found(compiler, root, useDef)
+          .map((consumer) => consumer.split('#')[0])
+          .sort(),
+      ).toEqual([
+        'c_barrel.ts',
+        'c_barrel.ts',
+        'c_barrel.ts',
+        'c_default.ts',
+        'c_namespace.ts',
+        'c_rechain.ts',
+        'c_rechain.ts',
+        'c_rechain.ts',
+        'c_rechain.ts',
+      ]);
       const useM = functionsOf(compiler).find((node) => node.name?.text === 'useM')!;
-      expect([...new Set(found(compiler, root, useM).map((consumer) => consumer.split('#')[0]))].sort()).toEqual(
-        ['c_augmented.ts', 'c_dynamic.ts', 'c_global.ts', 'c_method.ts', 'script.ts'],
-      );
+      expect([...new Set(found(compiler, root, useM).map((consumer) => consumer.split('#')[0]))].sort()).toEqual([
+        'c_augmented.ts',
+        'c_dynamic.ts',
+        'c_global.ts',
+        'c_method.ts',
+        'script.ts',
+      ]);
     } finally {
       compiler.close();
     }
@@ -242,9 +278,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('callers on %s', (backend) =>
     const { root, compiler } = await create();
     try {
       const k = compiler.backend.ast.SyntaxKind;
-      const handed = functionsOf(compiler).filter((fn) =>
-        fn.getSourceFile().fileName.endsWith('inline.tsx') && fn.kind === k.ArrowFunction &&
-        (fn.parent.kind === k.CallExpression || fn.parent.kind === k.NewExpression || fn.parent.kind === k.JsxExpression));
+      const handed = functionsOf(compiler).filter(
+        (fn) =>
+          fn.getSourceFile().fileName.endsWith('inline.tsx') &&
+          fn.kind === k.ArrowFunction &&
+          (fn.parent.kind === k.CallExpression ||
+            fn.parent.kind === k.NewExpression ||
+            fn.parent.kind === k.JsxExpression),
+      );
       expect(handed).toHaveLength(4);
       const internal = compiler as unknown as { analysisOf(file: string): unknown };
       const analyzed = new Set<string>();
@@ -260,12 +301,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('callers on %s', (backend) =>
   it('sees callers added and removed by edits', async () => {
     const { root, compiler } = await create();
     try {
-      const fnOf = () => functionsOf(compiler).find((node) => node.name?.text === 'useArrow' || node.parent?.name?.text === 'useArrow')!;
+      const fnOf = () =>
+        functionsOf(compiler).find((node) => node.name?.text === 'useArrow' || node.parent?.name?.text === 'useArrow')!;
       const files = () => new Set(found(compiler, root, fnOf()).map((consumer) => consumer.split('#')[0]));
       expect(files().has('c_new.ts')).toBe(false);
       // A new module calling it through a new re-export name.
       writeFileSync(join(root, 'src', 'reexport.ts'), `export { useArrow as useFresh } from './hook';\n`);
-      writeFileSync(join(root, 'src', 'c_new.ts'), `import { useFresh } from './reexport';\nexport function A() { return useFresh()?.name; }\n`);
+      writeFileSync(
+        join(root, 'src', 'c_new.ts'),
+        `import { useFresh } from './reexport';\nexport function A() { return useFresh()?.name; }\n`,
+      );
       compiler.update({ created: [join(root, 'src', 'reexport.ts'), join(root, 'src', 'c_new.ts')] });
       expect(files().has('c_new.ts')).toBe(true);
       // The re-export changes its name: the caller no longer calls it.

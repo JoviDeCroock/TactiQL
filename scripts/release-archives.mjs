@@ -33,30 +33,47 @@ export const distTag = (version) => (version.includes('-') ? 'next' : 'latest');
 /** The path of each package's archive by package name, after checking it is what was tested, from this commit. */
 export function checkedArchives(version) {
   const directory = join(repo, 'dist', 'release', version);
-  assert(existsSync(join(directory, 'tactiql-build.json')), `There are no archives of ${version}. Run pnpm test:release first`);
+  assert(
+    existsSync(join(directory, 'tactiql-build.json')),
+    `There are no archives of ${version}. Run pnpm test:release first`,
+  );
   const { commit } = JSON.parse(readFileSync(join(directory, 'tactiql-build.json'), 'utf8'));
   assert(commit, 'The archives were packed from a checkout with changes. Run pnpm test:release in a clean one');
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
-  assert.equal(commit, head, `The archives are of ${commit}, and this checkout is at ${head}. Run pnpm test:release again`);
+  assert.equal(
+    commit,
+    head,
+    `The archives are of ${commit}, and this checkout is at ${head}. Run pnpm test:release again`,
+  );
 
   const files = new Set();
   for (const line of readFileSync(join(directory, 'SHA256SUMS'), 'utf8').trim().split('\n')) {
     const [sum, file] = line.split(/\s+/);
-    assert.equal(createHash('sha256').update(readFileSync(join(directory, file))).digest('hex'), sum, `${file} is not the archive that was checked`);
+    assert.equal(
+      createHash('sha256')
+        .update(readFileSync(join(directory, file)))
+        .digest('hex'),
+      sum,
+      `${file} is not the archive that was checked`,
+    );
     files.add(file);
   }
-  const archives = new Map(publicPackages().map(({ name }) => {
-    const file = `${name.slice(1).replace('/', '-')}-${version}.tgz`;
-    assert(files.has(file), `There is no archive of ${name}`);
-    return [name, join(directory, file)];
-  }));
+  const archives = new Map(
+    publicPackages().map(({ name }) => {
+      const file = `${name.slice(1).replace('/', '-')}-${version}.tgz`;
+      assert(files.has(file), `There is no archive of ${name}`);
+      return [name, join(directory, file)];
+    }),
+  );
   return { archives, commit };
 }
 
 /** `new`: npm does not know the package. `published`: it has this version. `unpublished`: it has only others. */
 export async function npmState({ name, version }) {
   const registry = process.env.NPM_CONFIG_REGISTRY ?? 'https://registry.npmjs.org/';
-  const response = await fetch(new URL(encodeURIComponent(name), registry), { headers: { accept: 'application/vnd.npm.install-v1+json' } });
+  const response = await fetch(new URL(encodeURIComponent(name), registry), {
+    headers: { accept: 'application/vnd.npm.install-v1+json' },
+  });
   if (response.status === 404) return 'new';
   assert(response.ok, `npm answered ${response.status} for ${name}`);
   return Object.hasOwn((await response.json()).versions ?? {}, version) ? 'published' : 'unpublished';
@@ -70,9 +87,12 @@ export async function releaseState(pkg) {
   const state = await npmState(pkg);
   if (state !== 'unpublished') return state;
   const { GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_TOKEN } = process.env;
-  const response = await fetch(`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/git/ref/tags/${encodeURIComponent(releaseTag(pkg))}`, {
-    headers: { authorization: `Bearer ${GITHUB_TOKEN}` },
-  });
+  const response = await fetch(
+    `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/git/ref/tags/${encodeURIComponent(releaseTag(pkg))}`,
+    {
+      headers: { authorization: `Bearer ${GITHUB_TOKEN}` },
+    },
+  );
   if (response.status === 404) return 'unpublished';
   assert(response.ok, `GitHub answered ${response.status} for the tag ${releaseTag(pkg)}`);
   return 'staged';

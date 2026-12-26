@@ -10,7 +10,15 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { BuildSession, Compiler, nextOptionsOf, nextRoutes, resolveConfig, type BackendName, type Diagnostic } from '../src/index.ts';
+import {
+  BuildSession,
+  Compiler,
+  nextOptionsOf,
+  nextRoutes,
+  resolveConfig,
+  type BackendName,
+  type Diagnostic,
+} from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, 'fixtures', 'rsc');
@@ -104,10 +112,18 @@ const nextCache = `declare module 'next/cache' {
 `;
 
 describe('nextOptionsOf reads the stale of cacheLife profiles and staleTimes.static', () => {
-  it('as next.config sets them; the routes resolve every profile, Next.js\'s too', () => {
-    const options = nextOptionsOf({ cacheLife: { realtime: { stale: 5, revalidate: 1 }, loose: { revalidate: 10 } }, experimental: { staleTimes: { static: 20 } } });
+  it("as next.config sets them; the routes resolve every profile, Next.js's too", () => {
+    const options = nextOptionsOf({
+      cacheLife: { realtime: { stale: 5, revalidate: 1 }, loose: { revalidate: 10 } },
+      experimental: { staleTimes: { static: 20 } },
+    });
     expect(options).toEqual({ cacheLife: { realtime: 5 }, staticStale: 20 });
-    expect(nextRoutes('/project', options).staleOf).toMatchObject({ default: 20, seconds: 30, minutes: 300, realtime: 5 });
+    expect(nextRoutes('/project', options).staleOf).toMatchObject({
+      default: 20,
+      seconds: 30,
+      minutes: 300,
+      realtime: 5,
+    });
     expect(nextRoutes('/project').staleOf['default']).toBe(300);
     // Nothing set: nothing handed over (Turbopack takes the options as JSON).
     expect(nextOptionsOf({})).toEqual({});
@@ -125,7 +141,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('TACTIQL1271 on %s', (backend
     mkdirSync(join(root, 'src', 'app', 'qa'), { recursive: true });
     for (const [name, text] of Object.entries(files)) writeFileSync(join(root, 'src', 'app', 'qa', name), text);
     writeFileSync(join(root, 'src', 'next-cache.d.ts'), nextCache);
-    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, serverComponents: true }, root, { cacheLife: { realtime: 5 } }));
+    compiler = await Compiler.create(
+      resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, serverComponents: true }, root, {
+        cacheLife: { realtime: 5 },
+      }),
+    );
   }, compileLimit(1));
   afterAll(() => {
     compiler?.close();
@@ -150,28 +170,33 @@ describe.each<BackendName>(['typescript', 'tsrs'])('TACTIQL1271 on %s', (backend
   });
 
   it('says nothing of 30 s or more, the default profile, a value it cannot read, a cache that runs no definition, a public cache, or one ignored', () => {
-    for (const name of ['enough.tsx', 'default.tsx', 'unread.tsx', 'nothing.tsx', 'public.tsx', 'ignored.tsx']) expect(notes(name), name).toEqual([]);
+    for (const name of ['enough.tsx', 'default.tsx', 'unread.tsx', 'nothing.tsx', 'public.tsx', 'ignored.tsx'])
+      expect(notes(name), name).toEqual([]);
   });
 
   it("an inner function's own directive is its own entry: the outer one's stale is its own", () => {
     expect(notes('nested.tsx')).toEqual([]);
   });
 
-  it('a dev server says it once per place, and a build never', async () => {
-    const file = join(root, 'src', 'app', 'qa', 'short.tsx');
-    const code = readFileSync(file, 'utf8');
-    const config = { schema: 'schema.graphql', backend, keyFields: false as const, serverComponents: true };
-    const serve = new BuildSession({ config, next: { cacheLife: { realtime: 5 } } });
-    await serve.start(root, { serve: true, production: false });
-    const build = new BuildSession({ config });
-    await build.start(root, { serve: false, production: true });
-    try {
-      expect(serve.transform(file, code)!.notes.map((each) => each.code)).toEqual(['TACTIQL1271']);
-      expect(serve.transform(file, code)!.notes).toEqual([]);
-      expect(build.transform(file, code)!.notes).toEqual([]);
-    } finally {
-      serve.close();
-      build.close();
-    }
-  }, compileLimit(1));
+  it(
+    'a dev server says it once per place, and a build never',
+    async () => {
+      const file = join(root, 'src', 'app', 'qa', 'short.tsx');
+      const code = readFileSync(file, 'utf8');
+      const config = { schema: 'schema.graphql', backend, keyFields: false as const, serverComponents: true };
+      const serve = new BuildSession({ config, next: { cacheLife: { realtime: 5 } } });
+      await serve.start(root, { serve: true, production: false });
+      const build = new BuildSession({ config });
+      await build.start(root, { serve: false, production: true });
+      try {
+        expect(serve.transform(file, code)!.notes.map((each) => each.code)).toEqual(['TACTIQL1271']);
+        expect(serve.transform(file, code)!.notes).toEqual([]);
+        expect(build.transform(file, code)!.notes).toEqual([]);
+      } finally {
+        serve.close();
+        build.close();
+      }
+    },
+    compileLimit(1),
+  );
 });

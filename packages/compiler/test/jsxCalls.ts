@@ -9,7 +9,14 @@
  * as it is written. The walk follows the syntax tree: it ends.
  */
 import { API } from 'typescript/sync';
-import { SyntaxKind, type JsxElement, type JsxFragment, type JsxSelfClosingElement, type Node, type SourceFile } from 'typescript/ast';
+import {
+  SyntaxKind,
+  type JsxElement,
+  type JsxFragment,
+  type JsxSelfClosingElement,
+  type Node,
+  type SourceFile,
+} from 'typescript/ast';
 
 type Jsx = JsxElement | JsxSelfClosingElement | JsxFragment;
 
@@ -34,7 +41,9 @@ export const withTsx = <T>(source: string, use: (file: SourceFile) => T): T => {
 };
 
 export const isJsx = (node: Node): node is Jsx =>
-  node.kind === SyntaxKind.JsxElement || node.kind === SyntaxKind.JsxSelfClosingElement || node.kind === SyntaxKind.JsxFragment;
+  node.kind === SyntaxKind.JsxElement ||
+  node.kind === SyntaxKind.JsxSelfClosingElement ||
+  node.kind === SyntaxKind.JsxFragment;
 
 export const jsxToCalls = (source: string): string =>
   withTsx(source, (file) => {
@@ -55,7 +64,12 @@ export const jsxToCalls = (source: string): string =>
       return out + source.slice(at, node.end);
     };
     const element = (node: Jsx): string => {
-      const opening = node.kind === SyntaxKind.JsxElement ? node.openingElement : node.kind === SyntaxKind.JsxSelfClosingElement ? node : undefined;
+      const opening =
+        node.kind === SyntaxKind.JsxElement
+          ? node.openingElement
+          : node.kind === SyntaxKind.JsxSelfClosingElement
+            ? node
+            : undefined;
       const name = opening ? text(opening.tagName) : '';
       const attributes: string[] = [];
       for (const attribute of opening?.attributes.properties ?? []) {
@@ -66,7 +80,8 @@ export const jsxToCalls = (source: string): string =>
         const key = JSON.stringify(text(attribute.name));
         const value = attribute.initializer;
         if (!value) attributes.push(`${key}: true`);
-        else if (value.kind === SyntaxKind.JsxExpression) attributes.push(`${key}: (${value.expression ? code(value.expression) : 'undefined'})`);
+        else if (value.kind === SyntaxKind.JsxExpression)
+          attributes.push(`${key}: (${value.expression ? code(value.expression) : 'undefined'})`);
         else if (isJsx(value)) attributes.push(`${key}: ${element(value)}`);
         else attributes.push(`${key}: ${text(value)}`);
       }
@@ -82,7 +97,8 @@ export const jsxToCalls = (source: string): string =>
       }
       const type = !name ? '$Fragment' : /^[a-z]/.test(name) ? JSON.stringify(name) : name;
       // <Later>'s children render when their part of the response came: a function, see `JSX_RUNTIME`.
-      if (name === 'Later') return `$h(Later, { ${[...attributes, `children: () => [${children.join(', ')}]`].join(', ')} })`;
+      if (name === 'Later')
+        return `$h(Later, { ${[...attributes, `children: () => [${children.join(', ')}]`].join(', ')} })`;
       return `$h(${[type, `{ ${attributes.join(', ')} }`, ...children].join(', ')})`;
     };
     return code(file, 0);

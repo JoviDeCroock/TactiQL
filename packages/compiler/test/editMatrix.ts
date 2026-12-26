@@ -24,10 +24,32 @@
  * modules it depends on, `depends`), and the notes a session hands out once (`notes`).
  * The files a module depends on are compared through what they make webpack compile.
  */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
-import { buildSchema, getNamedType, isEnumType, isLeafType, isListType, isNonNullType, isObjectType, isRequiredArgument, type GraphQLNamedType, type GraphQLObjectType } from 'graphql';
+import {
+  buildSchema,
+  getNamedType,
+  isEnumType,
+  isLeafType,
+  isListType,
+  isNonNullType,
+  isObjectType,
+  isRequiredArgument,
+  type GraphQLNamedType,
+  type GraphQLObjectType,
+} from 'graphql';
 import { SyntaxKind, type Node, type SourceFile } from 'typescript/ast';
 import { BuildSession, type BackendName, type CheckResult } from '../src/index.ts';
 import { closeJsxParser, withTsx } from './jsxCalls.ts';
@@ -93,7 +115,9 @@ function listSources(root: string): string[] {
 /** Relative specifiers a module names (imports, re-exports, `import()`, `require()`, references), as written. */
 function specifiersOf(text: string): string[] {
   const found: string[] = [];
-  for (const match of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+|<reference\s+path\s*=\s*)['"]([^'"]+)['"]/g)) {
+  for (const match of text.matchAll(
+    /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+|<reference\s+path\s*=\s*)['"]([^'"]+)['"]/g,
+  )) {
     if (match[1]!.startsWith('.')) found.push(match[1]!);
   }
   return found;
@@ -102,7 +126,16 @@ function specifiersOf(text: string): string[] {
 function resolveSpecifier(from: string, specifier: string, files: ReadonlySet<string>): string | undefined {
   const base = resolve(dirname(from), specifier);
   const stem = base.replace(/\.[cm]?jsx?$/, '');
-  const candidates = [base, `${stem}.ts`, `${stem}.tsx`, `${stem}.d.ts`, `${stem}.mts`, `${stem}.cts`, join(base, 'index.ts'), join(base, 'index.tsx')];
+  const candidates = [
+    base,
+    `${stem}.ts`,
+    `${stem}.tsx`,
+    `${stem}.d.ts`,
+    `${stem}.mts`,
+    `${stem}.cts`,
+    join(base, 'index.ts'),
+    join(base, 'index.tsx'),
+  ];
   return candidates.find((candidate) => files.has(candidate));
 }
 
@@ -148,8 +181,13 @@ type Replace = { start: number; end: number; text: string };
 const apply = (text: string, replace: Replace) => text.slice(0, replace.start) + replace.text + text.slice(replace.end);
 
 const isFunctionLike = (node: Node) =>
-  node.kind === SyntaxKind.FunctionDeclaration || node.kind === SyntaxKind.FunctionExpression || node.kind === SyntaxKind.ArrowFunction ||
-  node.kind === SyntaxKind.MethodDeclaration || node.kind === SyntaxKind.GetAccessor || node.kind === SyntaxKind.SetAccessor || node.kind === SyntaxKind.Constructor;
+  node.kind === SyntaxKind.FunctionDeclaration ||
+  node.kind === SyntaxKind.FunctionExpression ||
+  node.kind === SyntaxKind.ArrowFunction ||
+  node.kind === SyntaxKind.MethodDeclaration ||
+  node.kind === SyntaxKind.GetAccessor ||
+  node.kind === SyntaxKind.SetAccessor ||
+  node.kind === SyntaxKind.Constructor;
 
 function walk(node: Node, visit: (node: Node) => boolean | void): void {
   if (visit(node) === true) return;
@@ -176,15 +214,20 @@ function first(file: SourceFile, test: (node: Node) => boolean): Node | undefine
 function changedLiteral(node: Node, file: SourceFile, source: string): Replace | undefined {
   const start = node.getStart(file);
   const text = source.slice(start, node.end);
-  if (node.kind === SyntaxKind.NumericLiteral && /^\d+$/.test(text)) return { start, end: node.end, text: String(Number(text) + 1) };
-  if (node.kind === SyntaxKind.StringLiteral) return { start, end: node.end, text: `${text.slice(0, -1)}x${text.slice(-1)}` };
+  if (node.kind === SyntaxKind.NumericLiteral && /^\d+$/.test(text))
+    return { start, end: node.end, text: String(Number(text) + 1) };
+  if (node.kind === SyntaxKind.StringLiteral)
+    return { start, end: node.end, text: `${text.slice(0, -1)}x${text.slice(-1)}` };
   if (node.kind === SyntaxKind.TrueKeyword) return { start, end: node.end, text: 'false' };
   if (node.kind === SyntaxKind.FalseKeyword) return { start, end: node.end, text: 'true' };
   return undefined;
 }
 
 const isLiteral = (node: Node) =>
-  node.kind === SyntaxKind.NumericLiteral || node.kind === SyntaxKind.StringLiteral || node.kind === SyntaxKind.TrueKeyword || node.kind === SyntaxKind.FalseKeyword;
+  node.kind === SyntaxKind.NumericLiteral ||
+  node.kind === SyntaxKind.StringLiteral ||
+  node.kind === SyntaxKind.TrueKeyword ||
+  node.kind === SyntaxKind.FalseKeyword;
 
 interface EditContext {
   readonly module: string;
@@ -202,7 +245,10 @@ const specifierFor = (from: string, target: string) => {
 };
 
 /** The first relative import or re-export that names a module of the project, re-exports first. */
-function relativeModuleSpecifier(file: SourceFile, context: EditContext): { start: number; end: number; target: string; quote: string } | undefined {
+function relativeModuleSpecifier(
+  file: SourceFile,
+  context: EditContext,
+): { start: number; end: number; target: string; quote: string } | undefined {
   const declarations: Node[] = [];
   for (const statement of file.statements) {
     if (statement.kind === SyntaxKind.ExportDeclaration) declarations.unshift(statement);
@@ -221,7 +267,9 @@ function relativeModuleSpecifier(file: SourceFile, context: EditContext): { star
 
 /** The scalar fields without required arguments of the object types that have every one of `read`. */
 function anotherField(schema: ReturnType<typeof buildSchema>, read: ReadonlySet<string>): string | undefined {
-  const types = Object.values(schema.getTypeMap()).filter((type): type is GraphQLObjectType => isObjectType(type) && !type.name.startsWith('__'));
+  const types = Object.values(schema.getTypeMap()).filter(
+    (type): type is GraphQLObjectType => isObjectType(type) && !type.name.startsWith('__'),
+  );
   for (const type of types.sort((a, b) => a.name.localeCompare(b.name))) {
     const fields = type.getFields();
     if (![...read].every((name) => name in fields)) continue;
@@ -235,21 +283,30 @@ function anotherField(schema: ReturnType<typeof buildSchema>, read: ReadonlySet<
 }
 
 type EditMaker = (file: SourceFile, context: EditContext) => (readonly Write[])[] | undefined;
-const one = (context: EditContext, replace: Replace | undefined) => (replace ? [[{ file: context.module, text: apply(context.text, replace) }]] : undefined);
+const one = (context: EditContext, replace: Replace | undefined) =>
+  replace ? [[{ file: context.module, text: apply(context.text, replace) }]] : undefined;
 
 /** Each kind of edit: what it does to a module, or undefined where it does not apply. */
 export const EDIT_KINDS: Record<string, EditMaker> = {
   // Every position in the module moves.
-  'a line added above everything': (_file, context) => [[{ file: context.module, text: `// edited by the matrix\n${context.text}` }]],
+  'a line added above everything': (_file, context) => [
+    [{ file: context.module, text: `// edited by the matrix\n${context.text}` }],
+  ],
   'a statement added to a body': (file, context) => {
-    const fn = first(file, (node) => isFunctionLike(node) && (node as unknown as { body?: Node }).body?.kind === SyntaxKind.Block);
+    const fn = first(
+      file,
+      (node) => isFunctionLike(node) && (node as unknown as { body?: Node }).body?.kind === SyntaxKind.Block,
+    );
     const body = fn && (fn as unknown as { body: Node }).body;
     return one(context, body && { start: body.getStart(file) + 1, end: body.getStart(file) + 1, text: ' void 0;' });
   },
   "a constant's initializer, its type the same": (file, context) => {
     for (const statement of file.statements) {
       if (statement.kind !== SyntaxKind.VariableStatement) continue;
-      const literal = first(statement as unknown as SourceFile, (node) => node.kind === SyntaxKind.NumericLiteral || node.kind === SyntaxKind.StringLiteral);
+      const literal = first(
+        statement as unknown as SourceFile,
+        (node) => node.kind === SyntaxKind.NumericLiteral || node.kind === SyntaxKind.StringLiteral,
+      );
       const replace = literal && changedLiteral(literal, file, context.text);
       if (replace) return one(context, replace);
     }
@@ -264,10 +321,12 @@ export const EDIT_KINDS: Record<string, EditMaker> = {
       if (fn.body?.kind !== SyntaxKind.Block) return false;
       const names: string[] = [];
       for (const parameter of fn.parameters) {
-        if (parameter.name.kind === SyntaxKind.Identifier) names.push((parameter.name as unknown as { text: string }).text);
+        if (parameter.name.kind === SyntaxKind.Identifier)
+          names.push((parameter.name as unknown as { text: string }).text);
         else if (parameter.name.kind === SyntaxKind.ObjectBindingPattern) {
           for (const element of (parameter.name as unknown as { elements: readonly { name: Node }[] }).elements) {
-            if (element.name.kind === SyntaxKind.Identifier) names.push((element.name as unknown as { text: string }).text);
+            if (element.name.kind === SyntaxKind.Identifier)
+              names.push((element.name as unknown as { text: string }).text);
           }
         }
       }
@@ -276,7 +335,8 @@ export const EDIT_KINDS: Record<string, EditMaker> = {
         walk(fn.body, (inner) => {
           if (inner.kind !== SyntaxKind.PropertyAccessExpression) return false;
           const access = inner as unknown as { expression: Node & { text?: string }; name: { text: string } };
-          if (access.expression.kind === SyntaxKind.Identifier && access.expression.text === name) read.add(access.name.text);
+          if (access.expression.kind === SyntaxKind.Identifier && access.expression.text === name)
+            read.add(access.name.text);
           return false;
         });
         if (!read.size) continue;
@@ -291,10 +351,17 @@ export const EDIT_KINDS: Record<string, EditMaker> = {
     return one(context, found);
   },
   "a default parameter's expression": (file, context) => {
-    const parameter = first(file, (node) =>
-      (node.kind === SyntaxKind.Parameter || node.kind === SyntaxKind.BindingElement) &&
-      !!(node as unknown as { initializer?: Node }).initializer && isLiteral((node as unknown as { initializer: Node }).initializer));
-    return one(context, parameter && changedLiteral((parameter as unknown as { initializer: Node }).initializer, file, context.text));
+    const parameter = first(
+      file,
+      (node) =>
+        (node.kind === SyntaxKind.Parameter || node.kind === SyntaxKind.BindingElement) &&
+        !!(node as unknown as { initializer?: Node }).initializer &&
+        isLiteral((node as unknown as { initializer: Node }).initializer),
+    );
+    return one(
+      context,
+      parameter && changedLiteral((parameter as unknown as { initializer: Node }).initializer, file, context.text),
+    );
   },
   "an enum member's value": (file, context) => {
     const member = first(file, (node) => node.kind === SyntaxKind.EnumMember);
@@ -308,10 +375,19 @@ export const EDIT_KINDS: Record<string, EditMaker> = {
     if (!named) return undefined;
     const copy = copyOf(named.target);
     if (context.files.has(copy)) return undefined;
-    return [[
-      { file: copy, text: readFileSync(named.target, 'utf8') },
-      { file: context.module, text: apply(context.text, { start: named.start, end: named.end, text: `${named.quote}${specifierFor(context.module, copy)}${named.quote}` }) },
-    ]];
+    return [
+      [
+        { file: copy, text: readFileSync(named.target, 'utf8') },
+        {
+          file: context.module,
+          text: apply(context.text, {
+            start: named.start,
+            end: named.end,
+            text: `${named.quote}${specifierFor(context.module, copy)}${named.quote}`,
+          }),
+        },
+      ],
+    ];
   },
   'an import that resolves nowhere, its module created, then deleted': (file, context) => {
     const named = relativeModuleSpecifier(file, context);
@@ -319,14 +395,25 @@ export const EDIT_KINDS: Record<string, EditMaker> = {
     const copy = copyOf(named.target);
     if (context.files.has(copy)) return undefined;
     return [
-      [{ file: context.module, text: apply(context.text, { start: named.start, end: named.end, text: `${named.quote}${specifierFor(context.module, copy)}${named.quote}` }) }],
+      [
+        {
+          file: context.module,
+          text: apply(context.text, {
+            start: named.start,
+            end: named.end,
+            text: `${named.quote}${specifierFor(context.module, copy)}${named.quote}`,
+          }),
+        },
+      ],
       [{ file: copy, text: readFileSync(named.target, 'utf8') }],
       [{ file: copy, text: null }],
     ];
   },
   'an exported type': (file, context) => {
     for (const statement of file.statements) {
-      const exported = (statement as unknown as { modifiers?: readonly Node[] }).modifiers?.some((modifier) => modifier.kind === SyntaxKind.ExportKeyword);
+      const exported = (statement as unknown as { modifiers?: readonly Node[] }).modifiers?.some(
+        (modifier) => modifier.kind === SyntaxKind.ExportKeyword,
+      );
       if (!exported) continue;
       if (statement.kind === SyntaxKind.InterfaceDeclaration) {
         const members = statement as unknown as { members: { pos: number } };
@@ -335,28 +422,44 @@ export const EDIT_KINDS: Record<string, EditMaker> = {
       if (statement.kind === SyntaxKind.TypeAliasDeclaration) {
         const type = (statement as unknown as { type: Node }).type;
         const start = type.getStart(file);
-        return one(context, { start, end: type.end, text: `(${context.text.slice(start, type.end)}) & { matrix?: number }` });
+        return one(context, {
+          start,
+          end: type.end,
+          text: `(${context.text.slice(start, type.end)}) & { matrix?: number }`,
+        });
       }
     }
     return undefined;
   },
-  'a function added': (_file, context) => [[{ file: context.module, text: `${context.text}\nexport function matrixAdded() {\n  return 1;\n}\n` }]],
+  'a function added': (_file, context) => [
+    [{ file: context.module, text: `${context.text}\nexport function matrixAdded() {\n  return 1;\n}\n` }],
+  ],
   'a function removed': (file, context) => {
     const fn = file.statements.find((statement) => statement.kind === SyntaxKind.FunctionDeclaration);
     return one(context, fn && { start: fn.getStart(file), end: fn.end, text: '' });
   },
   'a function renamed': (file, context) => {
-    const fn = file.statements.find((statement) => statement.kind === SyntaxKind.FunctionDeclaration && (statement as unknown as { name?: Node }).name);
+    const fn = file.statements.find(
+      (statement) =>
+        statement.kind === SyntaxKind.FunctionDeclaration && (statement as unknown as { name?: Node }).name,
+    );
     const name = fn && (fn as unknown as { name: Node }).name;
     return one(context, name && { start: name.end, end: name.end, text: 'Renamed' });
   },
   'a returned value': (file, context) => {
-    const statement = first(file, (node) => node.kind === SyntaxKind.ReturnStatement && !!(node as unknown as { expression?: Node }).expression);
+    const statement = first(
+      file,
+      (node) => node.kind === SyntaxKind.ReturnStatement && !!(node as unknown as { expression?: Node }).expression,
+    );
     if (!statement) return undefined;
     const expression = (statement as unknown as { expression: Node }).expression;
     if (expression.kind === SyntaxKind.PropertyAccessExpression) {
       const object = (expression as unknown as { expression: Node }).expression;
-      return one(context, { start: expression.getStart(file), end: expression.end, text: context.text.slice(object.getStart(file), object.end) });
+      return one(context, {
+        start: expression.getStart(file),
+        end: expression.end,
+        text: context.text.slice(object.getStart(file), object.end),
+      });
     }
     if (isLiteral(expression)) return one(context, changedLiteral(expression, file, context.text));
     if (expression.kind === SyntaxKind.ObjectLiteralExpression) {
@@ -385,7 +488,12 @@ export const EDIT_KINDS: Record<string, EditMaker> = {
 };
 
 /** The edits of a module, kind by kind. */
-export function editsOf(module: string, files: ReadonlySet<string>, schema: ReturnType<typeof buildSchema>, kinds: readonly string[] = Object.keys(EDIT_KINDS)): MatrixEdit[] {
+export function editsOf(
+  module: string,
+  files: ReadonlySet<string>,
+  schema: ReturnType<typeof buildSchema>,
+  kinds: readonly string[] = Object.keys(EDIT_KINDS),
+): MatrixEdit[] {
   const text = readFileSync(module, 'utf8');
   const out: MatrixEdit[] = [];
   withTsx(text, (file) => {
@@ -468,14 +576,25 @@ class Build {
   /** What a tool holds of each module, as this build compiled it last. */
   readonly held = new Map<string, Held>();
   /** What each module's output depends on, as the session said (to group modules: see `runMatrix`). */
-  readonly depends = new Map<string, { files: readonly string[]; importersOf: readonly string[]; anything: boolean; operations: readonly string[]; related: readonly string[] }>();
+  readonly depends = new Map<
+    string,
+    {
+      files: readonly string[];
+      importersOf: readonly string[];
+      anything: boolean;
+      operations: readonly string[];
+      related: readonly string[];
+    }
+  >();
   readonly root: string;
   readonly snapshot: string;
   constructor(root: string, backend: BackendName, snapshot: string, config: MatrixConfig = {}) {
     this.root = root;
     this.snapshot = snapshot;
     // Exercise changes to what mutations carry for queries in other modules (see anchorModule).
-    this.session = new BuildSession({ config: { mutationResults: 'shared', ...config, root, schema: 'schema.graphql', backend, snapshot } as never });
+    this.session = new BuildSession({
+      config: { mutationResults: 'shared', ...config, root, schema: 'schema.graphql', backend, snapshot } as never,
+    });
   }
   /** Starts the session and compiles every module, in the program's order or the reverse of it. */
   async start(order: 'given' | 'reversed' = 'given'): Promise<void> {
@@ -498,11 +617,12 @@ class Build {
       this.held.delete(file);
       return undefined;
     }
-    if (result) this.depends.set(file, {
-      ...result.depends,
-      operations: [...new Set(result.operations.flatMap((operation) => operation.dependencies))],
-      related: result.diagnostics.flatMap((diagnostic) => diagnostic.related?.map((location) => location.file) ?? []),
-    });
+    if (result)
+      this.depends.set(file, {
+        ...result.depends,
+        operations: [...new Set(result.operations.flatMap((operation) => operation.dependencies))],
+        related: result.diagnostics.flatMap((diagnostic) => diagnostic.related?.map((location) => location.file) ?? []),
+      });
     const held: Held = {
       output: describeResult(this.root, result),
       dependencies: result?.dependencies ?? [],
@@ -531,7 +651,9 @@ class Build {
   checks(files: readonly string[]): Checks {
     const compiler = this.session.compiler!;
     const scoped = new Map<string, string>();
-    for (const file of files) if (SOURCE.test(file) && !SHARED.test(file) && existsSync(file)) scoped.set(file, checkText(this.root, compiler.check([file])));
+    for (const file of files)
+      if (SOURCE.test(file) && !SHARED.test(file) && existsSync(file))
+        scoped.set(file, checkText(this.root, compiler.check([file])));
     return { whole: checkText(this.root, compiler.check()), scoped };
   }
   close(): void {
@@ -541,10 +663,16 @@ class Build {
 
 type Cold = { outputs: Outputs; snapshot: string; depends: Build['depends']; checks: Checks };
 
-async function coldBuild(root: string, backend: BackendName, scratch: string, config: MatrixConfig, options: {
-  inspect?: (session: BuildSession) => void;
-  scoped?: readonly string[];
-} = {}): Promise<Cold> {
+async function coldBuild(
+  root: string,
+  backend: BackendName,
+  scratch: string,
+  config: MatrixConfig,
+  options: {
+    inspect?: (session: BuildSession) => void;
+    scoped?: readonly string[];
+  } = {},
+): Promise<Cold> {
   const build = new Build(root, backend, join(scratch, 'cold.operations.graphql'), config);
   try {
     await build.start();
@@ -552,7 +680,12 @@ async function coldBuild(root: string, backend: BackendName, scratch: string, co
     const snapshot = build.snapshotText();
     // Undo can ask the baseline about any file. For a step, make the same
     // scoped checks, in the same order, as the session we compare it with.
-    return { outputs: build.outputs, snapshot, depends: build.depends, checks: build.checks(options.scoped ?? listSources(root)) };
+    return {
+      outputs: build.outputs,
+      snapshot,
+      depends: build.depends,
+      checks: build.checks(options.scoped ?? listSources(root)),
+    };
   } finally {
     build.close();
   }
@@ -571,7 +704,11 @@ const ANCHOR = join('src', 'matrixAnchor.ts');
 /** A fixture project's schema. */
 export const schemaOf = (fixture: string) => buildSchema(readFileSync(join(fixture, 'schema.graphql'), 'utf8'));
 
-export function anchorModule(schema: ReturnType<typeof buildSchema>, fieldsOf: (type: string) => readonly string[], singleFields?: 'plain' | 'leaves'): string | undefined {
+export function anchorModule(
+  schema: ReturnType<typeof buildSchema>,
+  fieldsOf: (type: string) => readonly string[],
+  singleFields?: 'plain' | 'leaves',
+): string | undefined {
   const query = schema.getQueryType();
   if (!query) return undefined;
   const literal = (named: GraphQLNamedType): string | undefined => {
@@ -589,7 +726,9 @@ export function anchorModule(schema: ReturnType<typeof buildSchema>, fieldsOf: (
     const type = schema.getType(name);
     if (!type || !('getFields' in type)) continue;
     const shared = new Set(fieldsOf(name));
-    for (const [fieldName, field] of Object.entries((type as GraphQLObjectType).getFields()).sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [fieldName, field] of Object.entries((type as GraphQLObjectType).getFields()).sort(([a], [b]) =>
+      a.localeCompare(b),
+    )) {
       const target = getNamedType(field.type);
       if (!('getFields' in target) || reached.has(target.name)) continue;
       let access: string | undefined;
@@ -604,7 +743,9 @@ export function anchorModule(schema: ReturnType<typeof buildSchema>, fieldsOf: (
         }
         // Without an argument the read would be one of the field (argumentless) the project may not read.
         if (!args.length && !shared.has(fieldName)) {
-          const optional = field.args.find((arg) => !isListType(arg.type) && literal(getNamedType(arg.type)) !== undefined);
+          const optional = field.args.find(
+            (arg) => !isListType(arg.type) && literal(getNamedType(arg.type)) !== undefined,
+          );
           if (optional) args.push(`${optional.name}: ${literal(getNamedType(optional.type))}`);
           else ok = false;
         }
@@ -624,7 +765,8 @@ export function anchorModule(schema: ReturnType<typeof buildSchema>, fieldsOf: (
     if (fieldsOf(type.name).length && !reached.has(type.name)) return undefined;
   }
   // Only the types on the way to one whose fields the project reads.
-  const needed = (name: string): boolean => fieldsOf(name).length > 0 || [...reached].some(([child, edge]) => edge?.parent === name && needed(child));
+  const needed = (name: string): boolean =>
+    fieldsOf(name).length > 0 || [...reached].some(([child, edge]) => edge?.parent === name && needed(child));
   // A field read without arguments: the root's fields and those with arguments are calls.
   const bare = (parent: string, field: string) => {
     const type = schema.getType(parent) as GraphQLObjectType;
@@ -640,14 +782,25 @@ export function anchorModule(schema: ReturnType<typeof buildSchema>, fieldsOf: (
     const children = [...reached].filter(([child, edge]) => edge?.parent === name && needed(child)) as [string, Edge][];
     for (const field of fieldsOf(name)) {
       const access = bare(name, field);
-      if (access && !children.some(([, edge]) => edge.access === access)) lines.push(`${indent}void ${expression}.${access};`);
+      if (access && !children.some(([, edge]) => edge.access === access))
+        lines.push(`${indent}void ${expression}.${access};`);
     }
     for (const [child, edge] of children) {
       const variable = `value${++counter}`;
       if (edge.list) {
-        lines.push(`${indent}${expression}.${edge.access}.map((${variable}) => {`, ...block(child, variable, `${indent}  `), `${indent}  return null;`, `${indent}});`);
+        lines.push(
+          `${indent}${expression}.${edge.access}.map((${variable}) => {`,
+          ...block(child, variable, `${indent}  `),
+          `${indent}  return null;`,
+          `${indent}});`,
+        );
       } else {
-        lines.push(`${indent}const ${variable} = ${expression}.${edge.access};`, `${indent}if (${variable}) {`, ...block(child, variable, `${indent}  `), `${indent}}`);
+        lines.push(
+          `${indent}const ${variable} = ${expression}.${edge.access};`,
+          `${indent}if (${variable}) {`,
+          ...block(child, variable, `${indent}  `),
+          `${indent}}`,
+        );
       }
     }
     return lines;
@@ -658,29 +811,45 @@ export function anchorModule(schema: ReturnType<typeof buildSchema>, fieldsOf: (
   // Some projects also read lists of scalars and fields of the next object
   // in such a query. Try those separately so we add only what matches.
   const singles: string[] = [];
-  if (singleFields) for (const [name, edge] of reached) {
-    if (!edge || edge.parent !== query.name || edge.list) continue;
-    const type = schema.getType(name) as GraphQLObjectType;
-    const plain = fieldsOf(name).filter((key) => {
-      const field = type.getFields()[key]!;
-      const result = isNonNullType(field.type) ? field.type.ofType : field.type;
-      return !field.args.length && (!isListType(result) || (singleFields === 'leaves' && isLeafType(getNamedType(result))));
-    });
-    if (plain.length) singles.push(
-      '', `export function useMatrixRead${name}() {`,
-      `  const value = startQuery().${edge.access};`,
-      ...plain.flatMap((key) => {
-        const child = getNamedType(type.getFields()[key]!.type);
-        if (singleFields !== 'leaves' || !isObjectType(child)) return [`  void value?.${key};`];
-        const leaves = fieldsOf(child.name).filter((field) => {
-          const nested = child.getFields()[field]!;
-          return !nested.args.length && isLeafType(getNamedType(nested.type));
-        });
-        return leaves.length ? leaves.map((field) => `  void value?.${key}?.${field};`) : [`  void value?.${key};`];
-      }), '}',
-    );
-  }
-  return [`import { startQuery } from './graphql';`, '', '/** What the whole project reads (written by the edit matrix). */', 'export function useMatrixAnchor() {', '  const query = startQuery();', ...block(query.name, 'query', '  '), '}', ...singles, ''].join('\n');
+  if (singleFields)
+    for (const [name, edge] of reached) {
+      if (!edge || edge.parent !== query.name || edge.list) continue;
+      const type = schema.getType(name) as GraphQLObjectType;
+      const plain = fieldsOf(name).filter((key) => {
+        const field = type.getFields()[key]!;
+        const result = isNonNullType(field.type) ? field.type.ofType : field.type;
+        return (
+          !field.args.length && (!isListType(result) || (singleFields === 'leaves' && isLeafType(getNamedType(result))))
+        );
+      });
+      if (plain.length)
+        singles.push(
+          '',
+          `export function useMatrixRead${name}() {`,
+          `  const value = startQuery().${edge.access};`,
+          ...plain.flatMap((key) => {
+            const child = getNamedType(type.getFields()[key]!.type);
+            if (singleFields !== 'leaves' || !isObjectType(child)) return [`  void value?.${key};`];
+            const leaves = fieldsOf(child.name).filter((field) => {
+              const nested = child.getFields()[field]!;
+              return !nested.args.length && isLeafType(getNamedType(nested.type));
+            });
+            return leaves.length ? leaves.map((field) => `  void value?.${key}?.${field};`) : [`  void value?.${key};`];
+          }),
+          '}',
+        );
+    }
+  return [
+    `import { startQuery } from './graphql';`,
+    '',
+    '/** What the whole project reads (written by the edit matrix). */',
+    'export function useMatrixAnchor() {',
+    '  const query = startQuery();',
+    ...block(query.name, 'query', '  '),
+    '}',
+    ...singles,
+    '',
+  ].join('\n');
 }
 
 // ---------------------------------------------------------------------------------------
@@ -751,8 +920,17 @@ function writeAll(writes: readonly Write[]): { file: string; event: 'create' | '
 const TOOLS = ['a dev server', 'webpack'] as const;
 type Tool = (typeof TOOLS)[number];
 
-function compiledAgain(tool: Tool, held: ReadonlyMap<string, Held>, events: readonly { file: string; event: string }[], affected: readonly string[]): Set<string> {
-  const out = new Set(events.filter(({ file, event }) => event !== 'delete' && SOURCE.test(file) && !SHARED.test(file)).map(({ file }) => file));
+function compiledAgain(
+  tool: Tool,
+  held: ReadonlyMap<string, Held>,
+  events: readonly { file: string; event: string }[],
+  affected: readonly string[],
+): Set<string> {
+  const out = new Set(
+    events
+      .filter(({ file, event }) => event !== 'delete' && SOURCE.test(file) && !SHARED.test(file))
+      .map(({ file }) => file),
+  );
   if (tool === 'a dev server') {
     for (const file of affected) out.add(file);
     return out;
@@ -760,13 +938,29 @@ function compiledAgain(tool: Tool, held: ReadonlyMap<string, Held>, events: read
   const touched = new Set(events.map(({ file }) => file));
   const appeared = events.some(({ event }) => event !== 'update');
   for (const [module, kept] of held) {
-    if (kept.operations > 0 || kept.watchesEveryFile || (appeared && kept.watchesProject) || kept.dependencies.some((file) => touched.has(file))) out.add(module);
+    if (
+      kept.operations > 0 ||
+      kept.watchesEveryFile ||
+      (appeared && kept.watchesProject) ||
+      kept.dependencies.some((file) => touched.has(file))
+    )
+      out.add(module);
   }
   return out;
 }
 
 /** Compares what each tool holds, and the snapshot, with a cold build. */
-function compare(where: MatrixFinding['where'], edit: string, step: MatrixFinding['step'], tools: ReadonlyMap<Tool, ReadonlyMap<string, Held>>, snapshot: string, checks: Checks, cold: Pick<Cold, 'outputs' | 'snapshot' | 'checks'>, counts: MatrixCounts, report: (finding: MatrixFinding) => void): void {
+function compare(
+  where: MatrixFinding['where'],
+  edit: string,
+  step: MatrixFinding['step'],
+  tools: ReadonlyMap<Tool, ReadonlyMap<string, Held>>,
+  snapshot: string,
+  checks: Checks,
+  cold: Pick<Cold, 'outputs' | 'snapshot' | 'checks'>,
+  counts: MatrixCounts,
+  report: (finding: MatrixFinding) => void,
+): void {
   for (const [tool, held] of tools) {
     for (const module of new Set([...held.keys(), ...cold.outputs.keys()])) {
       counts.outputs++;
@@ -776,25 +970,48 @@ function compare(where: MatrixFinding['where'], edit: string, step: MatrixFindin
     }
   }
   if (step !== 0 && step !== 'undone' && !cold.snapshot.startsWith('none')) counts.snapshots++;
-  if (snapshot !== cold.snapshot) report({ where, edit, step, module: '(snapshot)', what: 'operations snapshot', session: snapshot, cold: cold.snapshot });
+  if (snapshot !== cold.snapshot)
+    report({
+      where,
+      edit,
+      step,
+      module: '(snapshot)',
+      what: 'operations snapshot',
+      session: snapshot,
+      cold: cold.snapshot,
+    });
   for (const [module, mine] of checks.scoped) {
     const theirs = cold.checks.scoped.get(module) ?? 'not in the project';
     if (mine !== theirs) report({ where, edit, step, module, what: 'check([file])', session: mine, cold: theirs });
   }
-  if (checks.whole !== cold.checks.whole) report({ where, edit, step, module: '(project)', what: 'check()', session: checks.whole, cold: cold.checks.whole });
+  if (checks.whole !== cold.checks.whole)
+    report({ where, edit, step, module: '(project)', what: 'check()', session: checks.whole, cold: cold.checks.whole });
 }
 
 /** Runs the steps of edits in one project: what each tool holds after each, against a cold build. */
-async function editProject(where: MatrixFinding['where'], root: string, scratch: string, backend: BackendName, edits: readonly { name: string; steps: readonly (readonly Write[])[] }[], baseline: Pick<Cold, 'outputs' | 'snapshot' | 'checks'>, counts: MatrixCounts, report: (finding: MatrixFinding) => void, config: MatrixConfig): Promise<void> {
+async function editProject(
+  where: MatrixFinding['where'],
+  root: string,
+  scratch: string,
+  backend: BackendName,
+  edits: readonly { name: string; steps: readonly (readonly Write[])[] }[],
+  baseline: Pick<Cold, 'outputs' | 'snapshot' | 'checks'>,
+  counts: MatrixCounts,
+  report: (finding: MatrixFinding) => void,
+  config: MatrixConfig,
+): Promise<void> {
   const build = new Build(root, backend, join(scratch, 'session.operations.graphql'), config);
   try {
     await build.start();
     const tools = new Map<Tool, Map<string, Held>>(TOOLS.map((tool) => [tool, new Map(build.held)]));
     compare(where, '(none)', 0, tools, build.snapshotText(), build.checks([]), baseline, counts, report);
     for (const edit of edits) {
-      if (where === 'whole project' && process.env.TACTIQL_MATRIX_TRACE) console.log(`  ${backend} ${where}: ${edit.name}`);
+      if (where === 'whole project' && process.env.TACTIQL_MATRIX_TRACE)
+        console.log(`  ${backend} ${where}: ${edit.name}`);
       const touched = new Map<string, string | null>();
-      for (const step of edit.steps) for (const { file } of step) if (!touched.has(file)) touched.set(file, existsSync(file) ? readFileSync(file, 'utf8') : null);
+      for (const step of edit.steps)
+        for (const { file } of step)
+          if (!touched.has(file)) touched.set(file, existsSync(file) ? readFileSync(file, 'utf8') : null);
       const advance = async (writes: readonly Write[], step: MatrixFinding['step']) => {
         const events = writeAll(writes);
         const affected = build.session.changed(events);
@@ -819,7 +1036,10 @@ async function editProject(where: MatrixFinding['where'], root: string, scratch:
       };
       let index = 0;
       for (const step of edit.steps) await advance(step, ++index);
-      await advance([...touched].map(([file, text]) => ({ file, text })), 'undone');
+      await advance(
+        [...touched].map(([file, text]) => ({ file, text })),
+        'undone',
+      );
     }
   } finally {
     build.close();
@@ -831,10 +1051,11 @@ function copyFixture(fixture: string, files?: readonly string[]): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-matrix-')));
   for (const name of ['schema.graphql', 'tsconfig.json']) cpSync(join(fixture, name), join(root, name));
   if (!files) cpSync(join(fixture, 'src'), join(root, 'src'), { recursive: true });
-  else for (const file of files) {
-    mkdirSync(dirname(join(root, file)), { recursive: true });
-    cpSync(join(fixture, file), join(root, file));
-  }
+  else
+    for (const file of files) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      cpSync(join(fixture, file), join(root, file));
+    }
   return root;
 }
 
@@ -843,7 +1064,17 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
   const config = options.config ?? {};
   const fixture = realpathSync(options.fixture);
   const schema = buildSchema(readFileSync(join(fixture, 'schema.graphql'), 'utf8'));
-  const counts: MatrixCounts = options.resume?.counts ?? { steps: 0, edits: {}, outputs: 0, snapshots: 0, groups: 0, anchored: false, sizes: [], grown: [], entangled: [] };
+  const counts: MatrixCounts = options.resume?.counts ?? {
+    steps: 0,
+    edits: {},
+    outputs: 0,
+    snapshots: 0,
+    groups: 0,
+    anchored: false,
+    sizes: [],
+    grown: [],
+    entangled: [],
+  };
   const findings: MatrixFinding[] = [];
   const report = (finding: MatrixFinding) => {
     findings.push(finding);
@@ -918,8 +1149,10 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
       for (const file of group) {
         const depends = full.depends.get(file);
         for (const other of depends?.related ?? []) for (const member of groupOf.get(other) ?? []) related.add(member);
-        for (const other of depends?.operations ?? []) for (const member of groupOf.get(other) ?? []) linked.add(member);
-        for (const other of [...(depends?.files ?? []), ...(depends?.importersOf ?? [])]) for (const member of groupOf.get(other) ?? []) context.add(member);
+        for (const other of depends?.operations ?? [])
+          for (const member of groupOf.get(other) ?? []) linked.add(member);
+        for (const other of [...(depends?.files ?? []), ...(depends?.importersOf ?? [])])
+          for (const member of groupOf.get(other) ?? []) context.add(member);
       }
       const names = new Set(group.flatMap((file) => namesakes.get(file) ?? []));
       for (const file of related) context.add(file);
@@ -928,8 +1161,10 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
       const attempts = [{ members: group, body: anchor }];
       if (withSingles !== anchor) attempts.push({ members: group, body: withSingles });
       if (withLeaves !== withSingles) attempts.push({ members: group, body: withLeaves });
-      if (related.size > group.length && related.size < context.size) attempts.push({ members: [...related], body: anchor });
-      if (linked.size > group.length && linked.size < context.size) attempts.push({ members: [...linked], body: anchor });
+      if (related.size > group.length && related.size < context.size)
+        attempts.push({ members: [...related], body: anchor });
+      if (linked.size > group.length && linked.size < context.size)
+        attempts.push({ members: [...linked], body: anchor });
       if (context.size > group.length) {
         attempts.push({ members: [...context], body: anchor });
         // The extra module may itself hold a list a mutation inserts into.
@@ -948,11 +1183,26 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
             writeFileSync(there(name), 'export {};\n');
           }
           const cold = await coldBuild(root, backend, scratch, config);
-          const same = group.every((file) => cold.outputs.get(there(file))?.split('<root>').join('') === full.outputs.get(file)?.split('<root>').join(''));
+          const same = group.every(
+            (file) =>
+              cold.outputs.get(there(file))?.split('<root>').join('') ===
+              full.outputs.get(file)?.split('<root>').join(''),
+          );
           if (!same) continue;
           placed = members.length;
           if (members !== group) counts.grown.push(...group.map(rel));
-          if (!options.placeOnly) await editProject('group', root, scratch, backend, editsIn(group, there, new Set(listSources(root))), cold, counts, report, config);
+          if (!options.placeOnly)
+            await editProject(
+              'group',
+              root,
+              scratch,
+              backend,
+              editsIn(group, there, new Set(listSources(root))),
+              cold,
+              counts,
+              report,
+              config,
+            );
           break;
         } finally {
           rmSync(root, { recursive: true, force: true });
@@ -960,16 +1210,27 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
       }
       if (!placed) counts.entangled.push(...group.map(rel));
       done++;
-      if (process.env.TACTIQL_MATRIX_TRACE) console.log(`  ${backend} ${done}/${groups.length} ${group.map(rel).join(' ')}: ${placed ? 'own' : 'whole'} ${(performance.now() - began).toFixed(0)} ms, ${placed} modules, context ${context.size}`);
+      if (process.env.TACTIQL_MATRIX_TRACE)
+        console.log(
+          `  ${backend} ${done}/${groups.length} ${group.map(rel).join(' ')}: ${placed ? 'own' : 'whole'} ${(performance.now() - began).toFixed(0)} ms, ${placed} modules, context ${context.size}`,
+        );
       options.onGroup?.(done, groups.length, counts, findings.length);
     }
     // Always replay this session from the start, including modules deferred by a previous run.
     const files = new Set(listSources(whole));
     const deferred = new Set(counts.entangled);
-    const wholeEdits = options.placeOnly ? [] : editsIn(groups.flat().filter((file) => deferred.has(rel(file))), (file) => file, files);
+    const wholeEdits = options.placeOnly
+      ? []
+      : editsIn(
+          groups.flat().filter((file) => deferred.has(rel(file))),
+          (file) => file,
+          files,
+        );
     // What reaches a module other than through imports: each kind of edit in every module at once.
     const { wholeProject = true } = options;
-    for (const kind of kinds.filter((_kind, index) => typeof wholeProject === 'function' ? wholeProject(index) : wholeProject)) {
+    for (const kind of kinds.filter((_kind, index) =>
+      typeof wholeProject === 'function' ? wholeProject(index) : wholeProject,
+    )) {
       if (kind === 'the module deleted, then created again') continue;
       const byStep: Write[][] = [];
       const claimed = new Set<string>();
@@ -983,7 +1244,8 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
       }
       if (byStep.length) wholeEdits.push({ name: `every module: ${kind}`, steps: byStep });
     }
-    if (wholeEdits.length) await editProject('whole project', whole, scratch, backend, wholeEdits, full, counts, report, config);
+    if (wholeEdits.length)
+      await editProject('whole project', whole, scratch, backend, wholeEdits, full, counts, report, config);
   } finally {
     rmSync(whole, { recursive: true, force: true });
     rmSync(scratch, { recursive: true, force: true });
@@ -1000,9 +1262,14 @@ export function cutOf(fixture: string, modules: readonly string[]): string {
   const real = realpathSync(fixture);
   const { groups, shared } = groupsOf(real);
   const wanted = new Set(modules.map((module) => join(real, module)));
-  for (const module of wanted) if (!groups.some((group) => group.includes(module))) throw new Error(`${relative(real, module)} is no module of ${fixture}`);
+  for (const module of wanted)
+    if (!groups.some((group) => group.includes(module)))
+      throw new Error(`${relative(real, module)} is no module of ${fixture}`);
   const files = [...shared, ...groups.filter((group) => group.some((file) => wanted.has(file))).flat()];
-  return copyFixture(real, files.map((file) => relative(real, file)));
+  return copyFixture(
+    real,
+    files.map((file) => relative(real, file)),
+  );
 }
 
 /**
@@ -1010,7 +1277,11 @@ export function cutOf(fixture: string, modules: readonly string[]): string {
  * reverse of the program's order, and the snapshot and manifest when they differ: nothing a
  * module compiles to may depend on which module the session met first.
  */
-export async function orderDifferences(fixture: string, backend: BackendName, config: MatrixConfig = {}): Promise<string[]> {
+export async function orderDifferences(
+  fixture: string,
+  backend: BackendName,
+  config: MatrixConfig = {},
+): Promise<string[]> {
   const root = copyFixture(realpathSync(fixture));
   const scratch = mkdtempSync(join(tmpdir(), 'tactiql-matrix-scratch-'));
   try {

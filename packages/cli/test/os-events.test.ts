@@ -28,14 +28,24 @@ it('tactiql check --watch with the OS file events checks an edit', { timeout: co
   const root = join(scratch, 'edit');
   cpSync(fixture, root, { recursive: true });
   linkRuntime(root);
-  writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', runtime: '@tactiql/runtime', backend: 'typescript' }));
+  writeFileSync(
+    join(root, 'tactiql.config.json'),
+    JSON.stringify({ schema: 'schema.graphql', runtime: '@tactiql/runtime', backend: 'typescript' }),
+  );
   rmSync(join(root, 'tactiql.config.ts'));
-  const child = spawn(process.execPath, [bin, 'check', '--watch', '--json'], { cwd: root, env: { ...process.env, NO_COLOR: '1' } });
+  const child = spawn(process.execPath, [bin, 'check', '--watch', '--json'], {
+    cwd: root,
+    env: { ...process.env, NO_COLOR: '1' },
+  });
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (chunk) => (stdout += chunk));
   child.stderr.on('data', (chunk) => (stderr += chunk));
-  const lines = () => stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line) as { ok: boolean; changed: string[] });
+  const lines = () =>
+    stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { ok: boolean; changed: string[] });
   try {
     while (!lines().length) {
       expect(child.exitCode, stderr).toBeNull();

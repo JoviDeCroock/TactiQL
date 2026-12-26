@@ -27,15 +27,21 @@ function load(options: LoaderOptions, file: string): Promise<{ files: string[]; 
   const files: string[] = [];
   const directories: string[] = [];
   return new Promise((resolve, reject) => {
-    tactiqlLoader.call({
-      resourcePath: file,
-      mode: 'development',
-      getOptions: () => options,
-      async: () => (error) => (error ? reject(error) : resolve({ files: [...new Set(files)].sort(), directories: [...new Set(directories)].sort() })),
-      addDependency: (dependency) => void files.push(dependency),
-      addContextDependency: (directory) => void directories.push(directory),
-      emitWarning: () => {},
-    }, readFileSync(file, 'utf8'));
+    tactiqlLoader.call(
+      {
+        resourcePath: file,
+        mode: 'development',
+        getOptions: () => options,
+        async: () => (error) =>
+          error
+            ? reject(error)
+            : resolve({ files: [...new Set(files)].sort(), directories: [...new Set(directories)].sort() }),
+        addDependency: (dependency) => void files.push(dependency),
+        addContextDependency: (directory) => void directories.push(directory),
+        emitWarning: () => {},
+      },
+      readFileSync(file, 'utf8'),
+    );
   });
 }
 

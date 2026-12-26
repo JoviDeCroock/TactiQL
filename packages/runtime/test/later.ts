@@ -43,7 +43,11 @@ export const twoParts: OperationArtifact = {
  * A part's retry as the compiler writes it with `refetch: { Todo: 'todo' }` in the config: the part's
  * fragment on its object, asked by `todo(id:)` with the object's key (see compiler/src/link/later.ts).
  */
-const retryOf = (label: string, fragment: string, selection: string): NonNullable<OperationArtifact['parts']>[number]['retry'] => ({
+const retryOf = (
+  label: string,
+  fragment: string,
+  selection: string,
+): NonNullable<OperationArtifact['parts']>[number]['retry'] => ({
   name: `${label}_retry`,
   id: `${label}_retry`,
   document: `query ${label}_retry($key_id: ID!) { todo(id: $key_id) { __typename ... on Todo { id } ...${fragment} @defer(label: "${label}") } }
@@ -57,7 +61,14 @@ const retryOf = (label: string, fragment: string, selection: string): NonNullabl
 export const todoPageAlone: OperationArtifact = {
   ...todoPage,
   id: 'todo-page-alone',
-  parts: [{ label: 'TodoPage_Comments', fragment: 'Comments_todo', path: ['todo'], retry: retryOf('TodoPage_Comments', 'Comments_todo', 'comments(first: 20) { __typename body id } id') }],
+  parts: [
+    {
+      label: 'TodoPage_Comments',
+      fragment: 'Comments_todo',
+      path: ['todo'],
+      retry: retryOf('TodoPage_Comments', 'Comments_todo', 'comments(first: 20) { __typename body id } id'),
+    },
+  ],
 };
 
 /** Two parts on one object, each asked alone by its `<Later>`'s retry. */
@@ -65,7 +76,12 @@ export const twoPartsAlone: OperationArtifact = {
   ...twoParts,
   id: 'two-parts-alone',
   parts: [
-    { label: 'Two_Comments', fragment: 'Comments_todo', path: ['todo'], retry: retryOf('Two_Comments', 'Comments_todo', 'comments(first: 20) { __typename body id } id') },
+    {
+      label: 'Two_Comments',
+      fragment: 'Comments_todo',
+      path: ['todo'],
+      retry: retryOf('Two_Comments', 'Comments_todo', 'comments(first: 20) { __typename body id } id'),
+    },
     { label: 'Two_Note', fragment: 'Note_todo', path: ['todo'], retry: retryOf('Two_Note', 'Note_todo', 'note id') },
   ],
 };

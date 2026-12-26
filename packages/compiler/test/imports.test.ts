@@ -64,17 +64,28 @@ describe.each<BackendName>(['typescript', 'tsrs'])('imports on %s', (backend) =>
       'client.ts': `import { cacheExchange } from '@urql/exchange-graphcache';\nexport const exchange = cacheExchange;\n`,
       'page.ts': `import { startQuery } from './graphql';\nexport function Page() {\n  return startQuery().todos({ limit: 1 }).map((todo) => todo.text);\n}\n`,
     };
-    const stripped = await compilerFor(files, { graphcache: true, persisted: { manifest: 'persisted-operations.json', stripDocuments: true } });
+    const stripped = await compilerFor(files, {
+      graphcache: true,
+      persisted: { manifest: 'persisted-operations.json', stripDocuments: true },
+    });
     const client = join(stripped.root, 'src', 'client.ts');
     const found = stripped.compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1261');
     expect(found).toEqual([expect.objectContaining({ severity: 'error', file: client, line: 1 })]);
     expect(found[0]!.message).toContain('stripDocuments: true');
-    expect(stripped.compiler.transform(client)!.diagnostics.map((diagnostic) => diagnostic.code)).toContain('TACTIQL1261');
+    expect(stripped.compiler.transform(client)!.diagnostics.map((diagnostic) => diagnostic.code)).toContain(
+      'TACTIQL1261',
+    );
     // A build that keeps the documents (a dev server) says nothing.
     expect(stripped.compiler.transform(client, undefined, { stripDocuments: false })!.diagnostics).toEqual([]);
 
-    const production = await compilerFor(files, { graphcache: true, persisted: { manifest: 'persisted-operations.json', stripDocuments: 'production' } });
-    const [message] = production.compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1261').map((diagnostic) => diagnostic.message);
+    const production = await compilerFor(files, {
+      graphcache: true,
+      persisted: { manifest: 'persisted-operations.json', stripDocuments: 'production' },
+    });
+    const [message] = production.compiler
+      .check()
+      .diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1261')
+      .map((diagnostic) => diagnostic.message);
     expect(message).toContain("stripDocuments: 'production'");
     expect(message).toContain('of production builds');
 
@@ -90,7 +101,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('imports on %s', (backend) =>
     };
     const said = async (config: Partial<TactiqlConfig>) => {
       const { root, compiler } = await compilerFor(files, config);
-      return compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1251').map((diagnostic) => [diagnostic.severity, diagnostic.file.slice(root.length), diagnostic.line, diagnostic.recipe]);
+      return compiler
+        .check()
+        .diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1251')
+        .map((diagnostic) => [
+          diagnostic.severity,
+          diagnostic.file.slice(root.length),
+          diagnostic.line,
+          diagnostic.recipe,
+        ]);
     };
     // The module that makes the client, not the test: a test may try the other cache.
     expect(await said({})).toEqual([['warning', '/src/client.ts', 1, 'say-graphcache']]);
@@ -99,21 +118,41 @@ describe.each<BackendName>(['typescript', 'tsrs'])('imports on %s', (backend) =>
   });
 
   it('knows Graphcache by what an import resolves to, and takes its types alone for no use of it (TACTIQL1251)', async () => {
-    const { root, compiler } = await compilerFor({
-      '../node_modules/@urql/exchange-graphcache/package.json': JSON.stringify({ name: '@urql/exchange-graphcache', types: 'index.d.ts' }),
-      '../node_modules/@urql/exchange-graphcache/index.d.ts': 'export interface Cache { update(): void }\nexport declare function cacheExchange(options: object): unknown;\n',
-      '../tsconfig.json': JSON.stringify({
-        compilerOptions: { target: 'es2022', module: 'esnext', moduleResolution: 'bundler', strict: true, noEmit: true, paths: { '@app/cache': ['./node_modules/@urql/exchange-graphcache/index.d.ts'] } }, include: ['src'],
-      }),
-      'mapped.ts': "import { cacheExchange } from '@app/cache';\nexport const exchange = cacheExchange({});\n",
-      'lazy.ts': "export const exchange = () => import('@urql/exchange-graphcache');\n",
-      'mixed.ts': "import { cacheExchange, type Cache } from '@urql/exchange-graphcache';\nexport const exchange = (cache: Cache) => [cache, cacheExchange({})];\n",
-      'types.ts': "import type { Cache } from '@urql/exchange-graphcache';\nexport interface Shared { cache?: Cache }\n",
-      'eachType.ts': "import { type Cache } from '@app/cache';\nexport interface Shared { cache?: Cache }\n",
-      'inline.ts': "export type Shared = import('@urql/exchange-graphcache').Cache;\n",
-      'handsOn.ts': "export type { Cache } from '@urql/exchange-graphcache';\n",
-    }, {});
-    const said = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1251').map((diagnostic) => diagnostic.file.slice(root.length + 5));
+    const { root, compiler } = await compilerFor(
+      {
+        '../node_modules/@urql/exchange-graphcache/package.json': JSON.stringify({
+          name: '@urql/exchange-graphcache',
+          types: 'index.d.ts',
+        }),
+        '../node_modules/@urql/exchange-graphcache/index.d.ts':
+          'export interface Cache { update(): void }\nexport declare function cacheExchange(options: object): unknown;\n',
+        '../tsconfig.json': JSON.stringify({
+          compilerOptions: {
+            target: 'es2022',
+            module: 'esnext',
+            moduleResolution: 'bundler',
+            strict: true,
+            noEmit: true,
+            paths: { '@app/cache': ['./node_modules/@urql/exchange-graphcache/index.d.ts'] },
+          },
+          include: ['src'],
+        }),
+        'mapped.ts': "import { cacheExchange } from '@app/cache';\nexport const exchange = cacheExchange({});\n",
+        'lazy.ts': "export const exchange = () => import('@urql/exchange-graphcache');\n",
+        'mixed.ts':
+          "import { cacheExchange, type Cache } from '@urql/exchange-graphcache';\nexport const exchange = (cache: Cache) => [cache, cacheExchange({})];\n",
+        'types.ts':
+          "import type { Cache } from '@urql/exchange-graphcache';\nexport interface Shared { cache?: Cache }\n",
+        'eachType.ts': "import { type Cache } from '@app/cache';\nexport interface Shared { cache?: Cache }\n",
+        'inline.ts': "export type Shared = import('@urql/exchange-graphcache').Cache;\n",
+        'handsOn.ts': "export type { Cache } from '@urql/exchange-graphcache';\n",
+      },
+      {},
+    );
+    const said = compiler
+      .check()
+      .diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1251')
+      .map((diagnostic) => diagnostic.file.slice(root.length + 5));
     expect(said.sort()).toEqual(['lazy.ts', 'mapped.ts', 'mixed.ts']);
   });
 
@@ -123,9 +162,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('imports on %s', (backend) =>
     const { root, compiler } = await compilerFor({
       'a/list.ts': page,
       'b/list.ts': page,
-      'a.ts': page.replace("'../graphql'", "'./graphql'").replace('function Page', 'function list_Page').replace('todo.text', 'todo.id'),
+      'a.ts': page
+        .replace("'../graphql'", "'./graphql'")
+        .replace('function Page', 'function list_Page')
+        .replace('todo.text', 'todo.id'),
     });
-    const messages = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL2001').map((diagnostic) => diagnostic.message);
+    const messages = compiler
+      .check()
+      .diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL2001')
+      .map((diagnostic) => diagnostic.message);
     expect(messages.length).toBeGreaterThan(0);
     expect(messages.join('\n')).toMatch(/Operation "a_list_PageQuery" is also produced by src\/(a\/list|a)\.ts\./);
     expect(messages.join('\n')).not.toContain(root);
@@ -133,19 +178,28 @@ describe.each<BackendName>(['typescript', 'tsrs'])('imports on %s', (backend) =>
     const apart = await compilerFor({ 'a/list.ts': page, 'b/list.ts': page.replace('todo.text', 'todo.id') });
     const checked = apart.compiler.check();
     expect(checked.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL2001')).toEqual([]);
-    expect(checked.operations.map((operation) => operation.name).sort()).toEqual(['a_list_PageQuery', 'b_list_PageQuery']);
+    expect(checked.operations.map((operation) => operation.name).sort()).toEqual([
+      'a_list_PageQuery',
+      'b_list_PageQuery',
+    ]);
   });
 
   it('reports two fragments whose paths give them one name, when a query uses both (TACTIQL2001)', async () => {
     // a/list.ts and b/list.ts are a_list and b_list: a/list.ts's Row(t) and a.ts's list_Row(t) are both a_list_Row_t.
-    const row = (from: string, name: string, field: string) => `import type { Todo } from '${from}';\nexport function ${name}(t: Todo) {\n  return t.${field};\n}\n`;
+    const row = (from: string, name: string, field: string) =>
+      `import type { Todo } from '${from}';\nexport function ${name}(t: Todo) {\n  return t.${field};\n}\n`;
     const { compiler } = await compilerFor({
       'a/list.ts': row('../graphql', 'Row', 'text'),
       'b/list.ts': row('../graphql', 'Row', 'done'),
       'a.ts': row('./graphql', 'list_Row', 'id'),
       'both.ts': `import { startQuery } from './graphql';\nimport { Row } from './a/list';\nimport { list_Row } from './a';\nexport function Both() {\n  const todo = startQuery().todo({ id: '1' })!;\n  return [Row(todo), list_Row(todo)];\n}\n`,
     });
-    const messages = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL2001').map((diagnostic) => diagnostic.message);
-    expect(messages.join('\n')).toMatch(/Two different fragments are named "a_list_Row_t" \(src\/a(\/list)?\.ts and src\/a(\/list)?\.ts\)/);
+    const messages = compiler
+      .check()
+      .diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL2001')
+      .map((diagnostic) => diagnostic.message);
+    expect(messages.join('\n')).toMatch(
+      /Two different fragments are named "a_list_Row_t" \(src\/a(\/list)?\.ts and src\/a(\/list)?\.ts\)/,
+    );
   });
 });

@@ -29,9 +29,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session with lazily loaded
       // A later modification time than any before it, whatever the file system's resolution.
       utimesSync(src(file), tick, tick++);
     };
-    write('lazyQuiet.tsx', "import type { Todo } from '../graphql';\nexport default function LazyQuiet({ todo }: { todo: Todo }) {\n  return <p>{typeof todo}</p>;\n}\n");
-    write('lazyQuietParent.tsx', "import { lazy } from 'react';\nimport { startQuery } from '../graphql';\nconst Quiet = lazy(() => import('./lazyQuiet'));\n" +
-      'export function Parent() {\n  return <Quiet todo={startQuery().todos({ limit: 1 })[0]!} />;\n}\n');
+    write(
+      'lazyQuiet.tsx',
+      "import type { Todo } from '../graphql';\nexport default function LazyQuiet({ todo }: { todo: Todo }) {\n  return <p>{typeof todo}</p>;\n}\n",
+    );
+    write(
+      'lazyQuietParent.tsx',
+      "import { lazy } from 'react';\nimport { startQuery } from '../graphql';\nconst Quiet = lazy(() => import('./lazyQuiet'));\n" +
+        'export function Parent() {\n  return <Quiet todo={startQuery().todos({ limit: 1 })[0]!} />;\n}\n',
+    );
     const session = new BuildSession({ config: { schema: 'schema.graphql', backend, keyFields: false } });
     await session.start(root, { serve: false, production: false });
     try {
@@ -45,7 +51,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session with lazily loaded
       expect(documentOf('lazyQuietParent.tsx', 'lazyQuietParent_ParentQuery')).not.toMatch(/\btext\b/);
 
       // The default export lazyParents.tsx loads starts reading the author: the parent's document asks for it.
-      write('lazyDetails.tsx', readFileSync(src('lazyDetails.tsx'), 'utf8').replace('{todo.text}', "{todo.text}{todo.author?.name ?? ''}"));
+      write(
+        'lazyDetails.tsx',
+        readFileSync(src('lazyDetails.tsx'), 'utf8').replace('{todo.text}', "{todo.text}{todo.author?.name ?? ''}"),
+      );
       expect(affected()).toContain('lazyParents.tsx');
       expect(documentOf('lazyParents.tsx', 'lazyParents_FromDefaultQuery')).toMatch(/\bauthor\b/);
 

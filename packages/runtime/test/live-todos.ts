@@ -31,7 +31,8 @@ export const maybe: CompiledDefinition = {
     ...artifact,
     name: 'queries_maybeQuery',
     id: 'queries_maybeQuery',
-    document: 'query queries_maybeQuery($limit: Int, $on: Boolean!) { todos_1: todos(limit: $limit) @include(if: $on) { __typename id text } }',
+    document:
+      'query queries_maybeQuery($limit: Int, $on: Boolean!) { todos_1: todos(limit: $limit) @include(if: $on) { __typename id text } }',
     skip: { root: 'Query', unless: [['on']] },
     guards: ['on'],
   },
@@ -49,7 +50,12 @@ export function counted(server: ReturnType<typeof createServer>) {
   const operations: number[] = [];
   const client = server.client(true, [
     mapExchange({
-      onOperation: (operation) => void (operation.kind === 'query' && operation.context.requestPolicy !== 'cache-only' && operations.push(operation.key)),
+      onOperation: (operation) =>
+        void (
+          operation.kind === 'query' &&
+          operation.context.requestPolicy !== 'cache-only' &&
+          operations.push(operation.key)
+        ),
     }),
   ]);
   return { client, operations };

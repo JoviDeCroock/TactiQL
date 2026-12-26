@@ -4,9 +4,14 @@ import type { Case } from './case.ts';
 export const types: Record<string, Case> = {
   // A mutation's result handed to a function that throws for each error type and returns the object (a Vendure storefront).
   K1008m: {
-    reported: ["TACTIQL1001[pass-as-parameter]", "TACTIQL1001[return-what-it-is-given]", "TACTIQL1007[type-each-type]", "TACTIQL1008[narrow-by-type]"],
+    reported: [
+      'TACTIQL1001[pass-as-parameter]',
+      'TACTIQL1001[return-what-it-is-given]',
+      'TACTIQL1007[type-each-type]',
+      'TACTIQL1008[narrow-by-type]',
+    ],
     says: 'No GraphQL type covers Todo | Problem, so "result" cannot become a fragment. A value of ArchiveResult is one or the other',
-    reads: ["Locked.message", "Missing.message", "Todo.text"],
+    reads: ['Locked.message', 'Missing.message', 'Todo.text'],
     before: `import { startMutation, type Problem, type Todo } from './graphql';
 
 function $unwrap(result: Todo | Problem): Todo {
@@ -33,8 +38,8 @@ export async function $archive(id: string) {
   },
   // A zustand store keeps the picked todo; another component reads it.
   K1001a: {
-    reported: ["TACTIQL1001[store-ids-or-rows]"],
-    reads: ["Todo.author", "Todo.text", "User.name"],
+    reported: ['TACTIQL1001[store-ids-or-rows]'],
+    reads: ['Todo.author', 'Todo.text', 'User.name'],
     before: `import { create } from 'zustand';
 import { startQuery, type Todo } from './graphql';
 
@@ -71,10 +76,10 @@ export function $Details() {
   },
   // An optimistic list: the ids go where useOptimistic takes the value, and the update keeps ids.
   K1001o: {
-    reported: ["TACTIQL1001[keep-the-order]"],
+    reported: ['TACTIQL1001[keep-the-order]'],
     says: 'useOptimistic(todos.map((todo) => todo.id), <update of ids>)',
     applied: { '<update of ids>': '(list: readonly string[], id: string) => [...list, id]' },
-    reads: ["Todo.author", "Todo.id", "User.name"],
+    reads: ['Todo.author', 'Todo.id', 'User.name'],
     before: `import { useOptimistic } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -96,11 +101,14 @@ export function $Shown() {
   },
   // What an action gives back: its dispatch is called with the form's data, so the id is what the action returns.
   K1001aa: {
-    reported: ["TACTIQL1001[keep-the-id]"],
+    reported: ['TACTIQL1001[keep-the-id]'],
     says: 'useActionState(<action of ids>, todos[0]!.id)',
     omits: 'next(todo.id)',
-    applied: { '<action of ids>': 'async (previous: string, _form: FormData) => todos[(todos.findIndex((todo) => todo.id === previous) + 1) % todos.length]!.id' },
-    reads: ["Todo.author", "Todo.id", "User.name"],
+    applied: {
+      '<action of ids>':
+        'async (previous: string, _form: FormData) => todos[(todos.findIndex((todo) => todo.id === previous) + 1) % todos.length]!.id',
+    },
+    reads: ['Todo.author', 'Todo.id', 'User.name'],
     before: `import { useActionState } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -122,10 +130,10 @@ export function $Rotate() {
   },
   // State a hook of the app keeps and hands out a function to set: what that function is given is not followed.
   K1001dr: {
-    reported: ["TACTIQL1001[keep-the-id]"],
+    reported: ['TACTIQL1001[keep-the-id]'],
     says: 'keep plain values, one for each field that is edited',
     omits: 'does not get through its parameters',
-    reads: ["Todo.text"],
+    reads: ['Todo.text'],
     before: `import { useState } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -155,9 +163,9 @@ export function $Edit() {
   },
   // What lodash's get gives back from a path, read further: the whole path goes in the call.
   K1001w: {
-    reported: ["TACTIQL1001[whole-path-in-call]"],
+    reported: ['TACTIQL1001[whole-path-in-call]'],
     says: "get(todo, 'author.name')",
-    reads: ["Todo.author", "User.name"],
+    reads: ['Todo.author', 'User.name'],
     before: `import { get } from 'lodash';
 import { startQuery } from './graphql';
 
@@ -177,10 +185,13 @@ export function $Byline() {
   },
   // Functions in pairs of a list, taken by their place: the items written as objects, the function called by its name.
   K1001k: {
-    reported: ["TACTIQL1001[items-as-objects]", "TACTIQL1001[items-as-objects]"],
+    reported: ['TACTIQL1001[items-as-objects]', 'TACTIQL1001[items-as-objects]'],
     says: "Write each item as an object, [{ name: 'Text', cell: (t: Todo) => t.text }, ...], and call it by that name (`item.cell(t)`)",
-    applied: { 'Write each item as an object, [': '[', ', ...], and call it by that name (`item.cell(t)`)': ", { name: 'Author', cell: (t: Todo) => t.author.name }]" },
-    reads: ["Todo.author", "Todo.text", "User.name"],
+    applied: {
+      'Write each item as an object, [': '[',
+      ', ...], and call it by that name (`item.cell(t)`)': ", { name: 'Author', cell: (t: Todo) => t.author.name }]",
+    },
+    reads: ['Todo.author', 'Todo.text', 'User.name'],
     before: `import { startQuery, type Todo } from './graphql';
 
 const columns = [['Text', (t: Todo) => t.text], ['Author', (t: Todo) => t.author.name]] as const;
@@ -202,10 +213,13 @@ export function $Csv() {
   },
   // A render prop's default: declared as a function of the module and called by its name where no function is passed.
   K1001l: {
-    reported: ["TACTIQL1001[call-it-by-name]"],
+    reported: ['TACTIQL1001[call-it-by-name]'],
     says: '`function childrenDefault(t: Todo) { ... }`, `children ? children(r) : childrenDefault(r)`',
-    applied: { '`function childrenDefault(t: Todo) { ... }`, `children ? children(r) : childrenDefault(r)`': 'children ? children(r) : childrenDefault(r)' },
-    reads: ["Todo.author", "User.name"],
+    applied: {
+      '`function childrenDefault(t: Todo) { ... }`, `children ? children(r) : childrenDefault(r)`':
+        'children ? children(r) : childrenDefault(r)',
+    },
+    reads: ['Todo.author', 'User.name'],
     before: `import type { ReactNode } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -235,10 +249,13 @@ export function $List() {
   },
   // Functions in a list written as a prop that the component calls with each row: the list declared in a const.
   K1001m: {
-    reported: ["TACTIQL1001[list-in-a-const]", "TACTIQL1001[list-in-a-const]"],
+    reported: ['TACTIQL1001[list-in-a-const]', 'TACTIQL1001[list-in-a-const]'],
     says: '`const cols = [(t: Todo) => t.text, (t: Todo) => t.author.name]`, <$Table cols={cols} />',
-    applied: { '`const cols = [(t: Todo) => t.text, (t: Todo) => t.author.name]`, <$Table cols={cols} />': 'const cols = [(t: Todo) => t.text, (t: Todo) => t.author.name]' },
-    reads: ["Todo.author", "Todo.text", "User.name"],
+    applied: {
+      '`const cols = [(t: Todo) => t.text, (t: Todo) => t.author.name]`, <$Table cols={cols} />':
+        'const cols = [(t: Todo) => t.text, (t: Todo) => t.author.name]',
+    },
+    reads: ['Todo.author', 'Todo.text', 'User.name'],
     before: `import type { ReactNode } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -266,10 +283,13 @@ export function $Page() {
   },
   // A "safe context" made inside a function: the context made at the module's top level, read with useContext.
   K1001s: {
-    reported: ["TACTIQL1001[context-at-module-level]", "TACTIQL1055[context-at-module-level]"],
+    reported: ['TACTIQL1001[context-at-module-level]', 'TACTIQL1055[context-at-module-level]'],
     says: '`const RowContext = createContext<Todo | null>(null)`, provide it with <RowContext.Provider value={...}>, and read it with useContext(RowContext)',
-    applied: { '`const RowContext = createContext<Todo | null>(null)`, provide it with <RowContext.Provider value={...}>, and read it with useContext(RowContext)': 'const RowContext = createContext<Todo | null>(null)' },
-    reads: ["Todo.author", "User.name"],
+    applied: {
+      '`const RowContext = createContext<Todo | null>(null)`, provide it with <RowContext.Provider value={...}>, and read it with useContext(RowContext)':
+        'const RowContext = createContext<Todo | null>(null)',
+    },
+    reads: ['Todo.author', 'User.name'],
     before: `import { createContext, useContext } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -311,8 +331,8 @@ export function $Screen() {
   },
   // A child picker is handed the state's setter.
   K1001c: {
-    reported: ["TACTIQL1001[keep-the-id]"],
-    reads: ["Todo.author", "Todo.text", "User.name"],
+    reported: ['TACTIQL1001[keep-the-id]'],
+    reads: ['Todo.author', 'Todo.text', 'User.name'],
     before: `import { useState } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -353,8 +373,8 @@ export function $Screen() {
   },
   // A filter prop with more members than the arguments.
   K1003a: {
-    reported: ["TACTIQL1003[write-out]"],
-    reads: ["Todo.text"],
+    reported: ['TACTIQL1003[write-out]'],
+    reads: ['Todo.text'],
     before: `import { startQuery, type Status } from './graphql';
 
 export function $List({ filter }: { filter: { status: Status; limit: number; search: string } }) {
@@ -372,9 +392,9 @@ export function $List({ filter }: { filter: { status: Status; limit: number; sea
   },
   // Defaults spread under optional options: the fix keeps each default.
   K1003c: {
-    reported: ["TACTIQL1003[write-out]"],
-    says: "limit: options.limit ?? defaults.limit, status: options.status ?? defaults.status",
-    reads: ["Todo.text"],
+    reported: ['TACTIQL1003[write-out]'],
+    says: 'limit: options.limit ?? defaults.limit, status: options.status ?? defaults.status',
+    reads: ['Todo.text'],
     before: `import { startQuery, type Status } from './graphql';
 
 const defaults = { limit: 20, status: 'OPEN' as Status };
@@ -398,9 +418,9 @@ export function $List({ options }: { options: Partial<typeof defaults> & { title
   // A list handed to a function declared out of sight that returns schema data of its own type: the plain values to
   // hand it are made from that list, with <field> for what it reads.
   K1001j: {
-    reported: ["TACTIQL1001[use-followed-code]", "TACTIQL1007[type-with-fields]"],
-    says: "(rows.map((row) => ({ id: row.id, <field>: row.<field> })), with each field \"rankRows\" reads in place of <field>)",
-    reads: ["Todo.status", "Todo.text"],
+    reported: ['TACTIQL1001[use-followed-code]', 'TACTIQL1007[type-with-fields]'],
+    says: '(rows.map((row) => ({ id: row.id, <field>: row.<field> })), with each field "rankRows" reads in place of <field>)',
+    reads: ['Todo.status', 'Todo.text'],
     before: `import { startQuery, type Todo } from './graphql';
 
 declare function rankRows(rows: readonly Todo[]): Todo[];
@@ -420,9 +440,9 @@ export function $Ranked() {
   },
   // rewrite it follows, not "receive the data as a parameter". A generator's yield:
   K1001e: {
-    reported: ["TACTIQL1001[use-followed-code]"],
+    reported: ['TACTIQL1001[use-followed-code]'],
     says: 'Have it return a list made with array methods instead (`return rows.map((row) => ...)`)',
-    reads: ["Todo.author", "User.name"],
+    reads: ['Todo.author', 'User.name'],
     before: `import { startQuery, type Todo } from './graphql';
 
 function* authorsOf(rows: readonly Todo[]) {
@@ -448,9 +468,9 @@ export function $Authors() {
   },
   // `for await` over an async generator.
   K1001f: {
-    reported: ["TACTIQL1001[use-followed-code]"],
+    reported: ['TACTIQL1001[use-followed-code]'],
     says: 'Loop over the list of data itself (`for (const row of todos)`)',
-    reads: ["Todo.author", "User.name"],
+    reads: ['Todo.author', 'User.name'],
     before: `import { useEffect, useState } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -484,9 +504,9 @@ export function $Last() {
   },
   // An array method run through .call().
   K1001g: {
-    reported: ["TACTIQL1001[use-followed-code]"],
+    reported: ['TACTIQL1001[use-followed-code]'],
     says: 'Call the method on the data itself (`todos.map(...)`)',
-    reads: ["Todo.text"],
+    reads: ['Todo.text'],
     before: `import { startQuery, type Todo } from './graphql';
 
 export function $Texts() {
@@ -504,9 +524,9 @@ export function $Texts() {
   },
   // A function called where it is written.
   K1001h: {
-    reported: ["TACTIQL1001[call-it-by-name]", "TACTIQL1007[type-with-fields]"],
+    reported: ['TACTIQL1001[call-it-by-name]', 'TACTIQL1007[type-with-fields]'],
     says: '`format(todo)`',
-    reads: ["Todo.text"],
+    reads: ['Todo.text'],
     before: `import { startQuery, type Todo } from './graphql';
 
 export function $Title() {
@@ -528,9 +548,9 @@ export function $Title() {
   },
   // An event's detail, however the listener types the event.
   K1001i: {
-    reported: ["TACTIQL1001[use-followed-code]"],
+    reported: ['TACTIQL1001[use-followed-code]'],
     says: 'Put a plain object of the fields it reads in detail where the event is made (`new CustomEvent(type, { detail: { ... } })`)',
-    reads: ["Todo.text"],
+    reads: ['Todo.text'],
     before: `import { useEffect, useState } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -564,10 +584,10 @@ export function $Echo() {
   },
   // A key that names a field with arguments or another: the field is read by name with its arguments, the other by the key.
   K1002a: {
-    reported: ["TACTIQL1002[read-by-name]"],
-    says: "viewer.avatar({ size: <Int!> })",
+    reported: ['TACTIQL1002[read-by-name]'],
+    says: 'viewer.avatar({ size: <Int!> })',
     applied: { '<Int!>': '32' },
-    reads: ["User.avatar", "User.name"],
+    reads: ['User.avatar', 'User.name'],
     before: `import { startQuery } from './graphql';
 
 export function $Cell({ field }: { field: 'name' | 'avatar' }) {
@@ -585,10 +605,10 @@ export function $Cell({ field }: { field: 'name' | 'avatar' }) {
   },
   // A list cast through any: its copy is a list ({ ...todos } type-checks and has no map() at run time).
   K1001dl: {
-    reported: ["TACTIQL1001[drop-the-cast]"],
+    reported: ['TACTIQL1001[drop-the-cast]'],
     says: 'Use "todos" itself (or a copy, [...todos])',
     omits: '{ ...todos }',
-    reads: ["Todo.text"],
+    reads: ['Todo.text'],
     before: `import { startQuery } from './graphql';
 
 export function $Rows() {
@@ -608,9 +628,9 @@ export function $Rows() {
   },
   // A ref that collects rows with push(): typed as a list that cannot change and assigned whole, it is followed.
   K1001r: {
-    reported: ["TACTIQL1001[readonly-ref]"],
+    reported: ['TACTIQL1001[readonly-ref]'],
     says: 'Type it as a list that cannot be changed in place and assign it whole only here: useRef<readonly Todo[]>([]), with seen.current = [...seen.current, todo]',
-    reads: ["Todo.author", "User.name"],
+    reads: ['Todo.author', 'User.name'],
     before: `import { useRef } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -634,9 +654,9 @@ export function $Seen() {
   },
   // The assignment of the first message without the type (what it said before): the type is the cause it names.
   K1001rs: {
-    reported: ["TACTIQL1001[readonly-ref]"],
+    reported: ['TACTIQL1001[readonly-ref]'],
     says: '"seen.current" is typed Todo[], a value that can be changed in place, and what it held is handed on',
-    reads: ["Todo.author", "User.name"],
+    reads: ['Todo.author', 'User.name'],
     before: `import { useRef } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -660,9 +680,9 @@ export function $Seen() {
   },
   // A class component that maps a list of its props: the class is named, with the function component to write.
   K1001cm: {
-    reported: ["TACTIQL1001[function-component]"],
+    reported: ['TACTIQL1001[function-component]'],
     says: 'function $Table({ rows }: { rows: readonly Todo[] }) { ... }',
-    reads: ["Todo.author", "User.name"],
+    reads: ['Todo.author', 'User.name'],
     before: `import { Component } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -689,10 +709,10 @@ export function $Page() {
   },
   // Iterated with for...of into a list of the class: the class again, not how the list is filled.
   K1001cf: {
-    reported: ["TACTIQL1001[function-component]"],
+    reported: ['TACTIQL1001[function-component]'],
     says: 'is a class component',
     omits: 'is filled in a step',
-    reads: ["Todo.text"],
+    reads: ['Todo.text'],
     before: `import { Component } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -723,10 +743,10 @@ export function $Page() {
   },
   // A function kept in state and called with the data: the state is the cause, a const the fix.
   K1001fs: {
-    reported: ["TACTIQL1001[call-it-by-name]"],
+    reported: ['TACTIQL1001[call-it-by-name]'],
     says: 'Keep it in a const, `const fmt = (t: Todo) => t.text`',
     omits: 'Schema data has to be read from',
-    reads: ["Todo.text"],
+    reads: ['Todo.text'],
     before: `import { useState } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -747,9 +767,9 @@ export function $Text() {
   },
   // A list of a module-level object filled by its method: ids kept there, looked up where read.
   K1001ms: {
-    reported: ["TACTIQL1001[keep-the-id]"],
+    reported: ['TACTIQL1001[keep-the-id]'],
     says: '"store.opened" belongs to "store", declared at module level',
-    reads: ["Todo.author", "User.name"],
+    reads: ['Todo.author', 'User.name'],
     before: `import { startQuery, type Todo } from './graphql';
 
 const store = { opened: [] as Todo[], open(t: Todo) { this.opened.push(t); } };

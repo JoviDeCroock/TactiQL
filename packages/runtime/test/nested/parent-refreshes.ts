@@ -10,11 +10,42 @@ import { temporaryId, type OperationArtifact } from '../../src/index.ts';
 import { overlayCount } from '../../src/optimistic.ts';
 import { lineOf, requestLog } from '../../src/testing.ts';
 import { quiet, until } from '../scenarios.ts';
-import { addComment, type Comment, type Connection, createServer, deleteComment, editComment, issueQuery, sleep, withListQuery } from './server.ts';
+import {
+  addComment,
+  type Comment,
+  type Connection,
+  createServer,
+  deleteComment,
+  editComment,
+  issueQuery,
+  sleep,
+  withListQuery,
+} from './server.ts';
 import type { NestedSuite } from './suite.ts';
 
-export function parentRefreshes(suite: NestedSuite, cacheName: NestedSuite['caches'][number][0], exchange: NestedSuite['caches'][number][1]): void {
-  const { view, bindings, mirrored, asked, it, h, startQuery, startMutation, refetch, app, seen, Comments, Issue, ListIssue, consistentRenders, strictApp } = suite;
+export function parentRefreshes(
+  suite: NestedSuite,
+  cacheName: NestedSuite['caches'][number][0],
+  exchange: NestedSuite['caches'][number][1],
+): void {
+  const {
+    view,
+    bindings,
+    mirrored,
+    asked,
+    it,
+    h,
+    startQuery,
+    startMutation,
+    refetch,
+    app,
+    seen,
+    Comments,
+    Issue,
+    ListIssue,
+    consistentRenders,
+    strictApp,
+  } = suite;
   it(`${cacheName}: page one comes with the parent's request; loadMore asks for one page through node(id:)`, async () => {
     const server = createServer();
     const client = server.client(exchange());
@@ -25,7 +56,9 @@ export function parentRefreshes(suite: NestedSuite, cacheName: NestedSuite['cach
     const before = suite.fallbacks;
     await seen.feed!.loadMore();
     await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4 +'));
-    expect(server.requests.slice(1)).toEqual([{ operation: 'IssueComments_feedPagesQuery', variables: { after: '1c2', id: '1' } }]);
+    expect(server.requests.slice(1)).toEqual([
+      { operation: 'IssueComments_feedPagesQuery', variables: { after: '1c2', id: '1' } },
+    ]);
     await seen.feed!.loadMore();
     await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4,1c5,1c6'));
     expect(server.requests).toHaveLength(3);
@@ -35,11 +68,19 @@ export function parentRefreshes(suite: NestedSuite, cacheName: NestedSuite['cach
   it(`${cacheName}: a parent preloaded with connect(client) mounts with page one and sends nothing`, async () => {
     const server = createServer();
     const client = server.client(exchange());
-    const definition = { artifact: asked(issueQuery), arity: 1 as const, variables: (id: unknown) => [{ id }, id] as const, read: (data: unknown) => data };
+    const definition = {
+      artifact: asked(issueQuery),
+      arity: 1 as const,
+      variables: (id: unknown) => [{ id }, id] as const,
+      read: (data: unknown) => data,
+    };
     await connect(client).preload(definition, '1');
     expect(server.requests).toHaveLength(1);
     function Preloaded() {
-      const data = (bindings.startQuery as (definition: unknown, arg: unknown) => { issue: Record<string, unknown> })(definition, '1');
+      const data = (bindings.startQuery as (definition: unknown, arg: unknown) => { issue: Record<string, unknown> })(
+        definition,
+        '1',
+      );
       return h(Comments, { issue: data.issue });
     }
     view.render(app(client, h(Preloaded, null)));
@@ -191,11 +232,21 @@ export function parentRefreshes(suite: NestedSuite, cacheName: NestedSuite['cach
     await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4 +'));
     server.hold = (operation) => operation === 'AddMutation' || operation === 'DeleteMutation';
     const into = { feed: seen.feed, type: 'Comment', edge: 'CommentEdge' };
-    const added = mutate(addComment, 'addComment', { issueId: '1', body: 'new' }, { insert: { into, value: { __typename: 'Comment', id: temporaryId(), body: 'new' } } });
+    const added = mutate(
+      addComment,
+      'addComment',
+      { issueId: '1', body: 'new' },
+      { insert: { into, value: { __typename: 'Comment', id: temporaryId(), body: 'new' } } },
+    );
     await until(() => expect(view.text()).toBe('new,1c1,1c2,1c3,1c4 +'));
     // The parent's other list, read as it is (in list order: the mirrored list's other way round).
     expect(other).toEqual(mirrored ? ['1c2', '1c1'] : ['1c1', '1c2']);
-    const removed = mutate(deleteComment, 'deleteComment', { id: '1c3' }, { remove: { __typename: 'Comment', id: '1c3' } });
+    const removed = mutate(
+      deleteComment,
+      'deleteComment',
+      { id: '1c3' },
+      { remove: { __typename: 'Comment', id: '1c3' } },
+    );
     await until(() => expect(view.text()).toBe('new,1c1,1c2,1c4 +'));
     server.hold = () => false;
     for (const entry of server.held.splice(0)) entry.go();
@@ -228,7 +279,12 @@ export function parentRefreshes(suite: NestedSuite, cacheName: NestedSuite['cach
       // Five comments: the last page has room for one more.
       server.issues.get('1')!.comments.pop();
       const client = server.client(exchange());
-      let mutate!: (artifact: OperationArtifact, field: string, variables: object, options?: object) => Promise<unknown>;
+      let mutate!: (
+        artifact: OperationArtifact,
+        field: string,
+        variables: object,
+        options?: object,
+      ) => Promise<unknown>;
       function Screen() {
         mutate = startMutation();
         return h(Issue, { id: '1' });
@@ -240,10 +296,24 @@ export function parentRefreshes(suite: NestedSuite, cacheName: NestedSuite['cach
       await until(() => expect(view.text()).toBe(serverAt === 'end' ? '1c1,1c2,1c3,1c4,1c5' : '1c1,1c2,1c3,1c4 +'));
       const sent = server.requests.length;
       server.hold = (operation) => operation === 'IssueQuery';
-      await mutate(addComment, 'addComment', { issueId: '1', body: 'new' }, {
-        insert: { into: { feed: seen.feed, type: 'Comment', edge: 'CommentEdge' }, value: { __typename: 'Comment', id: temporaryId(), body: 'new' }, ...(at === 'end' ? { at: 'end' } : {}) },
-      });
-      const asked = () => server.requests.slice(sent).map(({ operation, variables }) => (operation === 'IssueComments_feedPagesQuery' ? `after ${variables.after}` : operation));
+      await mutate(
+        addComment,
+        'addComment',
+        { issueId: '1', body: 'new' },
+        {
+          insert: {
+            into: { feed: seen.feed, type: 'Comment', edge: 'CommentEdge' },
+            value: { __typename: 'Comment', id: temporaryId(), body: 'new' },
+            ...(at === 'end' ? { at: 'end' } : {}),
+          },
+        },
+      );
+      const asked = () =>
+        server.requests
+          .slice(sent)
+          .map(({ operation, variables }) =>
+            operation === 'IssueComments_feedPagesQuery' ? `after ${variables.after}` : operation,
+          );
       await sleep(40);
       expect(asked()).toEqual(['AddMutation', 'IssueQuery', ...(at === 'end' ? pages : [])]);
       server.hold = () => false;
@@ -255,12 +325,25 @@ export function parentRefreshes(suite: NestedSuite, cacheName: NestedSuite['cach
     });
   }
 
-  for (const [where, id] of [['page one', '1c1'], ['page two', '1c3'], ['the last page', '1c5']] as const) {
-    for (const [refetchOption, strict] of [[undefined, true], [false, true], [undefined, false]] as const) {
+  for (const [where, id] of [
+    ['page one', '1c1'],
+    ['page two', '1c3'],
+    ['the last page', '1c5'],
+  ] as const) {
+    for (const [refetchOption, strict] of [
+      [undefined, true],
+      [false, true],
+      [undefined, false],
+    ] as const) {
       it(`${cacheName}: an item removed from ${where} of a nested feed${refetchOption === false ? ' (refetch: false)' : ''}${strict ? '' : ' outside StrictMode'} never shows again`, async () => {
         const server = createServer();
         const client = server.client(exchange());
-        let mutate!: (artifact: OperationArtifact, field: string, variables: object, options?: object) => Promise<unknown>;
+        let mutate!: (
+          artifact: OperationArtifact,
+          field: string,
+          variables: object,
+          options?: object,
+        ) => Promise<unknown>;
         function Screen() {
           mutate = startMutation();
           return h(Issue, { id: '1' });
@@ -272,7 +355,12 @@ export function parentRefreshes(suite: NestedSuite, cacheName: NestedSuite['cach
         await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4,1c5,1c6'));
         seen.renders = [];
         server.hold = (operation) => operation === 'DeleteMutation';
-        const removed = mutate(deleteComment, 'deleteComment', { id }, { remove: { __typename: 'Comment', id }, ...(refetchOption === false ? { refetch: false } : {}) });
+        const removed = mutate(
+          deleteComment,
+          'deleteComment',
+          { id },
+          { remove: { __typename: 'Comment', id }, ...(refetchOption === false ? { refetch: false } : {}) },
+        );
         const rest = ['1c1', '1c2', '1c3', '1c4', '1c5', '1c6'].filter((other) => other !== id);
         await until(() => expect(view.text()).toBe(rest.join(',')));
         server.hold = () => false;
@@ -293,7 +381,11 @@ export function parentRefreshes(suite: NestedSuite, cacheName: NestedSuite['cach
   // `late`: the refetch of page two is still on its way when page one's answer moves page
   // two (it starts after 1c3 now): urql lets go of it and drops its answer, and the server
   // saw it.
-  for (const [action, late] of [['edit', false], ['approve', false], ['approve', true]] as const) {
+  for (const [action, late] of [
+    ['edit', false],
+    ['approve', false],
+    ['approve', true],
+  ] as const) {
     it(`${cacheName}: the request log tells why each request of ${action === 'edit' ? 'an edit' : 'an approval'} was sent${late ? ', page two answered after page one moved it' : ''}`, async () => {
       const server = createServer();
       const client = server.client(exchange());
@@ -311,17 +403,48 @@ export function parentRefreshes(suite: NestedSuite, cacheName: NestedSuite['cach
       const log = requestLog(client);
       const sentBefore = server.requests.length;
       // Forced: page two's consistency request answers after the screen shows the remove (a slow server).
-      if (action === 'approve' && !late) server.hold = (operation, variables) => operation === 'IssueComments_feedPagesQuery' && variables.after === '1c3';
+      if (action === 'approve' && !late)
+        server.hold = (operation, variables) =>
+          operation === 'IssueComments_feedPagesQuery' && variables.after === '1c3';
       if (late) {
-        server.hold = (operation, variables) => operation === 'IssueComments_feedPagesQuery' && variables.after === '1c2';
-        void until(() => expect(server.requests.some((request) => request.operation === 'IssueComments_feedPagesQuery' && request.variables.after === '1c3')).toBe(true), 1500).then(() => {
+        server.hold = (operation, variables) =>
+          operation === 'IssueComments_feedPagesQuery' && variables.after === '1c2';
+        void until(
+          () =>
+            expect(
+              server.requests.some(
+                (request) => request.operation === 'IssueComments_feedPagesQuery' && request.variables.after === '1c3',
+              ),
+            ).toBe(true),
+          1500,
+        ).then(() => {
           server.hold = () => false;
           for (const entry of server.held.splice(0)) entry.go();
         });
       }
-      if (action === 'edit') await mutate(editComment, 'editComment', { id: '1c3', body: 'edited' }, { optimistic: { id: '1c3', body: 'edited' } });
-      else await mutate(deleteComment, 'deleteComment', { id: '1c1' }, { remove: { from: { feed: seen.feed, type: 'Comment', edge: 'CommentEdge' }, value: { __typename: 'Comment', id: '1c1' } }, refetch: ['Comment'] });
-      await until(() => expect(view.text()).toBe(action === 'edit' ? '1c1,1c2,edited,1c4,1c5,1c6' : '1c2,1c3,1c4,1c5,1c6'));
+      if (action === 'edit')
+        await mutate(
+          editComment,
+          'editComment',
+          { id: '1c3', body: 'edited' },
+          { optimistic: { id: '1c3', body: 'edited' } },
+        );
+      else
+        await mutate(
+          deleteComment,
+          'deleteComment',
+          { id: '1c1' },
+          {
+            remove: {
+              from: { feed: seen.feed, type: 'Comment', edge: 'CommentEdge' },
+              value: { __typename: 'Comment', id: '1c1' },
+            },
+            refetch: ['Comment'],
+          },
+        );
+      await until(() =>
+        expect(view.text()).toBe(action === 'edit' ? '1c1,1c2,edited,1c4,1c5,1c6' : '1c2,1c3,1c4,1c5,1c6'),
+      );
       // What reached the server, and why: the entries the network answered (a cache may answer others).
       const sent = () => log.filter((entry) => entry.outcome === 'network');
       if (action === 'approve' && !late) {
@@ -330,27 +453,37 @@ export function parentRefreshes(suite: NestedSuite, cacheName: NestedSuite['cach
         server.release();
       }
       // Late, which answers came first differs: the requests the consistency ones follow are read off the log, and checked below.
-      const followed = () => (late ? sent().filter((entry) => entry.reason === 'consistency').map((entry) => entry.after) : cacheName === 'Graphcache' ? [8, 11] : [4, 5]);
-      const expectedOf = ([one, two] = followed()) => action === 'edit'
-        ? [
-            'mutation editComment (call)',
-            // The document cache asks again for every list of the type the mutation returned; Graphcache patches the comment.
-            ...(cacheName === 'Graphcache' ? [] : [
-              'query IssueQuery (mutation: editComment) after 1',
-              'page IssueComments_feedPagesQuery (mutation: editComment) after 1',
-              'page IssueComments_feedPagesQuery (mutation: editComment) after 1',
-            ]),
-          ]
-        : [
-            'mutation deleteComment (call)',
-            // refetch: ['Comment'] asks again for the views showing comments: pages two and three, and the issue (page one).
-            'page IssueComments_feedPagesQuery (mutation: deleteComment) after 1',
-            'page IssueComments_feedPagesQuery (mutation: deleteComment) after 1',
-            'query IssueQuery (mutation: deleteComment) after 1',
-            // Page one lost 1c1, so it ends at 1c3: page two is asked for after it, and page three after page two.
-            `page IssueComments_feedPagesQuery (consistency: next parameter changed) after ${one}`,
-            `page IssueComments_feedPagesQuery (consistency: next parameter changed) after ${two}`,
-          ];
+      const followed = () =>
+        late
+          ? sent()
+              .filter((entry) => entry.reason === 'consistency')
+              .map((entry) => entry.after)
+          : cacheName === 'Graphcache'
+            ? [8, 11]
+            : [4, 5];
+      const expectedOf = ([one, two] = followed()) =>
+        action === 'edit'
+          ? [
+              'mutation editComment (call)',
+              // The document cache asks again for every list of the type the mutation returned; Graphcache patches the comment.
+              ...(cacheName === 'Graphcache'
+                ? []
+                : [
+                    'query IssueQuery (mutation: editComment) after 1',
+                    'page IssueComments_feedPagesQuery (mutation: editComment) after 1',
+                    'page IssueComments_feedPagesQuery (mutation: editComment) after 1',
+                  ]),
+            ]
+          : [
+              'mutation deleteComment (call)',
+              // refetch: ['Comment'] asks again for the views showing comments: pages two and three, and the issue (page one).
+              'page IssueComments_feedPagesQuery (mutation: deleteComment) after 1',
+              'page IssueComments_feedPagesQuery (mutation: deleteComment) after 1',
+              'query IssueQuery (mutation: deleteComment) after 1',
+              // Page one lost 1c1, so it ends at 1c3: page two is asked for after it, and page three after page two.
+              `page IssueComments_feedPagesQuery (consistency: next parameter changed) after ${one}`,
+              `page IssueComments_feedPagesQuery (consistency: next parameter changed) after ${two}`,
+            ];
       // The consistency requests go out once the page before them answered: waited for, not timed.
       await until(() => expect(sent().map(lineOf)).toEqual(expectedOf()), 5000);
       await until(() => expect(sent().length).toBe(server.requests.length - sentBefore));
@@ -363,7 +496,12 @@ export function parentRefreshes(suite: NestedSuite, cacheName: NestedSuite['cach
       expect(sent().map(lineOf), lines).toEqual(expectedOf());
       expect(sent().length, lines).toBe(server.requests.length - sentBefore);
       const mutation = log[0]!;
-      expect([mutation.kind, mutation.operation, mutation.reason, mutation.cause?.name]).toEqual(['mutation', action === 'edit' ? 'editComment' : 'deleteComment', 'call', action === 'edit' ? 'editComment' : 'deleteComment']);
+      expect([mutation.kind, mutation.operation, mutation.reason, mutation.cause?.name]).toEqual([
+        'mutation',
+        action === 'edit' ? 'editComment' : 'deleteComment',
+        'call',
+        action === 'edit' ? 'editComment' : 'deleteComment',
+      ]);
       // The consistency requests follow the answers that changed the page before them.
       if (action === 'approve') {
         expect(log.find((entry) => entry.id === one)?.operation, lines).toBe('IssueQuery');
@@ -375,8 +513,18 @@ export function parentRefreshes(suite: NestedSuite, cacheName: NestedSuite['cach
   // The pages after page one are asked for again when page one's members (its items' keys,
   // in order) or its next parameter changed, not when only an item's fields did.
   for (const [change, edit, expected, asks] of [
-    ['an edited field', (comments: Comment[]) => void (comments[0]!.body = 'edited'), 'edited,1c2,1c3,1c4,1c5,1c6', false],
-    ['an insert on page one', (comments: Comment[]) => void comments.unshift({ id: '1c0', body: '1c0' }), '1c0,1c1,1c2,1c3,1c4,1c5 +', true],
+    [
+      'an edited field',
+      (comments: Comment[]) => void (comments[0]!.body = 'edited'),
+      'edited,1c2,1c3,1c4,1c5,1c6',
+      false,
+    ],
+    [
+      'an insert on page one',
+      (comments: Comment[]) => void comments.unshift({ id: '1c0', body: '1c0' }),
+      '1c0,1c1,1c2,1c3,1c4,1c5 +',
+      true,
+    ],
     ['a remove from page one', (comments: Comment[]) => void comments.splice(0, 1), '1c2,1c3,1c4,1c5,1c6', true],
   ] as const) {
     it(`${cacheName}: a parent refetch bringing ${change} ${asks ? 'asks for the later pages again' : 'asks for no page'}`, async () => {
@@ -388,7 +536,8 @@ export function parentRefreshes(suite: NestedSuite, cacheName: NestedSuite['cach
       await seen.feed!.loadMore();
       await seen.feed!.loadMore();
       await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4,1c5,1c6'));
-      const pageRequests = () => server.requests.filter(({ operation }) => operation === 'IssueComments_feedPagesQuery').length;
+      const pageRequests = () =>
+        server.requests.filter(({ operation }) => operation === 'IssueComments_feedPagesQuery').length;
       const before = pageRequests();
       edit(server.issues.get('1')!.comments);
       await refetch(seen.parent);
@@ -400,27 +549,28 @@ export function parentRefreshes(suite: NestedSuite, cacheName: NestedSuite['cach
     });
   }
 
-  if (cacheName === 'Graphcache') it(`${cacheName}: a mutation that patches a field of an item on page one asks for no page`, async () => {
-    const server = createServer();
-    const client = server.client(exchange());
-    let edit!: (id: string, body: string) => Promise<unknown>;
-    function Editor() {
-      const mutation = startMutation();
-      edit = (id, body) => mutation(editComment, 'editComment', { id, body }, { optimistic: { id, body } });
-      return null;
-    }
-    view.render(app(client, [h(Issue, { id: '1', key: 'issue' }), h(Editor, { key: 'editor' })]));
-    await until(() => expect(view.text()).toBe('1c1,1c2 +'));
-    await seen.feed!.loadMore();
-    await seen.feed!.loadMore();
-    await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4,1c5,1c6'));
-    const requests = server.requests.length;
-    await edit('1c1', 'edited');
-    await until(() => expect(view.text()).toBe('edited,1c2,1c3,1c4,1c5,1c6'));
-    await sleep(40);
-    // The mutation alone: Graphcache patches the comment where the parent shows it.
-    expect(server.requests.slice(requests).map(({ operation }) => operation)).toEqual(['EditMutation']);
-  });
+  if (cacheName === 'Graphcache')
+    it(`${cacheName}: a mutation that patches a field of an item on page one asks for no page`, async () => {
+      const server = createServer();
+      const client = server.client(exchange());
+      let edit!: (id: string, body: string) => Promise<unknown>;
+      function Editor() {
+        const mutation = startMutation();
+        edit = (id, body) => mutation(editComment, 'editComment', { id, body }, { optimistic: { id, body } });
+        return null;
+      }
+      view.render(app(client, [h(Issue, { id: '1', key: 'issue' }), h(Editor, { key: 'editor' })]));
+      await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+      await seen.feed!.loadMore();
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4,1c5,1c6'));
+      const requests = server.requests.length;
+      await edit('1c1', 'edited');
+      await until(() => expect(view.text()).toBe('edited,1c2,1c3,1c4,1c5,1c6'));
+      await sleep(40);
+      // The mutation alone: Graphcache patches the comment where the parent shows it.
+      expect(server.requests.slice(requests).map(({ operation }) => operation)).toEqual(['EditMutation']);
+    });
 
   it(`${cacheName}: an optimistic edit of an item on page two shows during a parent refresh`, async () => {
     const server = createServer();

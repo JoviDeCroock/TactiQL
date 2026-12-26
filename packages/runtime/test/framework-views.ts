@@ -4,7 +4,11 @@ import type { Client } from '@urql/core';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
@@ -36,9 +40,31 @@ export function mount(framework: Framework) {
     container.remove();
   };
   const app = (client: Client, ...children: any[]) =>
-    h(bindings.Provider, { value: client },
-      h(bindings.QueryBoundary, { pending: h('p', null, 'Loading'), fallback: (error: Error) => h('p', null, `Error: ${error.message}`) },
-        h(Suspense, { fallback: h('p', null, 'Loading') }, ...children)));
+    h(
+      bindings.Provider,
+      { value: client },
+      h(
+        bindings.QueryBoundary,
+        { pending: h('p', null, 'Loading'), fallback: (error: Error) => h('p', null, `Error: ${error.message}`) },
+        h(Suspense, { fallback: h('p', null, 'Loading') }, ...children),
+      ),
+    );
   const render = (client: Client, ...children: any[]) => commit(app(client, ...children));
-  return { bindings, h, Suspense, lazy, memo, forwardRef, StrictMode, commit, app, render, unmount, text: () => container.textContent ?? '', react, preact, preactCompat };
+  return {
+    bindings,
+    h,
+    Suspense,
+    lazy,
+    memo,
+    forwardRef,
+    StrictMode,
+    commit,
+    app,
+    render,
+    unmount,
+    text: () => container.textContent ?? '',
+    react,
+    preact,
+    preactCompat,
+  };
 }

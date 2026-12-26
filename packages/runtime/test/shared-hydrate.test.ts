@@ -29,13 +29,15 @@ const customer: CompiledDefinition = {
     kind: 'query',
     name: 'Account_customerQuery',
     id: 'customer',
-    document: 'query Account_customerQuery($token: String!) { customer(customerAccessToken: $token) { __typename id email } }',
+    document:
+      'query Account_customerQuery($token: String!) { customer(customerAccessToken: $token) { __typename id email } }',
     typenames: ['Customer'],
   },
   variables: (token) => [{ token }, undefined],
   read: (data) => (data as { customer: unknown }).customer,
 };
-const keyOf = (definition: CompiledDefinition, variables: Record<string, unknown>) => createRequest(toDocument(definition.artifact), variables).key;
+const keyOf = (definition: CompiledDefinition, variables: Record<string, unknown>) =>
+  createRequest(toDocument(definition.artifact), variables).key;
 
 /** A storefront API: the customer of the token in the variables. */
 function storefront() {
@@ -45,7 +47,9 @@ function storefront() {
     const { variables } = JSON.parse(String(init?.body)) as { variables: { token: string } };
     requests.push(variables.token);
     await new Promise((resolve) => setTimeout(resolve, 2));
-    return Response.json({ data: { customer: { __typename: 'Customer', id: `c-${variables.token}`, email: emails[variables.token] } } });
+    return Response.json({
+      data: { customer: { __typename: 'Customer', id: `c-${variables.token}`, email: emails[variables.token] } },
+    });
   };
   return { fetch, requests };
 }
@@ -56,40 +60,60 @@ describe('React Server Components: two requests at once on a shared api', () => 
   // second <Hydrate> (in a boundary that streams later) renders after it.
   const pages = () => {
     const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
-    const output = execFileSync(process.execPath, ['--conditions', 'react-server', '--import', at('./flight/register.mjs'), at('./flight/server-shared.mjs')], {
-      encoding: 'utf8',
-      env: { ...process.env, NODE_ENV: 'production' },
-    });
-    const lines = output.trim().split('\n').map((line) => JSON.parse(line) as { page?: string; chunk?: string; done?: true });
+    const output = execFileSync(
+      process.execPath,
+      ['--conditions', 'react-server', '--import', at('./flight/register.mjs'), at('./flight/server-shared.mjs')],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, NODE_ENV: 'production' },
+      },
+    );
+    const lines = output
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { page?: string; chunk?: string; done?: true });
     expect(lines.at(-1)).toEqual({ done: true });
-    const text = (page: string) => lines.filter((line) => line.page === page).map((line) => line.chunk).join('');
+    const text = (page: string) =>
+      lines
+        .filter((line) => line.page === page)
+        .map((line) => line.chunk)
+        .join('');
     return { ada: text('ada'), grace: text('grace') };
   };
 
-  it("each page's payload holds its own results only: not the other's data, key or response count", () => {
-    const { ada, grace } = pages();
-    const [adaKey, graceKey] = [keyOf(todoPage, { id: 't1' }), keyOf(todoPage, { id: 't2' })];
-    // Grace's page: her todo, nothing of Ada's (her todo's text, its part's comment, its key).
-    expect(grace).toContain(`\\"text\\":\\"second\\"`);
-    expect(grace).toContain(`"${graceKey}":`);
-    expect(grace).not.toContain('first');
-    expect(grace).not.toContain('hello');
-    expect(grace).not.toContain(`"${adaKey}"`);
-    // Her result (its first part, then the rest) is the first response of its key: a number does not count Ada's.
-    expect(new Set([...grace.matchAll(/"r":(\d+)/g)].map((match) => match[1]))).toEqual(new Set(['1']));
-    // Ada's page: her own result and its part, though Grace's <Hydrate> rendered first.
-    expect(ada).toContain(`"${adaKey}":`);
-    expect(ada).toContain(`\\"text\\":\\"first\\"`);
-    expect(ada).toContain('hello');
-    expect(ada).not.toContain('second');
-    expect(ada).not.toContain(`"${graceKey}"`);
-  }, compileLimit(2));
+  it(
+    "each page's payload holds its own results only: not the other's data, key or response count",
+    () => {
+      const { ada, grace } = pages();
+      const [adaKey, graceKey] = [keyOf(todoPage, { id: 't1' }), keyOf(todoPage, { id: 't2' })];
+      // Grace's page: her todo, nothing of Ada's (her todo's text, its part's comment, its key).
+      expect(grace).toContain(`\\"text\\":\\"second\\"`);
+      expect(grace).toContain(`"${graceKey}":`);
+      expect(grace).not.toContain('first');
+      expect(grace).not.toContain('hello');
+      expect(grace).not.toContain(`"${adaKey}"`);
+      // Her result (its first part, then the rest) is the first response of its key: a number does not count Ada's.
+      expect(new Set([...grace.matchAll(/"r":(\d+)/g)].map((match) => match[1]))).toEqual(new Set(['1']));
+      // Ada's page: her own result and its part, though Grace's <Hydrate> rendered first.
+      expect(ada).toContain(`"${adaKey}":`);
+      expect(ada).toContain(`\\"text\\":\\"first\\"`);
+      expect(ada).toContain('hello');
+      expect(ada).not.toContain('second');
+      expect(ada).not.toContain(`"${graceKey}"`);
+    },
+    compileLimit(2),
+  );
 });
 
 describe('<Hydrate> without a render scope (renderToString, a worker, a test)', () => {
   it('a shared api sends nothing: nothing tells two requests apart', async () => {
     const server = storefront();
-    const shared = connect({ url: 'http://127.0.0.1:9/graphql', fetch: server.fetch, preferGetMethod: false, shared: true });
+    const shared = connect({
+      url: 'http://127.0.0.1:9/graphql',
+      fetch: server.fetch,
+      preferGetMethod: false,
+      shared: true,
+    });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       // Ada's request preloads with her token; Grace's request with hers, then her <Hydrate>.
@@ -105,8 +129,8 @@ describe('<Hydrate> without a render scope (renderToString, a worker, a test)', 
       HydrateNow({ api: shared });
       expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
         'tactiql: <Hydrate> sends nothing of connect({ url: "http://127.0.0.1:9/graphql", shared: true }), and the browser asks for it ' +
-          'again: the api holds every request\'s results, and outside React Server Components nothing tells which of them this ' +
-          'page\'s render ran. Make the api where the request is handled (an Express route, a worker\'s fetch, Vite\'s SSR entry) ' +
+          "again: the api holds every request's results, and outside React Server Components nothing tells which of them this " +
+          "page's render ran. Make the api where the request is handled (an Express route, a worker's fetch, Vite's SSR entry) " +
           'and give it to this <Hydrate>: const api = connect({ url: "http://127.0.0.1:9/graphql" }); ... <Hydrate api={api}>',
       ]);
     } finally {
@@ -120,19 +144,29 @@ describe('<Hydrate> without a render scope (renderToString, a worker, a test)', 
     await api.preload(customer, 'tok-ada');
     const page = HydrateNow({ api }) as { props: { results: Record<string, { data?: string; r?: number }> } };
     expect(Object.keys(page.props.results)).toEqual([String(keyOf(customer, { token: 'tok-ada' }))]);
-    expect(Object.values(page.props.results)[0]).toMatchObject({ data: expect.stringContaining('ada@example.invalid'), r: 1 });
+    expect(Object.values(page.props.results)[0]).toMatchObject({
+      data: expect.stringContaining('ada@example.invalid'),
+      r: 1,
+    });
   });
 });
 
 describe('development warnings on a shared api', () => {
   it("one request's preload is not another request's render's: no mismatch is said, and no value is printed", async () => {
     const server = storefront();
-    const shared = connect({ url: 'http://127.0.0.1:7/graphql', fetch: server.fetch, preferGetMethod: false, shared: true });
+    const shared = connect({
+      url: 'http://127.0.0.1:7/graphql',
+      fetch: server.fetch,
+      preferGetMethod: false,
+      shared: true,
+    });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       await shared.preload(customer, 'tok-ada');
       // Grace's render of the same definition, moments later.
-      warnPreloadMismatch(shared.client, customer.artifact, keyOf(customer, { token: 'tok-grace' }), { token: 'tok-grace' });
+      warnPreloadMismatch(shared.client, customer.artifact, keyOf(customer, { token: 'tok-grace' }), {
+        token: 'tok-grace',
+      });
       expect(warn).not.toHaveBeenCalled();
     } finally {
       warn.mockRestore();
@@ -141,7 +175,7 @@ describe('development warnings on a shared api', () => {
 });
 
 describe('the HTML pass (what client components fetched, streamed in scripts)', () => {
-  it("a client two renders stream from streams nothing of either from then on; one that is shared streams nothing", async () => {
+  it('a client two renders stream from streams nothing of either from then on; one that is shared streams nothing', async () => {
     const server = storefront();
     // An api of no request in particular, used by two renders of the HTML pass.
     const many = connect({ url: 'http://127.0.0.1:9/graphql', fetch: server.fetch, preferGetMethod: false });
@@ -154,7 +188,12 @@ describe('the HTML pass (what client components fetched, streamed in scripts)', 
       expect(openStream(many.client)).toBe(true);
       expect(streamedScript(many.client, 'tab')).toBeUndefined();
       // Shared on purpose: what a render fetched cannot be told from another's, whatever the order.
-      const shared = connect({ url: 'http://127.0.0.1:8/graphql', fetch: server.fetch, preferGetMethod: false, shared: true });
+      const shared = connect({
+        url: 'http://127.0.0.1:8/graphql',
+        fetch: server.fetch,
+        preferGetMethod: false,
+        shared: true,
+      });
       expect(openStream(shared.client)).toBe(true);
       await shared.fetch(customer, 'tok-ada');
       await shared.fetch(customer, 'tok-grace');

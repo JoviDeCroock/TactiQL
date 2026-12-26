@@ -13,33 +13,45 @@ export function guards(suite: Suite): void {
     // AssignedPatternGetter and ShadowedUndefined compiled, `1n / divisor` hoisted past the getter (or the `valueOf` that
     // `== undefined` runs where `undefined` is a parameter), whose error the code throws first. SubclassSpread was refused.
     expect(errors('throwingAccessorReads.ts')).toEqual(
-      ['16:39', '24:39', '30:44', '36:39', '42:44', '49:39', '55:39', '68:45'].map((at) => `${at} TACTIQL1015`));
+      ['16:39', '24:39', '30:44', '36:39', '42:44', '49:39', '55:39', '68:45'].map((at) => `${at} TACTIQL1015`),
+    );
     expect(exported('throwingAccessorReads.ts')).toHaveLength(8);
     // A plain property, a getter that does not throw, a class's getter under a spread, the global `undefined`, `in` on
     // an object, ordinary operators, and an index getter added with Object.defineProperty (outside the model): hoisted.
     expect(errors('throwingAccessorQuiet.ts')).toEqual([]);
     const quiet = compile('throwingAccessorQuiet.ts').operations;
     expect(quiet).toHaveLength(7);
-    for (const operation of quiet) expect([operation.name, operation.document]).toEqual([operation.name, expect.stringContaining('$limit')]);
+    for (const operation of quiet)
+      expect([operation.name, operation.document]).toEqual([operation.name, expect.stringContaining('$limit')]);
   });
 
-  it('runs a parameter\'s default where the call leaves its argument out or may pass undefined, not wherever it is called (QA13 #5)', () => {
+  it("runs a parameter's default where the call leaves its argument out or may pass undefined, not wherever it is called (QA13 #5)", () => {
     // Was (88e34511): AlwaysGiven refused, as `second`'s default was taken to run on each call of `second`, also
     // `first`'s, which passes the argument. Leaving it out (OmittedAndGiven, a getter's, a tag's call), passing what may
     // be undefined, or a spread that may be short runs it: refused, as before.
-    expect(errors('throwingDefaults.ts')).toEqual(['28:51', '34:39', '40:39', '48:39', '56:39', '64:39'].map((at) => `${at} TACTIQL1015`));
-    const document = (name: string) => compile('throwingDefaults.ts').operations.find((operation) => operation.name === `throwingDefaults_${name}Query`)?.document;
-    expect([document('AlwaysGiven'), document('TaggedGiven')]).toEqual([expect.stringContaining('$limit'), expect.stringContaining('$limit')]);
+    expect(errors('throwingDefaults.ts')).toEqual(
+      ['28:51', '34:39', '40:39', '48:39', '56:39', '64:39'].map((at) => `${at} TACTIQL1015`),
+    );
+    const document = (name: string) =>
+      compile('throwingDefaults.ts').operations.find((operation) => operation.name === `throwingDefaults_${name}Query`)
+        ?.document;
+    expect([document('AlwaysGiven'), document('TaggedGiven')]).toEqual([
+      expect.stringContaining('$limit'),
+      expect.stringContaining('$limit'),
+    ]);
   });
 
-  it('takes React\'s and Preact\'s own hooks that do not suspend not to throw, and walks what they run during the call (QA13 #6)', () => {
+  it("takes React's and Preact's own hooks that do not suspend not to throw, and walks what they run during the call (QA13 #6)", () => {
     // Was (88e34511): each of libraryHooks.tsx refused, a hook taken as a library function that may throw.
     expect(errors('libraryHooks.tsx')).toEqual([]);
     const quiet = compile('libraryHooks.tsx').operations;
     expect(quiet).toHaveLength(4);
-    for (const operation of quiet) expect([operation.name, operation.document]).toEqual([operation.name, expect.stringContaining('$limit')]);
+    for (const operation of quiet)
+      expect([operation.name, operation.document]).toEqual([operation.name, expect.stringContaining('$limit')]);
     // What useMemo or useState runs may throw; so may use(), a project's hook, a global one declared without code.
-    expect(errors('libraryHooksErrors.tsx')).toEqual(['9:42', '19:42', '25:42', '33:42', '43:42', '49:48'].map((at) => `${at} TACTIQL1015`));
+    expect(errors('libraryHooksErrors.tsx')).toEqual(
+      ['9:42', '19:42', '25:42', '33:42', '43:42', '49:48'].map((at) => `${at} TACTIQL1015`),
+    );
   });
 
   it('follows a function of the project run through .call(), .apply() with a list written out, or .bind() as the call it is', async () => {
@@ -47,23 +59,40 @@ export function guards(suite: Suite): void {
     // built-in hands it (after `this`, and after a function's own `this: T`), and each runs against the server with the guard on.
     expect(errors('invokedProjectFunctions.ts')).toEqual([]);
     const table: [string, unknown][] = [
-      ['Called', ['1', 'todo 1']], ['Applied', ['1', 'todo 1']], ['AppliedConst', ['1', 'todo 1']], ['Reflected', ['1', 'todo 1']],
-      ['OwnThis', ['1', '2: todo 1']], ['BoundAndCalled', ['1', 'todo 1']], ['BoundEmpty', ['1', 'todo 1']], ['BoundConst', ['1', 'todo 1']],
+      ['Called', ['1', 'todo 1']],
+      ['Applied', ['1', 'todo 1']],
+      ['AppliedConst', ['1', 'todo 1']],
+      ['Reflected', ['1', 'todo 1']],
+      ['OwnThis', ['1', '2: todo 1']],
+      ['BoundAndCalled', ['1', 'todo 1']],
+      ['BoundEmpty', ['1', 'todo 1']],
+      ['BoundConst', ['1', 'todo 1']],
       ['BoundThenGiven', ['1', '2', ['todo 1', true]]],
       // What a call of what .bind() made returns: the bound arguments come first; each function a value may be.
-      ['BoundResult', ['1', 'todo 1', false]], ['BoundResultOfSeveral', ['1', 'todo 1']],
+      ['BoundResult', ['1', 'todo 1', false]],
+      ['BoundResultOfSeveral', ['1', 'todo 1']],
     ];
     expect(table.map(([fn]) => fn).sort()).toEqual(exported('invokedProjectFunctions.ts').sort());
-    for (const [fn, value] of table) expect([fn, (await run('invokedProjectFunctions.ts', fn)).value]).toEqual([fn, value]);
+    for (const [fn, value] of table)
+      expect([fn, (await run('invokedProjectFunctions.ts', fn)).value]).toEqual([fn, value]);
     expect((await run('invokedProjectFunctions.ts', 'BoundResultOfSeveral', true)).value).toEqual(['1', 'user 1']);
     // A list whose items cannot be seen, schema data as `this` (and its read in readThis), what .bind() returns handed on.
     // (And what .bind() made of a function with a `this` parameter returns, read: 42:20. A list pushed to before .apply()
     // is not taken from its literal: 54:25.)
     expect(errors('invokedProjectFunctionsErrors.ts')).toEqual([
-      '10:10 TACTIQL1001', '42:20 TACTIQL1001', '16:10 TACTIQL1055', '21:34 TACTIQL1055', '26:34 TACTIQL1055', '31:16 TACTIQL1055', '54:25 TACTIQL1055',
+      '10:10 TACTIQL1001',
+      '42:20 TACTIQL1001',
+      '16:10 TACTIQL1055',
+      '21:34 TACTIQL1055',
+      '26:34 TACTIQL1055',
+      '31:16 TACTIQL1055',
+      '54:25 TACTIQL1055',
     ]);
     // What .bind() made, run (42): call the function by its name (was the fallback, "Receive the data as a parameter").
-    expect(failures(compile('invokedProjectFunctionsErrors.ts').diagnostics).find((diagnostic) => diagnostic.line === 42)!.recipe).toBe('call-it-by-name');
+    expect(
+      failures(compile('invokedProjectFunctionsErrors.ts').diagnostics).find((diagnostic) => diagnostic.line === 42)!
+        .recipe,
+    ).toBe('call-it-by-name');
   });
 
   it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {
@@ -72,13 +101,17 @@ export function guards(suite: Suite): void {
     // the ring's summary named one step more and missed the next. Now a ring's summary is made in rounds until a round
     // finds no more, and four steps down it writes anything (a ring of two ways down ran out of memory at 12 functions).
     expect(errors('fieldWritesRingDeep.ts')).toEqual(
-      ['23:3', '29:3', '35:3', '50:3', '55:3', '60:3', '78:3', '95:3'].map((at) => `${at} TACTIQL1004`));
+      ['23:3', '29:3', '35:3', '50:3', '55:3', '60:3', '78:3', '95:3'].map((at) => `${at} TACTIQL1004`),
+    );
     expect(exported('fieldWritesRingDeep.ts')).toHaveLength(8);
     // A ring that reads only, or writes under another property than the one read: the value sent is the one read.
     const box = () => ({ n: 1, child: { n: 2 }, other: { n: 3, other: { n: 4 } } });
     for (const name of exported('fieldWritesRingDeepFine.ts')) {
       const { sent } = await run('fieldWritesRingDeepFine.ts', name, box());
-      expect([name, sent]).toEqual([name, [{ operation: `fieldWritesRingDeepFine_${name}Query`, variables: { n: 2 } }]]);
+      expect([name, sent]).toEqual([
+        name,
+        [{ operation: `fieldWritesRingDeepFine_${name}Query`, variables: { n: 2 } }],
+      ]);
     }
   });
 
@@ -88,7 +121,9 @@ export function guards(suite: Suite): void {
     // taken not to throw and kept so. Now each function's code is walked once, and a ring gets its answer when its walk ends.
     expect(errors('throwingRings.ts')).toEqual(['28:35 TACTIQL1015', '41:33 TACTIQL1015', '51:34 TACTIQL1015']);
     // A ring that throws nowhere: the value is a variable of the query, as before.
-    const quiet = compile('throwingRings.ts').operations.find((operation) => operation.name === 'throwingRings_QuietRingBeforeQuery');
+    const quiet = compile('throwingRings.ts').operations.find(
+      (operation) => operation.name === 'throwingRings_QuietRingBeforeQuery',
+    );
     expect(quiet?.document).toContain('$limit');
   });
 
@@ -98,16 +133,25 @@ export function guards(suite: Suite): void {
     // of the callback's (called by name, through a property, with .call, handed on, for each element of a list it got).
     // RingHead and RingMember: handed around a ring of helpers first, entered at either.
     expect(errors('callbackParamWrites.ts')).toEqual(
-      ['38:3', '46:3', '52:3', '60:3', '66:3', '72:3', '78:3', '84:3', '90:3', '104:3', '109:3'].map((at) => `${at} TACTIQL1004`));
+      ['38:3', '46:3', '52:3', '60:3', '66:3', '72:3', '78:3', '84:3', '90:3', '104:3', '109:3'].map(
+        (at) => `${at} TACTIQL1004`,
+      ),
+    );
     // An object the helper makes, another argument, another name: the value sent is the one read.
     for (const name of ['LocalObject', 'OtherObject', 'OtherName']) {
       const p = { n: 2, child: undefined, items: [] };
       const { sent } = await run('callbackParamWritesFine.ts', name, p, { n: 3, child: undefined, items: [] });
-      expect([name, sent]).toEqual([name, [{ operation: `callbackParamWritesFine_${name}Query`, variables: { n: 2 } }]]);
+      expect([name, sent]).toEqual([
+        name,
+        [{ operation: `callbackParamWritesFine_${name}Query`, variables: { n: 2 } }],
+      ]);
     }
     // The callbacks of callbacksCaught.ts that a helper runs with the object (moved, unchanged): each is TACTIQL1004 now.
     expect(errors('callbacksRunErrors.ts')).toEqual(
-      ['41:66', '43:68', '45:67', '47:72', '49:66', '51:113', '53:68', '57:3', '63:3', '69:3', '75:3', '81:3'].map((at) => `${at} TACTIQL1004`));
+      ['41:66', '43:68', '45:67', '47:72', '49:66', '51:113', '53:68', '57:3', '63:3', '69:3', '75:3', '81:3'].map(
+        (at) => `${at} TACTIQL1004`,
+      ),
+    );
   });
 
   it('takes the neighbours of a callback a helper runs to write what they write: in a loop, with a method, by a method, returned, bound, handed on, async, in a generator', async () => {
@@ -117,7 +161,23 @@ export function guards(suite: Suite): void {
     // `const run = pass(f)` called no function the checker names; bound: `bind` was not followed; StoredThenRun: `emit`
     // runs an element of a list, a function the compiler cannot follow, which was taken to write nothing.
     expect(errors('callbackNeighbours.ts')).toEqual(
-      ['20:43', '27:3', '32:3', '37:3', '54:3', '60:3', '71:3', '82:3', '87:3', '94:3', '104:9', '112:3', '128:19', '144:3'].map((at) => `${at} TACTIQL1004`));
+      [
+        '20:43',
+        '27:3',
+        '32:3',
+        '37:3',
+        '54:3',
+        '60:3',
+        '71:3',
+        '82:3',
+        '87:3',
+        '94:3',
+        '104:9',
+        '112:3',
+        '128:19',
+        '144:3',
+      ].map((at) => `${at} TACTIQL1004`),
+    );
     expect(exported('callbackNeighbours.ts')).toHaveLength(14);
     // The review's bound functions (reviewCaught.ts, moved): TACTIQL1004 now too.
     expect(errors('boundWriteErrors.ts')).toEqual(['17:3 TACTIQL1004', '24:3 TACTIQL1004']);
@@ -132,7 +192,10 @@ export function guards(suite: Suite): void {
     const stale = /the value changed after that/;
     const helper = <T>(value: T, done: (value: T) => void) => done(value);
     for (const name of exported('callbackNeighboursCaught.ts')) {
-      await expect(run('callbackNeighboursCaught.ts', name, { n: 1 }, helper).then(() => name), name).rejects.toThrow(stale);
+      await expect(
+        run('callbackNeighboursCaught.ts', name, { n: 1 }, helper).then(() => name),
+        name,
+      ).rejects.toThrow(stale);
     }
   });
 
@@ -212,7 +275,8 @@ export function guards(suite: Suite): void {
   });
 
   it('compiles what only a write the compiler does not follow could make stale, and the development check throws at the read', async () => {
-    const stale = /is read from the data of \w+ with limit = .*, but \w+ was started with \$\w+ = .* for it: the value changed after that/;
+    const stale =
+      /is read from the data of \w+ with limit = .*, but \w+ was started with \$\w+ = .* for it: the value changed after that/;
     const box = () => ({ n: 1 });
     const boxes = () => [{ n: 1 }, { n: 2 }];
     const shared = () => {
@@ -221,19 +285,39 @@ export function guards(suite: Suite): void {
     };
     // Each module, the arguments of its functions, and those that need others.
     const modules: [string, () => unknown[], Record<string, () => unknown[]>][] = [
-      ['fieldWritesCaught.ts', () => [box()], {
-        OtherArgument: shared, OtherObject: shared,
-        ...Object.fromEntries(exported('fieldWritesCaught.ts').filter((name) => name.startsWith('Alias')).map((name) => [name, () => [boxes()]])),
-      }],
-      ['builtinAliasesCaught.ts', () => [{ items: boxes() }], Object.fromEntries(
-        ['EntriesLoop', 'EntriesIndexed', 'ValuesLoop', 'ValuesIndexed'].map((name) => [name, () => [{ item: box() }]]),
-      )],
+      [
+        'fieldWritesCaught.ts',
+        () => [box()],
+        {
+          OtherArgument: shared,
+          OtherObject: shared,
+          ...Object.fromEntries(
+            exported('fieldWritesCaught.ts')
+              .filter((name) => name.startsWith('Alias'))
+              .map((name) => [name, () => [boxes()]]),
+          ),
+        },
+      ],
+      [
+        'builtinAliasesCaught.ts',
+        () => [{ items: boxes() }],
+        Object.fromEntries(
+          ['EntriesLoop', 'EntriesIndexed', 'ValuesLoop', 'ValuesIndexed'].map((name) => [
+            name,
+            () => [{ item: box() }],
+          ]),
+        ),
+      ],
       ['aliasWritesCaught.ts', () => [box(), false], {}],
       ['callbacksCaught.ts', () => [box()], { ProjectEach: () => [boxes()], PassedOn: () => [boxes()] }],
-      ['reviewCaught.ts', () => [box()], {
-        BoundArrayMethod: () => [[1]],
-        ArrayPrototypeCall: () => [[1]],
-      }],
+      [
+        'reviewCaught.ts',
+        () => [box()],
+        {
+          BoundArrayMethod: () => [[1]],
+          ArrayPrototypeCall: () => [[1]],
+        },
+      ],
     ];
     // Not stale after all: the callback `then` is given runs after the read.
     const fine = ['PromiseThen'];
@@ -247,7 +331,10 @@ export function guards(suite: Suite): void {
           expect([fn, sent.length]).toEqual([fn, 1]);
           continue;
         }
-        await expect(run(name, fn, ...args).then(() => fn), fn).rejects.toThrow(stale);
+        await expect(
+          run(name, fn, ...args).then(() => fn),
+          fn,
+        ).rejects.toThrow(stale);
         caught++;
       }
     }
@@ -260,14 +347,28 @@ export function guards(suite: Suite): void {
     // In sight, the write is TACTIQL1004 (signals/signalErrors.tsx); out of sight it compiles.
     expect(failures(compile('computedSignals.ts').diagnostics)).toEqual([]);
     const base = signal(1);
-    const total = { get value() { return base.value + 2; }, peek() { return base.value + 2; } };
-    await expect(run('computedSignals.ts', 'HiddenComputed', base, total)).rejects.toThrow(/the value changed after that/);
-    const fine = await run('computedSignals.ts', 'HiddenComputedFine', signal(1), { get value() { return 2; }, peek: () => 2 });
+    const total = {
+      get value() {
+        return base.value + 2;
+      },
+      peek() {
+        return base.value + 2;
+      },
+    };
+    await expect(run('computedSignals.ts', 'HiddenComputed', base, total)).rejects.toThrow(
+      /the value changed after that/,
+    );
+    const fine = await run('computedSignals.ts', 'HiddenComputedFine', signal(1), {
+      get value() {
+        return 2;
+      },
+      peek: () => 2,
+    });
     expect(fine.value).toBe(2);
     expect(fine.sent).toEqual([{ operation: 'computedSignals_HiddenComputedFineQuery', variables: { total: 2 } }]);
   });
 
-  it('rejects a write of a list\'s length or elements when the other is read', async () => {
+  it("rejects a write of a list's length or elements when the other is read", async () => {
     const source = readFileSync(file('lengthWriteErrors.ts'), 'utf8').split('\n');
     const reads = source.flatMap((line, index) => {
       const at = line.indexOf('q.todos({ limit: ');
@@ -311,33 +412,116 @@ export function guards(suite: Suite): void {
     // Where a path does lead from the write to the read, it is still an error: falling
     // through, a loop around what is left, `continue`, a `finally` that reads, a block left to the read.
     expect(staleReads('pathWriteErrors.ts')).toEqual([
-      '14:27 TACTIQL1004', '21:29 TACTIQL1004', '29:27 TACTIQL1004', '38:27 TACTIQL1004', '47:31 TACTIQL1004', '56:31 TACTIQL1004',
-      '74:35 TACTIQL1004', '88:31 TACTIQL1004', '97:46 TACTIQL1004', '111:46 TACTIQL1004', '129:32 TACTIQL1004', '144:27 TACTIQL1004',
+      '14:27 TACTIQL1004',
+      '21:29 TACTIQL1004',
+      '29:27 TACTIQL1004',
+      '38:27 TACTIQL1004',
+      '47:31 TACTIQL1004',
+      '56:31 TACTIQL1004',
+      '74:35 TACTIQL1004',
+      '88:31 TACTIQL1004',
+      '97:46 TACTIQL1004',
+      '111:46 TACTIQL1004',
+      '129:32 TACTIQL1004',
+      '144:27 TACTIQL1004',
     ]);
   });
 
   it('widens a guard a call it cannot see into may change, unless the guard reads locals that never escaped', async () => {
     const operations = documents('guardCalls.ts');
-    for (const name of exported('guardCalls.ts').filter((name) => name !== 'GuardLocal' && name.startsWith('Guard'))) expect(operations[`guardCalls_${name}Query`], name).not.toContain('@include');
+    for (const name of exported('guardCalls.ts').filter((name) => name !== 'GuardLocal' && name.startsWith('Guard')))
+      expect(operations[`guardCalls_${name}Query`], name).not.toContain('@include');
     expect((await run('guardCalls.ts', 'GuardBound', { on: false })).value).toBe('user 0');
-    expect((await run('guardCalls.ts', 'GuardHeld', { on: false, enable(this: { on: boolean }) { this.on = true; } })).value).toBe('user 0');
-    expect((await run('guardCalls.ts', 'GuardMade', { on: false }, (o: { on: boolean }) => () => { o.on = true; })).value).toBe('user 0');
+    expect(
+      (
+        await run('guardCalls.ts', 'GuardHeld', {
+          on: false,
+          enable(this: { on: boolean }) {
+            this.on = true;
+          },
+        })
+      ).value,
+    ).toBe('user 0');
+    expect(
+      (
+        await run('guardCalls.ts', 'GuardMade', { on: false }, (o: { on: boolean }) => () => {
+          o.on = true;
+        })
+      ).value,
+    ).toBe('user 0');
     // A callback out of sight run by a helper the compiler follows; an object on the way to the guard held elsewhere.
-    for (const name of ['GuardThroughHelper', 'GuardNestedAlias', 'GuardConstructor', 'GuardGetter', 'GuardIterated', 'GuardGetterRuns', 'GuardSpread']) {
+    for (const name of [
+      'GuardThroughHelper',
+      'GuardNestedAlias',
+      'GuardConstructor',
+      'GuardGetter',
+      'GuardIterated',
+      'GuardGetterRuns',
+      'GuardSpread',
+    ]) {
       const p = { on: false };
-      expect([name, (await run('guardCalls.ts', name, p, () => { p.on = true; })).value]).toEqual([name, 'user 0']);
+      expect([
+        name,
+        (
+          await run('guardCalls.ts', name, p, () => {
+            p.on = true;
+          })
+        ).value,
+      ]).toEqual([name, 'user 0']);
     }
     // However the call or the object is written.
     const list: { on: boolean }[] = [];
-    expect((await run('guardCalls.ts', 'GuardStored', list, () => { list[0]!.on = true; })).value).toBe('user 0');
+    expect(
+      (
+        await run('guardCalls.ts', 'GuardStored', list, () => {
+          list[0]!.on = true;
+        })
+      ).value,
+    ).toBe('user 0');
     const p = { on: false };
-    expect((await run('guardCalls.ts', 'GuardClassHeld', p, class { constructor() { p.on = true; } })).value).toBe('user 0');
+    expect(
+      (
+        await run(
+          'guardCalls.ts',
+          'GuardClassHeld',
+          p,
+          class {
+            constructor() {
+              p.on = true;
+            }
+          },
+        )
+      ).value,
+    ).toBe('user 0');
     const items = [{ on: false }];
-    expect((await run('guardCalls.ts', 'GuardEach', items, () => { items[0]!.on = true; })).value).toBe('user 0');
+    expect(
+      (
+        await run('guardCalls.ts', 'GuardEach', items, () => {
+          items[0]!.on = true;
+        })
+      ).value,
+    ).toBe('user 0');
     const tagged = { on: false };
-    expect((await run('guardCalls.ts', 'GuardTagged', tagged, () => { tagged.on = true; return ''; })).value).toBe('user 0');
+    expect(
+      (
+        await run('guardCalls.ts', 'GuardTagged', tagged, () => {
+          tagged.on = true;
+          return '';
+        })
+      ).value,
+    ).toBe('user 0');
     for (const name of ['GuardOptionalCall', 'GuardInvoked']) {
-      expect([name, (await run('guardCalls.ts', name, { on: false, enable(this: { on: boolean }) { this.on = true; } })).value]).toEqual([name, 'user 0']);
+      expect([
+        name,
+        (
+          await run('guardCalls.ts', name, {
+            on: false,
+            enable(this: { on: boolean }) {
+              this.on = true;
+            },
+          })
+        ).value,
+      ]).toEqual([name, 'user 0']);
     }
     expect((await run('guardCalls.ts', 'GuardClosure', () => {})).value).toBe('user 0');
     // A library's hook, a declared class: widened. Built-ins, helpers that call nothing out of sight, and JSX keep the guard.
@@ -367,9 +551,15 @@ export function guards(suite: Suite): void {
       else expect(document, name).toContain('@include');
     }
     // Each runs code that sets the guard after the query started: the field is there.
-    const flip = (p: { on: boolean }) => () => { p.on = true; return 1; };
+    const flip = (p: { on: boolean }) => () => {
+      p.on = true;
+      return 1;
+    };
     const coerced = (p: { on: boolean }) => ({ valueOf: flip(p), toString: () => String(flip(p)()) });
-    const iterated = function* (p: { on: boolean }) { p.on = true; yield 1; };
+    const iterated = function* (p: { on: boolean }) {
+      p.on = true;
+      yield 1;
+    };
     const cases: [string, (p: { on: boolean }) => unknown[]][] = [
       ['WideUnary', (p) => [coerced(p)]],
       ['WideTemplate', (p) => [coerced(p)]],
@@ -381,14 +571,41 @@ export function guards(suite: Suite): void {
       ['WideJson', (p) => [{ toJSON: () => String(flip(p)()) }]],
       ['WideArrayFrom', (p) => [iterated(p)]],
       ['WideNewSet', (p) => [iterated(p)]],
-      ['WideNewMap', (p) => [(function* () { p.on = true; yield [1, 1]; })()]],
+      [
+        'WideNewMap',
+        (p) => [
+          (function* () {
+            p.on = true;
+            yield [1, 1];
+          })(),
+        ],
+      ],
       ['WideDestructured', (p) => [iterated(p)]],
       ['WideSpreadCall', (p) => [iterated(p)]],
-      ['WideFromEntries', (p) => [(function* () { p.on = true; yield ['a', 1]; })()]],
+      [
+        'WideFromEntries',
+        (p) => [
+          (function* () {
+            p.on = true;
+            yield ['a', 1];
+          })(),
+        ],
+      ],
       ['WidePromiseAll', (p) => [iterated(p)]],
-      ['WideForAwait', (p) => [(async function* () { p.on = true; yield 1; })()]],
+      [
+        'WideForAwait',
+        (p) => [
+          (async function* () {
+            p.on = true;
+            yield 1;
+          })(),
+        ],
+      ],
       ['WideAwaitThenable', (p) => [{ then: (resolve: (n: number) => void) => resolve(flip(p)()) }]],
-      ['WideInstanceof', (p) => [{}, Object.defineProperty(class {}, Symbol.hasInstance, { value: () => flip(p)() === 0 })]],
+      [
+        'WideInstanceof',
+        (p) => [{}, Object.defineProperty(class {}, Symbol.hasInstance, { value: () => flip(p)() === 0 })],
+      ],
       ['WideYieldStar', (p) => [iterated(p)]],
       ['WideHasInstance', () => []],
     ];
@@ -401,7 +618,7 @@ export function guards(suite: Suite): void {
     expect((await run('guardImplicit.ts', 'KeepAwaitPromise', { on: false }, Promise.resolve(1))).value).toBeNull();
   });
 
-  it('takes a library type the project adds members to (`declare global { interface Map<K, V> { ... } }`) as the library\'s', async () => {
+  it("takes a library type the project adds members to (`declare global { interface Map<K, V> { ... } }`) as the library's", async () => {
     // Was: an interface the project adds counted as code of the project's. KeepAugmented's guard was dropped (each of its
     // statements alone did it), QuietAugmented's value was refused (TACTIQL1015), and a read through a Set or Map of todos
     // could not be traced (TACTIQL1001). The augmentation is global, so every fixture of this project compiles with it too.
@@ -412,7 +629,8 @@ export function guards(suite: Suite): void {
     expect(operations.libraryAugmented_MapOfTodosQuery).toMatch(/\bdone\b/);
     const p = { on: false, list: [1], at: new Date(0), failure: new Error('failed'), iterator: [1].values() };
     expect((await run('libraryAugmented.ts', 'KeepAugmented', p)).value).toBeNull();
-    const quiet = (divisor: bigint) => run('libraryAugmented.ts', 'QuietAugmented', [1], new Set([2]), new Map([['k', 3]]), divisor);
+    const quiet = (divisor: bigint) =>
+      run('libraryAugmented.ts', 'QuietAugmented', [1], new Set([2]), new Map([['k', 3]]), divisor);
     expect((await quiet(1n)).value).toEqual([2, 1]);
     await expect(quiet(0n)).rejects.toThrow(RangeError);
     expect((await run('libraryAugmented.ts', 'SetOfTodos')).value).toBe('todo 1');
@@ -424,7 +642,14 @@ export function guards(suite: Suite): void {
     // prototype's code reads the data); `new Set(todos).anyItem()` was TACTIQL1001 as a method of a project type. One
     // diagnostic each, at the access, also on a list field read as a property and on a copy (`Array`, not `ReadonlyArray`).
     const source = readFileSync(file('libraryAugmentedErrors.ts'), 'utf8').split('\n');
-    const written = ['todos.eachItem(', 'todos.firstItem?', 'new Set(todos).anyItem(', 'todos.countDone(', '[...todos].lastItem(', 'query.todos.firstItem?'];
+    const written = [
+      'todos.eachItem(',
+      'todos.firstItem?',
+      'new Set(todos).anyItem(',
+      'todos.countDone(',
+      '[...todos].lastItem(',
+      'query.todos.firstItem?',
+    ];
     const accesses = written.map((text) => {
       const index = source.findIndex((line) => line.includes(` ${text}`));
       return `${index + 1}:${source[index]!.indexOf(` ${text}`) + 2} TACTIQL1007`;

@@ -82,16 +82,45 @@ interface Request {
 
 export function helpdeskServer() {
   const server = {
-    members: new Map([['m1', 'Ada'], ['m2', 'Grace'], ['m3', 'Pat']]),
+    members: new Map([
+      ['m1', 'Ada'],
+      ['m2', 'Grace'],
+      ['m3', 'Pat'],
+    ]),
     /** Each member's manager: Ada has none, Grace's is Pat. */
-    managers: new Map<string, string | null>([['m1', null], ['m2', 'm3'], ['m3', null]]),
+    managers: new Map<string, string | null>([
+      ['m1', null],
+      ['m2', 'm3'],
+      ['m3', null],
+    ]),
     customers: new Map([['c1', 'Acme']]),
     tickets: [
-      { id: 't1', subject: 'Printer', status: 'OPEN', internalNote: 'vip', assignee: 'm1', customer: 'c1', contact: 'p1', events: ['opened'] },
-      { id: 't2', subject: 'Login', status: 'OPEN', internalNote: '-', assignee: 'm2', customer: 'c1', contact: null, events: ['opened'] },
+      {
+        id: 't1',
+        subject: 'Printer',
+        status: 'OPEN',
+        internalNote: 'vip',
+        assignee: 'm1',
+        customer: 'c1',
+        contact: 'p1',
+        events: ['opened'],
+      },
+      {
+        id: 't2',
+        subject: 'Login',
+        status: 'OPEN',
+        internalNote: '-',
+        assignee: 'm2',
+        customer: 'c1',
+        contact: null,
+        events: ['opened'],
+      },
     ] as Ticket[],
     /** Each member's contact: Ada's is a person, Grace's a company. */
-    memberContacts: new Map<string, string | null>([['m1', 'p1'], ['m2', 'co1']]),
+    memberContacts: new Map<string, string | null>([
+      ['m1', 'p1'],
+      ['m2', 'co1'],
+    ]),
     /** Each comment's text: t1 has c1. */
     comments: new Map([['c1', 'first']]),
     /** Ids `addComment` gives: c2, c3, ... */
@@ -108,7 +137,12 @@ export function helpdeskServer() {
     fail: (_request: Request): boolean => false,
     /** A client of the server: the cache given (urql's document cache), or the exchanges before `fetchExchange`. */
     client(exchange: Exchange | readonly Exchange[] = cacheExchange): Client {
-      return new Client({ url: 'http://localhost/graphql', exchanges: [...(Array.isArray(exchange) ? exchange : [exchange]), fetchExchange], fetch, preferGetMethod: false });
+      return new Client({
+        url: 'http://localhost/graphql',
+        exchanges: [...(Array.isArray(exchange) ? exchange : [exchange]), fetchExchange],
+        fetch,
+        preferGetMethod: false,
+      });
     },
     /** Requests of an operation that arrived after `answered` mutations had answered. */
     after(operation: string, answered = 1) {
@@ -116,7 +150,11 @@ export function helpdeskServer() {
     },
   };
   const contact = (id: string | null | undefined) =>
-    !id ? null : id.startsWith('co') ? { __typename: 'Company', id, name: 'Acme', domain: 'acme.test' } : { __typename: 'Person', id, name: 'Lin' };
+    !id
+      ? null
+      : id.startsWith('co')
+        ? { __typename: 'Company', id, name: 'Acme', domain: 'acme.test' }
+        : { __typename: 'Person', id, name: 'Lin' };
   const member = (id: string | null) =>
     id
       ? {
@@ -138,8 +176,14 @@ export function helpdeskServer() {
       customer: { __typename: 'Customer', id: found.customer, name: server.customers.get(found.customer) },
       contact: contact(found.contact),
       commentCount: (found.comments ?? (found.id === 't1' ? ['c1'] : [])).length,
-      comments: (found.comments ?? (found.id === 't1' ? ['c1'] : [])).map((each) => ({ __typename: 'Comment', id: each, text: server.comments.get(each), ticket: () => ticket(id) })),
-      timeline: ({ first }: { first: number }) => found.events.slice(0, first).map((text, index) => ({ __typename: 'Event', id: `${id}e${index}`, text })),
+      comments: (found.comments ?? (found.id === 't1' ? ['c1'] : [])).map((each) => ({
+        __typename: 'Comment',
+        id: each,
+        text: server.comments.get(each),
+        ticket: () => ticket(id),
+      })),
+      timeline: ({ first }: { first: number }) =>
+        found.events.slice(0, first).map((text, index) => ({ __typename: 'Event', id: `${id}e${index}`, text })),
     };
   };
   const setStatus = ({ id, status }: { id: string; status: string }) => {
@@ -161,13 +205,17 @@ export function helpdeskServer() {
   const rootValue = {
     viewer: () => member('m1'),
     ticket: ({ id }: { id: string }) => ticket(id),
-    openTicket: ({ id, status }: { id: string; status: string }) => (server.tickets.find((each) => each.id === id)?.status === status ? ticket(id) : null),
+    openTicket: ({ id, status }: { id: string; status: string }) =>
+      server.tickets.find((each) => each.id === id)?.status === status ? ticket(id) : null,
     tickets: () => server.tickets.map((each) => ticket(each.id)),
     openCount: () => server.tickets.filter((each) => each.status === 'OPEN').length,
     ping: () => true,
     close: ({ id }: { id: string }) => (setStatus({ id, status: 'CLOSED' }), true),
     setStatus,
-    setStatusPayload: (args: { id: string; status: string }) => ({ __typename: 'StatusPayload', ticket: setStatus(args) }),
+    setStatusPayload: (args: { id: string; status: string }) => ({
+      __typename: 'StatusPayload',
+      ticket: setStatus(args),
+    }),
     assign: ({ id, member: to }: { id: string; member: string | null }) => {
       server.tickets.find((each) => each.id === id)!.assignee = to;
       return ticket(id);
@@ -192,14 +240,22 @@ export function helpdeskServer() {
     },
   };
   const fetch = async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
-    const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
+    const body = JSON.parse(String(init?.body)) as {
+      query: string;
+      operationName: string;
+      variables?: Record<string, unknown>;
+    };
     const request: Request = { operation: body.operationName, variables: body.variables ?? {}, after: server.answered };
     server.requests.push(request);
     const mutation = body.query.trimStart().startsWith('mutation');
     const hold = server.hold(request);
     const result = server.fail(request)
       ? { data: null, errors: [{ message: 'The server is down' }] }
-      : JSON.parse(JSON.stringify(await execute({ schema, document: parse(body.query), rootValue, variableValues: request.variables })));
+      : JSON.parse(
+          JSON.stringify(
+            await execute({ schema, document: parse(body.query), rootValue, variableValues: request.variables }),
+          ),
+        );
     await new Promise((resolve) => setTimeout(resolve, 5));
     await hold;
     if (mutation) server.answered++;
@@ -208,15 +264,30 @@ export function helpdeskServer() {
   return server;
 }
 
-const query = (name: string, document: string, more: Partial<OperationArtifact>): OperationArtifact => ({ kind: 'query', name, id: name, document, ...more });
-const mutation = (name: string, document: string, more: Partial<OperationArtifact>): OperationArtifact => ({ kind: 'mutation', name, id: name, document, ...more });
+const query = (name: string, document: string, more: Partial<OperationArtifact>): OperationArtifact => ({
+  kind: 'query',
+  name,
+  id: name,
+  document,
+  ...more,
+});
+const mutation = (name: string, document: string, more: Partial<OperationArtifact>): OperationArtifact => ({
+  kind: 'mutation',
+  name,
+  id: name,
+  document,
+  ...more,
+});
 
 const PERSON = '__typename id name';
 /** `ticket(id:)` with its assignee's and customer's names: everything it reads is anchored. */
 export const ticketQuery = query(
   'TicketQuery',
   `query TicketQuery($id: ID!, $run: Int) { ticket(id: $id, run: $run) { __typename id subject status assignee { ${PERSON} } customer { ${PERSON} } } }`,
-  { typenames: ['Customer', 'Member', 'Ticket'], reads: { Customer: ['name'], Member: ['name'], Ticket: ['assignee', 'customer', 'status', 'subject'] } },
+  {
+    typenames: ['Customer', 'Member', 'Ticket'],
+    reads: { Customer: ['name'], Member: ['name'], Ticket: ['assignee', 'customer', 'status', 'subject'] },
+  },
 );
 /** The same ticket and its internal note, which no mutation here selects. */
 export const noteQuery = query(
@@ -249,20 +320,30 @@ export const viewerQuery = query(
   { typenames: ['Member'], open: ['Member'] },
 );
 /** The ticket query as compiled before the lists: asked again as before. */
-export const ticketQueryUnlisted = query('UnlistedQuery', ticketQuery.document!.replace(/TicketQuery/g, 'UnlistedQuery'), { typenames: ticketQuery.typenames });
+export const ticketQueryUnlisted = query(
+  'UnlistedQuery',
+  ticketQuery.document!.replace(/TicketQuery/g, 'UnlistedQuery'),
+  { typenames: ticketQuery.typenames },
+);
 
 /** The ticket's contact, a union: the query reads the company's domain too. */
 const CONTACT = 'contact { __typename ... on Person { id name } ... on Company { id name domain } }';
 export const contactQuery = query(
   'ContactQuery',
   `query ContactQuery($id: ID!, $run: Int) { ticket(id: $id, run: $run) { __typename id ${CONTACT} } }`,
-  { typenames: ['Company', 'Person', 'Ticket'], reads: { Company: ['domain', 'name'], Person: ['name'], Ticket: ['contact'] } },
+  {
+    typenames: ['Company', 'Person', 'Ticket'],
+    reads: { Company: ['domain', 'name'], Person: ['name'], Ticket: ['contact'] },
+  },
 );
 /** The ticket's assignee with the assignee's contact: a union one link further. */
 export const assigneeContactQuery = query(
   'AssigneeContactQuery',
   `query AssigneeContactQuery($id: ID!, $run: Int) { ticket(id: $id, run: $run) { __typename id assignee { __typename id name ${CONTACT} } } }`,
-  { typenames: ['Company', 'Member', 'Person', 'Ticket'], reads: { Company: ['domain', 'name'], Member: ['contact', 'name'], Person: ['name'], Ticket: ['assignee'] } },
+  {
+    typenames: ['Company', 'Member', 'Person', 'Ticket'],
+    reads: { Company: ['domain', 'name'], Member: ['contact', 'name'], Person: ['name'], Ticket: ['assignee'] },
+  },
 );
 
 /** The open ticket by id: `openTicket(id:, status: "OPEN")` answers null once it is not open. */
@@ -281,7 +362,11 @@ export const managerQuery = query(
 const TICKET = 'id subject status assignee { __typename id } customer { __typename id }';
 const TICKET_FIELDS = ['assignee', 'customer', 'id', 'status', 'subject'];
 /** What the compiler lists for a result's objects: the ticket completed for other queries, its links by their keys. */
-const ENTITIES = { Ticket: { keys: ['id'], fields: TICKET_FIELDS }, Member: { keys: ['id'], fields: [] }, Customer: { keys: ['id'], fields: [] } };
+const ENTITIES = {
+  Ticket: { keys: ['id'], fields: TICKET_FIELDS },
+  Member: { keys: ['id'], fields: [] },
+  Customer: { keys: ['id'], fields: [] },
+};
 
 export const setStatus = mutation(
   'SetStatus',
@@ -289,7 +374,12 @@ export const setStatus = mutation(
   { typenames: ['Customer', 'Member', 'Ticket'], entities: ENTITIES },
 );
 /** The same, with `optimistic: { id, status }`. */
-export const setStatusOptimistic = { ...setStatus, name: 'SetStatusOptimistic', id: 'SetStatusOptimistic', optimistic: { keys: { Ticket: ['id'] } } };
+export const setStatusOptimistic = {
+  ...setStatus,
+  name: 'SetStatusOptimistic',
+  id: 'SetStatusOptimistic',
+  optimistic: { keys: { Ticket: ['id'] } },
+};
 export const setStatusPayload = mutation(
   'SetStatusPayload',
   `mutation SetStatusPayload($id: ID!, $status: String!) { setStatusPayload(id: $id, status: $status) { __typename ticket { __typename ${TICKET} } } }`,
@@ -304,13 +394,22 @@ export const assign = mutation(
 export const assignNamed = mutation(
   'AssignNamed',
   `mutation AssignNamed($id: ID!, $member: ID) { assign(id: $id, member: $member) { __typename ${TICKET.replace('assignee { __typename id }', `assignee { ${PERSON} }`)} } }`,
-  { typenames: ['Customer', 'Member', 'Ticket'], entities: { ...ENTITIES, Member: { keys: ['id'], fields: ['name'] } } },
+  {
+    typenames: ['Customer', 'Member', 'Ticket'],
+    entities: { ...ENTITIES, Member: { keys: ['id'], fields: ['name'] } },
+  },
 );
-export const closeAll = mutation('CloseAll', `mutation CloseAll { closeAll { __typename ${TICKET} } }`, { typenames: ['Customer', 'Member', 'Ticket'], entities: ENTITIES });
+export const closeAll = mutation('CloseAll', `mutation CloseAll { closeAll { __typename ${TICKET} } }`, {
+  typenames: ['Customer', 'Member', 'Ticket'],
+  entities: ENTITIES,
+});
 export const touch = mutation(
   'Touch',
   `mutation Touch($id: ID!) { touch(id: $id) { __typename ... on Ticket { ${TICKET} } ... on Customer { id name } } }`,
-  { typenames: ['Customer', 'Member', 'Ticket'], entities: { ...ENTITIES, Customer: { keys: ['id'], fields: ['name'] } } },
+  {
+    typenames: ['Customer', 'Member', 'Ticket'],
+    entities: { ...ENTITIES, Customer: { keys: ['id'], fields: ['name'] } },
+  },
 );
 /** The result carries the new contact's id and name: not a company's domain. */
 const SHORT_CONTACT = 'contact { __typename ... on Person { id name } ... on Company { id name } }';
@@ -318,7 +417,10 @@ const CONTACT_ENTITIES = { Person: { keys: ['id'], fields: ['name'] }, Company: 
 export const switchContact = mutation(
   'SwitchContact',
   `mutation SwitchContact($id: ID!, $to: ID) { switchContact(id: $id, to: $to) { __typename id ${SHORT_CONTACT} } }`,
-  { typenames: ['Company', 'Person', 'Ticket'], entities: { Ticket: { keys: ['id'], fields: ['contact', 'id'] }, ...CONTACT_ENTITIES } },
+  {
+    typenames: ['Company', 'Person', 'Ticket'],
+    entities: { Ticket: { keys: ['id'], fields: ['contact', 'id'] }, ...CONTACT_ENTITIES },
+  },
 );
 /** The same, with `optimistic: { id, contact: { __typename, id, name } }`. */
 export const switchContactOptimistic = {
@@ -334,20 +436,34 @@ export const assignWithContact = mutation(
   `mutation AssignWithContact($id: ID!, $member: ID) { assign(id: $id, member: $member) { __typename id assignee { __typename id name ${SHORT_CONTACT} } } }`,
   {
     typenames: ['Company', 'Member', 'Person', 'Ticket'],
-    entities: { Ticket: { keys: ['id'], fields: ['assignee', 'id'] }, Member: { keys: ['id'], fields: ['contact', 'name'] }, ...CONTACT_ENTITIES },
+    entities: {
+      Ticket: { keys: ['id'], fields: ['assignee', 'id'] },
+      Member: { keys: ['id'], fields: ['contact', 'name'] },
+      ...CONTACT_ENTITIES,
+    },
   },
 );
 /** `assign` with the new assignee's name and their manager by id only. */
 export const assignWithManager = mutation(
   'AssignWithManager',
   `mutation AssignWithManager($id: ID!, $member: ID) { assign(id: $id, member: $member) { __typename id assignee { ${PERSON} manager { __typename id } } } }`,
-  { typenames: ['Member', 'Ticket'], entities: { Ticket: { keys: ['id'], fields: ['assignee', 'id'] }, Member: { keys: ['id'], fields: ['manager', 'name'] } } },
+  {
+    typenames: ['Member', 'Ticket'],
+    entities: {
+      Ticket: { keys: ['id'], fields: ['assignee', 'id'] },
+      Member: { keys: ['id'], fields: ['manager', 'name'] },
+    },
+  },
 );
 /** A ticket's comments: a list of a keyed object by key, which the compiler writes with its place. */
 export const commentsQuery = query(
   'CommentsQuery',
   'query CommentsQuery($id: ID!, $run: Int) { ticket(id: $id, run: $run) { __typename id status comments { __typename id text } } }',
-  { typenames: ['Comment', 'Ticket'], open: ['[Comment] Ticket.comments'], reads: { Ticket: ['comments[]', 'status'] } },
+  {
+    typenames: ['Comment', 'Ticket'],
+    open: ['[Comment] Ticket.comments'],
+    reads: { Ticket: ['comments[]', 'status'] },
+  },
 );
 const COMMENT_ENTITIES = { Comment: { keys: ['id'], fields: ['text'] }, Ticket: { keys: ['id'], fields: ['status'] } };
 /** `mutation.addComment({ ticket, text }, { insert: { into: ticket.comments, value } })`: the result is the comment. */
@@ -360,7 +476,10 @@ export const addComment = mutation(
 export const addCommentLinked = mutation(
   'AddCommentLinked',
   'mutation AddCommentLinked($ticket: ID!, $text: String!) { addComment(ticket: $ticket, text: $text) { __typename id text ticket { __typename id } } }',
-  { typenames: ['Comment', 'Ticket'], entities: { Comment: { keys: ['id'], fields: ['text', 'ticket'] }, Ticket: { keys: ['id'], fields: [] } } },
+  {
+    typenames: ['Comment', 'Ticket'],
+    entities: { Comment: { keys: ['id'], fields: ['text', 'ticket'] }, Ticket: { keys: ['id'], fields: [] } },
+  },
 );
 /** The same, returning the ticket with the whole list. */
 export const addCommentToTicket = mutation(
@@ -383,12 +502,22 @@ export const commentCountQuery = query(
   { typenames: ['Ticket'], reads: { Ticket: ['commentCount'] } },
 );
 /** How many tickets are open: the root's own value, no object (`ping` carries the run). */
-export const openCountQuery = query('OpenCountQuery', 'query OpenCountQuery($run: Int) { openCount ping(run: $run) }', {});
+export const openCountQuery = query(
+  'OpenCountQuery',
+  'query OpenCountQuery($run: Int) { openCount ping(run: $run) }',
+  {},
+);
 /** `addCommentToTicket` selecting the ticket's comment count: the result carries what a patch of it writes. */
 export const addCommentToTicketCounted = mutation(
   'AddCommentToTicketCounted',
   'mutation AddCommentToTicketCounted($ticket: ID!, $text: String!) { addCommentToTicket(ticket: $ticket, text: $text) { __typename id status commentCount comments { __typename id text } } }',
-  { typenames: ['Comment', 'Ticket'], entities: { Comment: { keys: ['id'], fields: ['text'] }, Ticket: { keys: ['id'], fields: ['commentCount', 'status'] } } },
+  {
+    typenames: ['Comment', 'Ticket'],
+    entities: {
+      Comment: { keys: ['id'], fields: ['text'] },
+      Ticket: { keys: ['id'], fields: ['commentCount', 'status'] },
+    },
+  },
 );
 export const close = mutation('Close', 'mutation Close($id: ID!) { close(id: $id) }', {});
 

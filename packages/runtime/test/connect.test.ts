@@ -2,7 +2,15 @@
  * `connect(client)` without a component: fetch, watch, ad-hoc queries and subscriptions,
  * against a real GraphQL executor behind urql's document cache.
  */
-import { Client, CombinedError, cacheExchange, createRequest, fetchExchange, subscriptionExchange, type ExecutionResult } from '@urql/core';
+import {
+  Client,
+  CombinedError,
+  cacheExchange,
+  createRequest,
+  fetchExchange,
+  subscriptionExchange,
+  type ExecutionResult,
+} from '@urql/core';
 import { describe, expect, it, vi } from 'vitest';
 import * as clock from '../src/clock.ts';
 import { connect, preloaded, type CompiledDefinition, type WatchState } from '../src/client.ts';
@@ -14,11 +22,20 @@ interface Todo {
   text: string;
 }
 
-const query = (name: string, document: string): OperationArtifact => ({ kind: 'query', name, id: name, document, typenames: ['Todo'] });
+const query = (name: string, document: string): OperationArtifact => ({
+  kind: 'query',
+  name,
+  id: name,
+  document,
+  typenames: ['Todo'],
+});
 
 /** `defineQuery((query, limit: number) => query.todos({ limit }))`, read for `text`. */
 const todos: CompiledDefinition = {
-  artifact: query('queries_todosQuery', 'query queries_todosQuery($limit: Int) { todos_1: todos(limit: $limit) { __typename id text } }'),
+  artifact: query(
+    'queries_todosQuery',
+    'query queries_todosQuery($limit: Int) { todos_1: todos(limit: $limit) { __typename id text } }',
+  ),
   arity: 1,
   variables: (limit) => [{ limit }, limit],
   read: (data) => (data as { todos_1: Todo[] }).todos_1,
@@ -33,7 +50,8 @@ const defaulted: CompiledDefinition = {
     const { limit = 2 } = $param;
     return [{ limit }, $param];
   },
-  read: (data, arg) => (data as { todos_1: Todo[] }).todos_1.slice(0, (arg as { limit?: number } | undefined)?.limit ?? 2),
+  read: (data, arg) =>
+    (data as { todos_1: Todo[] }).todos_1.slice(0, (arg as { limit?: number } | undefined)?.limit ?? 2),
 };
 
 const texts = (list: unknown) => (list as Todo[]).map((todo) => todo.text).join(' ');
@@ -71,9 +89,17 @@ describe('connect(client)', () => {
   it('runs an ad-hoc query with the variables evaluated at the call', async () => {
     const server = createServer();
     const api = connect(server.client());
-    const artifact = query('script_pageQuery', 'query script_pageQuery($limit: Int) { todos_1: todos(limit: $limit) { __typename id text } }');
+    const artifact = query(
+      'script_pageQuery',
+      'query script_pageQuery($limit: Int) { todos_1: todos(limit: $limit) { __typename id text } }',
+    );
     let limit = 1;
-    const run = () => api.query(artifact, () => [{ limit }, undefined], (data: { todos_1: Todo[] }) => data.todos_1.map((todo) => todo.text));
+    const run = () =>
+      api.query(
+        artifact,
+        () => [{ limit }, undefined],
+        (data: { todos_1: Todo[] }) => data.todos_1.map((todo) => todo.text),
+      );
     expect(await run()).toEqual(['t1']);
     limit = 3;
     expect(await run()).toEqual(['t1', 't2', 't3']);
@@ -81,23 +107,39 @@ describe('connect(client)', () => {
     await expect(api.query(() => 1)).rejects.toThrow(/compiled/);
   });
 
-  it('hands an ad-hoc query\'s read the values captured by its own call', async () => {
+  it("hands an ad-hoc query's read the values captured by its own call", async () => {
     const server = createServer();
     const api = connect(server.client());
-    const artifact = query('script_pageQuery', 'query script_pageQuery($limit: Int) { todos_1: todos(limit: $limit) { __typename id text } }');
+    const artifact = query(
+      'script_pageQuery',
+      'query script_pageQuery($limit: Int) { todos_1: todos(limit: $limit) { __typename id text } }',
+    );
     let limit = 1;
     // What the compiler makes of api.query((q) => ({ count: q.todos({ limit }).length, limit })).
     const run = () =>
-      api.query(artifact, () => [{ limit }, { limit }], (data: { todos_1: Todo[] }, { limit }: { limit: number }) => ({ count: data.todos_1.length, limit }));
+      api.query(
+        artifact,
+        () => [{ limit }, { limit }],
+        (data: { todos_1: Todo[] }, { limit }: { limit: number }) => ({ count: data.todos_1.length, limit }),
+      );
     const first = run();
     limit = 2;
     const second = run();
-    expect(await Promise.all([first, second])).toEqual([{ count: 1, limit: 1 }, { count: 2, limit: 2 }]);
+    expect(await Promise.all([first, second])).toEqual([
+      { count: 1, limit: 1 },
+      { count: 2, limit: 2 },
+    ]);
   });
 
-  it('preloads with a request whatever the client\'s default policy, and records a preload the cache answered', async () => {
+  it("preloads with a request whatever the client's default policy, and records a preload the cache answered", async () => {
     const server = createServer();
-    const client = new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, fetchExchange], requestPolicy: 'cache-only', fetch: server.fetch, preferGetMethod: false });
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [cacheExchange, fetchExchange],
+      requestPolicy: 'cache-only',
+      fetch: server.fetch,
+      preferGetMethod: false,
+    });
     const api = connect(client);
     await api.preload(todos, 2);
     expect(server.requests).toEqual([{ operation: 'queries_todosQuery', variables: { limit: 2 } }]);
@@ -164,7 +206,8 @@ describe('connect(client)', () => {
   it('starts no request for a watch its listener stopped or moved on while it was loading', async () => {
     const server = createServer();
     const client = server.client();
-    const loaded = (states: WatchState<Todo[]>[]) => until(() => expect(states.some((state) => !state.loading)).toBe(true));
+    const loaded = (states: WatchState<Todo[]>[]) =>
+      until(() => expect(states.some((state) => !state.loading)).toBe(true));
     const states: WatchState<Todo[]>[] = [];
     let onLoading: (() => void) | undefined;
     const stop = connect(client).watch(todos, 1, (state: WatchState<Todo[]>) => {
@@ -192,13 +235,33 @@ describe('connect(client)', () => {
     let unsubscribed = 0;
     const client = new Client({
       url: 'http://localhost/graphql',
-      exchanges: [subscriptionExchange({ forwardSubscription: () => ({ subscribe: (observer) => ((sink = observer), { unsubscribe: () => void unsubscribed++ }) }) })],
+      exchanges: [
+        subscriptionExchange({
+          forwardSubscription: () => ({
+            subscribe: (observer) => ((sink = observer), { unsubscribe: () => void unsubscribed++ }),
+          }),
+        }),
+      ],
     });
-    const artifact: OperationArtifact = { kind: 'subscription', name: 'script_tickSubscription', id: 'tick', document: 'subscription script_tickSubscription { tick }' };
-    const iterator = (connect(client).subscription(artifact, 'tick', undefined) as AsyncIterable<number>)[Symbol.asyncIterator]();
+    const artifact: OperationArtifact = {
+      kind: 'subscription',
+      name: 'script_tickSubscription',
+      id: 'tick',
+      document: 'subscription script_tickSubscription { tick }',
+    };
+    const iterator = (connect(client).subscription(artifact, 'tick', undefined) as AsyncIterable<number>)[
+      Symbol.asyncIterator
+    ]();
     return { iterator, sink: () => sink!, unsubscribed: () => unsubscribed };
   };
-  const settled = <T>(promise: Promise<T>) => Promise.race([promise.then((value) => ({ value }), (error: Error) => ({ error: error.message })), new Promise((resolve) => setTimeout(() => resolve('pending'), 30))]);
+  const settled = <T>(promise: Promise<T>) =>
+    Promise.race([
+      promise.then(
+        (value) => ({ value }),
+        (error: Error) => ({ error: error.message }),
+      ),
+      new Promise((resolve) => setTimeout(() => resolve('pending'), 30)),
+    ]);
 
   it('settles concurrent reads of a subscription in order, and every one left when it is closed', async () => {
     const { iterator, sink } = stream();
@@ -213,7 +276,7 @@ describe('connect(client)', () => {
     expect(await settled(reads[2]!)).toEqual({ value: { done: true, value: undefined } });
   });
 
-  it('ends a subscription\'s pending read when the stream completes', async () => {
+  it("ends a subscription's pending read when the stream completes", async () => {
     const { iterator, sink, unsubscribed } = stream();
     const read = iterator.next();
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -223,7 +286,7 @@ describe('connect(client)', () => {
     expect(unsubscribed()).toBeLessThanOrEqual(1);
   });
 
-  it('ends a completed subscription after its own events: urql\'s completion is not another one', async () => {
+  it("ends a completed subscription after its own events: urql's completion is not another one", async () => {
     const single = stream();
     await new Promise((resolve) => setTimeout(resolve, 5));
     single.sink().next({ data: { tick: 7 } });
@@ -322,7 +385,12 @@ describe('connect(client)', () => {
         }),
       ],
     });
-    const artifact: OperationArtifact = { kind: 'subscription', name: 'script_tickSubscription', id: 'tick', document: 'subscription script_tickSubscription { tick }' };
+    const artifact: OperationArtifact = {
+      kind: 'subscription',
+      name: 'script_tickSubscription',
+      id: 'tick',
+      document: 'subscription script_tickSubscription { tick }',
+    };
     const ticks: number[] = [];
     for await (const tick of connect(client).subscription(artifact, 'tick', undefined) as AsyncIterable<number>) {
       ticks.push(tick);
@@ -336,7 +404,13 @@ describe('connect(client)', () => {
 describe('connect(client): a response with neither data nor errors is a failure', () => {
   const viewer: CompiledDefinition = {
     arity: 0,
-    artifact: { kind: 'query', name: 'EmptyViewerQuery', id: 'empty-viewer', document: 'query EmptyViewerQuery { viewer { __typename id name } }', typenames: ['User'] },
+    artifact: {
+      kind: 'query',
+      name: 'EmptyViewerQuery',
+      id: 'empty-viewer',
+      document: 'query EmptyViewerQuery { viewer { __typename id name } }',
+      typenames: ['User'],
+    },
     variables: () => [{}, undefined],
     read: (data) => (data as { viewer: { name: string } }).viewer.name,
   };
@@ -385,24 +459,38 @@ describe('connect(client): a response with neither data nor errors is a failure'
     }
   });
 
-  it.each([true, false])('a subscription event without data or errors ends the stream with an error (first event: %s)', async (first) => {
-    let sink: { next(result: ExecutionResult): void } | undefined;
-    const client = new Client({
-      url: 'http://localhost/graphql',
-      exchanges: [subscriptionExchange({ forwardSubscription: () => ({ subscribe: (observer) => ((sink = observer), { unsubscribe: () => {} }) }) })],
-    });
-    const artifact: OperationArtifact = { kind: 'subscription', name: 'EmptyTickSubscription', id: 'empty-tick', document: 'subscription EmptyTickSubscription { tick }' };
-    const iterator = (connect(client).subscription(artifact, 'tick', undefined) as AsyncIterable<number>)[Symbol.asyncIterator]();
-    const reading = iterator.next();
-    await until(() => expect(sink).toBeDefined());
-    let pending = reading;
-    if (!first) {
-      sink!.next({ data: { tick: 1 } });
-      expect(await reading).toEqual({ value: 1, done: false });
-      pending = iterator.next();
-    }
-    sink!.next({ data: null } as ExecutionResult);
-    await expect(pending).rejects.toThrow('neither data nor errors');
-    expect(await iterator.next()).toEqual({ value: undefined, done: true });
-  });
+  it.each([true, false])(
+    'a subscription event without data or errors ends the stream with an error (first event: %s)',
+    async (first) => {
+      let sink: { next(result: ExecutionResult): void } | undefined;
+      const client = new Client({
+        url: 'http://localhost/graphql',
+        exchanges: [
+          subscriptionExchange({
+            forwardSubscription: () => ({ subscribe: (observer) => ((sink = observer), { unsubscribe: () => {} }) }),
+          }),
+        ],
+      });
+      const artifact: OperationArtifact = {
+        kind: 'subscription',
+        name: 'EmptyTickSubscription',
+        id: 'empty-tick',
+        document: 'subscription EmptyTickSubscription { tick }',
+      };
+      const iterator = (connect(client).subscription(artifact, 'tick', undefined) as AsyncIterable<number>)[
+        Symbol.asyncIterator
+      ]();
+      const reading = iterator.next();
+      await until(() => expect(sink).toBeDefined());
+      let pending = reading;
+      if (!first) {
+        sink!.next({ data: { tick: 1 } });
+        expect(await reading).toEqual({ value: 1, done: false });
+        pending = iterator.next();
+      }
+      sink!.next({ data: null } as ExecutionResult);
+      await expect(pending).rejects.toThrow('neither data nor errors');
+      expect(await iterator.next()).toEqual({ value: undefined, done: true });
+    },
+  );
 });

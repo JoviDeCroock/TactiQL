@@ -68,15 +68,26 @@ const caches = [
   ['Graphcache, no afterCacheExchange', (): Exchange[] => [ownGraphcache()]],
 ] as const;
 
-const cases = caches.flatMap(([name, exchanges]) => (['api.fetch', 'refetch(live)'] as const).map((older) => [name, older, exchanges] as const));
+const cases = caches.flatMap(([name, exchanges]) =>
+  (['api.fetch', 'refetch(live)'] as const).map((older) => [name, older, exchanges] as const),
+);
 const blind = (name: string, by: string) => name === 'Graphcache, no afterCacheExchange' && by === 'refetch(live)';
-const title = 'an older answer that comes first lets go of neither the optimistic value nor the patch (%s, older request: %s)';
+const title =
+  'an older answer that comes first lets go of neither the optimistic value nor the patch (%s, older request: %s)';
 
-it.each(cases.filter(([name, by]) => !blind(name, by)))(title, (name, by, exchanges) => scenario(by, exchanges, name === 'Graphcache, no afterCacheExchange'));
-it.fails.each(cases.filter(([name, by]) => blind(name, by)))(title, (name, by, exchanges) => scenario(by, exchanges, name === 'Graphcache, no afterCacheExchange'));
+it.each(cases.filter(([name, by]) => !blind(name, by)))(title, (name, by, exchanges) =>
+  scenario(by, exchanges, name === 'Graphcache, no afterCacheExchange'),
+);
+it.fails.each(cases.filter(([name, by]) => blind(name, by)))(title, (name, by, exchanges) =>
+  scenario(by, exchanges, name === 'Graphcache, no afterCacheExchange'),
+);
 
 /** `unordered`: Graphcache without `afterCacheExchange()`, which hands every answer out as the latest request's. */
-async function scenario(by: 'api.fetch' | 'refetch(live)', exchanges: () => readonly Exchange[], unordered: boolean): Promise<void> {
+async function scenario(
+  by: 'api.fetch' | 'refetch(live)',
+  exchanges: () => readonly Exchange[],
+  unordered: boolean,
+): Promise<void> {
   const state = { title: 'before', commentCount: 1 };
   const held: { request: number; release: () => void }[] = [];
   let requests = 0;
@@ -110,26 +121,45 @@ async function scenario(by: 'api.fetch' | 'refetch(live)', exchanges: () => read
   try {
     await until(() => expect(text()).toBe('before 1'));
     // A request of the same query sent before the mutation: the server answers it from before.
-    const older = (by === 'api.fetch' ? api.fetch(definition, { requestPolicy: 'network-only' }) : refetch(live)).catch(() => undefined);
+    const older = (by === 'api.fetch' ? api.fetch(definition, { requestPolicy: 'network-only' }) : refetch(live)).catch(
+      () => undefined,
+    );
     for (let wait = 0; wait < 50 && held.length < 1; wait++) await sleep(1);
     expect(held.map((each) => each.request)).toEqual([2]);
     seen.length = 0;
-    const done = api.mutation(comment, 'comment', { title: 'after' }, { optimistic: { id: 't1', title: 'after' }, patch: { __typename: 'Ticket', id: 't1', commentCount: 2 }, refetch: ['Ticket'] });
+    const done = api.mutation(
+      comment,
+      'comment',
+      { title: 'after' },
+      {
+        optimistic: { id: 't1', title: 'after' },
+        patch: { __typename: 'Ticket', id: 't1', commentCount: 2 },
+        refetch: ['Ticket'],
+      },
+    );
     // The mutation's re-ask goes out after it settled.
     for (let wait = 0; wait < 50 && held.length < 2; wait++) await sleep(1);
     await done;
-    expect(held.map((each) => each.request), log.lines.join('\n')).toEqual([2, 3]);
+    expect(
+      held.map((each) => each.request),
+      log.lines.join('\n'),
+    ).toEqual([2, 3]);
     expect(text()).toBe('after 2');
     // Oldest first: the answer from before the mutation, then the re-ask's.
     held.shift()!.release();
     await sleep(20);
-    expect({ shown: text(), overlays: overlayCount(client) }, log.lines.join('\n')).toEqual({ shown: 'after 2', overlays: 1 });
+    expect({ shown: text(), overlays: overlayCount(client) }, log.lines.join('\n')).toEqual({
+      shown: 'after 2',
+      overlays: 1,
+    });
     // Nothing more is asked while the re-ask, sent after the patch, is on its way: not by the
     // mounted view, and not by a fetch from before, whose answer is older than the patch (it
     // shares the re-ask: the older answer that came first left that one on its way). Without
     // `afterCacheExchange()`, Graphcache hands the older answer out as the re-ask's: the re-ask
     // is taken for answered, and the fetch asks for itself.
-    expect(log.lines.slice(5), log.lines.join('\n')).toEqual(by === 'api.fetch' && unordered ? ['query TicketQuery (stale: patch)'] : []);
+    expect(log.lines.slice(5), log.lines.join('\n')).toEqual(
+      by === 'api.fetch' && unordered ? ['query TicketQuery (stale: patch)'] : [],
+    );
     // A second reader mounts while the re-ask is on its way: the cache answers it with what the
     // older answer wrote, which lets go of nothing either (it asks again for itself, the cache's
     // data being older than the patch).
@@ -141,7 +171,11 @@ async function scenario(by: 'api.fetch' | 'refetch(live)', exchanges: () => read
     const stopSecond = effect(() => void seen.push(secondText() ?? '-'));
     try {
       await sleep(20);
-      expect({ shown: text(), second: secondText(), overlays: overlayCount(client) }, log.lines.join('\n')).toEqual({ shown: 'after 2', second: 'after 2', overlays: 1 });
+      expect({ shown: text(), second: secondText(), overlays: overlayCount(client) }, log.lines.join('\n')).toEqual({
+        shown: 'after 2',
+        second: 'after 2',
+        overlays: 1,
+      });
       while (held.length) {
         held.shift()!.release();
         await sleep(20);
@@ -150,7 +184,10 @@ async function scenario(by: 'api.fetch' | 'refetch(live)', exchanges: () => read
       await sleep(20);
       expect({ shown: text(), second: secondText() }).toEqual({ shown: 'after 2', second: 'after 2' });
       expect(await Promise.race([older.then(() => 'resolved'), sleep(500).then(() => 'pending')])).toBe('resolved');
-      expect(seen.filter((each) => each !== '-' && each !== 'after 2'), log.lines.join('\n')).toEqual([]);
+      expect(
+        seen.filter((each) => each !== '-' && each !== 'after 2'),
+        log.lines.join('\n'),
+      ).toEqual([]);
     } finally {
       stopSecond();
       second.dispose();

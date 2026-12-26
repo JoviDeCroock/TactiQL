@@ -33,7 +33,11 @@ import { gate, until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 
 const FILES: Record<string, string> = {
@@ -119,7 +123,9 @@ function network() {
   const answer = gate();
   let failing = false;
   let catching: ReturnType<typeof gate> | undefined;
-  const base = server({ hold: (_request, operation) => (operation.includes('rename') && holding ? mutation.promise : undefined) });
+  const base = server({
+    hold: (_request, operation) => (operation.includes('rename') && holding ? mutation.promise : undefined),
+  });
   const fetch: typeof globalThis.fetch = async (url, init) => {
     const body = String(init?.body);
     if (failing && body.includes('renameMutation')) {
@@ -153,16 +159,28 @@ function network() {
     /** The next query's answer is held until the returned gate opens. */
     holdNextQuery: () => (catching = gate()),
     /** Renames on the server, past every client: what a request sent after shows. */
-    elsewhere: (title: string) => base.fetch('http://127.0.0.1:9/graphql', {
-      method: 'POST',
-      body: JSON.stringify({ query: `mutation { rename(id: "p1", title: "${title}") { id } }` }),
-    }),
+    elsewhere: (title: string) =>
+      base.fetch('http://127.0.0.1:9/graphql', {
+        method: 'POST',
+        body: JSON.stringify({ query: `mutation { rename(id: "p1", title: "${title}") { id } }` }),
+      }),
   };
 }
 
 function apiOf(framework: Framework, row: Row, fetch: typeof globalThis.fetch, directives?: object): Api {
-  const cache: Exchange = row === 'graphcache config' ? graphcache({ optimistic }) : row === 'graphcache option' ? graphcache() : cacheExchange;
-  return projects.get(framework)!.writes.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, exchanges: [cache, fetchExchange], ...(directives ? { directives } : {}) });
+  const cache: Exchange =
+    row === 'graphcache config'
+      ? graphcache({ optimistic })
+      : row === 'graphcache option'
+        ? graphcache()
+        : cacheExchange;
+  return projects.get(framework)!.writes.connect({
+    url: 'http://127.0.0.1:9/graphql',
+    fetch,
+    preferGetMethod: false,
+    exchanges: [cache, fetchExchange],
+    ...(directives ? { directives } : {}),
+  });
 }
 
 /** The renaming whose optimistic value the row shows. */
@@ -183,8 +201,20 @@ async function screen(framework: Framework, client: Client) {
   };
   return {
     seen,
-    show: (...components: unknown[]) => view.render(view.h(Provider, { value: client }, ...components.map((component, key) =>
-      view.h(QueryBoundary, { key, pending: 'loading;', fallback: (error: Error) => `failed: ${error.message};` }, view.h(component as never))))),
+    show: (...components: unknown[]) =>
+      view.render(
+        view.h(
+          Provider,
+          { value: client },
+          ...components.map((component, key) =>
+            view.h(
+              QueryBoundary,
+              { key, pending: 'loading;', fallback: (error: Error) => `failed: ${error.message};` },
+              view.h(component as never),
+            ),
+          ),
+        ),
+      ),
     until: (check: (parts: string[]) => void) => until(() => check(look())),
     /** What shows over a while, every few milliseconds: what flashes in between is seen. */
     watch: async (ms: number) => {
@@ -209,146 +239,167 @@ async function settled(sent: readonly unknown[]): Promise<void> {
 const named = (sent: { operation: string; country: string | undefined }[]) =>
   sent.map(({ operation, country }) => `${operation.replace(/^.*_(\w+)$/, '$1')}${country ? ` ${country}` : ''}`);
 
-describe.each((['react', 'preact'] as const).flatMap((framework) => ROWS.map((row) => [framework, row] as const)))('%s, %s', (framework, row) => {
-  it('a fetch of the reader\'s query on its way when the mutation starts: the optimistic value at once, then the answer; the fetch\'s older answer never shows', async () => {
-    const wire = network();
-    const api = apiOf(framework, row, wire.fetch);
-    const { writes, prices } = projects.get(framework)!;
-    const view = await screen(framework, api.client);
-    try {
-      view.show(prices.Price);
-      await view.until(([price]) => expect(price).toBe('Kettle default 10'));
-      await settled(wire.sent);
-      wire.sent.length = 0;
-      const fetched = wire.late(() => api.fetch(writes.product, 'p1'));
-      const renamed = renaming(framework, row)(api, 'Later');
-      await view.until(([price]) => expect(price).toBe('Later hoped'));
-      await view.watch(50);
-      // Nothing asked while the mutation runs: an ask now would answer with the data from before it.
-      expect(named(wire.sent)).toEqual(['productQuery', 'renameMutation']);
-      const from = view.seen.length;
-      wire.mutation.release();
-      expect(await renamed).toBe('Later default 10');
-      await view.until(([price]) => expect(price).toBe('Later default 10'));
-      await settled(wire.sent);
-      // The fetch's answer, read before the mutation, comes last.
-      wire.answer.release();
-      await fetched;
-      await view.watch(100);
-      for (const [price = ''] of view.seen.slice(from)) expect(price).not.toMatch(/Kettle/);
-      expect(view.seen.at(-1)?.[0]).toBe('Later default 10');
-      expect(named(wire.sent)).toEqual(['productQuery', 'renameMutation', 'productQuery']);
-    } finally {
-      wire.mutation.release();
-      wire.answer.release();
-      view.unmount();
-    }
-  }, compileLimit(1));
+describe.each((['react', 'preact'] as const).flatMap((framework) => ROWS.map((row) => [framework, row] as const)))(
+  '%s, %s',
+  (framework, row) => {
+    it(
+      "a fetch of the reader's query on its way when the mutation starts: the optimistic value at once, then the answer; the fetch's older answer never shows",
+      async () => {
+        const wire = network();
+        const api = apiOf(framework, row, wire.fetch);
+        const { writes, prices } = projects.get(framework)!;
+        const view = await screen(framework, api.client);
+        try {
+          view.show(prices.Price);
+          await view.until(([price]) => expect(price).toBe('Kettle default 10'));
+          await settled(wire.sent);
+          wire.sent.length = 0;
+          const fetched = wire.late(() => api.fetch(writes.product, 'p1'));
+          const renamed = renaming(framework, row)(api, 'Later');
+          await view.until(([price]) => expect(price).toBe('Later hoped'));
+          await view.watch(50);
+          // Nothing asked while the mutation runs: an ask now would answer with the data from before it.
+          expect(named(wire.sent)).toEqual(['productQuery', 'renameMutation']);
+          const from = view.seen.length;
+          wire.mutation.release();
+          expect(await renamed).toBe('Later default 10');
+          await view.until(([price]) => expect(price).toBe('Later default 10'));
+          await settled(wire.sent);
+          // The fetch's answer, read before the mutation, comes last.
+          wire.answer.release();
+          await fetched;
+          await view.watch(100);
+          for (const [price = ''] of view.seen.slice(from)) expect(price).not.toMatch(/Kettle/);
+          expect(view.seen.at(-1)?.[0]).toBe('Later default 10');
+          expect(named(wire.sent)).toEqual(['productQuery', 'renameMutation', 'productQuery']);
+        } finally {
+          wire.mutation.release();
+          wire.answer.release();
+          view.unmount();
+        }
+      },
+      compileLimit(1),
+    );
 
-  it('the same, the fetch\'s older answer coming after the mutation\'s answer, while the ask that follows it is on its way: dropped', async () => {
-    const wire = network();
-    const api = apiOf(framework, row, wire.fetch);
-    const { writes, prices } = projects.get(framework)!;
-    const view = await screen(framework, api.client);
-    try {
-      view.show(prices.Price);
-      await view.until(([price]) => expect(price).toBe('Kettle default 10'));
-      await settled(wire.sent);
-      wire.sent.length = 0;
-      const fetched = wire.late(() => api.fetch(writes.product, 'p1'));
-      const renamed = renaming(framework, row)(api, 'Later');
-      await view.until(([price]) => expect(price).toBe('Later hoped'));
-      const from = view.seen.length;
-      // The ask after the mutation is held on the server, and the fetch's answer comes before it.
-      const ask = wire.holdNextQuery();
-      wire.mutation.release();
-      expect(await renamed).toBe('Later default 10');
-      // urql's document cache forwards no ask of a key it has on its way: there the ask follows the fetch's answer.
-      if (row === 'document option') await view.watch(50);
-      else await until(() => expect(named(wire.sent)).toEqual(['productQuery', 'renameMutation', 'productQuery']));
-      wire.answer.release();
-      await view.watch(100);
-      ask.release();
-      await fetched;
-      await view.watch(100);
-      for (const [price = ''] of view.seen.slice(from)) expect(price).not.toMatch(/Kettle/);
-      expect(view.seen.at(-1)?.[0]).toBe('Later default 10');
-      expect(named(wire.sent)).toEqual(['productQuery', 'renameMutation', 'productQuery']);
-    } finally {
-      wire.mutation.release();
-      wire.answer.release();
-      view.unmount();
-    }
-  }, compileLimit(1));
+    it(
+      "the same, the fetch's older answer coming after the mutation's answer, while the ask that follows it is on its way: dropped",
+      async () => {
+        const wire = network();
+        const api = apiOf(framework, row, wire.fetch);
+        const { writes, prices } = projects.get(framework)!;
+        const view = await screen(framework, api.client);
+        try {
+          view.show(prices.Price);
+          await view.until(([price]) => expect(price).toBe('Kettle default 10'));
+          await settled(wire.sent);
+          wire.sent.length = 0;
+          const fetched = wire.late(() => api.fetch(writes.product, 'p1'));
+          const renamed = renaming(framework, row)(api, 'Later');
+          await view.until(([price]) => expect(price).toBe('Later hoped'));
+          const from = view.seen.length;
+          // The ask after the mutation is held on the server, and the fetch's answer comes before it.
+          const ask = wire.holdNextQuery();
+          wire.mutation.release();
+          expect(await renamed).toBe('Later default 10');
+          // urql's document cache forwards no ask of a key it has on its way: there the ask follows the fetch's answer.
+          if (row === 'document option') await view.watch(50);
+          else await until(() => expect(named(wire.sent)).toEqual(['productQuery', 'renameMutation', 'productQuery']));
+          wire.answer.release();
+          await view.watch(100);
+          ask.release();
+          await fetched;
+          await view.watch(100);
+          for (const [price = ''] of view.seen.slice(from)) expect(price).not.toMatch(/Kettle/);
+          expect(view.seen.at(-1)?.[0]).toBe('Later default 10');
+          expect(named(wire.sent)).toEqual(['productQuery', 'renameMutation', 'productQuery']);
+        } finally {
+          wire.mutation.release();
+          wire.answer.release();
+          view.unmount();
+        }
+      },
+      compileLimit(1),
+    );
 
-  it('the same, the mutation failing: the optimistic value goes, the fetch\'s answer (newer than the data from before) shows', async () => {
-    const wire = network();
-    const api = apiOf(framework, row, wire.fetch);
-    const { writes, prices } = projects.get(framework)!;
-    const view = await screen(framework, api.client);
-    try {
-      view.show(prices.Price);
-      await view.until(([price]) => expect(price).toBe('Kettle default 10'));
-      await settled(wire.sent);
-      // Renamed past this client: the fetch reads it, the reader shows the data from before.
-      await wire.elsewhere('Other');
-      wire.sent.length = 0;
-      wire.fail();
-      const fetched = wire.late(() => api.fetch(writes.product, 'p1'));
-      const renamed = renaming(framework, row)(api, 'Later');
-      await view.until(([price]) => expect(price).toBe('Later hoped'));
-      // The fetch answers while the mutation runs: under the optimistic value.
-      wire.answer.release();
-      await fetched;
-      await view.watch(50);
-      expect(view.seen.at(-1)?.[0]).toBe('Later hoped');
-      wire.mutation.release();
-      await expect(renamed).rejects.toThrow(/not allowed/);
-      await view.until(([price]) => expect(price).toBe('Other default 10'));
-      await settled(wire.sent);
-      await view.watch(50);
-      expect(view.seen.at(-1)?.[0]).toBe('Other default 10');
-      expect(named(wire.sent)).toEqual(['productQuery', 'renameMutation']);
-    } finally {
-      wire.mutation.release();
-      wire.answer.release();
-      view.unmount();
-    }
-  }, compileLimit(1));
+    it(
+      "the same, the mutation failing: the optimistic value goes, the fetch's answer (newer than the data from before) shows",
+      async () => {
+        const wire = network();
+        const api = apiOf(framework, row, wire.fetch);
+        const { writes, prices } = projects.get(framework)!;
+        const view = await screen(framework, api.client);
+        try {
+          view.show(prices.Price);
+          await view.until(([price]) => expect(price).toBe('Kettle default 10'));
+          await settled(wire.sent);
+          // Renamed past this client: the fetch reads it, the reader shows the data from before.
+          await wire.elsewhere('Other');
+          wire.sent.length = 0;
+          wire.fail();
+          const fetched = wire.late(() => api.fetch(writes.product, 'p1'));
+          const renamed = renaming(framework, row)(api, 'Later');
+          await view.until(([price]) => expect(price).toBe('Later hoped'));
+          // The fetch answers while the mutation runs: under the optimistic value.
+          wire.answer.release();
+          await fetched;
+          await view.watch(50);
+          expect(view.seen.at(-1)?.[0]).toBe('Later hoped');
+          wire.mutation.release();
+          await expect(renamed).rejects.toThrow(/not allowed/);
+          await view.until(([price]) => expect(price).toBe('Other default 10'));
+          await settled(wire.sent);
+          await view.watch(50);
+          expect(view.seen.at(-1)?.[0]).toBe('Other default 10');
+          expect(named(wire.sent)).toEqual(['productQuery', 'renameMutation']);
+        } finally {
+          wire.mutation.release();
+          wire.answer.release();
+          view.unmount();
+        }
+      },
+      compileLimit(1),
+    );
 
-  it('two mutations in a row, the reader asked again between them (the first in other directive values): the second\'s optimistic value shows', async () => {
-    const wire = network();
-    const api = apiOf(framework, row, wire.fetch, { inContext: { country: 'CA' } });
-    const { writes, prices } = projects.get(framework)!;
-    const view = await screen(framework, api.client);
-    try {
-      view.show(prices.Price, prices.PriceInUS);
-      await view.until(([canada, us]) => expect([canada, us]).toEqual(['Kettle CA 10', 'Kettle US 10']));
-      await settled(wire.sent);
-      wire.sent.length = 0;
-      // The US one is not held: its answer asks the Canadian reader again, and the second starts as
-      // soon as the screen shows the first.
-      wire.holdNext(false);
-      expect(await writes.renameInUS(api, 'p1', 'Soon')).toBe('Soon US 10');
-      wire.holdNext(true);
-      await view.until(([canada, us]) => expect([canada, us]).toEqual(['Soon CA 10', 'Soon US 10']));
-      const renamed = renaming(framework, row)(api, 'Later');
-      await view.until(([canada]) => expect(canada).toBe('Later hoped'));
-      await view.watch(50);
-      expect(view.seen.at(-1)?.[0]).toBe('Later hoped');
-      wire.mutation.release();
-      expect(await renamed).toBe('Later CA 10');
-      await view.until(([canada, us]) => expect([canada, us]).toEqual(['Later CA 10', 'Later US 10']));
-      await settled(wire.sent);
-      // Under Graphcache the Canadian reader is asked once more once the second mutation settled: the
-      // ask between them was sent before it, and the ledger still takes it for on its way then (the
-      // same request was sent while the mutation ran before the ask waited for it).
-      const canada = row === 'document option' ? ['productQuery CA'] : ['productQuery CA', 'productQuery CA'];
-      expect(named(wire.sent).sort()).toEqual([...canada, 'productQuery US', 'renameMutation CA', 'renameMutation US'].sort());
-    } finally {
-      wire.mutation.release();
-      wire.answer.release();
-      view.unmount();
-    }
-  }, compileLimit(1));
-});
+    it(
+      "two mutations in a row, the reader asked again between them (the first in other directive values): the second's optimistic value shows",
+      async () => {
+        const wire = network();
+        const api = apiOf(framework, row, wire.fetch, { inContext: { country: 'CA' } });
+        const { writes, prices } = projects.get(framework)!;
+        const view = await screen(framework, api.client);
+        try {
+          view.show(prices.Price, prices.PriceInUS);
+          await view.until(([canada, us]) => expect([canada, us]).toEqual(['Kettle CA 10', 'Kettle US 10']));
+          await settled(wire.sent);
+          wire.sent.length = 0;
+          // The US one is not held: its answer asks the Canadian reader again, and the second starts as
+          // soon as the screen shows the first.
+          wire.holdNext(false);
+          expect(await writes.renameInUS(api, 'p1', 'Soon')).toBe('Soon US 10');
+          wire.holdNext(true);
+          await view.until(([canada, us]) => expect([canada, us]).toEqual(['Soon CA 10', 'Soon US 10']));
+          const renamed = renaming(framework, row)(api, 'Later');
+          await view.until(([canada]) => expect(canada).toBe('Later hoped'));
+          await view.watch(50);
+          expect(view.seen.at(-1)?.[0]).toBe('Later hoped');
+          wire.mutation.release();
+          expect(await renamed).toBe('Later CA 10');
+          await view.until(([canada, us]) => expect([canada, us]).toEqual(['Later CA 10', 'Later US 10']));
+          await settled(wire.sent);
+          // Under Graphcache the Canadian reader is asked once more once the second mutation settled: the
+          // ask between them was sent before it, and the ledger still takes it for on its way then (the
+          // same request was sent while the mutation ran before the ask waited for it).
+          const canada = row === 'document option' ? ['productQuery CA'] : ['productQuery CA', 'productQuery CA'];
+          expect(named(wire.sent).sort()).toEqual(
+            [...canada, 'productQuery US', 'renameMutation CA', 'renameMutation US'].sort(),
+          );
+        } finally {
+          wire.mutation.release();
+          wire.answer.release();
+          view.unmount();
+        }
+      },
+      compileLimit(1),
+    );
+  },
+);

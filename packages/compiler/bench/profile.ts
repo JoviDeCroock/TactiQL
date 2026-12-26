@@ -34,7 +34,9 @@ const cpu = () => {
 /** Counts checker requests through the transport every request goes through (see compile.ts). */
 function countRequests(compiler: Compiler): { total: number } {
   const counter = { total: 0 };
-  const transport = (compiler as unknown as { api: { client: { transport: Record<string, (...args: unknown[]) => unknown> } } }).api?.client?.transport;
+  const transport = (
+    compiler as unknown as { api: { client: { transport: Record<string, (...args: unknown[]) => unknown> } } }
+  ).api?.client?.transport;
   if (!transport) return counter;
   for (const name of ['requestSync', 'requestBinarySync']) {
     const send = transport[name]!.bind(transport);
@@ -52,12 +54,21 @@ let used = cpu();
 const lap = (name: string, requests?: number) => {
   const now = performance.now();
   const nowCpu = cpu();
-  phases[name] = { wallMs: Math.round(now - wall), cpuMs: Math.round(nowCpu - used), ...(requests !== undefined ? { requests } : {}) };
+  phases[name] = {
+    wallMs: Math.round(now - wall),
+    cpuMs: Math.round(nowCpu - used),
+    ...(requests !== undefined ? { requests } : {}),
+  };
   wall = now;
   used = nowCpu;
 };
 
-const config = resolveConfig({ root, schema: values.schema, backend, ...(values.output ? { output: values.output } : {}) });
+const config = resolveConfig({
+  root,
+  schema: values.schema,
+  backend,
+  ...(values.output ? { output: values.output } : {}),
+});
 lap('config');
 const compiler = await Compiler.create(config);
 lap('create (schema, checker process, program)');
@@ -65,7 +76,15 @@ const counter = countRequests(compiler);
 const files = compiler.sourceFiles();
 lap('list source files');
 
-const perFile: { file: string; wallMs: number; cpuMs: number; requests: number; operations: number; fragments: number; lines: number }[] = [];
+const perFile: {
+  file: string;
+  wallMs: number;
+  cpuMs: number;
+  requests: number;
+  operations: number;
+  fragments: number;
+  lines: number;
+}[] = [];
 for (const file of files) {
   const start = performance.now();
   const startCpu = cpu();
@@ -102,7 +121,9 @@ compiler.close();
 lap('close');
 
 perFile.sort((a, b) => b.cpuMs - a.cpuMs);
-const top = perFile.slice(0, Number(values.top)).map((entry) => ({ ...entry, wallMs: Math.round(entry.wallMs), cpuMs: Math.round(entry.cpuMs) }));
+const top = perFile
+  .slice(0, Number(values.top))
+  .map((entry) => ({ ...entry, wallMs: Math.round(entry.wallMs), cpuMs: Math.round(entry.cpuMs) }));
 const childCpu = (() => {
   const usage = process.resourceUsage();
   return usage;
@@ -118,7 +139,13 @@ const report = {
   checkerRequests: counter.total,
   analysisCpuMs: {
     total: Math.round(perFile.reduce((sum, entry) => sum + entry.cpuMs, 0)),
-    top10Share: Math.round((100 * perFile.slice(0, 10).reduce((sum, entry) => sum + entry.cpuMs, 0)) / Math.max(1, perFile.reduce((sum, entry) => sum + entry.cpuMs, 0))),
+    top10Share: Math.round(
+      (100 * perFile.slice(0, 10).reduce((sum, entry) => sum + entry.cpuMs, 0)) /
+        Math.max(
+          1,
+          perFile.reduce((sum, entry) => sum + entry.cpuMs, 0),
+        ),
+    ),
     median: Math.round(perFile.map((entry) => entry.cpuMs).sort((a, b) => a - b)[perFile.length >> 1] ?? 0),
   },
   dearest: top,
@@ -129,11 +156,19 @@ if (values.json) {
 } else {
   console.log(`${report.modules} modules, ${operations} operations, ${report.diagnostics} diagnostics, ${backend}`);
   for (const [name, phase] of Object.entries(phases)) {
-    console.log(`  ${name.padEnd(44)} wall ${String(phase.wallMs).padStart(6)}ms  cpu ${String(phase.cpuMs).padStart(6)}ms${phase.requests !== undefined ? `  requests ${phase.requests}` : ''}`);
+    console.log(
+      `  ${name.padEnd(44)} wall ${String(phase.wallMs).padStart(6)}ms  cpu ${String(phase.cpuMs).padStart(6)}ms${phase.requests !== undefined ? `  requests ${phase.requests}` : ''}`,
+    );
   }
-  console.log(`  checker requests: ${counter.total}; node cpu ${report.nodeCpuMs}ms (the checker process's is not in it)`);
-  console.log(`  analysis cpu: total ${report.analysisCpuMs.total}ms, median ${report.analysisCpuMs.median}ms per module, top 10 ${report.analysisCpuMs.top10Share}%`);
+  console.log(
+    `  checker requests: ${counter.total}; node cpu ${report.nodeCpuMs}ms (the checker process's is not in it)`,
+  );
+  console.log(
+    `  analysis cpu: total ${report.analysisCpuMs.total}ms, median ${report.analysisCpuMs.median}ms per module, top 10 ${report.analysisCpuMs.top10Share}%`,
+  );
   for (const entry of top) {
-    console.log(`  ${String(entry.cpuMs).padStart(6)}ms cpu ${String(entry.requests).padStart(6)} req  ${entry.lines} lines ${entry.operations} op ${entry.fragments} frag  ${entry.file}`);
+    console.log(
+      `  ${String(entry.cpuMs).padStart(6)}ms cpu ${String(entry.requests).padStart(6)} req  ${entry.lines} lines ${entry.operations} op ${entry.fragments} frag  ${entry.file}`,
+    );
   }
 }

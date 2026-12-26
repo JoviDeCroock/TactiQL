@@ -35,10 +35,20 @@ export function runCli(cwd: string, args: string[]): Promise<Run> {
 async function runAlone(cwd: string, args: string[]): Promise<Run> {
   const out: string[] = [];
   const err: string[] = [];
-  const saved = { log: console.log, error: console.error, warn: console.warn, write: process.stdout.write, exitCode: process.exitCode, color: process.env.NO_COLOR };
+  const saved = {
+    log: console.log,
+    error: console.error,
+    warn: console.warn,
+    write: process.stdout.write,
+    exitCode: process.exitCode,
+    color: process.env.NO_COLOR,
+  };
   console.log = (...values: unknown[]) => void out.push(`${format(...values)}\n`);
   console.error = console.warn = (...values: unknown[]) => void err.push(`${format(...values)}\n`);
-  process.stdout.write = ((chunk: string | Uint8Array) => (out.push(String(chunk)), true)) as typeof process.stdout.write;
+  process.stdout.write = ((chunk: string | Uint8Array) => (
+    out.push(String(chunk)),
+    true
+  )) as typeof process.stdout.write;
   process.env.NO_COLOR = '1';
   process.exitCode = undefined;
   try {

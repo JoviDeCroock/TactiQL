@@ -77,10 +77,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('options that name a place, o
     mkdirSync(join(root, 'src'));
     copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     writeFileSync(join(root, 'schema.graphql'), SDL);
-    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-      compilerOptions: { target: 'es2023', module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', strict: true, noEmit: true, skipLibCheck: true, types: [] },
-      include: ['src'],
-    }));
+    writeFileSync(
+      join(root, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          target: 'es2023',
+          module: 'esnext',
+          moduleResolution: 'bundler',
+          jsx: 'react-jsx',
+          strict: true,
+          noEmit: true,
+          skipLibCheck: true,
+          types: [],
+        },
+        include: ['src'],
+      }),
+    );
     for (const [name, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', name), text);
     const config = resolveConfig({ root, schema: 'schema.graphql', backend });
     compiler = await Compiler.create(config);
@@ -91,7 +103,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('options that name a place, o
     rmSync(root, { recursive: true, force: true });
   });
 
-  const of = (file: string) => diagnostics.filter((diagnostic) => diagnostic.file.endsWith(file)).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`);
+  const of = (file: string) =>
+    diagnostics
+      .filter((diagnostic) => diagnostic.file.endsWith(file))
+      .map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`);
 
   it('does not take insert.into or remove.from for data the mutation serializes, in any spelling', () => {
     // (Without the runtime's types a feed cannot be told apart: TACTIQL1127 and TACTIQL1126 say so.)

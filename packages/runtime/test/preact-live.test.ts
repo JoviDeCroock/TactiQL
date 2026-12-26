@@ -12,7 +12,11 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 
 const { h, render } = await import('preact');
@@ -27,7 +31,10 @@ interface Todo {
 
 /** `defineQuery((query, limit: number) => query.todos({ limit }))`, read for `done`. */
 const todos: CompiledDefinition = {
-  artifact: query('state_todosQuery', 'query state_todosQuery($limit: Int) { todos(limit: $limit) { __typename id done } }'),
+  artifact: query(
+    'state_todosQuery',
+    'query state_todosQuery($limit: Int) { todos(limit: $limit) { __typename id done } }',
+  ),
   arity: 1,
   variables: (limit) => [{ limit }, limit],
   read: (data) => (data as { todos: Todo[] }).todos,
@@ -73,8 +80,17 @@ it('renders a live query in a Preact component, again on each change, optimistic
   expect(root.textContent).toBe('t1:o t2:x t3:o');
   // Asked for each limit, and once more by the document cache once the mutation answered (its
   // result has a Todo), a microtask or more after that answer: none for the optimistic value.
-  const asked = () => server.requests.filter((request) => request.operation === 'state_todosQuery').map(({ variables, after }) => ({ ...variables, after }));
-  await until(() => expect(asked()).toEqual([{ limit: 2, after: 0 }, { limit: 3, after: 0 }, { limit: 3, after: 1 }]));
+  const asked = () =>
+    server.requests
+      .filter((request) => request.operation === 'state_todosQuery')
+      .map(({ variables, after }) => ({ ...variables, after }));
+  await until(() =>
+    expect(asked()).toEqual([
+      { limit: 2, after: 0 },
+      { limit: 3, after: 0 },
+      { limit: 3, after: 1 },
+    ]),
+  );
   await until(() => expect(root.textContent).toBe('t1:o t2:x t3:o'));
   expect(renders).toBeLessThan(12);
   await act(() => render(null, root as never));

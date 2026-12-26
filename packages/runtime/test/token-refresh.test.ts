@@ -19,7 +19,13 @@ installApiCalls();
 
 const viewer: CompiledDefinition = {
   arity: 0,
-  artifact: { kind: 'query', name: 'Me_viewerQuery', id: 'viewer', document: 'query Me_viewerQuery { viewer { __typename id name } }', typenames: ['User'] },
+  artifact: {
+    kind: 'query',
+    name: 'Me_viewerQuery',
+    id: 'viewer',
+    document: 'query Me_viewerQuery { viewer { __typename id name } }',
+    typenames: ['User'],
+  },
   variables: () => [{}, undefined],
   read: (data) => (data as { viewer: { name: string } }).viewer,
 };
@@ -30,7 +36,11 @@ function api401() {
   const fetch = async (_url: unknown, init?: RequestInit): Promise<Response> => {
     const authorization = new Headers(init?.headers).get('authorization') ?? '';
     state.sent.push(authorization);
-    if (authorization !== `Bearer ${state.valid}`) return new Response(JSON.stringify({ errors: [{ message: 'Session expired' }] }), { status: 401, headers: { 'content-type': 'application/json' } });
+    if (authorization !== `Bearer ${state.valid}`)
+      return new Response(JSON.stringify({ errors: [{ message: 'Session expired' }] }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      });
     return Response.json({ data: { viewer: { __typename: 'User', id: 'u1', name: 'Ada' } } });
   };
   return { state, fetch };
@@ -59,7 +69,7 @@ function sessionClient(fetch: typeof globalThis.fetch, server: { valid: string }
   return { auth, client };
 }
 
-describe('a token refreshed in the one client (urql\'s auth exchange, through connect(options))', () => {
+describe("a token refreshed in the one client (urql's auth exchange, through connect(options))", () => {
   it('a request refused with 401 goes again with the new token; the data stays in the client and on screen', async () => {
     const server = api401();
     const { auth, client } = sessionClient(server.fetch as typeof fetch, server.state);

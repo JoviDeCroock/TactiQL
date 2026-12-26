@@ -21,11 +21,13 @@ export function writes(suite: Suite): void {
     expect((await run('reviewAccepted.ts', 'Asserted', 2)).value).toEqual([2, 2]);
   });
 
-  it('keeps a feed\'s elements through a hook\'s return, and an object it returns, as in the component', async () => {
+  it("keeps a feed's elements through a hook's return, and an object it returns, as in the component", async () => {
     // {flat, flatMap, map, filter, slice, at, spread} x {in the component, returned, in an object}.
     expect(Object.keys(documents('pagesHooks.ts'))).toHaveLength(8);
     expect(documents('pagesHooksSource.ts')).toEqual({
-      pagesHooksSource_useFeedPagesQuery: expect.stringContaining('todos_fc46b7e2: todos(limit: 2, offset: $offset) {\n    __typename\n    id\n    text\n  }'),
+      pagesHooksSource_useFeedPagesQuery: expect.stringContaining(
+        'todos_fc46b7e2: todos(limit: 2, offset: $offset) {\n    __typename\n    id\n    text\n  }',
+      ),
     });
     expect(compilerOf('pagesHooks.ts').check([file('pagesHooks.ts')]).diagnostics).toEqual([]);
   });
@@ -33,8 +35,14 @@ export function writes(suite: Suite): void {
   it("why on a read of another module's value typed any says nothing of this module's TACTIQL1160 at the same offset", () => {
     const name = 'untypedForeign.ts';
     // Line 1's own `any`, which schema data is handed to, at the offset of untypedForeignShared.ts's `sharedTodoText: any`.
-    expect(failures(compile(name).diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['1:30 TACTIQL1160']);
-    expect(untypedReadsOnLine(compilerOf(name), file(name), 1).map((read) => [read.text, read.code, read.at])).toEqual([['todo.text', 'TACTIQL1160', { line: 1, column: 30 }]]);
+    expect(
+      failures(compile(name).diagnostics).map(
+        (diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`,
+      ),
+    ).toEqual(['1:30 TACTIQL1160']);
+    expect(untypedReadsOnLine(compilerOf(name), file(name), 1).map((read) => [read.text, read.code, read.at])).toEqual([
+      ['todo.text', 'TACTIQL1160', { line: 1, column: 30 }],
+    ]);
     // Line 10 reads the other module's value: its declaration's positions are that file's, and no diagnostic here is about it.
     expect(untypedReadsOnLine(compilerOf(name), file(name), 10)).toEqual([]);
   });
@@ -43,16 +51,35 @@ export function writes(suite: Suite): void {
     const diagnostics = compile('lossErrors.ts').diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1001');
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column}`)).toEqual(['11:10', '26:10']);
     const [library, hook] = diagnostics;
-    expect(library!.message).toContain('"sortBy(todos, \'text\')" at lossErrors.ts:10 is where the compiler loses it: "sortBy" is code the compiler does not see into');
+    expect(library!.message).toContain(
+      '"sortBy(todos, \'text\')" at lossErrors.ts:10 is where the compiler loses it: "sortBy" is code the compiler does not see into',
+    );
     expect(library!.related).toEqual([expect.objectContaining({ line: 10, column: 18 })]);
     expect(library!.help).toContain('Read the fields where the data is still traced and hand "sortBy" those values');
     // Inside the hook another module's caller reads from.
     expect(hook!.message).toContain('"rank(todos)" at lossSource.ts:8 is where the compiler loses it');
     expect(hook!.related).toEqual([expect.objectContaining({ file: file('lossSource.ts'), line: 8 })]);
     // `why` on the read names the same place, and on a line of calls says what each does.
-    expect(why(compilerOf('lossErrors.ts'), file('lossErrors.ts'), 26, 21)!.untraced!.lost).toEqual({ file: file('lossSource.ts'), text: 'rank(todos)', line: 8, column: 20 });
-    expect(callsOnLine(compilerOf('lossErrors.ts'), file('lossErrors.ts'), 10)!.map((call) => [call.text, call.kind, call.traced])).toEqual([["sortBy(todos, 'text')", 'library', false]]);
-    expect(callsOnLine(compilerOf('pagesHooksSource.ts'), file('pagesHooksSource.ts'), 21)!.map((call) => [call.text, call.kind, call.traced])).toEqual([
+    expect(why(compilerOf('lossErrors.ts'), file('lossErrors.ts'), 26, 21)!.untraced!.lost).toEqual({
+      file: file('lossSource.ts'),
+      text: 'rank(todos)',
+      line: 8,
+      column: 20,
+    });
+    expect(
+      callsOnLine(compilerOf('lossErrors.ts'), file('lossErrors.ts'), 10)!.map((call) => [
+        call.text,
+        call.kind,
+        call.traced,
+      ]),
+    ).toEqual([["sortBy(todos, 'text')", 'library', false]]);
+    expect(
+      callsOnLine(compilerOf('pagesHooksSource.ts'), file('pagesHooksSource.ts'), 21)!.map((call) => [
+        call.text,
+        call.kind,
+        call.traced,
+      ]),
+    ).toEqual([
       ['.flatMap((page) => page.slice(0, 3))', 'array', true],
       ['.slice(0, 3)', 'array', true],
     ]);
@@ -63,7 +90,9 @@ export function writes(suite: Suite): void {
     // Before the static fixes these compiled and threw at the read in development
     // (the commit adding the check runs them so); now each is an error.
     const source = readFileSync(file('staleReproducers.ts'), 'utf8').split('\n');
-    const reads = source.flatMap((line, index) => (line.includes('return q.todos(') ? [`${index + 1}:27 TACTIQL1004`] : []));
+    const reads = source.flatMap((line, index) =>
+      line.includes('return q.todos(') ? [`${index + 1}:27 TACTIQL1004`] : [],
+    );
     expect(reads).toHaveLength(4);
     expect(staleReads('staleReproducers.ts')).toEqual(reads);
   });
@@ -75,7 +104,9 @@ export function writes(suite: Suite): void {
       const at = line.indexOf('q.todos({ limit: ');
       return at < 0 ? [] : [`${index + 1}:${at + 'q.todos({ limit: '.length + 1} TACTIQL1004`];
     });
-    const functions = source.filter((line) => line.startsWith('export function')).map((line) => /function (\w+)/.exec(line)![1]);
+    const functions = source
+      .filter((line) => line.startsWith('export function'))
+      .map((line) => /function (\w+)/.exec(line)![1]);
     expect(functions).toEqual(['AssignReturned', 'AssignAlias', 'SealReturned', 'AtAlias']);
     expect(reads).toHaveLength(functions.length);
     expect(staleReads('builtinAliasesErrors.ts')).toEqual(reads);
@@ -94,7 +125,13 @@ export function writes(suite: Suite): void {
     expect(reads).toHaveLength(18);
     expect(staleReads('writeAxesErrors.ts')).toEqual(reads);
     const p = () => ({ n: 1 });
-    for (const [fn, limit] of [['NewBefore', 2], ['AwaitedBefore', 2], ['AsyncBeforeAwait', 2], ['CallbackBefore', 2], ['CallbackOverridden', 1]] as const) {
+    for (const [fn, limit] of [
+      ['NewBefore', 2],
+      ['AwaitedBefore', 2],
+      ['AsyncBeforeAwait', 2],
+      ['CallbackBefore', 2],
+      ['CallbackOverridden', 1],
+    ] as const) {
       expect([fn, (await run('writeAxes.ts', fn, p())).sent[0]!.variables]).toEqual([fn, { n: limit }]);
     }
   });
@@ -129,20 +166,34 @@ export function writes(suite: Suite): void {
     expect(diagnostics[0]!.message).toContain('`p.limit++` at line 7 changes "p.limit" after that (it writes "limit")');
     // The error is at the write, and the argument it makes stale is related.
     expect([diagnostics[0]!.line, diagnostics[0]!.column]).toEqual([7, 3]);
-    expect(readFileSync(file('writeErrors.ts'), 'utf8').slice(diagnostics[0]!.start, diagnostics[0]!.end)).toBe('p.limit++');
-    expect(diagnostics[0]!.related).toEqual([expect.objectContaining({ line: 8, column: 27, message: 'the argument "p.limit" it makes stale' })]);
+    expect(readFileSync(file('writeErrors.ts'), 'utf8').slice(diagnostics[0]!.start, diagnostics[0]!.end)).toBe(
+      'p.limit++',
+    );
+    expect(diagnostics[0]!.related).toEqual([
+      expect.objectContaining({ line: 8, column: 27, message: 'the argument "p.limit" it makes stale' }),
+    ]);
     expect(diagnostics[3]!.message).toContain('"count" is a `let` its module can change at any time');
-    expect(diagnostics[7]!.message).toContain('`bumpOne(p)` at line 58 (it runs `o.n++` at writeErrors.ts:42:3) changes "p.n" after that');
-    expect(diagnostics[12]!.message).toContain('`o.n++` at line 90 changes "p.o.n" after that (it writes "n"), so the value sent would be stale where it is read');
+    expect(diagnostics[7]!.message).toContain(
+      '`bumpOne(p)` at line 58 (it runs `o.n++` at writeErrors.ts:42:3) changes "p.n" after that',
+    );
+    expect(diagnostics[12]!.message).toContain(
+      '`o.n++` at line 90 changes "p.o.n" after that (it writes "n"), so the value sent would be stale where it is read',
+    );
     expect(diagnostics[14]!.message).toContain('`defaults.n++` at line 104 changes "defaults.n" after that');
-    expect((await run('writes.ts', 'WrittenBefore', { limit: 1 })).sent).toEqual([{ operation: 'soundness_writes_WrittenBeforeQuery', variables: { limit: 2 } }]);
+    expect((await run('writes.ts', 'WrittenBefore', { limit: 1 })).sent).toEqual([
+      { operation: 'soundness_writes_WrittenBeforeQuery', variables: { limit: 2 } },
+    ]);
     // The guard widens: the field is fetched whatever `show` was when the query started.
     expect((await run('writes.ts', 'GuardWritten', { show: false })).value).toBe('todo 1');
     expect((await run('writes.ts', 'OtherProperty', { limit: 2, seen: 0 })).value).toBe(2);
     expect((await run('writes.ts', 'LocalOtherMember', { size: 2 })).value).toBe(3);
     // Changes before the query starts are done by then, through calls and other names too.
-    expect((await run('writes.ts', 'CalledBefore', { n: 1 })).sent).toEqual([{ operation: 'soundness_writes_CalledBeforeQuery', variables: { n: 2 } }]);
-    expect((await run('writes.ts', 'DestructuredBefore', { o: { n: 1 } })).sent).toEqual([{ operation: 'soundness_writes_DestructuredBeforeQuery', variables: { n: 2 } }]);
+    expect((await run('writes.ts', 'CalledBefore', { n: 1 })).sent).toEqual([
+      { operation: 'soundness_writes_CalledBeforeQuery', variables: { n: 2 } },
+    ]);
+    expect((await run('writes.ts', 'DestructuredBefore', { o: { n: 1 } })).sent).toEqual([
+      { operation: 'soundness_writes_DestructuredBeforeQuery', variables: { n: 2 } },
+    ]);
     // A binding of the same name in an inner block is another object.
     expect((await run('writes.ts', 'Shadowed', { n: 3 })).value).toBe(3);
   });
@@ -170,15 +221,27 @@ export function writes(suite: Suite): void {
       '121:27 TACTIQL1004',
     ]);
     const diagnostics = compile('unseenWriteErrors.ts').diagnostics;
-    expect(diagnostics[1]!.message).toContain('`p.bump()` at line 25 (it runs `this.n++` at unseenWriteErrors.ts:16:5) changes "p.n" after that');
-    expect(diagnostics[9]!.message).toContain('`bumpLimits()` at line 84 (it runs `limits.n++` at counter.ts:13:3) changes "limits.n" after that');
-    expect((await run('writes.ts', 'MethodBefore')).sent).toEqual([{ operation: 'soundness_writes_MethodBeforeQuery', variables: { n: 2 } }]);
-    expect((await run('writes.ts', 'ForEachBefore', [{ n: 1 }])).sent).toEqual([{ operation: 'soundness_writes_ForEachBeforeQuery', variables: { n: 2 } }]);
-    expect((await run('writes.ts', 'RestBefore', { n: 1 })).sent).toEqual([{ operation: 'soundness_writes_RestBeforeQuery', variables: { n: 2 } }]);
+    expect(diagnostics[1]!.message).toContain(
+      '`p.bump()` at line 25 (it runs `this.n++` at unseenWriteErrors.ts:16:5) changes "p.n" after that',
+    );
+    expect(diagnostics[9]!.message).toContain(
+      '`bumpLimits()` at line 84 (it runs `limits.n++` at counter.ts:13:3) changes "limits.n" after that',
+    );
+    expect((await run('writes.ts', 'MethodBefore')).sent).toEqual([
+      { operation: 'soundness_writes_MethodBeforeQuery', variables: { n: 2 } },
+    ]);
+    expect((await run('writes.ts', 'ForEachBefore', [{ n: 1 }])).sent).toEqual([
+      { operation: 'soundness_writes_ForEachBeforeQuery', variables: { n: 2 } },
+    ]);
+    expect((await run('writes.ts', 'RestBefore', { n: 1 })).sent).toEqual([
+      { operation: 'soundness_writes_RestBeforeQuery', variables: { n: 2 } },
+    ]);
     expect((await run('writes.ts', 'OtherMember', { n: 3 })).value).toBe(3);
     // The guard widens: the field is fetched whatever the flag was when the query started.
     expect((await run('writes.ts', 'GuardByMethod')).value).toBe('todo 1');
-    expect((await run('writes.ts', 'Handler', { n: 1 })).sent).toEqual([{ operation: 'soundness_writes_HandlerQuery', variables: { n: 1 } }]);
+    expect((await run('writes.ts', 'Handler', { n: 1 })).sent).toEqual([
+      { operation: 'soundness_writes_HandlerQuery', variables: { n: 1 } },
+    ]);
   });
 
   it('sees writes through every other name for an object, and only those', async () => {
@@ -193,8 +256,17 @@ export function writes(suite: Suite): void {
     // Writes that cannot change what the query read: they send the value the source reads.
     const p = () => ({ o: { n: 1 }, n: 1 });
     // One variable each, named after what it reads.
-    const limit = async (name: string, ...args: unknown[]) => Object.values((await run('aliasWrites.ts', name, ...args)).sent[0]!.variables!)[0];
-    for (const name of ['AssignOther', 'ReflectOther', 'DefineOther', 'CopyOwn', 'CopyAssigned', 'CopyPassed', 'ReassignedInLoop']) {
+    const limit = async (name: string, ...args: unknown[]) =>
+      Object.values((await run('aliasWrites.ts', name, ...args)).sent[0]!.variables!)[0];
+    for (const name of [
+      'AssignOther',
+      'ReflectOther',
+      'DefineOther',
+      'CopyOwn',
+      'CopyAssigned',
+      'CopyPassed',
+      'ReassignedInLoop',
+    ]) {
       expect([name, await limit(name, p())]).toEqual([name, 1]);
     }
     for (const name of ['RestOwn', 'WrapperOwn']) expect([name, await limit(name, p())]).toEqual([name, 1]);
@@ -219,8 +291,12 @@ export function writes(suite: Suite): void {
     expect(staleReads('fieldWriteErrors.ts')).toEqual(functions.map((fn) => fn.read));
     // The message names the write, and for a call what it runs.
     const message = (name: string) => result.diagnostics[mechanisms.indexOf(name)]!.message;
-    expect(message('Closure')).toContain('`get().n++` at line 15 changes "p.n" after that (it writes "n"), so the value sent would be stale where it is read');
-    expect(message('CallMethod')).toContain('`bump.call(undefined, p)` at line 18 (it runs `o.n++` at fieldWriteErrors.ts:12:3) changes "p.n"');
+    expect(message('Closure')).toContain(
+      '`get().n++` at line 15 changes "p.n" after that (it writes "n"), so the value sent would be stale where it is read',
+    );
+    expect(message('CallMethod')).toContain(
+      '`bump.call(undefined, p)` at line 18 (it runs `o.n++` at fieldWriteErrors.ts:12:3) changes "p.n"',
+    );
     // New objects: copies, a deep copy, a JSON round trip, what `.with()` puts at the index it replaces, a local.
     const list = () => [{ n: 1 }, { n: 2 }];
     for (const [name, arg, value] of [
@@ -268,7 +344,11 @@ export function writes(suite: Suite): void {
       expect([name, args, got]).toEqual([name, args, value]);
     }
     // A tag declared without code: what its type says the parameter takes.
-    expect(compile('taggedTemplateCalls.ts').operations.find((operation) => operation.name === 'taggedTemplateCalls_DeclaredQuery')!.document).toMatch(/\btext\b/);
+    expect(
+      compile('taggedTemplateCalls.ts').operations.find(
+        (operation) => operation.name === 'taggedTemplateCalls_DeclaredQuery',
+      )!.document,
+    ).toMatch(/\btext\b/);
     // A tag the compiler cannot follow, handed schema data: TACTIQL1055, not nothing.
     expect(errors('taggedTemplateErrors.ts')).toEqual(['12:10 TACTIQL1055', '22:10 TACTIQL1055']);
     // A tag writes what a substitution holds: the value read after the query starts is stale.
@@ -286,7 +366,11 @@ export function writes(suite: Suite): void {
       for (const depth of [0, 1, 2]) {
         const { value: got } = await run('sameObjectRing.ts', name, depth);
         // (FromPong at depth 1 runs ping, which reads the text.)
-        expect([name, depth, got]).toEqual([name, depth, name === 'FromPong' && depth === 1 ? 'todo 1' : name === 'Both' && depth === 1 ? ['false', 'todo 1'] : value]);
+        expect([name, depth, got]).toEqual([
+          name,
+          depth,
+          name === 'FromPong' && depth === 1 ? 'todo 1' : name === 'Both' && depth === 1 ? ['false', 'todo 1'] : value,
+        ]);
       }
     }
     // Functions that return each other's reader: followed so many calls deep, then TACTIQL1055.
@@ -297,8 +381,11 @@ export function writes(suite: Suite): void {
     // Was (723c9554): with `todo.id` read before the call, nothing was reported, and what the callee reads was not
     // fetched (the compiled code threw at its read). Its type says nothing of the function that runs: TACTIQL1007.
     expect(errors('opaqueCalleeErrors.ts')).toEqual(['12:26 TACTIQL1007', '17:29 TACTIQL1007', '23:26 TACTIQL1007']);
-    expect(compile('opaqueCalleeErrors.ts').diagnostics.map((diagnostic) => /is typed ([^,]+), which says nothing/.exec(diagnostic.message)?.[1]))
-      .toEqual(['Function', '(...args: any[]) => any', 'Function']);
+    expect(
+      compile('opaqueCalleeErrors.ts').diagnostics.map(
+        (diagnostic) => /is typed ([^,]+), which says nothing/.exec(diagnostic.message)?.[1],
+      ),
+    ).toEqual(['Function', '(...args: any[]) => any', 'Function']);
   });
 
   it('takes code of a kind not known not to throw as throwing, and a parameter default as the code of its function (QA12 #2, #3)', async () => {
@@ -307,7 +394,9 @@ export function writes(suite: Suite): void {
     // what cannot, the same list for the value, the code before it and the functions that code calls, and a function's
     // parameters' defaults are walked with its body (`peer(depth, value = JSON.parse('invalid'))`).
     const source = readFileSync(file('throwingKindsErrors.ts'), 'utf8').split('\n');
-    const reads = source.flatMap((line, index) => (line.includes('query.todos(') ? [`${index + 1}:${line.indexOf('1n / divisor') + 1} TACTIQL1015`] : []));
+    const reads = source.flatMap((line, index) =>
+      line.includes('query.todos(') ? [`${index + 1}:${line.indexOf('1n / divisor') + 1} TACTIQL1015`] : [],
+    );
     // (And QA12's Optional and BigIntPower, refused before and now.)
     expect(reads).toHaveLength(8);
     expect(errors('throwingKindsErrors.ts')).toEqual(reads);
@@ -356,14 +445,24 @@ export function writes(suite: Suite): void {
     ]);
     // Across two modules, whichever is transformed first in a new session: each knows the other's write, and depends on it.
     const files = ['crossModuleRingHead.ts', 'crossModuleRingPeer.ts'];
-    const expected: Record<string, string> = { 'crossModuleRingHead.ts': '15:3 TACTIQL1004', 'crossModuleRingPeer.ts': '11:3 TACTIQL1004' };
+    const expected: Record<string, string> = {
+      'crossModuleRingHead.ts': '15:3 TACTIQL1004',
+      'crossModuleRingPeer.ts': '11:3 TACTIQL1004',
+    };
     for (const order of [files, [...files].reverse()]) {
-      const session = await Compiler.create(resolveConfig({ root: projectOf(files[0]!), schema: 'schema.graphql', backend, keyFields: false }));
+      const session = await Compiler.create(
+        resolveConfig({ root: projectOf(files[0]!), schema: 'schema.graphql', backend, keyFields: false }),
+      );
       try {
         for (const name of order) {
           const result = session.transform(file(name))!;
-          expect([order[0], name, failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)])
-            .toEqual([order[0], name, [expected[name]]]);
+          expect([
+            order[0],
+            name,
+            failures(result.diagnostics).map(
+              (diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`,
+            ),
+          ]).toEqual([order[0], name, [expected[name]]]);
           expect(result.diagnostics[0]!.message).toContain('changes "box.n"');
           expect(result.dependencies).toContain(file(files.find((other) => other !== name)!));
         }
@@ -376,7 +475,12 @@ export function writes(suite: Suite): void {
   it('takes the value of a tagged template as what its tag returns, and a tag typed any as a callee typed any (QA13 #7, #8)', async () => {
     // Was (72b29a08): a tagged template's value was not followed: nested in another tag's substitution it selected only
     // __typename, silently, and read on its own it was TACTIQL1001. A generic tag returns its substitution, as `same(todo)` does.
-    for (const [name, value] of [['NestedTag', 'todo 1'], ['GenericTag', 'todo 1'], ['NestedCall', 'todo 1'], ['GenericDone', false]] as const) {
+    for (const [name, value] of [
+      ['NestedTag', 'todo 1'],
+      ['GenericTag', 'todo 1'],
+      ['NestedCall', 'todo 1'],
+      ['GenericDone', false],
+    ] as const) {
       expect([name, (await run('taggedTemplateValues.ts', name)).value]).toEqual([name, value]);
     }
     expect(errors('taggedTemplateValues.ts')).toEqual([]);

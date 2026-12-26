@@ -3,7 +3,20 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, type GraphQLObjectType } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createElement, documentsOf, judge, pathKey, ProgramLoader, Recorder, render, selects, type Marked, type Read, type Said, type Verdict } from './oracleRecorder.ts';
+import {
+  createElement,
+  documentsOf,
+  judge,
+  pathKey,
+  ProgramLoader,
+  Recorder,
+  render,
+  selects,
+  type Marked,
+  type Read,
+  type Said,
+  type Verdict,
+} from './oracleRecorder.ts';
 
 // The second oracle can fail: a read the documents do not select is `unselected`, an error elsewhere does not excuse it,
 // and only an error on the read or on the value's way does. The oracle matrix relies on each of these.
@@ -26,11 +39,23 @@ function said(marked: Marked & { file: string }, source: string): Said {
   };
   const start = at(marked.start);
   const end = at(marked.end);
-  return { code: 'TACTIQL1001', file: marked.file, line: start.line, column: start.column, endLine: end.line, endColumn: end.column };
+  return {
+    code: 'TACTIQL1001',
+    file: marked.file,
+    line: start.line,
+    column: start.column,
+    endLine: end.line,
+    endColumn: end.column,
+  };
 }
 
 /** Runs `Cell` of the program for each flag, and judges every read against `documents` and the marks. */
-async function verdicts(name: string, source: string, documents: string[], marks: (file: string) => (Marked & { file: string })[] = () => []) {
+async function verdicts(
+  name: string,
+  source: string,
+  documents: string[],
+  marks: (file: string) => (Marked & { file: string })[] = () => [],
+) {
   const file = join(root, 'src', name);
   writeFileSync(file, source);
   const marked = marks(file);
@@ -38,14 +63,25 @@ async function verdicts(name: string, source: string, documents: string[], marks
   const out = new Map<string, Set<Verdict>>();
   for (const flag of [true, false]) {
     const recorder = new Recorder(schema, 0);
-    const loader = new ProgramLoader(() => recorder.api(), () => recorder.elements, (at) => marked.filter((one) => one.file === at));
+    const loader = new ProgramLoader(
+      () => recorder.api(),
+      () => recorder.elements,
+      (at) => marked.filter((one) => one.file === at),
+    );
     const { Cell } = loader.load(file) as { Cell: (...args: unknown[]) => unknown };
     if (name.endsWith('.tsx')) await render(createElement(Cell as never, { flag } as never));
     else await Cell(flag);
     for (const read of recorder.reads) {
       const key = pathKey(read) + (read.whole ? ' (whole)' : '');
       if (!out.has(key)) out.set(key, new Set());
-      out.get(key)!.add(judge(read, selects(schema, parsed, read), marked.map((one) => said(one, source)), recorder.elements));
+      out.get(key)!.add(
+        judge(
+          read,
+          selects(schema, parsed, read),
+          marked.map((one) => said(one, source)),
+          recorder.elements,
+        ),
+      );
     }
   }
   return Object.fromEntries([...out].map(([key, set]) => [key, [...set].sort().join('|')]));
@@ -81,7 +117,11 @@ export function Cell(flag: boolean) {
 }
 `;
     const file = join(root, 'src', 'elsewhere.ts');
-    expect(await verdicts('elsewhere.ts', source, ['query Q { todos(limit: 1) { text } }'], () => [mark(file, source, 'startQuery().viewer')])).toEqual({
+    expect(
+      await verdicts('elsewhere.ts', source, ['query Q { todos(limit: 1) { text } }'], () => [
+        mark(file, source, 'startQuery().viewer'),
+      ]),
+    ).toEqual({
       // Read inside the marked expression, then by way of it.
       'query/Query.viewer': 'tight',
       'query/Query.viewer/User.name': 'passed',
@@ -103,7 +143,11 @@ export function Cell() {
 }
 `;
     const file = join(root, 'src', 'helper.ts');
-    expect(await verdicts('helper.ts', source, ['query Q { todos(limit: 1) { __typename } }'], () => [mark(file, source, 'keep(todo)')])).toEqual({
+    expect(
+      await verdicts('helper.ts', source, ['query Q { todos(limit: 1) { __typename } }'], () => [
+        mark(file, source, 'keep(todo)'),
+      ]),
+    ).toEqual({
       'query/Query.todos': 'selected',
       'query/Query.todos/Todo.text': 'passed',
       // The same todo, read without passing the error.
@@ -122,7 +166,14 @@ export function Cell({ flag }: { flag: boolean }) {
 }
 `;
     const file = join(root, 'src', 'tag.tsx');
-    expect(await verdicts('tag.tsx', source, ['query Q { todos(limit: 1) { __typename } }', 'query R { node(id: "1") { ... on Todo { done } } }'], () => [mark(file, source, 'Read', 1)])).toEqual({
+    expect(
+      await verdicts(
+        'tag.tsx',
+        source,
+        ['query Q { todos(limit: 1) { __typename } }', 'query R { node(id: "1") { ... on Todo { done } } }'],
+        () => [mark(file, source, 'Read', 1)],
+      ),
+    ).toEqual({
       'query/Query.todos': 'selected',
       'query/Query.todos/Todo.text': 'passed',
       'query/Query.todos/Todo.id': 'passed',
@@ -140,7 +191,10 @@ export function Cell() {
     const file = join(root, 'src', 'data.ts');
     writeFileSync(file, source);
     const recorder = new Recorder(schema, 0);
-    const { Cell } = new ProgramLoader(() => recorder.api(), () => recorder.elements).load(file) as { Cell: () => unknown[] };
+    const { Cell } = new ProgramLoader(
+      () => recorder.api(),
+      () => recorder.elements,
+    ).load(file) as { Cell: () => unknown[] };
     const result = Cell();
     expect(result.slice(0, 2)).toEqual([true, true]);
     expect(recorder.reads.filter((read) => read.whole)).toEqual([]);
@@ -170,14 +224,21 @@ export function Cell() {
     const file = join(root, 'src', name);
     writeFileSync(file, source);
     const recorder = new Recorder(schema, 0);
-    const { Cell } = new ProgramLoader(() => recorder.api(), () => recorder.elements).load(file) as { Cell: (...args: unknown[]) => unknown };
+    const { Cell } = new ProgramLoader(
+      () => recorder.api(),
+      () => recorder.elements,
+    ).load(file) as { Cell: (...args: unknown[]) => unknown };
     if (name.endsWith('.tsx')) await render(createElement(Cell as never, {} as never));
     else Cell();
-    return recorder.reads.map((read) => `${pathKey(read)}${read.whole ? ' (whole)' : ''} @${read.stack[0]?.line ?? '-'}`);
+    return recorder.reads.map(
+      (read) => `${pathKey(read)}${read.whole ? ' (whole)' : ''} @${read.stack[0]?.line ?? '-'}`,
+    );
   }
 
-  it.each(transforms)('records what the child reads of a copy (%s) where the child reads it, and nothing at the copy', async (name, copy, before = '', reads: string[] = []) => {
-    const source = `import { startQuery, type Todo } from './graphql';
+  it.each(transforms)(
+    'records what the child reads of a copy (%s) where the child reads it, and nothing at the copy',
+    async (name, copy, before = '', reads: string[] = []) => {
+      const source = `import { startQuery, type Todo } from './graphql';
 function Show({ todo }: { todo: Pick<Todo, 'text'> }) {
   return <span>{todo.text}</span>;
 }
@@ -187,13 +248,22 @@ export function Cell() {
   return <Show todo={${copy}} />;
 }
 `;
-    expect(await readsOf(`copy-${name}.tsx`, source)).toEqual(['query/Query.todos @6', ...reads, 'query/Query.todos/Todo.text @3']);
-  });
+      expect(await readsOf(`copy-${name}.tsx`, source)).toEqual([
+        'query/Query.todos @6',
+        ...reads,
+        'query/Query.todos/Todo.text @3',
+      ]);
+    },
+  );
 
-  it('stands for a response when told what the documents select: a field they leave out is missing, values are their address\'s, and the data can be frozen', () => {
+  it("stands for a response when told what the documents select: a field they leave out is missing, values are their address's, and the data can be frozen", () => {
     const parsed = documentsOf(['query Q { todos(limit: 1) { id text author { name } } }']);
-    const selected = (at: string, path: Read['path']) => selects(schema, parsed, { root: at, path, whole: false, stack: [], passed: false }) !== false;
-    const first = (recorder: Recorder) => ((recorder.api().startQuery as () => Record<string, (args: object) => Record<string, unknown>[]>)()).todos!({ limit: 1 })[0]!;
+    const selected = (at: string, path: Read['path']) =>
+      selects(schema, parsed, { root: at, path, whole: false, stack: [], passed: false }) !== false;
+    const first = (recorder: Recorder) =>
+      (recorder.api().startQuery as () => Record<string, (args: object) => Record<string, unknown>[]>)().todos!({
+        limit: 1,
+      })[0]!;
     const strict = new Recorder(schema, 0, { selected, strict: true, stable: true });
     const todo = first(strict);
     // Missing as in a response, and its read recorded: the run's render can be judged and its reads too.
@@ -225,7 +295,11 @@ export function Cell() {
   return [<Show {...todo} />, <Show {...{ ...todo, extra: 1 }} />];
 }
 `;
-    expect(await readsOf('copy-props.tsx', source)).toEqual(['query/Query.todos @6', 'query/Query.todos/Todo.text @3', 'query/Query.todos/Todo.text @3']);
+    expect(await readsOf('copy-props.tsx', source)).toEqual([
+      'query/Query.todos @6',
+      'query/Query.todos/Todo.text @3',
+      'query/Query.todos/Todo.text @3',
+    ]);
   });
 
   it('reads no field of the data for a field the copy writes over', async () => {
@@ -236,12 +310,18 @@ export function Cell() {
   return [copy.text, copy.done];
 }
 `;
-    expect(await readsOf('copy-override.ts', source)).toEqual(['query/Query.todos @3', 'query/Query.todos/Todo.done @5']);
+    expect(await readsOf('copy-override.ts', source)).toEqual([
+      'query/Query.todos @3',
+      'query/Query.todos/Todo.done @5',
+    ]);
   });
 
   it.each([
     ['Object.keys', 'Object.keys(copy).map((key) => (copy as Record<string, unknown>)[key])'],
-    ['for…in', 'const out: unknown[] = []; for (const key in copy) out.push((copy as Record<string, unknown>)[key]); return out;'],
+    [
+      'for…in',
+      'const out: unknown[] = []; for (const key in copy) out.push((copy as Record<string, unknown>)[key]); return out;',
+    ],
     ['Object.entries', 'Object.entries(copy)'],
     ['a spread into a plain object, enumerated', 'Object.values({ ...copy })'],
   ])('records enumerating a copy (%s) as a whole read of each field it lists, there', async (name, use) => {
@@ -253,8 +333,12 @@ export function Cell() {
 }
 `;
     const reads = await readsOf(`copy-listed-${name.replace(/\W+/g, '-')}.ts`, source);
-    const fields = Object.keys((schema.getType('Todo') as GraphQLObjectType).getFields()).filter((field) => field !== 'text');
+    const fields = Object.keys((schema.getType('Todo') as GraphQLObjectType).getFields()).filter(
+      (field) => field !== 'text',
+    );
     // (Only the copy's own level: what the data holds is read as enumerating the data reads it.)
-    expect(reads.filter((read) => /^query\/Query\.todos\/Todo\.\w+ \(whole\)/.test(read)).sort()).toEqual(fields.map((field) => `query/Query.todos/Todo.${field} (whole) @5`).sort());
+    expect(reads.filter((read) => /^query\/Query\.todos\/Todo\.\w+ \(whole\)/.test(read)).sort()).toEqual(
+      fields.map((field) => `query/Query.todos/Todo.${field} (whole) @5`).sort(),
+    );
   });
 });

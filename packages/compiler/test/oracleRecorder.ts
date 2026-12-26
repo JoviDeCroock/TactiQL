@@ -66,7 +66,8 @@ export interface Read {
   passed: boolean;
 }
 
-export const pathKey = (read: Pick<Read, 'root' | 'path'>) => `${read.root}/${read.path.map((step) => `${step.type}.${step.field}`).join('/')}`;
+export const pathKey = (read: Pick<Read, 'root' | 'path'>) =>
+  `${read.root}/${read.path.map((step) => `${step.type}.${step.field}`).join('/')}`;
 
 interface CallSite {
   getFileName(): string | undefined | null;
@@ -75,7 +76,10 @@ interface CallSite {
 }
 
 /** The modules a run loaded, by the file name their code runs under, with the map back to their own source. */
-const loaded = new Map<string, { file: string; map: SourceMap; back: (line: number, column: number) => { line: number; column: number } }>();
+const loaded = new Map<
+  string,
+  { file: string; map: SourceMap; back: (line: number, column: number) => { line: number; column: number } }
+>();
 
 function original(name: string, line: number | null, column: number | null): Place | undefined {
   const module = loaded.get(name);
@@ -156,9 +160,19 @@ export class Recorder {
   }
 
   /** The value of a field of the given output type at `path`: a list of two, an object, or a scalar. */
-  private valueOf(type: GraphQLOutputType, root: string, path: Read['path'], field: string, index = 0, address = ''): unknown {
+  private valueOf(
+    type: GraphQLOutputType,
+    root: string,
+    path: Read['path'],
+    field: string,
+    index = 0,
+    address = '',
+  ): unknown {
     const nullable = getNullableType(type) as GraphQLOutputType;
-    if (isListType(nullable)) return [0, 1].map((at) => this.valueOf(nullable.ofType as GraphQLOutputType, root, path, field, at, `${address}[${at}]`));
+    if (isListType(nullable))
+      return [0, 1].map((at) =>
+        this.valueOf(nullable.ofType as GraphQLOutputType, root, path, field, at, `${address}[${at}]`),
+      );
     const named = getNamedType(nullable);
     if (isObjectType(named)) return this.object(named, root, path, address);
     if (isAbstractType(named)) {
@@ -170,7 +184,7 @@ export class Recorder {
 
   /** An object of `type` whose every field read is recorded under `root` and `path`. */
   object(type: GraphQLObjectType | string, root: string, path: Read['path'] = [], address = ''): object {
-    const object = typeof type === 'string' ? this.schema.getType(type) as GraphQLObjectType : type;
+    const object = typeof type === 'string' ? (this.schema.getType(type) as GraphQLObjectType) : type;
     const fields = object.getFields();
     const values = new Map<string, unknown>();
     const recorder = this;
@@ -218,7 +232,10 @@ export class Recorder {
           if (!listed(key)) continue;
           // (The schema is cyclic: below three levels a frozen object's object fields are null.)
           const leaf = isScalarType(getNamedType(field.type)) || isEnumType(getNamedType(field.type));
-          frozen[key] = !leaf && path.length >= 3 && !values.has(key) ? null : valueAt(key, [...path, { type: object.name, field: key }]);
+          frozen[key] =
+            !leaf && path.length >= 3 && !values.has(key)
+              ? null
+              : valueAt(key, [...path, { type: object.name, field: key }]);
         }
         return Reflect.preventExtensions(frozen);
       },
@@ -254,7 +271,8 @@ export class Recorder {
         const known = proxies.get(again);
         if (!known) throw new Error('oracle: startQuery() given something that is not schema data');
         // Asking again reads the object's key (`id`; a type's own `keys` in the config are not modelled).
-        if ((recorder.schema.getType(known.type) as GraphQLObjectType).getFields().id) void (again as Record<string, unknown>).id;
+        if ((recorder.schema.getType(known.type) as GraphQLObjectType).getFields().id)
+          void (again as Record<string, unknown>).id;
         const object = recorder.object(known.type, `again:${known.type}`);
         // An object whose key passed a mark gives that mark on to what is read again by it.
         return isView.has(again) ? passed(object) : object;
@@ -262,12 +280,18 @@ export class Recorder {
       startMutation() {
         if (!mutation) throw new Error('oracle: the schema has no mutations');
         const fields = mutation.getFields();
-        return new Proxy({}, {
-          get(_target, key) {
-            if (typeof key !== 'string' || !fields[key]) return undefined;
-            return () => Promise.resolve(recorder.valueOf(fields[key]!.type, 'mutation', [{ type: mutation.name, field: key }], key));
+        return new Proxy(
+          {},
+          {
+            get(_target, key) {
+              if (typeof key !== 'string' || !fields[key]) return undefined;
+              return () =>
+                Promise.resolve(
+                  recorder.valueOf(fields[key]!.type, 'mutation', [{ type: mutation.name, field: key }], key),
+                );
+            },
           },
-        });
+        );
       },
       startSubscription() {
         throw new Error('oracle: subscriptions are not run');
@@ -309,10 +333,20 @@ function passed(value: unknown): unknown {
   if (known) return known;
   if (object instanceof Promise) return object.then(passed);
   const prototype = Object.getPrototypeOf(object) as unknown;
-  if (typeof object === 'object' && !proxies.has(object) && !Array.isArray(object) && prototype !== Object.prototype && prototype !== null) return object;
+  if (
+    typeof object === 'object' &&
+    !proxies.has(object) &&
+    !Array.isArray(object) &&
+    prototype !== Object.prototype &&
+    prototype !== null
+  )
+    return object;
   if (typeof object === 'object' && elementTypes.has((object as { $$typeof?: symbol }).$$typeof!)) {
     const element = object as { type: unknown; key: string | null; props: Record<string, unknown> };
-    return React.createElement(passed(element.type) as never, (element.key === null ? element.props : { ...element.props, key: element.key }) as never);
+    return React.createElement(
+      passed(element.type) as never,
+      (element.key === null ? element.props : { ...element.props, key: element.key }) as never,
+    );
   }
   const during = <T>(run: () => T): T => {
     passing++;
@@ -329,8 +363,10 @@ function passed(value: unknown): unknown {
       const own = Reflect.getOwnPropertyDescriptor(target, key);
       return own && !own.configurable && !own.writable ? value : passed(value);
     },
-    apply: (target, self, args) => passed(during(() => Reflect.apply(target as (...args: unknown[]) => unknown, self, args))),
-    construct: (target, args, newTarget) => passed(during(() => Reflect.construct(target as new (...args: unknown[]) => object, args, newTarget))) as object,
+    apply: (target, self, args) =>
+      passed(during(() => Reflect.apply(target as (...args: unknown[]) => unknown, self, args))),
+    construct: (target, args, newTarget) =>
+      passed(during(() => Reflect.construct(target as new (...args: unknown[]) => object, args, newTarget))) as object,
   });
   views.set(object, view);
   isView.add(view);
@@ -357,7 +393,8 @@ function callable(value: unknown): unknown {
     },
     has: (_target, key) => value !== null && typeof value === 'object' && key in value,
     ownKeys: () => (value !== null && typeof value === 'object' ? Reflect.ownKeys(value) : []),
-    getOwnPropertyDescriptor: (_target, key) => (value !== null && typeof value === 'object' ? Reflect.getOwnPropertyDescriptor(value, key) : undefined),
+    getOwnPropertyDescriptor: (_target, key) =>
+      value !== null && typeof value === 'object' ? Reflect.getOwnPropertyDescriptor(value, key) : undefined,
   });
 }
 
@@ -395,7 +432,8 @@ function copiedKeys(of: object): (string | symbol)[] {
   let source = of;
   while (viewed.has(source)) source = viewed.get(source)!;
   const data = proxies.get(source);
-  if (data) return ['__typename', ...Object.keys((data.recorder.schema.getType(data.type) as GraphQLObjectType).getFields())];
+  if (data)
+    return ['__typename', ...Object.keys((data.recorder.schema.getType(data.type) as GraphQLObjectType).getFields())];
   const store = copyStores.get(source);
   if (store) return Reflect.ownKeys(store);
   return Reflect.ownKeys(source).filter((key) => Reflect.getOwnPropertyDescriptor(source, key)?.enumerable);
@@ -405,54 +443,69 @@ function copiedKeys(of: object): (string | symbol)[] {
 function lazyOf(source: unknown): unknown {
   if (source === null || typeof source !== 'object') return source;
   if (Array.isArray(source)) return source;
-  return new Proxy({}, {
-    get: (_target, key) => new Pending(source, key),
-    ownKeys: () => copiedKeys(source),
-    getOwnPropertyDescriptor: (_target, key) => (copiedKeys(source).includes(key) ? { configurable: true, enumerable: true, writable: true, value: undefined } : undefined),
-  });
+  return new Proxy(
+    {},
+    {
+      get: (_target, key) => new Pending(source, key),
+      ownKeys: () => copiedKeys(source),
+      getOwnPropertyDescriptor: (_target, key) =>
+        copiedKeys(source).includes(key)
+          ? { configurable: true, enumerable: true, writable: true, value: undefined }
+          : undefined,
+    },
+  );
 }
 
 /** The source of a destructuring with a rest: the names it reads are read, the rest is copied lazily. */
 function restOf(source: unknown): unknown {
   if (source === null || typeof source !== 'object') return source;
   let listed = false;
-  return new Proxy({}, {
-    get: (_target, key) => (listed ? new Pending(source, key) : Reflect.get(source, key)),
-    ownKeys: () => {
-      listed = true;
-      return copiedKeys(source);
+  return new Proxy(
+    {},
+    {
+      get: (_target, key) => (listed ? new Pending(source, key) : Reflect.get(source, key)),
+      ownKeys: () => {
+        listed = true;
+        return copiedKeys(source);
+      },
+      getOwnPropertyDescriptor: (_target, key) =>
+        copiedKeys(source).includes(key)
+          ? { configurable: true, enumerable: true, writable: true, value: undefined }
+          : undefined,
     },
-    getOwnPropertyDescriptor: (_target, key) => (copiedKeys(source).includes(key) ? { configurable: true, enumerable: true, writable: true, value: undefined } : undefined),
-  });
+  );
 }
 
 /** An object whose fields may be `Pending`, as a copy that reads each of them when it is read. */
 function copyOf(store: unknown): unknown {
   if (store === null || typeof store !== 'object' || copyStores.has(store)) return store;
-  const copy = new Proxy({}, {
-    get: (_target, key) => settle(Reflect.get(store, key)),
-    set: (_target, key, value) => Reflect.set(store, key, value),
-    has: (_target, key) => Reflect.has(store, key),
-    deleteProperty: (_target, key) => Reflect.deleteProperty(store, key),
-    ownKeys: () => Reflect.ownKeys(store),
-    getOwnPropertyDescriptor(_target, key) {
-      const own = Reflect.getOwnPropertyDescriptor(store, key);
-      if (!own) return undefined;
-      if (own.value instanceof Pending) {
-        // Listed: read here, as a whole read, and kept.
-        copyListing++;
-        try {
-          own.value = settle(own.value);
-        } finally {
-          copyListing--;
+  const copy = new Proxy(
+    {},
+    {
+      get: (_target, key) => settle(Reflect.get(store, key)),
+      set: (_target, key, value) => Reflect.set(store, key, value),
+      has: (_target, key) => Reflect.has(store, key),
+      deleteProperty: (_target, key) => Reflect.deleteProperty(store, key),
+      ownKeys: () => Reflect.ownKeys(store),
+      getOwnPropertyDescriptor(_target, key) {
+        const own = Reflect.getOwnPropertyDescriptor(store, key);
+        if (!own) return undefined;
+        if (own.value instanceof Pending) {
+          // Listed: read here, as a whole read, and kept.
+          copyListing++;
+          try {
+            own.value = settle(own.value);
+          } finally {
+            copyListing--;
+          }
+          Reflect.set(store, key, own.value);
         }
-        Reflect.set(store, key, own.value);
-      }
-      return { ...own, configurable: true };
+        return { ...own, configurable: true };
+      },
+      defineProperty: (_target, key, descriptor) => Reflect.defineProperty(store, key, descriptor),
+      getPrototypeOf: () => Reflect.getPrototypeOf(store),
     },
-    defineProperty: (_target, key, descriptor) => Reflect.defineProperty(store, key, descriptor),
-    getPrototypeOf: () => Reflect.getPrototypeOf(store),
-  });
+  );
   copyStores.set(copy, store);
   return copy;
 }
@@ -461,7 +514,10 @@ const hasPending = (object: object) => Object.values(object).some((value) => val
 
 /** `Object` in the program: `Object.assign` copies lazily, and gives the copy. */
 const programObject = new Proxy(Object, {
-  get: (target, key) => (key === 'assign' ? (into: object, ...sources: unknown[]) => copyOf(Object.assign(into, ...sources.map(lazyOf))) : Reflect.get(target, key)),
+  get: (target, key) =>
+    key === 'assign'
+      ? (into: object, ...sources: unknown[]) => copyOf(Object.assign(into, ...sources.map(lazyOf)))
+      : Reflect.get(target, key),
 });
 
 /** `structuredClone` in the program: a lazy copy of each object (data in it stays the data, whose reads are recorded). */
@@ -485,7 +541,10 @@ function withLazyProps(type: (...args: unknown[]) => unknown): (...args: unknown
 }
 
 /** A package's module, or what one of its functions makes from nothing: each member a function of unknown behaviour. */
-const packageStub: Record<string, unknown> = new Proxy({}, { get: (_target, key) => (key === 'then' ? undefined : unknown) });
+const packageStub: Record<string, unknown> = new Proxy(
+  {},
+  { get: (_target, key) => (key === 'then' ? undefined : unknown) },
+);
 
 /**
  * A function of unknown behaviour (typed any, not resolved, not exported, a package without types): it gives back what
@@ -497,7 +556,8 @@ function unknown(this: unknown, ...args: unknown[]): unknown {
   // Given nothing (a factory, `createColumnHelper()`): something whose members are functions of unknown behaviour too.
   if (!args.length) return packageStub;
   // Only arrows are called: a `function` (a component handed on, `memo(A)`) is a value, not a callback.
-  const arrow = (arg: unknown): arg is (...args: unknown[]) => unknown => typeof arg === 'function' && !('prototype' in arg) && !proxies.has(arg);
+  const arrow = (arg: unknown): arg is (...args: unknown[]) => unknown =>
+    typeof arg === 'function' && !('prototype' in arg) && !proxies.has(arg);
   const value = args.find((arg) => typeof arg !== 'function');
   if (value !== undefined) for (const arg of args) if (arrow(arg) && arg.length > 0) arg(value);
   const [first] = args;
@@ -515,7 +575,12 @@ const { transformSync: transform, parseSync } = fromUnplugin('rolldown/experimen
   transformSync(name: string, code: string, options: object): { code: string; map: object; errors: unknown[] };
   parseSync(name: string, code: string): { program: AstNode; errors: unknown[] };
 };
-interface AstNode { type: string; start: number; end: number; [key: string]: unknown }
+interface AstNode {
+  type: string;
+  start: number;
+  end: number;
+  [key: string]: unknown;
+}
 
 /**
  * A module of the program, compiled from its own text (types stripped, JSX as `createElement`) and run, its imports
@@ -530,7 +595,11 @@ export class ProgramLoader {
   private readonly marked: (file: string) => readonly Marked[];
 
   /** `marked` gives the expressions of a module the compiler put an error on, which the run sees values pass. */
-  constructor(api: () => Record<string, unknown>, elements: () => Place[], marked: (file: string) => readonly Marked[] = () => []) {
+  constructor(
+    api: () => Record<string, unknown>,
+    elements: () => Place[],
+    marked: (file: string) => readonly Marked[] = () => [],
+  ) {
     this.api = api;
     this.elements = elements;
     this.marked = marked;
@@ -548,15 +617,27 @@ export class ProgramLoader {
         const namespace = /\*\s+as\s+(\w+)/.exec(what)?.[1];
         const fallback = /^(\w+)/.exec(what)?.[1];
         const parts: string[] = [];
-        if (named !== undefined) parts.push(`const { ${named.split(',').map((one) => one.trim()).filter(Boolean).map((one) => one.replace(/\s+as\s+/, ': ')).join(', ')} } = __import(${JSON.stringify(from)});`);
+        if (named !== undefined)
+          parts.push(
+            `const { ${named
+              .split(',')
+              .map((one) => one.trim())
+              .filter(Boolean)
+              .map((one) => one.replace(/\s+as\s+/, ': '))
+              .join(', ')} } = __import(${JSON.stringify(from)});`,
+          );
         if (namespace) parts.push(`const ${namespace} = __import(${JSON.stringify(from)});`);
-        else if (fallback && fallback !== 'type') parts.push(`const ${fallback} = __import(${JSON.stringify(from)}).default;`);
+        else if (fallback && fallback !== 'type')
+          parts.push(`const ${fallback} = __import(${JSON.stringify(from)}).default;`);
         return parts.join(' ');
       })
-      .replace(/^export (?=(?:async\s+)?function\s+(\w+)|const\s+(\w+)|class\s+(\w+))/gm, (_all, fn?: string, value?: string, cls?: string) => {
-        names.push((fn ?? value ?? cls)!);
-        return '       ';
-      })
+      .replace(
+        /^export (?=(?:async\s+)?function\s+(\w+)|const\s+(\w+)|class\s+(\w+))/gm,
+        (_all, fn?: string, value?: string, cls?: string) => {
+          names.push((fn ?? value ?? cls)!);
+          return '       ';
+        },
+      )
       .replace(/^export default /gm, () => {
         names.push('default:__dflt');
         return 'const __dflt = ';
@@ -566,8 +647,17 @@ export class ProgramLoader {
     const exported = names.map((name) => (name.startsWith('default:') ? `default: __dflt` : name)).join(', ');
     const name = `${file}#oracle${this.count++}`;
     loaded.set(name, { file, map: new SourceMap(result.map as ConstructorParameters<typeof SourceMap>[0]), back });
-    const run = runInThisContext(`(function (__import, __dynamic, __h, React, __passed, __lazy, __copy, __rest, Object, structuredClone) {\n${code}\nreturn { ${exported} };\n})`, { filename: name, lineOffset: -1 }) as
-      (imports: (from: string) => unknown, dynamic: (from: string) => Promise<unknown>, h: unknown, react: unknown, seen: unknown, ...copies: unknown[]) => Record<string, unknown>;
+    const run = runInThisContext(
+      `(function (__import, __dynamic, __h, React, __passed, __lazy, __copy, __rest, Object, structuredClone) {\n${code}\nreturn { ${exported} };\n})`,
+      { filename: name, lineOffset: -1 },
+    ) as (
+      imports: (from: string) => unknown,
+      dynamic: (from: string) => Promise<unknown>,
+      h: unknown,
+      react: unknown,
+      seen: unknown,
+      ...copies: unknown[]
+    ) => Record<string, unknown>;
     const module = run(
       (from) => this.resolve(file, from),
       async (from) => this.resolve(file, from),
@@ -579,15 +669,22 @@ export class ProgramLoader {
         // Props spread from the data (`<Show {...todo} />`): a function component reads them as a copy; anything else
         // (a DOM element, `memo()`) reads them all where it is made.
         if (props !== null && typeof props === 'object' && hasPending(props)) {
-          if (typeof type === 'function' && !(type.prototype as { isReactComponent?: unknown } | undefined)?.isReactComponent) type = withLazyProps(type as (...args: unknown[]) => unknown);
-          else props = Object.fromEntries(Object.entries(props).map(([key, value]) => {
-            copyListing++;
-            try {
-              return [key, settle(value)];
-            } finally {
-              copyListing--;
-            }
-          }));
+          if (
+            typeof type === 'function' &&
+            !(type.prototype as { isReactComponent?: unknown } | undefined)?.isReactComponent
+          )
+            type = withLazyProps(type as (...args: unknown[]) => unknown);
+          else
+            props = Object.fromEntries(
+              Object.entries(props).map(([key, value]) => {
+                copyListing++;
+                try {
+                  return [key, settle(value)];
+                } finally {
+                  copyListing--;
+                }
+              }),
+            );
         }
         return React.createElement((tag ? passed(type) : type) as never, props as never, ...(children as never[]));
       },
@@ -640,10 +737,16 @@ function compiles(file: string, text: string): Transformed | undefined {
 }
 
 /** Text written into a module at `at`: the start (`open`) or end of something `width` long, or a prefix (width 0). */
-interface Insert { at: number; text: string; width: number; open: boolean }
+interface Insert {
+  at: number;
+  text: string;
+  width: number;
+  open: boolean;
+}
 
 /** Where several start or end at one place, ends first, the inner one first; starts the outer one first. */
-const inOrder = (a: Insert, b: Insert) => a.at - b.at || Number(a.open) - Number(b.open) || (a.open ? b.width - a.width : a.width - b.width);
+const inOrder = (a: Insert, b: Insert) =>
+  a.at - b.at || Number(a.open) - Number(b.open) || (a.open ? b.width - a.width : a.width - b.width);
 
 /**
  * The program's copies, written lazily (see `copyOf`): an object literal with a spread `{ ...x, a }` as
@@ -654,28 +757,48 @@ const inOrder = (a: Insert, b: Insert) => a.at - b.at || Number(a.open) - Number
 function copySites(file: string, text: string): Insert[] {
   const inserts: Insert[] = [];
   const around = (node: AstNode, before: string, after: string) => {
-    inserts.push({ at: node.start, text: before, width: node.end - node.start, open: true }, { at: node.end, text: after, width: node.end - node.start, open: false });
+    inserts.push(
+      { at: node.start, text: before, width: node.end - node.start, open: true },
+      { at: node.end, text: after, width: node.end - node.start, open: false },
+    );
   };
   const visit = (node: AstNode, parent: AstNode | undefined) => {
-    if (node.type === 'ObjectExpression' && (node.properties as AstNode[]).some((property) => property.type === 'SpreadElement')) {
+    if (
+      node.type === 'ObjectExpression' &&
+      (node.properties as AstNode[]).some((property) => property.type === 'SpreadElement')
+    ) {
       around(node, '__copy(', ')');
-      for (const property of node.properties as AstNode[]) if (property.type === 'SpreadElement') around(property.argument as AstNode, '__lazy(', ')');
+      for (const property of node.properties as AstNode[])
+        if (property.type === 'SpreadElement') around(property.argument as AstNode, '__lazy(', ')');
     }
     if (node.type === 'JSXSpreadAttribute') around(node.argument as AstNode, '__lazy(', ')');
-    if (node.type === 'VariableDeclaration' && !parent?.type.startsWith('For') && (node.declarations as AstNode[]).length === 1) {
+    if (
+      node.type === 'VariableDeclaration' &&
+      !parent?.type.startsWith('For') &&
+      (node.declarations as AstNode[]).length === 1
+    ) {
       const [declaration] = node.declarations as AstNode[];
       const pattern = declaration!.id as AstNode;
       const rest = pattern.type === 'ObjectPattern' ? (pattern.properties as AstNode[]).at(-1) : undefined;
-      const name = rest?.type === 'RestElement' && (rest.argument as AstNode).type === 'Identifier' ? (rest.argument as AstNode & { name: string }).name : undefined;
+      const name =
+        rest?.type === 'RestElement' && (rest.argument as AstNode).type === 'Identifier'
+          ? (rest.argument as AstNode & { name: string }).name
+          : undefined;
       if (name && declaration!.init) {
         around(declaration!.init as AstNode, '__rest(', ')');
         inserts.push({ at: (rest!.argument as AstNode).start, text: '__r_', width: 0, open: true });
-        inserts.push({ at: node.end, text: `; ${node.kind as string} ${name} = __copy(__r_${name});`, width: 0, open: false });
+        inserts.push({
+          at: node.end,
+          text: `; ${node.kind as string} ${name} = __copy(__r_${name});`,
+          width: 0,
+          open: false,
+        });
       }
     }
     for (const value of Object.values(node)) {
       for (const child of Array.isArray(value) ? value : [value]) {
-        if (child && typeof child === 'object' && typeof (child as AstNode).type === 'string') visit(child as AstNode, node);
+        if (child && typeof child === 'object' && typeof (child as AstNode).type === 'string')
+          visit(child as AstNode, node);
       }
     }
   };
@@ -694,10 +817,13 @@ function instrument(file: string, text: string, marked: readonly Marked[]) {
   const close = '))';
   const writes = (kept: readonly Marked[]) => {
     // A mark on the same expression as a copy is outside it (`(__passed(__copy(...)))`).
-    const inserts = [...copies, ...kept.flatMap((mark): Insert[] => [
-      { at: mark.start, text: open, width: mark.end - mark.start + 0.5, open: true },
-      { at: mark.end, text: close, width: mark.end - mark.start + 0.5, open: false },
-    ])].sort(inOrder);
+    const inserts = [
+      ...copies,
+      ...kept.flatMap((mark): Insert[] => [
+        { at: mark.start, text: open, width: mark.end - mark.start + 0.5, open: true },
+        { at: mark.end, text: close, width: mark.end - mark.start + 0.5, open: false },
+      ]),
+    ].sort(inOrder);
     let out = '';
     let from = 0;
     for (const insert of inserts) {
@@ -714,11 +840,24 @@ function instrument(file: string, text: string, marked: readonly Marked[]) {
   // A marked method that is called (`f.call(...)`) is marked on its object, so the call keeps its `this`.
   const callee = (mark: Marked): Marked => {
     const member = /\??\.\s*[\w$]+\s*$/.exec(text.slice(mark.start, mark.end));
-    return member && /^\s*(\?\.)?\(/.test(text.slice(mark.end)) ? { start: mark.start, end: mark.end - member[0].length } : mark;
+    return member && /^\s*(\?\.)?\(/.test(text.slice(mark.end))
+      ? { start: mark.start, end: mark.end - member[0].length }
+      : mark;
   };
-  const sorted = [...marked].map(callee).filter((mark) => mark.end > mark.start).sort((a, b) => a.start - b.start || b.end - a.end);
+  const sorted = [...marked]
+    .map(callee)
+    .filter((mark) => mark.end > mark.start)
+    .sort((a, b) => a.start - b.start || b.end - a.end);
   for (const mark of sorted) {
-    if (kept.some((other) => (other.start === mark.start && other.end === mark.end) || (mark.start < other.start && mark.end > other.start && mark.end < other.end) || (other.start < mark.start && mark.start < other.end && other.end < mark.end))) continue;
+    if (
+      kept.some(
+        (other) =>
+          (other.start === mark.start && other.end === mark.end) ||
+          (mark.start < other.start && mark.end > other.start && mark.end < other.end) ||
+          (other.start < mark.start && mark.start < other.end && other.end < mark.end),
+      )
+    )
+      continue;
     const tried = compiles(file, writes([...kept, mark]).out);
     if (!tried) continue;
     kept.push(mark);
@@ -760,7 +899,9 @@ function instrument(file: string, text: string, marked: readonly Marked[]) {
 
 /** A React tree rendered to HTML, waiting for what it loads (`lazy()`). */
 export async function render(element: unknown): Promise<string> {
-  const { prerender } = fromRuntime('react-dom/static') as { prerender(element: unknown): Promise<{ prelude: ReadableStream }> };
+  const { prerender } = fromRuntime('react-dom/static') as {
+    prerender(element: unknown): Promise<{ prelude: ReadableStream }>;
+  };
   const { prelude } = await prerender(element);
   return new Response(prelude).text();
 }
@@ -785,7 +926,11 @@ export function documentsOf(documents: readonly string[]) {
  * through inline fragments and spreads whose type the object is. `__typename` is always selected. Undefined for a
  * root this oracle does not judge (data handed to the program, `prop:`).
  */
-export function selects(schema: GraphQLSchema, documents: ReturnType<typeof documentsOf>, read: Read): boolean | undefined {
+export function selects(
+  schema: GraphQLSchema,
+  documents: ReturnType<typeof documentsOf>,
+  read: Read,
+): boolean | undefined {
   const { operations, fragments } = documents;
   const fits = (condition: string | undefined, type: string) => {
     if (!condition || condition === type) return true;
@@ -807,7 +952,8 @@ export function selects(schema: GraphQLSchema, documents: ReturnType<typeof docu
           if (fits(selection.typeCondition?.name.value, type)) visit(selection.selectionSet, seen);
         } else {
           const fragment = fragments.get(selection.name.value);
-          if (fragment && !seen.has(fragment.name.value) && fits(fragment.typeCondition.name.value, type)) visit(fragment.selectionSet, new Set([...seen, fragment.name.value]));
+          if (fragment && !seen.has(fragment.name.value) && fits(fragment.typeCondition.name.value, type))
+            visit(fragment.selectionSet, new Set([...seen, fragment.name.value]));
         }
       }
     };
@@ -816,16 +962,23 @@ export function selects(schema: GraphQLSchema, documents: ReturnType<typeof docu
   };
   let sets: SelectionSetNode[];
   if (read.root === 'query' || read.root === 'mutation') {
-    sets = operations.filter((operation) => operation.operation === read.root).map((operation) => operation.selectionSet);
+    sets = operations
+      .filter((operation) => operation.operation === read.root)
+      .map((operation) => operation.selectionSet);
   } else if (read.root.startsWith('again:')) {
     // What `startQuery(object)` gives: any query's root field of a type the object is.
     const type = read.root.slice('again:'.length);
     const query = schema.getQueryType()!;
-    sets = operations.filter((operation) => operation.operation === 'query').flatMap((operation) =>
-      Object.values(query.getFields()).flatMap((field) => {
-        const named = getNamedType(field.type);
-        return named.name === type || (isAbstractType(named) && fits(named.name, type)) ? step([operation.selectionSet], query.name, field.name) ?? [] : [];
-      }));
+    sets = operations
+      .filter((operation) => operation.operation === 'query')
+      .flatMap((operation) =>
+        Object.values(query.getFields()).flatMap((field) => {
+          const named = getNamedType(field.type);
+          return named.name === type || (isAbstractType(named) && fits(named.name, type))
+            ? (step([operation.selectionSet], query.name, field.name) ?? [])
+            : [];
+        }),
+      );
   } else {
     return undefined;
   }
@@ -849,7 +1002,16 @@ export interface Said {
 }
 
 /** The places of an error, its own and its related ones, in `text`, the module it is in. */
-export function saidOf(error: { code: string; file: string; start: number; end: number; related?: readonly { file: string; start: number; end: number }[] | undefined }, textOf: (file: string) => string): Said[] {
+export function saidOf(
+  error: {
+    code: string;
+    file: string;
+    start: number;
+    end: number;
+    related?: readonly { file: string; start: number; end: number }[] | undefined;
+  },
+  textOf: (file: string) => string,
+): Said[] {
   return [error, ...(error.related ?? [])].map((place) => {
     const text = textOf(place.file);
     const at = (offset: number) => {
@@ -858,7 +1020,14 @@ export function saidOf(error: { code: string; file: string; start: number; end: 
     };
     const start = at(place.start);
     const end = at(place.end);
-    return { code: error.code, file: place.file, line: start.line, column: start.column, endLine: end.line, endColumn: end.column };
+    return {
+      code: error.code,
+      file: place.file,
+      line: start.line,
+      column: start.column,
+      endLine: end.line,
+      endColumn: end.column,
+    };
   });
 }
 
@@ -870,12 +1039,24 @@ export type Verdict = 'selected' | 'passed' | 'tight' | 'element' | 'unselected'
  * to judge; or `unselected`, a soundness failure whatever else the module says: an error earlier in the same function
  * excuses nothing. Reads of data handed to the program (`prop:`) are not judged (`unjudged-root`).
  */
-export function judge(read: Read, selected: boolean | undefined, errors: readonly Said[], elements: readonly Place[]): Verdict {
+export function judge(
+  read: Read,
+  selected: boolean | undefined,
+  errors: readonly Said[],
+  elements: readonly Place[],
+): Verdict {
   if (selected === undefined) return 'unjudged-root';
   if (selected) return 'selected';
   if (read.passed) return 'passed';
-  const before = (a: { line: number; column: number }, b: { line: number; column: number }) => a.line < b.line || (a.line === b.line && a.column <= b.column);
-  const inside = (place: Place) => errors.some((error) => error.file === place.file && before(error, place) && before(place, { line: error.endLine, column: error.endColumn }));
+  const before = (a: { line: number; column: number }, b: { line: number; column: number }) =>
+    a.line < b.line || (a.line === b.line && a.column <= b.column);
+  const inside = (place: Place) =>
+    errors.some(
+      (error) =>
+        error.file === place.file &&
+        before(error, place) &&
+        before(place, { line: error.endLine, column: error.endColumn }),
+    );
   if (read.stack.some(inside)) return 'tight';
   const on = (place: Place) => errors.some((error) => error.file === place.file && error.line === place.line);
   return elements.some(on) ? 'element' : 'unselected';

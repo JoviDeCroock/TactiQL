@@ -39,28 +39,39 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a type that names the api, o
     writeFileSync(join(kit, 'package.json'), JSON.stringify({ name: 'router-kit', types: 'index.d.ts' }));
     writeFileSync(join(kit, 'index.d.ts'), ROUTER);
     writeFileSync(join(root, 'src', 'routes.ts'), IMPORTS);
-    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', output: 'src/graphql.ts', backend }));
+    compiler = await Compiler.create(
+      resolveConfig({ root, schema: 'schema.graphql', output: 'src/graphql.ts', backend }),
+    );
   }, compileLimit(6));
   afterAll(() => {
     compiler?.close();
     rmSync(root, { recursive: true, force: true });
   });
-  const said = (body: string) => compiler.transform(join(root, 'src', 'routes.ts'), IMPORTS + body)!.diagnostics.map((each) => `${each.severity} ${each.code}`);
+  const said = (body: string) =>
+    compiler
+      .transform(join(root, 'src', 'routes.ts'), IMPORTS + body)!
+      .diagnostics.map((each) => `${each.severity} ${each.code}`);
 
   it('puts a route typed with it under any, as generated route trees do', () => {
     expect(said(`export const tree = index.update({ getParentRoute: () => root } as any);`)).toEqual([]);
   });
 
   it('still says when data, or an api in sight, is put under any', () => {
-    expect(said(`export function Lost() {
+    expect(
+      said(`export function Lost() {
   const todos = startQuery().todos({ limit: 2 });
   return index.update({ getParentRoute: () => todos } as any);
-}`)).toEqual(['error TACTIQL1160']);
-    expect(said(`export function lost(client: Parameters<typeof connect>[0]) {
+}`),
+    ).toEqual(['error TACTIQL1160']);
+    expect(
+      said(`export function lost(client: Parameters<typeof connect>[0]) {
   const api = connect(client);
   return { api } as any;
-}`)).toEqual(['error TACTIQL1160']);
-    expect(said(`const typed = createRoot<{ todo: Todo }>();
-export const tree = index.update({ getParentRoute: () => typed } as any);`)).toEqual(['error TACTIQL1160']);
+}`),
+    ).toEqual(['error TACTIQL1160']);
+    expect(
+      said(`const typed = createRoot<{ todo: Todo }>();
+export const tree = index.update({ getParentRoute: () => typed } as any);`),
+    ).toEqual(['error TACTIQL1160']);
   });
 });

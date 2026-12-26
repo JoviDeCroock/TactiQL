@@ -16,7 +16,11 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
@@ -33,22 +37,52 @@ type Sink = { next(result: ExecutionResult): void; error(error: unknown): void; 
 
 /** How the stream goes after its first event (`1`), or from the start when `first` is false. */
 const endings: [name: string, first: boolean, end: (sink: Sink) => void, message: string][] = [
-  ['a last payload with errors and no data', false, (sink) => {
-    sink.next({ errors: [{ message: 'terminal error' }], hasNext: false });
-    sink.complete();
-  }, '[GraphQL] terminal error'],
-  ['data with errors, then the end of the stream', false, (sink) => {
-    sink.next({ data: { tick: 2 }, errors: [{ message: 'partial event' }] });
-    sink.complete();
-  }, '[GraphQL] partial event'],
-  ['an error as the very first payload', true, (sink) => {
-    sink.next({ errors: [{ message: 'refused' }], hasNext: false });
-    sink.complete();
-  }, '[GraphQL] refused'],
-  ['a network error in the middle of the stream', false, (sink) => sink.error(new TypeError('connection lost')), '[Network] connection lost'],
+  [
+    'a last payload with errors and no data',
+    false,
+    (sink) => {
+      sink.next({ errors: [{ message: 'terminal error' }], hasNext: false });
+      sink.complete();
+    },
+    '[GraphQL] terminal error',
+  ],
+  [
+    'data with errors, then the end of the stream',
+    false,
+    (sink) => {
+      sink.next({ data: { tick: 2 }, errors: [{ message: 'partial event' }] });
+      sink.complete();
+    },
+    '[GraphQL] partial event',
+  ],
+  [
+    'an error as the very first payload',
+    true,
+    (sink) => {
+      sink.next({ errors: [{ message: 'refused' }], hasNext: false });
+      sink.complete();
+    },
+    '[GraphQL] refused',
+  ],
+  [
+    'a network error in the middle of the stream',
+    false,
+    (sink) => sink.error(new TypeError('connection lost')),
+    '[Network] connection lost',
+  ],
   // A payload with neither data nor errors is a failure, as a query's response is.
-  ['an event with neither data nor errors', false, (sink) => sink.next({ data: null } as ExecutionResult), '[Network] The response has neither data nor errors.'],
-  ['a first event with neither data nor errors', true, (sink) => sink.next({ data: null } as ExecutionResult), '[Network] The response has neither data nor errors.'],
+  [
+    'an event with neither data nor errors',
+    false,
+    (sink) => sink.next({ data: null } as ExecutionResult),
+    '[Network] The response has neither data nor errors.',
+  ],
+  [
+    'a first event with neither data nor errors',
+    true,
+    (sink) => sink.next({ data: null } as ExecutionResult),
+    '[Network] The response has neither data nor errors.',
+  ],
 ];
 
 const clear: (() => void)[] = [];
@@ -59,7 +93,10 @@ afterEach(() => {
 describe.each(['react', 'preact'] as const)('%s', (framework) => {
   const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
 
-  describe.each([['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const)('%s', (_cache, cache) => {
+  describe.each([
+    ['document cache', () => cacheExchange],
+    ['Graphcache', () => graphcache()],
+  ] as const)('%s', (_cache, cache) => {
     it.each(endings)('%s rejects the pending read and reaches the boundary', async (name, first, end, message) => {
       // Graphcache reads every event out of its store, a new object each time: a payload without
       // data, which urql merges into the event before it, looks like that event sent again.
@@ -67,17 +104,21 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
       // The component and the iterator each on a client of its own: two streams, each fed the same.
       const sinks: Sink[] = [];
-      const make = () => new Client({
-        url: 'http://localhost/graphql',
-        exchanges: [cache(), subscriptionExchange({
-          forwardSubscription: () => ({
-            subscribe(sink) {
-              sinks.push(sink as Sink);
-              return { unsubscribe() {} };
-            },
-          }),
-        })],
-      });
+      const make = () =>
+        new Client({
+          url: 'http://localhost/graphql',
+          exchanges: [
+            cache(),
+            subscriptionExchange({
+              forwardSubscription: () => ({
+                subscribe(sink) {
+                  sinks.push(sink as Sink);
+                  return { unsubscribe() {} };
+                },
+              }),
+            }),
+          ],
+        });
       const client = make();
       function Ticks() {
         const subscribe = bindings.startSubscription() as (...args: unknown[]) => number | undefined;
@@ -87,8 +128,15 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       const container = document.createElement('div');
       document.body.appendChild(container);
       const root = framework === 'react' ? reactDOM.createRoot(container) : undefined;
-      const tree = jsx(bindings.Provider, { value: client },
-        jsx(bindings.QueryBoundary, { fallback: (error: Error) => jsx('p', null, `failed: ${error.message}`) }, jsx(Ticks)));
+      const tree = jsx(
+        bindings.Provider,
+        { value: client },
+        jsx(
+          bindings.QueryBoundary,
+          { fallback: (error: Error) => jsx('p', null, `failed: ${error.message}`) },
+          jsx(Ticks),
+        ),
+      );
       if (root) root.render(tree);
       else preact.render(tree, container);
       clear.push(() => {
@@ -111,7 +159,10 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         await until(() => expect(container.textContent).toBe('1'));
         pending = iterator.next();
       }
-      const outcome = pending.then((result) => ({ result }), (error: Error) => ({ error: error.message }));
+      const outcome = pending.then(
+        (result) => ({ result }),
+        (error: Error) => ({ error: error.message }),
+      );
       for (const sink of sinks) end(sink);
       expect(await outcome).toEqual({ error: message });
       await until(() => expect(container.textContent).toBe(`failed: ${message}`));

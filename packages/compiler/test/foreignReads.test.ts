@@ -64,7 +64,10 @@ function count(file: string, lines: readonly string[], out: Record<string, numbe
   lines.forEach((line, index) => {
     const member = MEMBER.exec(line) ?? FUNCTION.exec(line);
     if (member) [method, start] = [(member[1] ?? member[2])!, index];
-    const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '').replace(SYNTAX, '');
+    const code = line
+      .replace(/\/\/.*$/, '')
+      .replace(/^\s*\*.*$/, '')
+      .replace(SYNTAX, '');
     const resolved = [...code.matchAll(RESOLVED)].some(([, name]) => !ownReference(lines, index, start, name!));
     if ((SITE.test(code) || resolved) && !ABSTRACT.test(line)) out[method] = (out[method] ?? 0) + 1;
   });
@@ -80,11 +83,13 @@ function section(heading: string): string {
 
 /** The rows of a section's table: the first cell's name, and the other cells. */
 function rows(heading: string): { name: string; cells: string[] }[] {
-  return section(heading).split('\n').flatMap((line) => {
-    const cells = line.replace(/^\| /, '').replace(/ ?\|$/, '').split(' | ');
-    const name = /^`([\w$]+)`$/.exec(cells[0] ?? '')?.[1];
-    return name ? [{ name, cells: cells.slice(1) }] : [];
-  });
+  return section(heading)
+    .split('\n')
+    .flatMap((line) => {
+      const cells = line.replace(/^\| /, '').replace(/ ?\|$/, '').split(' | ');
+      const name = /^`([\w$]+)`$/.exec(cells[0] ?? '')?.[1];
+      return name ? [{ name, cells: cells.slice(1) }] : [];
+    });
 }
 
 /** The members of the object `hostFor` returns. */
@@ -107,7 +112,8 @@ describe('SOUNDNESS.md: what one module reads of other files', () => {
     for (const row of table) {
       expect([row.name, READS.has(row.cells[1]!)]).toEqual([row.name, true]);
       // What a site reads of another file's nodes is said, not left for the reader to find.
-      if (row.cells[1] === 'nodes' || row.cells[1] === 'mixed') expect([row.name, (row.cells[2] ?? '').length > 0]).toEqual([row.name, true]);
+      if (row.cells[1] === 'nodes' || row.cells[1] === 'mixed')
+        expect([row.name, (row.cells[2] ?? '').length > 0]).toEqual([row.name, true]);
     }
     expect(sites()).toEqual(Object.fromEntries(table.map((row) => [row.name, Number(row.cells[0])])));
   });

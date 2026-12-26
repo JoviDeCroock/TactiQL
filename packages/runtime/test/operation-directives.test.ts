@@ -24,11 +24,15 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-describe('operation directives: the client\'s values are sent with every operation', () => {
+describe("operation directives: the client's values are sent with every operation", () => {
   let exports: Exports;
   let shop: { Shop: unknown };
   let more: { ProductPage: unknown; Row: unknown; Watch: unknown };
@@ -40,13 +44,20 @@ describe('operation directives: the client\'s values are sent with every operati
   }, compileLimit(5));
 
   const api = (fetch: typeof globalThis.fetch, directives?: Record<string, unknown>) =>
-    exports.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, ...(directives ? { directives } : {}) });
+    exports.connect({
+      url: 'http://127.0.0.1:9/graphql',
+      fetch,
+      preferGetMethod: false,
+      ...(directives ? { directives } : {}),
+    });
 
   it('api.fetch sends the values given at connect; a value not given is not sent', async () => {
     const { sent, fetch } = server();
     const canada = api(fetch, { inContext: { country: 'CA' } });
     expect(await canada.fetch(exports.product, 'p1')).toMatchObject({ title: 'Kettle', price: 'CA 10' });
-    expect(sent).toEqual([{ operation: 'queries_productQuery', variables: { id: 'p1', inContext_country: 'CA' }, country: 'CA' }]);
+    expect(sent).toEqual([
+      { operation: 'queries_productQuery', variables: { id: 'p1', inContext_country: 'CA' }, country: 'CA' },
+    ]);
   });
 
   it('without values nothing is sent for them: the directive is in the document, its arguments absent', async () => {
@@ -86,7 +97,17 @@ describe('operation directives: the client\'s values are sent with every operati
     const canada = api(fetch, { inContext: { country: 'CA' } });
     const view = await viewOf('react', window as never);
     const { Provider, QueryBoundary } = view.bindings;
-    view.render(view.h(Provider, { value: canada.client }, view.h(QueryBoundary, { pending: 'loading', fallback: (error: Error) => `failed: ${error.message}` }, view.h(shop.Shop, { id: 'p1' }))));
+    view.render(
+      view.h(
+        Provider,
+        { value: canada.client },
+        view.h(
+          QueryBoundary,
+          { pending: 'loading', fallback: (error: Error) => `failed: ${error.message}` },
+          view.h(shop.Shop, { id: 'p1' }),
+        ),
+      ),
+    );
     try {
       await until(() => expect(view.text()).toBe('Kettle CA 10; CA 20CA 10more'));
       view.click('more');
@@ -94,13 +115,15 @@ describe('operation directives: the client\'s values are sent with every operati
       // In any order: the three queries of the render, then the feed's second page.
       const asked = sent.map((each) => [each.operation, each.variables]);
       expect(asked).toHaveLength(4);
-      expect(asked).toEqual(expect.arrayContaining([
-        // Written inline with a literal: its only variables are the directive's.
-        ['ShopQuery', { inContext_country: 'CA' }],
-        ['queries_productQuery', { id: 'p1', inContext_country: 'CA' }],
-        ['queries_productsPagesQuery', { after: null, inContext_country: 'CA' }],
-        ['queries_productsPagesQuery', { after: 'p1', inContext_country: 'CA' }],
-      ]));
+      expect(asked).toEqual(
+        expect.arrayContaining([
+          // Written inline with a literal: its only variables are the directive's.
+          ['ShopQuery', { inContext_country: 'CA' }],
+          ['queries_productQuery', { id: 'p1', inContext_country: 'CA' }],
+          ['queries_productsPagesQuery', { after: null, inContext_country: 'CA' }],
+          ['queries_productsPagesQuery', { after: 'p1', inContext_country: 'CA' }],
+        ]),
+      );
     } finally {
       view.unmount();
     }
@@ -121,12 +144,14 @@ describe('operation directives: the client\'s values are sent with every operati
     expect(await ask({})).toEqual([['queries_productQuery', { id: 'p1' }]]);
   });
 
-  it('development, in the browser: a boundary whose client sends other values than the server\'s api says which, never a value', async () => {
+  it("development, in the browser: a boundary whose client sends other values than the server's api says which, never a value", async () => {
     const view = await viewOf('react', window as never);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     // What a server whose api was made with CA and FR sent, the boundary's own values given.
     const payload = (directives: DirectiveValues | false) => ({
-      results: {}, sentAt: Date.now(), config: { url: 'http://127.0.0.1:9/graphql', preferGetMethod: false, directives },
+      results: {},
+      sentAt: Date.now(),
+      config: { url: 'http://127.0.0.1:9/graphql', preferGetMethod: false, directives },
       directives: fingerprintsOf({ inContext: { country: 'CA', language: 'FR' } }),
     });
     try {
@@ -136,8 +161,13 @@ describe('operation directives: the client\'s values are sent with every operati
       await until(() => expect(view.text()).toBe('ca'));
       view.render(view.h(HydrateClient, payload(false), 'none'));
       await until(() => expect(view.text()).toBe('none'));
-      const said = warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('operation directives'));
-      expect(said.map((message) => /sent (.*?) of the config's/.exec(message)?.[1])).toEqual(['inContext.country', 'inContext.country, inContext.language']);
+      const said = warn.mock.calls
+        .map(([message]) => String(message))
+        .filter((message) => message.includes('operation directives'));
+      expect(said.map((message) => /sent (.*?) of the config's/.exec(message)?.[1])).toEqual([
+        'inContext.country',
+        'inContext.country, inContext.language',
+      ]);
       for (const message of said) expect(message).not.toMatch(/\b(CA|US|FR)\b/);
     } finally {
       warn.mockRestore();
@@ -147,40 +177,58 @@ describe('operation directives: the client\'s values are sent with every operati
 
   it('a client the app made itself: connect(client, { directives }) gives it the values, once', async () => {
     const { sent, fetch } = server();
-    const own = new Client({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, exchanges: [cacheExchange, fetchExchange] });
+    const own = new Client({
+      url: 'http://127.0.0.1:9/graphql',
+      fetch,
+      preferGetMethod: false,
+      exchanges: [cacheExchange, fetchExchange],
+    });
     const api = exports.connect(own, { directives: { inContext: { country: 'US' } } });
     expect(await api.fetch(exports.product, 'p1')).toEqual({ title: 'Kettle', price: 'US 10' });
     // The same client: the same api, the same values (again, or not said).
     expect(exports.connect(own, { directives: { inContext: { country: 'US' } } })).toBe(api);
     expect(exports.connect(own)).toBe(api);
     expect(() => exports.connect(own, { directives: { inContext: { country: 'CA' } } })).toThrow(
-      'tactiql: connect(client, { directives }) gives a client other values of the config\'s operation directives than it sends already. ' +
-        'Change them with api.setDirectives(values): the queries on screen ask again with them.');
+      "tactiql: connect(client, { directives }) gives a client other values of the config's operation directives than it sends already. " +
+        'Change them with api.setDirectives(values): the queries on screen ask again with them.',
+    );
     expect(sent.map((each) => each.variables)).toEqual([{ id: 'p1', inContext_country: 'US' }]);
   });
 
-  it('a client the app made itself refuses other values (a call\'s own, api.setDirectives()); connect(options) with its exchanges takes them', async () => {
+  it("a client the app made itself refuses other values (a call's own, api.setDirectives()); connect(options) with its exchanges takes them", async () => {
     const { sent, fetch } = server();
     const exchanges = [cacheExchange, fetchExchange];
     const own = new Client({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, exchanges });
     const api = exports.connect(own, { directives: { inContext: { country: 'US' } } });
-    const fetchIn = (on: typeof api, country: string) => (on.fetch as (definition: unknown, arg: string, options: object) => Promise<unknown>)(exports.product, 'p1', { directives: { inContext: { country } } });
-    const fix = 'Let connect make the client from options instead, with the app\'s own exchanges: ' +
-      'connect({ url, exchanges: [/* the app\'s */], directives: { /* the values */ } }).';
+    const fetchIn = (on: typeof api, country: string) =>
+      (on.fetch as (definition: unknown, arg: string, options: object) => Promise<unknown>)(exports.product, 'p1', {
+        directives: { inContext: { country } },
+      });
+    const fix =
+      "Let connect make the client from options instead, with the app's own exchanges: " +
+      "connect({ url, exchanges: [/* the app's */], directives: { /* the values */ } }).";
     // In production too: what a normalized cache would answer is no development warning.
     await expect(fetchIn(api, 'CA')).rejects.toThrow(
-      'tactiql: The directives option of a call of queries_productQuery gives other values of the config\'s operation directives than its ' +
-        'client\'s, and the client is one the app made (connect(client) of a urql Client): TactiQL keeps results in other values apart only ' +
+      "tactiql: The directives option of a call of queries_productQuery gives other values of the config's operation directives than its " +
+        "client's, and the client is one the app made (connect(client) of a urql Client): TactiQL keeps results in other values apart only " +
         'in a client it makes, and a normalized cache (Graphcache) in this one would answer the readers of one set of values with the ' +
         `other's data. ${fix}`,
     );
-    expect(() => api.setDirectives({ inContext: { country: 'CA' } })).toThrow(`tactiql: api.setDirectives() gives other values of the config's operation directives than its client's, and the client is one the app made`);
+    expect(() => api.setDirectives({ inContext: { country: 'CA' } })).toThrow(
+      `tactiql: api.setDirectives() gives other values of the config's operation directives than its client's, and the client is one the app made`,
+    );
     expect(() => api.setDirectives({ inContext: { country: 'CA' } })).toThrow(fix);
     // Its own values again: nothing other, nothing refused.
     expect(await fetchIn(api, 'US')).toEqual({ title: 'Kettle', price: 'US 10' });
     api.setDirectives({ inContext: { country: 'US' } });
     // The same exchanges given to connect: a client TactiQL makes, which keeps other values apart.
-    const made = exports.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, exchanges, directives: { inContext: { country: 'US' } } });
+    const made = exports.connect({
+      url: 'http://127.0.0.1:9/graphql',
+      fetch,
+      preferGetMethod: false,
+      exchanges,
+      directives: { inContext: { country: 'US' } },
+    });
     expect(await fetchIn(made, 'CA')).toEqual({ title: 'Kettle', price: 'CA 10' });
     made.setDirectives({ inContext: { country: 'CA' } });
     expect(await made.fetch(exports.product, 'p2')).toEqual({ title: 'Teapot', price: 'CA 20' });
@@ -191,7 +239,17 @@ describe('operation directives: the client\'s values are sent with every operati
   const mount = async (client: Client, ...children: unknown[]) => {
     const view = await viewOf('react', window as never);
     const { Provider, QueryBoundary } = view.bindings;
-    view.render(view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading', fallback: (error: Error) => `failed: ${error.message}` }, ...children)));
+    view.render(
+      view.h(
+        Provider,
+        { value: client },
+        view.h(
+          QueryBoundary,
+          { pending: 'loading', fallback: (error: Error) => `failed: ${error.message}` },
+          ...children,
+        ),
+      ),
+    );
     return view;
   };
 
@@ -216,8 +274,14 @@ describe('operation directives: the client\'s values are sent with every operati
     const { sent, fetch } = server();
     const streams = subscriptions();
     const own = new Client({
-      url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false,
-      exchanges: [cacheExchange, subscriptionExchange({ forwardSubscription: streams.forwardSubscription as never }), fetchExchange],
+      url: 'http://127.0.0.1:9/graphql',
+      fetch,
+      preferGetMethod: false,
+      exchanges: [
+        cacheExchange,
+        subscriptionExchange({ forwardSubscription: streams.forwardSubscription as never }),
+        fetchExchange,
+      ],
     });
     const us = exports.connect(own, { directives: { inContext: { country: 'US' } } });
     const view = await mount(own, h(more.Row as never, {}), h(more.Watch as never, { id: 'p2' }));
@@ -243,7 +307,9 @@ describe('operation directives: the client\'s values are sent with every operati
     const { sent, fetch } = server();
     const canada = api(fetch, { inContext: { country: 'CA' } });
     const prices: unknown[] = [];
-    const watching = canada.watch(exports.product, 'p1', (state: { data?: { price: string } }) => prices.push(state.data?.price));
+    const watching = canada.watch(exports.product, 'p1', (state: { data?: { price: string } }) =>
+      prices.push(state.data?.price),
+    );
     try {
       await until(() => expect(prices.at(-1)).toBe('CA 10'));
       watching.update('p2');
@@ -253,7 +319,11 @@ describe('operation directives: the client\'s values are sent with every operati
     }
     const definition = exports.product as { artifact: OperationArtifact };
     // The raw data: the root field under its alias.
-    expect(Object.values(await fetchQuery<object>(canada.client, definition.artifact, { id: 'p1' }, { requestPolicy: 'network-only' }))).toEqual([expect.objectContaining({ price: 'CA 10' })]);
+    expect(
+      Object.values(
+        await fetchQuery<object>(canada.client, definition.artifact, { id: 'p1' }, { requestPolicy: 'network-only' }),
+      ),
+    ).toEqual([expect.objectContaining({ price: 'CA 10' })]);
     expect(sent.map((each) => each.variables)).toEqual([
       { id: 'p1', inContext_country: 'CA' },
       { id: 'p2', inContext_country: 'CA' },
@@ -266,38 +336,59 @@ describe('operation directives: the client\'s values are sent with every operati
     const us = api(fetch, { inContext: { country: 'US', language: 'EN' } });
     expect(await exports.rename(us, 'p1', 'Kettle 2')).toEqual({ title: 'Kettle 2', price: 'US 10' });
     expect(sent.map((each) => [each.operation, each.variables])).toEqual([
-      ['queries_rename_renameMutation', { id: 'p1', title: 'Kettle 2', inContext_country: 'US', inContext_language: 'EN' }],
+      [
+        'queries_rename_renameMutation',
+        { id: 'p1', title: 'Kettle 2', inContext_country: 'US', inContext_language: 'EN' },
+      ],
     ]);
   });
 });
 
 describe('operation directives with signals (Preact): api.live', () => {
-  it('a live query is sent with them, for each value of its signal', async () => {
-    const built = await build('operation-directives-live', 'preact', SDL, LIVE_FILES, 'live.ts', { ...CONFIG, signals: true });
-    const live = built.exports as { connect: Exports['connect']; product: unknown; selected: { value: string } };
-    const { effect } = await import('@preact/signals-core');
-    const { sent, fetch } = server();
-    const canada = live.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, directives: { inContext: { country: 'CA' } } });
-    const query = canada.live(live.product, live.selected) as { data: { value: { price: string } | undefined }; dispose(): void };
-    const stop = effect(() => void query.data.value);
-    try {
-      await until(() => expect(query.data.value?.price).toBe('CA 10'));
-      live.selected.value = 'p2';
-      await until(() => expect(query.data.value?.price).toBe('CA 20'));
-      expect(sent.map((each) => [each.variables, each.country])).toEqual([
-        [{ id: 'p1', inContext_country: 'CA' }, 'CA'],
-        [{ id: 'p2', inContext_country: 'CA' }, 'CA'],
-      ]);
-    } finally {
-      stop();
-      query.dispose();
-    }
-  }, compileLimit(5));
+  it(
+    'a live query is sent with them, for each value of its signal',
+    async () => {
+      const built = await build('operation-directives-live', 'preact', SDL, LIVE_FILES, 'live.ts', {
+        ...CONFIG,
+        signals: true,
+      });
+      const live = built.exports as { connect: Exports['connect']; product: unknown; selected: { value: string } };
+      const { effect } = await import('@preact/signals-core');
+      const { sent, fetch } = server();
+      const canada = live.connect({
+        url: 'http://127.0.0.1:9/graphql',
+        fetch,
+        preferGetMethod: false,
+        directives: { inContext: { country: 'CA' } },
+      });
+      const query = canada.live(live.product, live.selected) as {
+        data: { value: { price: string } | undefined };
+        dispose(): void;
+      };
+      const stop = effect(() => void query.data.value);
+      try {
+        await until(() => expect(query.data.value?.price).toBe('CA 10'));
+        live.selected.value = 'p2';
+        await until(() => expect(query.data.value?.price).toBe('CA 20'));
+        expect(sent.map((each) => [each.variables, each.country])).toEqual([
+          [{ id: 'p1', inContext_country: 'CA' }, 'CA'],
+          [{ id: 'p2', inContext_country: 'CA' }, 'CA'],
+        ]);
+      } finally {
+        stop();
+        query.dispose();
+      }
+    },
+    compileLimit(5),
+  );
 });
 
 // The types: `<Hydrate api>` of an api whose type has the config's operation directives (the
 // generated `Api`'s `'~directives'`) requires `directives`, of their types, or `false`.
-type ShopApi = { readonly client: Client; readonly '~directives'?: { readonly inContext?: { readonly country?: 'CA' | 'US' | null } } };
+type ShopApi = {
+  readonly client: Client;
+  readonly '~directives'?: { readonly inContext?: { readonly country?: 'CA' | 'US' | null } };
+};
 export const typed = (shopApi: ShopApi, plainApi: { readonly client: Client }) => [
   // @ts-expect-error `directives` is required: what the browser's client sends
   HydrateNow({ api: shopApi }),

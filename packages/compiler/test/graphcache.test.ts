@@ -24,7 +24,11 @@ const fixtureSchema = SchemaModel.fromFiles([join(app, 'schema.graphql')]);
 const portSchema = SchemaModel.fromFiles([join(here, 'fixtures', 'graphcache', 'gh-responder.graphql')]);
 
 /** The generated module, run: its `graphcache` export. */
-async function load(code: string): Promise<{ possibleTypes: Record<string, string[]>; keys?: Record<string, (data: Record<string, unknown>) => string | null>; schema?: unknown }> {
+async function load(code: string): Promise<{
+  possibleTypes: Record<string, string[]>;
+  keys?: Record<string, (data: Record<string, unknown>) => string | null>;
+  schema?: unknown;
+}> {
   const js = stripTypeScriptTypes(code);
   return (await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`)).graphcache;
 }
@@ -97,13 +101,22 @@ describe('graphql.cache.ts', () => {
     const options = await load(generateGraphcacheModule(portSchema, { keyFields: ['id'], schema: false }));
     // The port's client (examples/gh-responder/src/lib/graphql.tsx), as it was written by hand.
     const handWritten = [
-      'Usage', 'PageInfo', 'ProjectDraftQueueConnection', 'ProjectDraftQueueConnectionEdge', 'ProjectEventsConnection',
-      'ProjectEventsConnectionEdge', 'ProjectRepositoriesConnection', 'ProjectRepositoriesConnectionEdge',
-      'UserProjectsConnection', 'UserProjectsConnectionEdge',
+      'Usage',
+      'PageInfo',
+      'ProjectDraftQueueConnection',
+      'ProjectDraftQueueConnectionEdge',
+      'ProjectEventsConnection',
+      'ProjectEventsConnectionEdge',
+      'ProjectRepositoriesConnection',
+      'ProjectRepositoriesConnectionEdge',
+      'UserProjectsConnection',
+      'UserProjectsConnectionEdge',
     ];
     expect(Object.keys(options.keys!).sort()).toEqual(handWritten.sort());
     for (const key of Object.values(options.keys!)) expect(key({ id: 'x' })).toBeNull();
-    expect(options.possibleTypes).toEqual({ Event: ['IngestionCompletedEvent', 'IssueClosedEvent', 'IssueJunkClosedEvent', 'IssueOpenedEvent'] });
+    expect(options.possibleTypes).toEqual({
+      Event: ['IngestionCompletedEvent', 'IssueClosedEvent', 'IssueJunkClosedEvent', 'IssueOpenedEvent'],
+    });
   });
 
   it('leaves out of production builds the keyless types whose () => null only stops a warning; one with an id or _id stays', async () => {
@@ -179,7 +192,15 @@ describe('graphql.cache.ts', () => {
     // an empty string, or one that starts with a quote, is written as JSON. Distinct values,
     // distinct keys, as tactiql's own matching tells them apart.
     const slugs = ['', '""', '"', '"a"', 'a', '0', 'false'];
-    expect(slugs.map((slug) => keys!.BySlug!({ slug }))).toEqual(['""', '"\\"\\""', '"\\""', '"\\"a\\""', 'a', '0', 'false']);
+    expect(slugs.map((slug) => keys!.BySlug!({ slug }))).toEqual([
+      '""',
+      '"\\"\\""',
+      '"\\""',
+      '"\\"a\\""',
+      'a',
+      '0',
+      'false',
+    ]);
     expect(new Set(slugs.map((slug) => keys!.BySlug!({ slug }))).size).toBe(slugs.length);
     expect(keys!.BySlug!({ slug: null })).toBeNull();
     expect(keys!.BySlug!({})).toBeNull();
@@ -198,11 +219,16 @@ describe('graphql.cache.ts', () => {
     expect(underscore.keys!.UnderscoreAndId!({ id: '1', _id: '2' })).toBe('2');
 
     // 0 and false are keys like any other value.
-    const scalars = await load(generateGraphcacheModule(SchemaModel.fromSDL(`
+    const scalars = await load(
+      generateGraphcacheModule(
+        SchemaModel.fromSDL(`
       type Query { a: Counter b: Flag }
       type Counter { number: Int! }
       type Flag { on: Boolean! }
-    `), { keyFields: ['number', 'on'], schema: false }));
+    `),
+        { keyFields: ['number', 'on'], schema: false },
+      ),
+    );
     expect(scalars.keys!.Counter!({ number: 0 })).toBe('0');
     expect(scalars.keys!.Flag!({ on: false })).toBe('false');
   });
@@ -215,14 +241,19 @@ describe('graphql.cache.ts', () => {
 
   it("adds the whole schema, minified as urql does, with graphcache: 'schema'", async () => {
     const code = generateGraphcacheModule(fixtureSchema, { keyFields: ['id'], schema: true });
-    expect(code).toContain('schema: /*#__PURE__*/ JSON.parse(\'');
+    expect(code).toContain("schema: /*#__PURE__*/ JSON.parse('");
     const options = await load(code);
     expect(options.schema).toEqual(minifyIntrospectionQuery(introspectionFromSchema(fixtureSchema.schema)));
   });
 
   it('is deterministic', () => {
     for (const schema of [false, true]) {
-      expect(generateGraphcacheModule(portSchema, { keyFields: ['id'], schema })).toBe(generateGraphcacheModule(SchemaModel.fromFiles([join(here, 'fixtures', 'graphcache', 'gh-responder.graphql')]), { keyFields: ['id'], schema }));
+      expect(generateGraphcacheModule(portSchema, { keyFields: ['id'], schema })).toBe(
+        generateGraphcacheModule(
+          SchemaModel.fromFiles([join(here, 'fixtures', 'graphcache', 'gh-responder.graphql')]),
+          { keyFields: ['id'], schema },
+        ),
+      );
     }
   });
 });
@@ -231,10 +262,15 @@ describe('when graphql.cache.ts is written', () => {
   const sdl = 'type Query { a: A } type A { name: String }';
 
   it('with graphcache: true in the config, and not for a dependency of the package', () => {
-    const using = project({ 'package.json': JSON.stringify({ dependencies: { '@urql/exchange-graphcache': '^9.0.0' } }), 'schema.graphql': sdl });
+    const using = project({
+      'package.json': JSON.stringify({ dependencies: { '@urql/exchange-graphcache': '^9.0.0' } }),
+      'schema.graphql': sdl,
+    });
     const plain = project({ 'package.json': JSON.stringify({ dependencies: {} }), 'schema.graphql': sdl });
     const files = (root: string, graphcache?: boolean | 'schema') =>
-      generatedFiles(resolveConfig({ root, schema: 'schema.graphql', ...(graphcache === undefined ? {} : { graphcache }) })).map((file) => file.path.slice(root.length));
+      generatedFiles(
+        resolveConfig({ root, schema: 'schema.graphql', ...(graphcache === undefined ? {} : { graphcache }) }),
+      ).map((file) => file.path.slice(root.length));
     // graphql.testing.ts (mockClient) is written for every project on @tactiql/runtime.
     expect(files(using)).toEqual(['/src/graphql.ts', '/src/graphql.testing.ts']);
     expect(files(using, true)).toEqual(['/src/graphql.ts', '/src/graphql.cache.ts', '/src/graphql.testing.ts']);
@@ -246,27 +282,49 @@ describe('when graphql.cache.ts is written', () => {
   it('is kept current with the generated module, and stale files are found (codegen --check)', () => {
     const root = project({ 'package.json': '{}', 'schema.graphql': sdl });
     const config = resolveConfig({ root, schema: 'schema.graphql', graphcache: true });
-    expect(staleGeneratedFiles(config).map((path) => path.slice(root.length))).toEqual(['/src/graphql.ts', '/src/graphql.cache.ts', '/src/graphql.testing.ts']);
+    expect(staleGeneratedFiles(config).map((path) => path.slice(root.length))).toEqual([
+      '/src/graphql.ts',
+      '/src/graphql.cache.ts',
+      '/src/graphql.testing.ts',
+    ]);
     expect(writeSchemaModule(config)).toBe(true);
     expect(staleGeneratedFiles(config)).toEqual([]);
     expect(writeSchemaModule(config)).toBe(false);
     writeFileSync(join(root, 'schema.graphql'), `${sdl} type B { id: ID! } union U = A | B`);
-    expect(staleGeneratedFiles(config).map((path) => path.slice(root.length))).toEqual(['/src/graphql.ts', '/src/graphql.cache.ts', '/src/graphql.testing.ts']);
+    expect(staleGeneratedFiles(config).map((path) => path.slice(root.length))).toEqual([
+      '/src/graphql.ts',
+      '/src/graphql.cache.ts',
+      '/src/graphql.testing.ts',
+    ]);
     writeSchemaModule(config);
     expect(readFileSync(join(root, 'src', 'graphql.cache.ts'), 'utf8')).toContain("U: ['A', 'B'],");
   });
 });
 
 describe('TACTIQL1250', () => {
-  const installed = (version: string) => project({
-    'package.json': JSON.stringify({ name: 'app', dependencies: { '@urql/exchange-graphcache': `^${version}` } }, null, 2),
-    'node_modules/@urql/exchange-graphcache/package.json': JSON.stringify({ name: '@urql/exchange-graphcache', version }),
-  });
+  const installed = (version: string) =>
+    project({
+      'package.json': JSON.stringify(
+        { name: 'app', dependencies: { '@urql/exchange-graphcache': `^${version}` } },
+        null,
+        2,
+      ),
+      'node_modules/@urql/exchange-graphcache/package.json': JSON.stringify({
+        name: '@urql/exchange-graphcache',
+        version,
+      }),
+    });
 
   it('warns at the dependency when the installed Graphcache predates possibleTypes', () => {
     const root = installed('7.2.0');
     const diagnostic = graphcacheVersionDiagnostic(root)!;
-    expect(diagnostic).toMatchObject({ severity: 'warning', code: 'TACTIQL1250', file: join(root, 'package.json'), line: 4, column: 5 });
+    expect(diagnostic).toMatchObject({
+      severity: 'warning',
+      code: 'TACTIQL1250',
+      file: join(root, 'package.json'),
+      line: 4,
+      column: 5,
+    });
     expect(diagnostic.message).toMatch(/7\.2\.0 is installed, which ignores the generated possibleTypes/);
     const text = readFileSync(join(root, 'package.json'), 'utf8');
     expect(text.slice(diagnostic.start, diagnostic.end)).toBe('"@urql/exchange-graphcache"');
@@ -295,11 +353,13 @@ describe('keys whose every field is an enum or a Boolean', () => {
   `);
 
   it('get a note each with how many objects the key tells apart, and the null to write', () => {
-    expect(finiteKeysNotes(schema, {
-      ReactionGroup: ['content'],
-      Plan: ['tier'],
-      Seat: ['taken'],
-    })).toEqual([
+    expect(
+      finiteKeysNotes(schema, {
+        ReactionGroup: ['content'],
+        Plan: ['tier'],
+        Seat: ['taken'],
+      }),
+    ).toEqual([
       'Plan is keyed by tier alone, an enum of 2 values: the cache can hold at most 2 Plan objects. If there is one per object that holds it, ' +
         'set keys: { Plan: null }.',
       'ReactionGroup is keyed by content alone, an enum of 8 values: the cache can hold at most 8 ReactionGroup objects. If there is one ' +
@@ -313,6 +373,8 @@ describe('keys whose every field is an enum or a Boolean', () => {
   });
 
   it('say nothing of a key with any other field, of null, or of no entry', () => {
-    expect(finiteKeysNotes(schema, { ReactionGroup: ['content', 'createdAt'], Seat: ['taken', 'row'], Plan: null })).toEqual([]);
+    expect(
+      finiteKeysNotes(schema, { ReactionGroup: ['content', 'createdAt'], Seat: ['taken', 'row'], Plan: null }),
+    ).toEqual([]);
   });
 });

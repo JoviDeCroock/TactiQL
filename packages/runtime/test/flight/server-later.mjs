@@ -26,7 +26,11 @@ if (process.argv.includes('frozen')) {
 
 /** A server component under <Later>: it reads the part's fields of the objects api.fetch gave. */
 function Comments({ todo }) {
-  return createElement('ul', null, ...todo.comments.map((comment) => createElement('li', { key: comment.id }, comment.body)));
+  return createElement(
+    'ul',
+    null,
+    ...todo.comments.map((comment) => createElement('li', { key: comment.id }, comment.body)),
+  );
 }
 
 async function Page() {
@@ -41,14 +45,26 @@ async function Page() {
     createElement(Later, {
       pending: createElement('p', null, 'Loading comments…'),
       fallback: createElement('p', null, 'Could not load the comments.'),
-      $parts: [{ label: 'TodoPage_Comments', of: data.todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }],
+      $parts: [
+        {
+          label: 'TodoPage_Comments',
+          of: data.todo,
+          has: [
+            ['comments', '*', 'body'],
+            ['comments', '*', 'id'],
+          ],
+        },
+      ],
       children: createElement(Comments, { todo: data.todo }),
     }),
     createElement(LiveComments, { id: 't1' }),
   );
 }
 
-const manifest = new Proxy({}, { get: (_, id) => ({ id: String(id).split('#')[0], chunks: [], name: String(id).split('#')[1] }) });
+const manifest = new Proxy(
+  {},
+  { get: (_, id) => ({ id: String(id).split('#')[0], chunks: [], name: String(id).split('#')[1] }) },
+);
 let released = false;
 /** The pieces of the flush React is writing. */
 let pieces = [];

@@ -11,7 +11,11 @@ import { createServer, until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -40,10 +44,11 @@ const todos: CompiledDefinition = {
 /** The value of a signal, re-rendering when it changes. */
 function useValue<T>(source: ReadonlySignal<T>): T {
   return useSyncExternalStore(
-    (changed) => effect(() => {
-      void source.value;
-      changed();
-    }),
+    (changed) =>
+      effect(() => {
+        void source.value;
+        changed();
+      }),
     () => source.peek(),
   );
 }
@@ -69,7 +74,7 @@ it('renders a live query in a React component under StrictMode with one request'
   await act(() => root.unmount());
 });
 
-it('runs again when a signal only a variable reads changes, the data on screen meanwhile, stale (a reader\'s condition)', async () => {
+it("runs again when a signal only a variable reads changes, the data on screen meanwhile, stale (a reader's condition)", async () => {
   const { isStale } = await import('../src/signals.ts');
   const server = createServer();
   const details = signal(false);
@@ -80,7 +85,8 @@ it('runs again when a signal only a variable reads changes, the data on screen m
       ...todos.artifact,
       name: 'state_guardedQuery',
       id: 'state_guardedQuery',
-      document: 'query state_guardedQuery($limit: Int, $details: Boolean!) { todos_1: todos(limit: $limit) { __typename id text @include(if: $details) } }',
+      document:
+        'query state_guardedQuery($limit: Int, $details: Boolean!) { todos_1: todos(limit: $limit) { __typename id text @include(if: $details) } }',
       guards: ['details'],
     },
     variables: (limit) => [{ limit, details: details.value }, limit],
@@ -90,7 +96,7 @@ it('runs again when a signal only a variable reads changes, the data on screen m
   function List() {
     const data = useValue(list.data) as Todo[] | undefined;
     const loading = useValue(list.loading);
-    const text = data ? data.map((todo) => (details.peek() ? todo.text ?? '?' : todo.id)).join(' ') : 'Loading';
+    const text = data ? data.map((todo) => (details.peek() ? (todo.text ?? '?') : todo.id)).join(' ') : 'Loading';
     shown.push(`${text}${loading ? ' (loading)' : ''}${isStale(list) ? ' (stale)' : ''}`);
     return h('p', null, text);
   }
@@ -103,6 +109,9 @@ it('runs again when a signal only a variable reads changes, the data on screen m
   await until(() => expect(shown.at(-1)).toBe('t1 t2'));
   // While the new answer loads, the old data stays: the field it lacks reads undefined.
   expect(shown).toContain('? ? (loading) (stale)');
-  expect(server.requests.map((request) => request.variables)).toEqual([{ limit: 2, details: false }, { limit: 2, details: true }]);
+  expect(server.requests.map((request) => request.variables)).toEqual([
+    { limit: 2, details: false },
+    { limit: 2, details: true },
+  ]);
   await act(() => root.unmount());
 });

@@ -48,7 +48,8 @@ function project(parent: string, schema: Record<string, string>): string {
   const root = realpathSync(mkdtempSync(join(parent, 'schema-at-')));
   copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
   mkdirSync(join(root, 'src'));
-  for (const name of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts', 'runtime.d.ts', 'signals.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
+  for (const name of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts', 'runtime.d.ts', 'signals.d.ts'])
+    copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
   writeFileSync(join(root, 'src', 'reads.tsx'), READS);
   for (const [name, text] of Object.entries(schema)) writeFileSync(join(root, name), text);
   return root;
@@ -61,7 +62,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the schema definition of a f
   beforeAll(async () => {
     mkdirSync(scratch, { recursive: true });
     const sdlRoot = project(scratch, { 'schema.graphql': BASE, 'extra.graphql': EXTRA });
-    const jsonRoot = project(scratch, { 'schema.json': JSON.stringify(introspectionFromSchema(buildSchema(`${BASE}\n${EXTRA}`))) });
+    const jsonRoot = project(scratch, {
+      'schema.json': JSON.stringify(introspectionFromSchema(buildSchema(`${BASE}\n${EXTRA}`))),
+    });
     roots = [sdlRoot, jsonRoot];
     const sdlConfig = resolveConfig({ root: sdlRoot, schema: ['schema.graphql', 'extra.graphql'], backend });
     const jsonConfig = resolveConfig({ root: jsonRoot, schema: 'schema.json', backend });
@@ -87,15 +90,43 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the schema definition of a f
     const [root] = roots as [string];
     const reads = join(root, 'src', 'reads.tsx');
     const text = schemaAt(sdl, reads, at(root, 'src/reads.tsx', 'todo.text', 5))!;
-    expect(text).toEqual([{ coordinate: 'Todo.text', file: join(root, 'schema.graphql'), start: BASE.indexOf('text: String'), end: BASE.indexOf('text: String') + 4, line: 8, column: 3, description: 'What the todo says.' }]);
+    expect(text).toEqual([
+      {
+        coordinate: 'Todo.text',
+        file: join(root, 'schema.graphql'),
+        start: BASE.indexOf('text: String'),
+        end: BASE.indexOf('text: String') + 4,
+        line: 8,
+        column: 3,
+        description: 'What the todo says.',
+      },
+    ]);
     expect(schemaAt(sdl, reads, at(root, 'src/reads.tsx', 'todo.title', 5))).toEqual([
-      { coordinate: 'Todo.title', file: join(root, 'schema.graphql'), start: BASE.indexOf('title:'), end: BASE.indexOf('title:') + 5, line: 9, column: 3, deprecated: 'Use `text`.' },
+      {
+        coordinate: 'Todo.title',
+        file: join(root, 'schema.graphql'),
+        start: BASE.indexOf('title:'),
+        end: BASE.indexOf('title:') + 5,
+        line: 9,
+        column: 3,
+        deprecated: 'Use `text`.',
+      },
     ]);
     // A field of `extend type Todo`: in extra.graphql, at its line there.
-    const label = { coordinate: 'Todo.label', file: join(root, 'extra.graphql'), start: EXTRA.indexOf('label:'), end: EXTRA.indexOf('label:') + 5, line: 4, column: 3, description: 'Added by an extension.' };
+    const label = {
+      coordinate: 'Todo.label',
+      file: join(root, 'extra.graphql'),
+      start: EXTRA.indexOf('label:'),
+      end: EXTRA.indexOf('label:') + 5,
+      line: 4,
+      column: 3,
+      description: 'Added by an extension.',
+    };
     expect(schemaAt(sdl, reads, at(root, 'src/reads.tsx', 'todo.label', 5))).toEqual([label]);
     // From the generated module's member, the same.
-    expect(schemaAt(sdl, join(root, 'src', 'graphql.ts'), at(root, 'src/graphql.ts', '  readonly label', 11))).toEqual([label]);
+    expect(schemaAt(sdl, join(root, 'src', 'graphql.ts'), at(root, 'src/graphql.ts', '  readonly label', 11))).toEqual([
+      label,
+    ]);
     // Code that reads nothing.
     expect(schemaAt(sdl, reads, at(root, 'src/reads.tsx', 'function Row'))).toBeUndefined();
     expect([...sdl.textReads().unattributed.keys()]).toEqual([]);
@@ -104,7 +135,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the schema definition of a f
   it('names the introspection result without a range: no line of it is the field', () => {
     const root = roots[1]!;
     expect(schemaAt(introspected, join(root, 'src', 'reads.tsx'), at(root, 'src/reads.tsx', 'todo.label', 5))).toEqual([
-      { coordinate: 'Todo.label', file: join(root, 'schema.json'), introspection: true, description: 'Added by an extension.' },
+      {
+        coordinate: 'Todo.label',
+        file: join(root, 'schema.json'),
+        introspection: true,
+        description: 'Added by an extension.',
+      },
     ]);
   });
 });

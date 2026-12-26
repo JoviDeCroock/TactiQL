@@ -26,7 +26,8 @@ export function depsProject(name: string): string {
   const runtime = join(here, '..', '..', 'runtime', 'node_modules');
   mkdirSync(join(root, 'node_modules', '@types'), { recursive: true });
   for (const dependency of ['react', 'react-dom', '@types/react']) {
-    if (existsSync(join(runtime, dependency))) symlinkSync(join(runtime, dependency), join(root, 'node_modules', dependency), 'dir');
+    if (existsSync(join(runtime, dependency)))
+      symlinkSync(join(runtime, dependency), join(root, 'node_modules', dependency), 'dir');
   }
   return root;
 }
@@ -35,7 +36,8 @@ export function depsProject(name: string): string {
 export function documentsSent(sent: readonly string[]): Record<Operation, string> {
   const documents = { viewer: '', provider: '', todos: '' };
   for (const document of sent) {
-    for (const [operation, text] of Object.entries(documentsIn(document))) if (text) documents[operation as Operation] = text;
+    for (const [operation, text] of Object.entries(documentsIn(document)))
+      if (text) documents[operation as Operation] = text;
   }
   return documents;
 }
@@ -73,12 +75,42 @@ function edit(file: string, from: string, to: string): (root: string) => void {
 
 /** Edits of files that no read names, each changing one document. */
 export const typeSteps: Step[] = [
-  { name: 'the constant a definition reader uses as a key', apply: edit('selector.ts', "'name'", "'email'"), operation: 'viewer', has: /\bemail\b/ },
-  { name: 'the constant a context reader uses as a key', apply: edit('field.ts', "'name'", "'handle'"), operation: 'provider', has: /\bhandle\b/ },
-  { name: 'the interface a helper takes gains a member', apply: edit('shown.ts', 'name: string;', 'name: string;\n  handle: string;'), operation: 'viewer', has: /\bhandle\b/ },
-  { name: 'a Pick<> alias in another module is widened', apply: edit('row.ts', "'id' | 'text'", "'id' | 'text' | 'done'"), operation: 'todos', has: /\bdone\b/ },
-  { name: 'a re-exported constant argument changes', apply: edit('constants.ts', 'PAGE = 2', 'PAGE = 3'), operation: 'todos', has: /first: 3/ },
-  { name: 'a union of field names narrowed by a condition is widened', apply: edit('mode.ts', "'note'", "'note' | 'due'"), operation: 'todos', has: /\bdue\b/ },
+  {
+    name: 'the constant a definition reader uses as a key',
+    apply: edit('selector.ts', "'name'", "'email'"),
+    operation: 'viewer',
+    has: /\bemail\b/,
+  },
+  {
+    name: 'the constant a context reader uses as a key',
+    apply: edit('field.ts', "'name'", "'handle'"),
+    operation: 'provider',
+    has: /\bhandle\b/,
+  },
+  {
+    name: 'the interface a helper takes gains a member',
+    apply: edit('shown.ts', 'name: string;', 'name: string;\n  handle: string;'),
+    operation: 'viewer',
+    has: /\bhandle\b/,
+  },
+  {
+    name: 'a Pick<> alias in another module is widened',
+    apply: edit('row.ts', "'id' | 'text'", "'id' | 'text' | 'done'"),
+    operation: 'todos',
+    has: /\bdone\b/,
+  },
+  {
+    name: 'a re-exported constant argument changes',
+    apply: edit('constants.ts', 'PAGE = 2', 'PAGE = 3'),
+    operation: 'todos',
+    has: /first: 3/,
+  },
+  {
+    name: 'a union of field names narrowed by a condition is widened',
+    apply: edit('mode.ts', "'note'", "'note' | 'due'"),
+    operation: 'todos',
+    has: /\bdue\b/,
+  },
 ];
 
 const definitionReader = `import type { Client } from '@urql/core';
@@ -100,11 +132,37 @@ export function Avatar() {
 
 /** Modules nothing imports appear in the project, are renamed, and leave it. */
 export const membershipSteps: Step[] = [
-  { name: 'a new module reads the definition', apply: (root) => writeFileSync(join(root, 'src', 'avatar.ts'), definitionReader), operation: 'viewer', has: /\bavatar\b/ },
-  { name: 'a new module reads the context', apply: (root) => writeFileSync(join(root, 'src', 'avatar-context.tsx'), contextReader), operation: 'provider', has: /\bavatar\b/ },
-  { name: 'the definition reader is renamed', apply: (root) => renameSync(join(root, 'src', 'avatar.ts'), join(root, 'src', 'avatar-renamed.ts')), operation: 'viewer', has: /\bavatar\b/, same: true },
-  { name: 'the definition reader leaves the project', apply: (root) => rmSync(join(root, 'src', 'avatar-renamed.ts')), operation: 'viewer', lacks: /\bavatar\b/ },
-  { name: 'the context reader leaves the project', apply: (root) => rmSync(join(root, 'src', 'avatar-context.tsx')), operation: 'provider', lacks: /\bavatar\b/ },
+  {
+    name: 'a new module reads the definition',
+    apply: (root) => writeFileSync(join(root, 'src', 'avatar.ts'), definitionReader),
+    operation: 'viewer',
+    has: /\bavatar\b/,
+  },
+  {
+    name: 'a new module reads the context',
+    apply: (root) => writeFileSync(join(root, 'src', 'avatar-context.tsx'), contextReader),
+    operation: 'provider',
+    has: /\bavatar\b/,
+  },
+  {
+    name: 'the definition reader is renamed',
+    apply: (root) => renameSync(join(root, 'src', 'avatar.ts'), join(root, 'src', 'avatar-renamed.ts')),
+    operation: 'viewer',
+    has: /\bavatar\b/,
+    same: true,
+  },
+  {
+    name: 'the definition reader leaves the project',
+    apply: (root) => rmSync(join(root, 'src', 'avatar-renamed.ts')),
+    operation: 'viewer',
+    lacks: /\bavatar\b/,
+  },
+  {
+    name: 'the context reader leaves the project',
+    apply: (root) => rmSync(join(root, 'src', 'avatar-context.tsx')),
+    operation: 'provider',
+    lacks: /\bavatar\b/,
+  },
 ];
 
 /** Whether a document is what a step expects. */

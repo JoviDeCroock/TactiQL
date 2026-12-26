@@ -18,13 +18,18 @@ describe('the plan of the CI shards', () => {
     for (const file of files) {
       const units = plan.filter((shard) => shard.has(file)).map((shard) => shard.get(file));
       const of = units[0]?.of ?? 1;
-      expect(units.map((part) => part?.part ?? 0).sort((a, b) => a - b), file).toEqual(Array.from({ length: of }, (_, part) => part));
+      expect(
+        units.map((part) => part?.part ?? 0).sort((a, b) => a - b),
+        file,
+      ).toEqual(Array.from({ length: of }, (_, part) => part));
       for (const part of units) expect(part?.of ?? 1, file).toBe(of);
     }
   });
 
   it('cuts a slow file, not one with a single piece or a quick one', () => {
-    const cut = new Set(planOf(files, 7, 2, times).flatMap((shard) => [...shard].flatMap(([file, part]) => (part ? [file] : []))));
+    const cut = new Set(
+      planOf(files, 7, 2, times).flatMap((shard) => [...shard].flatMap(([file, part]) => (part ? [file] : []))),
+    );
     expect([...cut].sort()).toEqual(['many.test.ts', 'slow.test.ts', 'uncut.test.ts']);
   });
 
@@ -36,8 +41,15 @@ describe('the plan of the CI shards', () => {
   });
 
   it('spreads the pieces that have no time of their own evenly', () => {
-    const parts = partsOf(['long', ...Array.from({ length: 60 }, (_, index) => `quick ${index}`)], 2, times['many.test.ts']);
-    expect(parts.map(({ cost, items }) => [cost, items.length])).toEqual([[50, 11], [50, 50]]);
+    const parts = partsOf(
+      ['long', ...Array.from({ length: 60 }, (_, index) => `quick ${index}`)],
+      2,
+      times['many.test.ts'],
+    );
+    expect(parts.map(({ cost, items }) => [cost, items.length])).toEqual([
+      [50, 11],
+      [50, 50],
+    ]);
   });
 
   it('is the same in every shard, whatever order the files are found in', () => {
@@ -48,8 +60,14 @@ describe('the plan of the CI shards', () => {
 
 describe('what pnpm test:changed runs', () => {
   it('runs the quickest tests that fit, and those the change edits, and names the others', () => {
-    expect(quickOf(files, 90, new Set(), times)).toEqual({ run: ['quick.test.ts', 'new.test.ts', 'uncut.test.ts'], left: ['many.test.ts', 'slow.test.ts', 'one-piece.test.ts'] });
-    expect(quickOf(files, 90, new Set(['slow.test.ts']), times)).toEqual({ run: ['quick.test.ts', 'new.test.ts', 'uncut.test.ts', 'slow.test.ts'], left: ['many.test.ts', 'one-piece.test.ts'] });
+    expect(quickOf(files, 90, new Set(), times)).toEqual({
+      run: ['quick.test.ts', 'new.test.ts', 'uncut.test.ts'],
+      left: ['many.test.ts', 'slow.test.ts', 'one-piece.test.ts'],
+    });
+    expect(quickOf(files, 90, new Set(['slow.test.ts']), times)).toEqual({
+      run: ['quick.test.ts', 'new.test.ts', 'uncut.test.ts', 'slow.test.ts'],
+      left: ['many.test.ts', 'one-piece.test.ts'],
+    });
     expect(quickOf(files, 1_000, new Set(), times).left).toEqual([]);
   });
 });

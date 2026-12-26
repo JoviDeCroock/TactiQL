@@ -9,7 +9,11 @@ import { sessionScenarios, type SessionReader } from './session.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -23,10 +27,11 @@ const reader: SessionReader = {
     const shown = computed(render);
     function Reader() {
       const text = useSyncExternalStore(
-        (changed) => effect(() => {
-          void shown.value;
-          changed();
-        }),
+        (changed) =>
+          effect(() => {
+            void shown.value;
+            changed();
+          }),
         () => shown.peek(),
       );
       seen.push(text);
@@ -38,7 +43,9 @@ const reader: SessionReader = {
     return {
       seen,
       text: () => container.textContent ?? '',
-      unmount: async () => { await act(() => root.unmount()); },
+      unmount: async () => {
+        await act(() => root.unmount());
+      },
     };
   },
   async mountEffect(setup) {
@@ -55,7 +62,9 @@ const reader: SessionReader = {
     return {
       seen,
       text: () => container.textContent ?? '',
-      unmount: async () => { await act(() => root.unmount()); },
+      unmount: async () => {
+        await act(() => root.unmount());
+      },
     };
   },
   async change(update) {

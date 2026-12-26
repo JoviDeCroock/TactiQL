@@ -52,23 +52,43 @@ mutation.deleteTodo({ id }, { remove: { __typename: 'Board', name: 'b' } });
 mutation.deleteTodo({ id }, { remove: { __typename: 'Nope', id } });
 `;
 
-it('takes query data, or a typename and key fields as a literal, in remove and remove: { from, value }; refuses a field that is no key', () => {
-  rmSync(scratch, { recursive: true, force: true });
-  mkdirSync(scratch, { recursive: true });
-  const code = generateSchemaModule(SchemaModel.fromSDL(SDL), { runtime: '@tactiql/runtime/react', keys: { User: ['login'], Board: null } });
-  expect(code).toContain(`type $Ref = $EntityRef<$Typename>\n  | { readonly __typename: 'Todo'; readonly id: string }\n  | { readonly __typename: 'User'; readonly login: string };`);
-  writeFileSync(join(scratch, 'graphql.ts'), code);
-  writeFileSync(join(scratch, 'check.ts'), CHECK);
-  const path = (file: string) => [relative(scratch, join(runtime, file)).replaceAll('\\', '/')];
-  writeFileSync(join(scratch, 'tsconfig.json'), JSON.stringify({
-    compilerOptions: {
-      strict: true, target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx',
-      noEmit: true, skipLibCheck: true, types: [], allowImportingTsExtensions: true,
-      paths: { '@tactiql/runtime': path('index.ts'), '@tactiql/runtime/react': path('react.ts') },
-    },
-    include: ['check.ts', 'graphql.ts'],
-  }));
-  const output = tscDiagnostics(scratch, ['-p', join(scratch, 'tsconfig.json')]);
-  // Ours only: the runtime's sources are checked by its own build.
-  expect(output.split('\n').filter((line) => /^(check|graphql)\.ts\(/.test(line))).toEqual([]);
-}, compileLimit(15));
+it(
+  'takes query data, or a typename and key fields as a literal, in remove and remove: { from, value }; refuses a field that is no key',
+  () => {
+    rmSync(scratch, { recursive: true, force: true });
+    mkdirSync(scratch, { recursive: true });
+    const code = generateSchemaModule(SchemaModel.fromSDL(SDL), {
+      runtime: '@tactiql/runtime/react',
+      keys: { User: ['login'], Board: null },
+    });
+    expect(code).toContain(
+      `type $Ref = $EntityRef<$Typename>\n  | { readonly __typename: 'Todo'; readonly id: string }\n  | { readonly __typename: 'User'; readonly login: string };`,
+    );
+    writeFileSync(join(scratch, 'graphql.ts'), code);
+    writeFileSync(join(scratch, 'check.ts'), CHECK);
+    const path = (file: string) => [relative(scratch, join(runtime, file)).replaceAll('\\', '/')];
+    writeFileSync(
+      join(scratch, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          target: 'es2023',
+          lib: ['es2023', 'dom'],
+          module: 'esnext',
+          moduleResolution: 'bundler',
+          jsx: 'react-jsx',
+          noEmit: true,
+          skipLibCheck: true,
+          types: [],
+          allowImportingTsExtensions: true,
+          paths: { '@tactiql/runtime': path('index.ts'), '@tactiql/runtime/react': path('react.ts') },
+        },
+        include: ['check.ts', 'graphql.ts'],
+      }),
+    );
+    const output = tscDiagnostics(scratch, ['-p', join(scratch, 'tsconfig.json')]);
+    // Ours only: the runtime's sources are checked by its own build.
+    expect(output.split('\n').filter((line) => /^(check|graphql)\.ts\(/.test(line))).toEqual([]);
+  },
+  compileLimit(15),
+);

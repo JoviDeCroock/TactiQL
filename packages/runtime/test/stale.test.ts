@@ -18,7 +18,10 @@ function client(): Client {
   return new Client({
     url: 'http://localhost/graphql',
     exchanges: [cacheExchange, fetchExchange],
-    fetch: async () => new Response(JSON.stringify({ data: { todo: { text: 'x' } } }), { headers: { 'content-type': 'application/json' } }),
+    fetch: async () =>
+      new Response(JSON.stringify({ data: { todo: { text: 'x' } } }), {
+        headers: { 'content-type': 'application/json' },
+      }),
   });
 }
 

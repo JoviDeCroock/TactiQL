@@ -17,7 +17,15 @@ import { calledFor } from './called-for.ts';
 import { derivedFeeds } from './derived-feeds.ts';
 import { listsAndReaders } from './lists-and-readers.ts';
 import { parentRefreshes } from './parent-refreshes.ts';
-import { type Comment, type Connection, issueQuery, listPages, listParent, mirrorNested, pagesQuery } from './server.ts';
+import {
+  type Comment,
+  type Connection,
+  issueQuery,
+  listPages,
+  listParent,
+  mirrorNested,
+  pagesQuery,
+} from './server.ts';
 
 /**
  * The nested feeds' scenarios; `previous` runs them again as `{ previous }` feeds over the
@@ -43,14 +51,39 @@ function createNestedSuite(view: View, forward: Bindings, direction: 'next' | 'p
   /** The request log's reason for a page `loadMore()` (`loadPrevious()`) asked for. */
   const pageReason = mirrored ? '(page: previous)' : '(page)';
   /** A path in a page's data as errors name it (field names): the mirrored list's are `history` and `tail`, its items in list order. */
-  const pathOf = (path: readonly (string | number)[], items = 2) => (mirrored
-    ? path.map((step, index) => (step === 'comments' ? 'history' : step === 'list' ? 'tail' : typeof step === 'number' ? (path[index - 1] === 'list' ? step : items - 1 - step) : step))
-    : path);
-  const it = (direction === 'next' ? vitestIt : (name: string, fn: () => unknown, timeout?: number) => vitestIt(`${name} (a { previous } feed)`, fn as () => Promise<void>, timeout)) as typeof vitestIt;
+  const pathOf = (path: readonly (string | number)[], items = 2) =>
+    mirrored
+      ? path.map((step, index) =>
+          step === 'comments'
+            ? 'history'
+            : step === 'list'
+              ? 'tail'
+              : typeof step === 'number'
+                ? path[index - 1] === 'list'
+                  ? step
+                  : items - 1 - step
+                : step,
+        )
+      : path;
+  const it = (
+    direction === 'next'
+      ? vitestIt
+      : (name: string, fn: () => unknown, timeout?: number) =>
+          vitestIt(`${name} (a { previous } feed)`, fn as () => Promise<void>, timeout)
+  ) as typeof vitestIt;
   const { h, Suspense, Boundary } = view;
-  const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object, options?: object) => { issue: Record<string, unknown> };
+  const startQuery = bindings.startQuery as (
+    artifact: OperationArtifact,
+    variables?: object,
+    options?: object,
+  ) => { issue: Record<string, unknown> };
   const startPages = bindings.startPages as (...args: unknown[]) => Pages<unknown>;
-  const startMutation = bindings.startMutation as () => (artifact: OperationArtifact, field: string, variables: object, options?: object) => Promise<unknown>;
+  const startMutation = bindings.startMutation as () => (
+    artifact: OperationArtifact,
+    field: string,
+    variables: object,
+    options?: object,
+  ) => Promise<unknown>;
   const { refetch } = bindings;
 
   let fallbacks = 0;
@@ -74,7 +107,11 @@ function createNestedSuite(view: View, forward: Bindings, direction: 'next' | 'p
     seen.feed = feed;
     const ids = (feed.pages as Connection[]).flatMap((page) => page.edges).map((edge) => edge.node.body);
     seen.renders.push(ids);
-    return h('p', null, `${ids.join(',')}${feed.hasMore ? ' +' : ''}${feed.loading ? ' …' : ''}${feed.error ? ' !' : ''}`);
+    return h(
+      'p',
+      null,
+      `${ids.join(',')}${feed.hasMore ? ' +' : ''}${feed.loading ? ' …' : ''}${feed.error ? ' !' : ''}`,
+    );
   }
 
   function Issue({ id, pages }: { id: string; pages?: OperationArtifact }) {
@@ -109,7 +146,10 @@ function createNestedSuite(view: View, forward: Bindings, direction: 'next' | 'p
     holdFailures(1000);
   });
 
-  const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+  const caches = [
+    ['document cache', () => cacheExchange],
+    ['Graphcache', () => graphcache()],
+  ] as const;
 
   /** Every render showed a list without an item twice, which is a prefix of one of the lists given. */
   const consistentRenders = (...lists: string[][]) => {
@@ -120,10 +160,32 @@ function createNestedSuite(view: View, forward: Bindings, direction: 'next' | 'p
   };
   const strictApp = (client: Client, child: unknown) => h(view.StrictMode, null, app(client, child));
   return {
-    view, bindings, mirrored, asked, pageReason, pathOf, it, h, startQuery, startPages, startMutation, refetch, app,
-    seen, Comments, Issue, ListIssue, caches, consistentRenders, strictApp,
-    get fallbacks() { return fallbacks; },
-    set fallbacks(value) { fallbacks = value; },
+    view,
+    bindings,
+    mirrored,
+    asked,
+    pageReason,
+    pathOf,
+    it,
+    h,
+    startQuery,
+    startPages,
+    startMutation,
+    refetch,
+    app,
+    seen,
+    Comments,
+    Issue,
+    ListIssue,
+    caches,
+    consistentRenders,
+    strictApp,
+    get fallbacks() {
+      return fallbacks;
+    },
+    set fallbacks(value) {
+      fallbacks = value;
+    },
   };
 }
 

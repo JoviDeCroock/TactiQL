@@ -46,17 +46,25 @@ const schema = buildSchema(SDL);
 
 /** What the server knows: todo `n` has text `todo n`, an author `user n`, `first` comments, a note in the locale asked. */
 export function rootValue() {
-  const user = (n: string) => ({ id: `u${n}`, name: `user ${n}`, avatar: ({ size }: { size: number }) => `avatar-${size}` });
+  const user = (n: string) => ({
+    id: `u${n}`,
+    name: `user ${n}`,
+    avatar: ({ size }: { size: number }) => `avatar-${size}`,
+  });
   const todo = (id: string) => ({
     id,
     text: `todo ${id}`,
     done: id === '2',
     tags: ['a', 'b'],
     author: user(id),
-    comments: ({ first }: { first?: number | null }) => Array.from({ length: first ?? 2 }, (_, index) => ({ id: `c${index}`, body: `comment ${index}` })),
+    comments: ({ first }: { first?: number | null }) =>
+      Array.from({ length: first ?? 2 }, (_, index) => ({ id: `c${index}`, body: `comment ${index}` })),
     note: ({ locale }: { locale?: string | null }) => `note ${locale ?? ''}`,
   });
-  return { todo: ({ id }: { id: string }) => todo(id), todos: ({ limit }: { limit?: number | null }) => ['1', '2', '3'].slice(0, limit ?? 3).map(todo) };
+  return {
+    todo: ({ id }: { id: string }) => todo(id),
+    todos: ({ limit }: { limit?: number | null }) => ['1', '2', '3'].slice(0, limit ?? 3).map(todo),
+  };
 }
 
 /** The project's client: urql over `fetch` of the server below; the cache exchange given, or urql's document cache. */
@@ -100,8 +108,16 @@ export async function project(name: string, backend: BackendName, files: Record<
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'schema.graphql'), SDL);
   writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig('preact'));
-  for (const [file, text] of Object.entries({ 'client.ts': CLIENT, ...files })) writeFileSync(join(root, 'src', file), text);
-  const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@tactiql/runtime/preact', signals: true, keyFields: false });
+  for (const [file, text] of Object.entries({ 'client.ts': CLIENT, ...files }))
+    writeFileSync(join(root, 'src', file), text);
+  const config = resolveConfig({
+    root,
+    schema: 'schema.graphql',
+    backend,
+    runtime: '@tactiql/runtime/preact',
+    signals: true,
+    keyFields: false,
+  });
   const compiler = await Compiler.create(config);
   const sent: Sent[] = [];
   const value = rootValue();
@@ -117,25 +133,45 @@ export async function project(name: string, backend: BackendName, files: Record<
       writeFileSync(join(out, 'tsconfig.json'), fixtureTsconfig('preact'));
       for (const file of ['graphql.ts', 'client.ts', ...Object.keys(files)]) {
         const path = join(root, 'src', file);
-        const result = file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: options.verify });
+        const result =
+          file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: options.verify });
         const errors = result?.diagnostics.filter((diagnostic) => diagnostic.severity === 'error') ?? [];
-        if (errors.length) throw new Error(errors.map((diagnostic) => `${file}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`).join('\n'));
+        if (errors.length)
+          throw new Error(
+            errors
+              .map(
+                (diagnostic) =>
+                  `${file}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`,
+              )
+              .join('\n'),
+          );
         const code = result?.code ?? readFileSync(path, 'utf8');
         // The runtime as this package's sources: the same modules this test imports.
-        const resolved = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
-        writeFileSync(join(out, 'src', file), (file.endsWith('.tsx') ? '/** @jsxImportSource preact */\n' : '') + resolved);
+        const resolved = code.replace(
+          /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
+          (_match, quote: string, entry: string | undefined) =>
+            `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
+        );
+        writeFileSync(
+          join(out, 'src', file),
+          (file.endsWith('.tsx') ? '/** @jsxImportSource preact */\n' : '') + resolved,
+        );
       }
       const g = globalThis as unknown as { __tactiqlExchange?: unknown; __tactiqlFetch: typeof fetch };
       g.__tactiqlExchange = options.exchange;
       g.__tactiqlFetch = async (_url, init) => {
-        const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
+        const body = JSON.parse(String(init?.body)) as {
+          query: string;
+          operationName: string;
+          variables?: Record<string, unknown>;
+        };
         sent.push({ operation: body.operationName, variables: body.variables ?? {} });
         await new Promise((resolve) => setTimeout(resolve, 10));
         const result = await graphql({ schema, source: body.query, variableValues: body.variables, rootValue: value });
         return new Response(JSON.stringify(result), { headers: { 'content-type': 'application/json' } });
       };
       setRuntimeGuard(options.verify);
-      return { load: async <T,>(entry: string) => (await import(pathToFileURL(join(out, 'src', entry)).href)) as T };
+      return { load: async <T>(entry: string) => (await import(pathToFileURL(join(out, 'src', entry)).href)) as T };
     },
     close() {
       setRuntimeGuard(true);

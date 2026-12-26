@@ -16,7 +16,11 @@ import { createServer, quiet, until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
@@ -51,7 +55,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = framework === 'react' ? reactDOM.createRoot(container) : undefined;
-    const commit = (tree: any) => root ? root.render(tree) : preact.render(tree, container);
+    const commit = (tree: any) => (root ? root.render(tree) : preact.render(tree, container));
     clear.push(() => {
       if (root) root.unmount();
       else preact.render(null, container);
@@ -59,13 +63,24 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     });
     const text = () => container.textContent;
     const render = (client: Client, component: any, props: Record<string, unknown> = {}) =>
-      commit(jsx(bindings.Provider, { value: client },
-        jsx(bindings.QueryBoundary, { pending: jsx('p', null, 'Loading'), fallback: jsx('p', null, 'Error') },
-          jsx(Suspense, { fallback: jsx('p', null, 'Loading') }, jsx(component, props)))));
+      commit(
+        jsx(
+          bindings.Provider,
+          { value: client },
+          jsx(
+            bindings.QueryBoundary,
+            { pending: jsx('p', null, 'Loading'), fallback: jsx('p', null, 'Error') },
+            jsx(Suspense, { fallback: jsx('p', null, 'Loading') }, jsx(component, props)),
+          ),
+        ),
+      );
     return { bindings, render, text };
   }
 
-  describe.each([['document cache', (): true => true], ['Graphcache', () => graphcache()]] as const)('%s', (_cache, cache) => {
+  describe.each([
+    ['document cache', (): true => true],
+    ['Graphcache', () => graphcache()],
+  ] as const)('%s', (_cache, cache) => {
     it('uses an in-flight preload once when a network-only reader mounts', async () => {
       const { bindings, render, text } = await mount();
       const server = createServer(2);
@@ -105,10 +120,20 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       type Page = { text: string }[];
       let feed: Pages<unknown>;
       function List() {
-        feed = bindings.startPages(artifact, (offset = 0) => [{ offset }, offset],
+        feed = bindings.startPages(
+          artifact,
+          (offset = 0) => [{ offset }, offset],
           (query: unknown) => (query as { todoList: Page }).todoList,
-          (_page: unknown, offset: unknown) => offset === 0 ? 1 : null);
-        return jsx('p', null, (feed.pages as Page[]).flat().map((row) => row.text).join(','));
+          (_page: unknown, offset: unknown) => (offset === 0 ? 1 : null),
+        );
+        return jsx(
+          'p',
+          null,
+          (feed.pages as Page[])
+            .flat()
+            .map((row) => row.text)
+            .join(','),
+        );
       }
       render(client, List);
       await until(() => expect(text()).toBe('t1'));
@@ -134,7 +159,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       await until(() => expect(server.requests.length).toBeGreaterThan(1));
       render(client, List);
       // Requests end once the render without an interval is on screen, whenever that is; a poll left on never lets this end.
-      for (let last = -1; last !== server.requests.length; ) {
+      for (let last = -1; last !== server.requests.length;) {
         last = server.requests.length;
         await quiet(120);
       }
@@ -169,7 +194,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     it('updates isStale on a definition that returns a list during keepPrevious', async () => {
       const { bindings, render, text } = await mount();
       const server = createServer(2);
-      server.delay = (_number, variables) => variables.limit === limit + 1 ? 250 : 5;
+      server.delay = (_number, variables) => (variables.limit === limit + 1 ? 250 : 5);
       const client = server.client(cache());
       const limit = ++id;
       id++;
@@ -198,14 +223,15 @@ describe.each(['react', 'preact'] as const)('%s server rendering', (framework) =
       const rows = bindings.startQuery(definition, 1800, { requestPolicy: 'cache-and-network' }) as { text: string }[];
       return jsx('p', null, rows.map((row) => row.text).join(','));
     }
-    const app = (client: Client) => jsx(bindings.Provider, { value: client },
-      jsx(Suspense, { fallback: 'Loading' }, jsx(List)));
-    const makeClient = (ssr: ReturnType<typeof ssrExchange>) => new Client({
-      url: 'http://localhost/graphql',
-      exchanges: [cacheExchange, ssr, fetchExchange],
-      fetch: server.fetch,
-      preferGetMethod: false,
-    });
+    const app = (client: Client) =>
+      jsx(bindings.Provider, { value: client }, jsx(Suspense, { fallback: 'Loading' }, jsx(List)));
+    const makeClient = (ssr: ReturnType<typeof ssrExchange>) =>
+      new Client({
+        url: 'http://localhost/graphql',
+        exchanges: [cacheExchange, ssr, fetchExchange],
+        fetch: server.fetch,
+        preferGetMethod: false,
+      });
     const rendering = ssrExchange({ isClient: false });
     const source = app(makeClient(rendering));
     let markup: string;
@@ -214,7 +240,9 @@ describe.each(['react', 'preact'] as const)('%s server rendering', (framework) =
       markup = await new Promise<string>((resolve, reject) => {
         const output = new PassThrough();
         let data = '';
-        output.setEncoding('utf8').on('data', (text: string) => { data += text; });
+        output.setEncoding('utf8').on('data', (text: string) => {
+          data += text;
+        });
         output.on('end', () => resolve(data));
         output.on('error', reject);
         // No clock of its own: a render that never ends is the test's limit to catch (a deadline here
@@ -236,10 +264,17 @@ describe.each(['react', 'preact'] as const)('%s server rendering', (framework) =
     let committed = false;
     const onCommit = framework === 'react' ? react.useEffect : (await import('preact/hooks')).useEffect;
     function Commit() {
-      onCommit(() => { committed = true; }, []);
+      onCommit(() => {
+        committed = true;
+      }, []);
       return null;
     }
-    const tree = jsx(framework === 'react' ? react.Fragment : preact.Fragment, null, app(makeClient(restored)), jsx(Commit));
+    const tree = jsx(
+      framework === 'react' ? react.Fragment : preact.Fragment,
+      null,
+      app(makeClient(restored)),
+      jsx(Commit),
+    );
     const root = framework === 'react' ? reactDOM.hydrateRoot(element, tree) : undefined;
     if (!root) preact.hydrate(tree, element);
     clear.push(() => {

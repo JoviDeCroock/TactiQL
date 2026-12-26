@@ -59,12 +59,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a patch that writes a list o
     root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-list-patches-')));
     mkdirSync(join(root, 'src'));
     writeFileSync(join(root, 'schema.graphql'), SDL);
-    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-      compilerOptions: {
-        target: 'es2023', module: 'esnext', jsx: 'preserve', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [],
-      },
-      include: ['src'],
-    }));
+    writeFileSync(
+      join(root, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          target: 'es2023',
+          module: 'esnext',
+          jsx: 'preserve',
+          moduleResolution: 'bundler',
+          strict: true,
+          noEmit: true,
+          skipLibCheck: true,
+          types: [],
+        },
+        include: ['src'],
+      }),
+    );
     copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     for (const [name, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', name), text);
     const config = resolveConfig({ root, schema: 'schema.graphql', backend });

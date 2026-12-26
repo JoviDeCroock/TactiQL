@@ -67,16 +67,30 @@ export function runHere(cwd: string, args: string[], own = false): Promise<Run> 
 export async function runCaptured(cwd: string, args: string[], own: boolean): Promise<Run> {
   const out: string[] = [];
   const err: string[] = [];
-  const saved = { log: console.log, error: console.error, warn: console.warn, write: process.stdout.write, exitCode: process.exitCode, color: process.env.NO_COLOR };
+  const saved = {
+    log: console.log,
+    error: console.error,
+    warn: console.warn,
+    write: process.stdout.write,
+    exitCode: process.exitCode,
+    color: process.env.NO_COLOR,
+  };
   console.log = (...values: unknown[]) => void out.push(`${format(...values)}\n`);
   console.error = console.warn = (...values: unknown[]) => void err.push(`${format(...values)}\n`);
-  process.stdout.write = ((chunk: string | Uint8Array) => (out.push(String(chunk)), true)) as typeof process.stdout.write;
+  process.stdout.write = ((chunk: string | Uint8Array) => (
+    out.push(String(chunk)),
+    true
+  )) as typeof process.stdout.write;
   process.env.NO_COLOR = '1';
   process.exitCode = undefined;
   ownCompiler = own;
   try {
     await main([...args, '--cwd', cwd]);
-    return { status: typeof process.exitCode === 'number' ? process.exitCode : Number(process.exitCode ?? 0), stdout: out.join(''), stderr: err.join('') };
+    return {
+      status: typeof process.exitCode === 'number' ? process.exitCode : Number(process.exitCode ?? 0),
+      stdout: out.join(''),
+      stderr: err.join(''),
+    };
   } finally {
     ownCompiler = false;
     console.log = saved.log;
@@ -105,8 +119,12 @@ export function runProcess(cwd: string, args: string[]): Run {
 export function answer(args: string[], result: Run) {
   if (process.env.TACTIQL_CLI_TEST_LOG) {
     // Durations differ from run to run.
-    const steady = (text: string) => text.replace(/"durationMs": \d+/g, '"durationMs": 0').replace(/ in \d+ms/g, ' in 0ms');
-    appendFileSync(process.env.TACTIQL_CLI_TEST_LOG, `${JSON.stringify({ args, status: result.status, stdout: steady(result.stdout), stderr: steady(result.stderr) })}\n`);
+    const steady = (text: string) =>
+      text.replace(/"durationMs": \d+/g, '"durationMs": 0').replace(/ in \d+ms/g, ' in 0ms');
+    appendFileSync(
+      process.env.TACTIQL_CLI_TEST_LOG,
+      `${JSON.stringify({ args, status: result.status, stdout: steady(result.stdout), stderr: steady(result.stderr) })}\n`,
+    );
   }
   return { ...result, json: args.includes('--json') ? JSON.parse(result.stdout) : undefined };
 }
@@ -131,7 +149,10 @@ export async function tactiqlIn(cwd: string, ...args: string[]) {
 /** A copy of the project the bundler plugins are tested with, with a config; without its module with an error unless asked. */
 export function project(name: string, config: object = { schema: 'schema.graphql' }, broken = false): string {
   const root = join(scratch, name);
-  cpSync(join(here, '..', '..', 'unplugin', 'test', 'fixture'), root, { recursive: true, filter: (file) => broken || !file.endsWith('broken.ts') });
+  cpSync(join(here, '..', '..', 'unplugin', 'test', 'fixture'), root, {
+    recursive: true,
+    filter: (file) => broken || !file.endsWith('broken.ts'),
+  });
   linkRuntime(root);
   writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify(config));
   return root;

@@ -26,7 +26,9 @@ vi.mock('@tactiql/runtime/insert-html', async () => {
   return { Inserting, useInsertHTML: () => useContext(Inserting) };
 });
 // @ts-expect-error: only the mock above has it.
-const { Inserting } = (await import('@tactiql/runtime/insert-html')) as { Inserting: import('react').Context<((render: () => unknown) => void) | undefined> };
+const { Inserting } = (await import('@tactiql/runtime/insert-html')) as {
+  Inserting: import('react').Context<((render: () => unknown) => void) | undefined>;
+};
 
 /** The framework's render store and `after()`, as `@tactiql/next` gives them: set by each test's "request". */
 const framework = vi.hoisted(() => ({
@@ -47,7 +49,13 @@ vi.mock('@tactiql/runtime/request', () => ({
 
 const viewer: CompiledDefinition = {
   arity: 0,
-  artifact: { kind: 'query', name: 'Me_viewerQuery', id: 'viewer', document: 'query Me_viewerQuery { viewer { __typename id name } }', typenames: ['User'] },
+  artifact: {
+    kind: 'query',
+    name: 'Me_viewerQuery',
+    id: 'viewer',
+    document: 'query Me_viewerQuery { viewer { __typename id name } }',
+    typenames: ['User'],
+  },
   variables: () => [{}, undefined],
   read: (data) => (data as { viewer: { name: string } }).viewer,
 };
@@ -79,7 +87,11 @@ function Me() {
  * A server renders a query that failed as its Suspense fallback and leaves it to the browser
  * (React's onError gets the error), so an anonymous visitor's page holds "loading".
  */
-const page = createElement(QueryBoundary, { fallback: createElement('p', { id: 'me' }, 'not signed in') }, createElement(Suspense, { fallback: 'loading' }, createElement(Me)));
+const page = createElement(
+  QueryBoundary,
+  { fallback: createElement('p', { id: 'me' }, 'not signed in') },
+  createElement(Suspense, { fallback: 'loading' }, createElement(Me)),
+);
 
 /** Renders what `<Hydrate>` returned as the HTML pass of one request: its HTML, the scripts its inserted HTML sent, and the errors React left to the browser. */
 function htmlPass(tree: ReactNode): Promise<{ html: string; scripts: string[]; errors: string[] }> {
@@ -124,7 +136,13 @@ async function request(api: { client: import('@urql/core').Client }, kind: 'requ
 
 /** A visitor's api, made per request from their token (as `cache(async () => connect(...))` reading cookies() does). */
 const visitorApi = (fetch: typeof globalThis.fetch, token: string, flag = true) =>
-  connect({ url: 'http://localhost/api/graphql', fetch, preferGetMethod: false, fetchOptions: { headers: { authorization: `Bearer ${token}` } }, ...(flag ? { clientComponentsAsVisitor: true } : {}) });
+  connect({
+    url: 'http://localhost/api/graphql',
+    fetch,
+    preferGetMethod: false,
+    fetchOptions: { headers: { authorization: `Bearer ${token}` } },
+    ...(flag ? { clientComponentsAsVisitor: true } : {}),
+  });
 
 let fetchBefore: typeof globalThis.fetch;
 beforeEach(() => {
@@ -139,10 +157,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-
 const other: CompiledDefinition = {
   arity: 0,
-  artifact: { kind: 'query', name: 'Me_notesQuery', id: 'notes', document: 'query Me_notesQuery { viewer { __typename id name } }', typenames: ['User'] },
+  artifact: {
+    kind: 'query',
+    name: 'Me_notesQuery',
+    id: 'notes',
+    document: 'query Me_notesQuery { viewer { __typename id name } }',
+    typenames: ['User'],
+  },
   variables: () => [{}, undefined],
   read: (data) => (data as { viewer: { name: string } }).viewer,
 };
@@ -151,27 +174,46 @@ function Notes() {
   return createElement('p', { id: 'notes' }, `notes of ${me.name}`);
 }
 const boundaryOf = (child: ReactNode, id: string) =>
-  createElement(QueryBoundary, { fallback: createElement('p', { id }, 'not signed in') }, createElement(Suspense, { fallback: 'loading' }, child));
+  createElement(
+    QueryBoundary,
+    { fallback: createElement('p', { id }, 'not signed in') },
+    createElement(Suspense, { fallback: 'loading' }, child),
+  );
 
 /** `<Hydrate api>` as a server component renders it, in a request. */
-async function hydrate(api: { client: import('@urql/core').Client }, children: ReactNode, kind: 'request' | 'prerender' = 'request') {
+async function hydrate(
+  api: { client: import('@urql/core').Client },
+  children: ReactNode,
+  kind: 'request' | 'prerender' = 'request',
+) {
   framework.scope = { kind };
   const element = await Hydrate({ api, url: '/api/graphql', children });
   framework.scope = undefined;
   return element as ReactNode;
 }
 const end = () => framework.released.splice(0).forEach((release) => release());
-const everything = (out: { html: string; scripts: string[] }, element: unknown) => out.html + out.scripts.join() + JSON.stringify(element, (key, value) => (key === '_owner' || key === '_store' || typeof value === 'function' || typeof value === 'symbol' ? undefined : value));
-
+const everything = (out: { html: string; scripts: string[] }, element: unknown) =>
+  out.html +
+  out.scripts.join() +
+  JSON.stringify(element, (key, value) =>
+    key === '_owner' || key === '_store' || typeof value === 'function' || typeof value === 'symbol'
+      ? undefined
+      : value,
+  );
 
 describe('a flagged <Hydrate> inside another <Hydrate>', () => {
-  it('the page\'s flagged <Hydrate> inside a layout\'s <Hydrate> of the service api: its client components are rendered as the visitor, and nothing is said', async () => {
+  it("the page's flagged <Hydrate> inside a layout's <Hydrate> of the service api: its client components are rendered as the visitor, and nothing is said", async () => {
     const server = membersApi();
     globalThis.fetch = server.fetch as typeof fetch;
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     // The guide, "Signed-in apps": the server's own api for what is the same for everyone (a layout), the visitor's per request (the page).
-    const service = connect({ url: 'http://localhost/api/graphql', fetch: server.fetch, preferGetMethod: false, fetchOptions: { headers: { authorization: 'Bearer tok-service' } } });
+    const service = connect({
+      url: 'http://localhost/api/graphql',
+      fetch: server.fetch,
+      preferGetMethod: false,
+      fetchOptions: { headers: { authorization: 'Bearer tok-service' } },
+    });
     const visitor = visitorApi(server.fetch, 'tok-ada');
     const inner = await hydrate(visitor, page);
     expect(String((inner as unknown as { props: { visitor: string } }).props.visitor)).toMatch(/^[0-9a-f]{32}$/);
@@ -179,11 +221,14 @@ describe('a flagged <Hydrate> inside another <Hydrate>', () => {
     const out = await htmlPass(outer);
     end();
     // It went out without the visitor's token, and the note said to add the flag the page's api has.
-    expect({ html: out.html.includes('<p id="me">Ada</p>'), sent: server.requests.map((sent) => sent.authorization), said: [...warn.mock.calls, ...error.mock.calls].map((call) => String(call[0])) })
-      .toEqual({ html: true, sent: ['Bearer tok-ada'], said: [] });
+    expect({
+      html: out.html.includes('<p id="me">Ada</p>'),
+      sent: server.requests.map((sent) => sent.authorization),
+      said: [...warn.mock.calls, ...error.mock.calls].map((call) => String(call[0])),
+    }).toEqual({ html: true, sent: ['Bearer tok-ada'], said: [] });
   });
 
-  it('control: the same page without the layout\'s <Hydrate> is rendered as the visitor', async () => {
+  it("control: the same page without the layout's <Hydrate> is rendered as the visitor", async () => {
     const server = membersApi();
     const out = await request(visitorApi(server.fetch, 'tok-ada'));
     out.end();
@@ -191,11 +236,17 @@ describe('a flagged <Hydrate> inside another <Hydrate>', () => {
     expect(server.requests.map((sent) => sent.authorization)).toEqual(['Bearer tok-ada']);
   });
 
-  it('the flag on the layout\'s service api as well (what the old note led to): the page\'s components are still the visitor\'s', async () => {
+  it("the flag on the layout's service api as well (what the old note led to): the page's components are still the visitor's", async () => {
     const server = membersApi();
     globalThis.fetch = server.fetch as typeof fetch;
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const service = connect({ url: 'http://localhost/api/graphql', fetch: server.fetch, preferGetMethod: false, fetchOptions: { headers: { authorization: 'Bearer tok-service' } }, clientComponentsAsVisitor: true });
+    const service = connect({
+      url: 'http://localhost/api/graphql',
+      fetch: server.fetch,
+      preferGetMethod: false,
+      fetchOptions: { headers: { authorization: 'Bearer tok-service' } },
+      clientComponentsAsVisitor: true,
+    });
     const visitor = visitorApi(server.fetch, 'tok-ada');
     const inner = await hydrate(visitor, page);
     const outer = await hydrate(service, inner);
@@ -207,14 +258,24 @@ describe('a flagged <Hydrate> inside another <Hydrate>', () => {
 
   /** A layout with a client component of its own (Notes) and the page (Me) inside a nested Suspense boundary. */
   const layoutWith = (pageElement: ReactNode) =>
-    createElement('main', null, boundaryOf(createElement(Notes), 'notes'), boundaryOf(createElement('section', null, pageElement), 'page'));
+    createElement(
+      'main',
+      null,
+      boundaryOf(createElement(Notes), 'notes'),
+      boundaryOf(createElement('section', null, pageElement), 'page'),
+    );
 
-  it('layout of the service api, page of the visitor\'s api: the page as the visitor; the layout\'s component without the service token, and the note names the api it went without', async () => {
+  it("layout of the service api, page of the visitor's api: the page as the visitor; the layout's component without the service token, and the note names the api it went without", async () => {
     const server = membersApi();
     globalThis.fetch = server.fetch as typeof fetch;
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const service = connect({ url: 'http://localhost/api/graphql', fetch: server.fetch, preferGetMethod: false, fetchOptions: { headers: { authorization: 'Bearer tok-service' } } });
+    const service = connect({
+      url: 'http://localhost/api/graphql',
+      fetch: server.fetch,
+      preferGetMethod: false,
+      fetchOptions: { headers: { authorization: 'Bearer tok-service' } },
+    });
     const visitor = visitorApi(server.fetch, 'tok-ada');
     const inner = await hydrate(visitor, page);
     const outer = await hydrate(service, layoutWith(inner));
@@ -225,16 +286,21 @@ describe('a flagged <Hydrate> inside another <Hydrate>', () => {
     const sent = Object.fromEntries(server.requests.map((each) => [each.operation, each.authorization]));
     expect(sent).toEqual({ Me_viewerQuery: 'Bearer tok-ada', Me_notesQuery: null });
     const said = warn.mock.calls.map((call) => String(call[0])).join('\n');
-    expect(said).toContain('Me_notesQuery was sent by the server\'s HTML pass');
+    expect(said).toContain("Me_notesQuery was sent by the server's HTML pass");
     expect(said).toContain('the api of http://localhost/api/graphql');
     expect(said).not.toContain('Me_viewerQuery');
   });
 
-  it('layout of the visitor\'s api, page of the service api: both as the visitor (the inner boundary keeps the outer client, as the browser does); the service token is never sent', async () => {
+  it("layout of the visitor's api, page of the service api: both as the visitor (the inner boundary keeps the outer client, as the browser does); the service token is never sent", async () => {
     const server = membersApi();
     globalThis.fetch = server.fetch as typeof fetch;
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const service = connect({ url: 'http://localhost/api/graphql', fetch: server.fetch, preferGetMethod: false, fetchOptions: { headers: { authorization: 'Bearer tok-service' } } });
+    const service = connect({
+      url: 'http://localhost/api/graphql',
+      fetch: server.fetch,
+      preferGetMethod: false,
+      fetchOptions: { headers: { authorization: 'Bearer tok-service' } },
+    });
     const visitor = visitorApi(server.fetch, 'tok-ada');
     const inner = await hydrate(service, page);
     const outer = await hydrate(visitor, layoutWith(inner));

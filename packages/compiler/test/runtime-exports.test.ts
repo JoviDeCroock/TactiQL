@@ -29,7 +29,8 @@ const EXPORTS: Readonly<Record<string, string>> = {
   installLater: 'none: nothing (fills the parts slot of the runtime)',
   installLazyCode: 'none: an artifact and imports the compiler wrote',
   installApiCalls: 'none: nothing (fills the api calls slot of the runtime)',
-  normalizedCache: "none: Graphcache's options or exchange (what it caches is keyed by the config's graphcache, whose key fields every operation fetches)",
+  normalizedCache:
+    "none: Graphcache's options or exchange (what it caches is keyed by the config's graphcache, whose key fields every operation fetches)",
   persistedHash: 'none: a document',
   toDocument: 'none: an artifact',
   withTypenames: 'none: an artifact and an operation context',
@@ -46,7 +47,8 @@ const EXPORTS: Readonly<Record<string, string>> = {
   useAction: 'none: a function of the app, which the compiler follows where it is written',
   Provider: 'none: the client, for urql',
   Hydrate: "none: the request's api, an endpoint and children",
-  hydrationStream: "none: options (a nonce); it sends what the render's clients fetched, never reading a result's fields",
+  hydrationStream:
+    "none: options (a nonce); it sends what the render's clients fetched, never reading a result's fields",
   QueryBoundary: 'none: children and what to show while they load or fail',
   Later: 'none: children and what to show while they load or fail',
   QueryError: 'none: an error class',
@@ -66,7 +68,8 @@ const EXPORTS: Readonly<Record<string, string>> = {
   verifyHeld: "result: the compiler emits the call; reads the guard's WeakMaps of what is held, no member",
   unguarded: 'result: the object the guard wraps (a WeakMap), no member',
   guardSnapshot: 'result: wraps server data in the guard, which reads nothing until the app does (then as any read)',
-  isDefinition: 'result: tests read, variables and artifact for functions: a result is never a definition whatever they hold',
+  isDefinition:
+    'result: tests read, variables and artifact for functions: a result is never a definition whatever they hold',
   isFeedDefinition: 'result: as isDefinition, and pages, next and previous',
   // Tests.
   mock: 'none: fixture data the test writes, which it wraps to answer reads',
@@ -83,8 +86,12 @@ const EXPORTS: Readonly<Record<string, string>> = {
 
 describe("the runtime's exports", () => {
   it("each says what it takes of an app's data, and none reads a field of a result it is handed", async () => {
-    const manifest = JSON.parse(readFileSync(join(runtime, 'package.json'), 'utf8')) as { exports: Record<string, unknown> };
-    const entries = Object.keys(manifest.exports).filter((entry) => entry !== './package.json').map((entry) => (entry === '.' ? 'index' : entry.slice(2)));
+    const manifest = JSON.parse(readFileSync(join(runtime, 'package.json'), 'utf8')) as {
+      exports: Record<string, unknown>;
+    };
+    const entries = Object.keys(manifest.exports)
+      .filter((entry) => entry !== './package.json')
+      .map((entry) => (entry === '.' ? 'index' : entry.slice(2)));
     expect(entries.length).toBeGreaterThan(5);
     const exported = new Set<string>();
     for (const entry of entries) {
@@ -92,10 +99,16 @@ describe("the runtime's exports", () => {
       for (const name of Object.keys(module)) exported.add(name);
     }
     const unsaid = [...exported].filter((name) => !Object.hasOwn(EXPORTS, name)).sort();
-    expect(unsaid, 'a new export of the runtime: say what it takes of app data (none:), or, if it may be handed a result, that it reads ' +
-      'none of its fields (result:). One that reads fields of data it is handed must be followed by the compiler, which follows no ' +
-      'call into the runtime, or exempted by name with the reason its reads need no field fetched').toEqual([]);
-    expect(Object.keys(EXPORTS).filter((name) => !exported.has(name)), 'rows for values the runtime no longer exports').toEqual([]);
+    expect(
+      unsaid,
+      'a new export of the runtime: say what it takes of app data (none:), or, if it may be handed a result, that it reads ' +
+        'none of its fields (result:). One that reads fields of data it is handed must be followed by the compiler, which follows no ' +
+        'call into the runtime, or exempted by name with the reason its reads need no field fetched',
+    ).toEqual([]);
+    expect(
+      Object.keys(EXPORTS).filter((name) => !exported.has(name)),
+      'rows for values the runtime no longer exports',
+    ).toEqual([]);
     for (const [name, said] of Object.entries(EXPORTS)) expect(said, name).toMatch(/^(none|result)(: |$)/);
   });
 });

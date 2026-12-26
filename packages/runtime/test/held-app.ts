@@ -15,7 +15,11 @@ import { build, viewOf, type Framework } from './compiled-project.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 
 export const sdl = `
@@ -40,7 +44,8 @@ type Subscription {
 }
 `;
 
-const row = (marker: string, list: string) => `<p>${marker}[{${list}.map((todo) => todo.text + (todo.done ? '+' : '-')).join(',')}]</p>`;
+const row = (marker: string, list: string) =>
+  `<p>${marker}[{${list}.map((todo) => todo.text + (todo.done ? '+' : '-')).join(',')}]</p>`;
 
 export const files: Record<string, string> = {
   'List.tsx': `import { refetch, startMutation, startQuery, temporaryId } from './graphql';
@@ -128,8 +133,18 @@ export * as Cursor from './Cursor';
 
 const schema = buildSchema(sdl);
 export type Mode = 'ok' | 'fail';
-interface Row { id: string; text: string; done: boolean; tags: string[] }
-interface Held { name: string; vars: Record<string, unknown>; open(mode?: Mode, then?: () => Promise<unknown>): void; answered?: Mode }
+interface Row {
+  id: string;
+  text: string;
+  done: boolean;
+  tags: string[];
+}
+interface Held {
+  name: string;
+  vars: Record<string, unknown>;
+  open(mode?: Mode, then?: () => Promise<unknown>): void;
+  answered?: Mode;
+}
 
 /** graphql-js over todos: the rows `t1`, `t2` (tag a) and `f1`..`f5` (tag f). */
 export function server() {
@@ -177,12 +192,18 @@ export function server() {
   const tagged = (tag: string) => todos.filter((todo) => todo.tags.includes(tag));
   const rootValue = {
     todos: ({ tag }: { tag: string }) => tagged(tag).map(copy),
-    feed: ({ tag, offset, limit }: { tag: string; offset: number; limit: number }) => tagged(tag).slice(offset, offset + limit).map(copy),
+    feed: ({ tag, offset, limit }: { tag: string; offset: number; limit: number }) =>
+      tagged(tag)
+        .slice(offset, offset + limit)
+        .map(copy),
     conn: ({ tag, first, after }: { tag: string; first: number; after: string | null }) => {
       const all = tagged(tag);
       const start = after ? all.findIndex((todo) => todo.id === after) + 1 : 0;
       const slice = all.slice(start, start + first);
-      return { edges: slice.map((todo) => ({ cursor: todo.id, node: copy(todo) })), pageInfo: { hasNextPage: start + first < all.length, endCursor: slice.at(-1)?.id ?? null } };
+      return {
+        edges: slice.map((todo) => ({ cursor: todo.id, node: copy(todo) })),
+        pageInfo: { hasNextPage: start + first < all.length, endCursor: slice.at(-1)?.id ?? null },
+      };
     },
     addTodo: (vars: { tag: string; text: string }) => gate('addTodo', vars, () => add(vars.tag, vars.text)),
     renameTodo: (vars: { id: string; text: string }) =>
@@ -205,18 +226,31 @@ export function server() {
     const name = /(?:query|mutation)\s+(\w+)/.exec(body.query)?.[1] ?? '?';
     requests.push(`${kind}:${name}`);
     sent.push({ name, vars: body.variables ?? {} });
-    const run = async () => (kind === 'Q' && empty?.(body.variables ?? {}) ? { data: null } : graphql({ schema, source: body.query, variableValues: body.variables, rootValue }));
+    const run = async () =>
+      kind === 'Q' && empty?.(body.variables ?? {})
+        ? { data: null }
+        : graphql({ schema, source: body.query, variableValues: body.variables, rootValue });
     const result =
       kind === 'Q' && holding?.test(name)
         ? await new Promise((resolve) => {
             // Answered from the server's rows when the test lets it go.
-            const entry: Held = { name, vars: body.variables ?? {}, open: () => ((entry.answered = 'ok'), void run().then(resolve)) };
+            const entry: Held = {
+              name,
+              vars: body.variables ?? {},
+              open: () => ((entry.answered = 'ok'), void run().then(resolve)),
+            };
             heldQueries.push(entry);
           })
         : await run();
     return new Response(JSON.stringify(result), { headers: { 'content-type': 'application/json' } });
   };
-  const streams: { field: string; query: string; vars: Record<string, unknown>; next(value: unknown): void; closed: boolean }[] = [];
+  const streams: {
+    field: string;
+    query: string;
+    vars: Record<string, unknown>;
+    next(value: unknown): void;
+    closed: boolean;
+  }[] = [];
   const subscribe = (query: string, vars: Record<string, unknown>) => ({
     subscribe(sink: { next(value: unknown): void }) {
       const field = /\{\s*(?:\w+:\s*)?(\w+)/.exec(query.slice(query.indexOf('{')))?.[1] ?? '?';
@@ -229,22 +263,46 @@ export function server() {
   const emit = async (field: string, value: unknown) => {
     for (const stream of streams) {
       if (stream.closed || stream.field !== field) continue;
-      const result = await graphql({ schema, source: stream.query, variableValues: stream.vars, rootValue: { [field]: value } });
+      const result = await graphql({
+        schema,
+        source: stream.query,
+        variableValues: stream.vars,
+        rootValue: { [field]: value },
+      });
       stream.next(result);
     }
   };
   /** Answers the first unanswered mutation of the field, once it arrived; `then` runs between the server's change and its answer. */
   const answer = async (name: string, mode: Mode = 'ok', then?: () => Promise<unknown>) => {
-    await until(() => expect(held.some((entry) => entry.name === name && !entry.answered), `${name} did not arrive; requests: ${requests.join(',')}`).toBe(true));
+    await until(() =>
+      expect(
+        held.some((entry) => entry.name === name && !entry.answered),
+        `${name} did not arrive; requests: ${requests.join(',')}`,
+      ).toBe(true),
+    );
     held.find((entry) => entry.name === name && !entry.answered)!.open(mode, then);
   };
   /** Lets the first held query go, once one arrived. */
   const answerQuery = async () => {
-    await until(() => expect(heldQueries.some((entry) => !entry.answered), `no held query; requests: ${requests.join(',')}`).toBe(true));
+    await until(() =>
+      expect(
+        heldQueries.some((entry) => !entry.answered),
+        `no held query; requests: ${requests.join(',')}`,
+      ).toBe(true),
+    );
     heldQueries.find((entry) => !entry.answered)!.open();
   };
   return {
-    fetch, subscribe, emit, answer, answerQuery, held, heldQueries, requests, sent, streams,
+    fetch,
+    subscribe,
+    emit,
+    answer,
+    answerQuery,
+    held,
+    heldQueries,
+    requests,
+    sent,
+    streams,
     todos: () => todos,
     /** Server-side edits made by someone else. */
     row: (id: string) => (find(id) ? copy(find(id)!) : undefined),
@@ -270,7 +328,8 @@ const MARKERS: Record<Screen, string> = { List: 'L', Live: 'E', Feed: 'F', FeedP
 const projects = new Map<Framework, ReturnType<typeof build>>();
 const project = (framework: Framework) => {
   let made = projects.get(framework);
-  if (!made) projects.set(framework, (made = build('held-app', framework, sdl, files, 'index.tsx', {}, ['TACTIQL1360'])));
+  if (!made)
+    projects.set(framework, (made = build('held-app', framework, sdl, files, 'index.tsx', {}, ['TACTIQL1360'])));
   return made;
 };
 
@@ -283,7 +342,9 @@ export async function mount(framework: Framework, cache: Cache, screens: readonl
     exchanges: [
       cache === 'Graphcache' ? graphcache(exports.graphcache ?? {}) : documentCache,
       afterCacheExchange(),
-      subscriptionExchange({ forwardSubscription: (request) => api.subscribe(request.query!, request.variables as never) as never }),
+      subscriptionExchange({
+        forwardSubscription: (request) => api.subscribe(request.query!, request.variables as never) as never,
+      }),
       fetchExchange,
     ],
     fetch: api.fetch as never,
@@ -291,24 +352,51 @@ export async function mount(framework: Framework, cache: Cache, screens: readonl
   });
   const view = await viewOf(framework, window as never);
   const { h, bindings } = view;
-  view.render(h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: 'loading' }, ...screens.map((name) => h(exports[name].Screen, { key: name })))));
+  view.render(
+    h(
+      bindings.Provider,
+      { value: client },
+      h(
+        bindings.QueryBoundary,
+        { pending: 'loading' },
+        ...screens.map((name) => h(exports[name].Screen, { key: name })),
+      ),
+    ),
+  );
   const warnings: string[] = [];
   const warn = console.warn;
   console.warn = (...args: unknown[]) => void warnings.push(args.join(' '));
   /** The functions a screen's last render handed out (`handles('List').rename('t1', 'text')`). */
-  const handles = (name: Screen): Readonly<Record<string, any>> => new Proxy(exports[name].handles, { get: (target, key: string) => target[key] ?? (() => { throw new Error(`${name} has no handle ${key}`); }) });
+  const handles = (name: Screen): Readonly<Record<string, any>> =>
+    new Proxy(exports[name].handles, {
+      get: (target, key: string) =>
+        target[key] ??
+        (() => {
+          throw new Error(`${name} has no handle ${key}`);
+        }),
+    });
   /** What the screen marked `marker` shows (`L`, `E`, `F`, `C`), without its brackets and what follows them. */
   const shows = (marker: string) => new RegExp(`${marker}\\[([^\\]]*)\\]`).exec(view.text())?.[1];
   const trail = () => `requests: ${api.requests.join(',')}; screen: ${view.text()}`;
   /** What a call came to: `ok <value>` or `rejected <message>`, once it settled. */
-  const outcome = (call: Promise<unknown>) => call.then((value) => `ok ${JSON.stringify(value)}`, (error: Error) => `rejected ${error.message}`);
+  const outcome = (call: Promise<unknown>) =>
+    call.then(
+      (value) => `ok ${JSON.stringify(value)}`,
+      (error: Error) => `rejected ${error.message}`,
+    );
   const close = () => {
     console.warn = warn;
     view.unmount();
   };
-  await until(() => expect(screens.every((name) => view.text().includes(`${MARKERS[name]}[`)), trail()).toBe(true));
+  await until(() =>
+    expect(
+      screens.every((name) => view.text().includes(`${MARKERS[name]}[`)),
+      trail(),
+    ).toBe(true),
+  );
   // The subscriptions are open (Preact opens them after the first render).
-  if (screens.includes('Live')) await until(() => expect(api.streams.filter((stream) => !stream.closed).length, trail()).toBe(3));
+  if (screens.includes('Live'))
+    await until(() => expect(api.streams.filter((stream) => !stream.closed).length, trail()).toBe(3));
   /** `api.accept(result)` on this client, as a server action's result outside a component. */
   const accept = (result: unknown) => exports.Outside.accept(client, result);
   return { api, client, view, warnings, handles, shows, trail, outcome, accept, close };

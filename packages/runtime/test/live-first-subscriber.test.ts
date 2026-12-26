@@ -13,7 +13,10 @@ import { connect, type Live } from '../src/signals.ts';
 import { createServer, until } from './scenarios.ts';
 import { todos, texts } from './session.ts';
 
-const caches = [['document cache', true], ['Graphcache', () => graphcache()]] as const;
+const caches = [
+  ['document cache', true],
+  ['Graphcache', () => graphcache()],
+] as const;
 
 /** Every state the live query is in, read at once after each change, and at each step of the test. */
 function record(list: Live<unknown>) {
@@ -36,7 +39,10 @@ describe.each(caches)('a live query from its first subscriber: %s', (_name, cach
     return { server, client, release: () => release?.(), held: () => release !== undefined };
   };
 
-  it.each([['given a client', false], ['given a signal of clients', true]] as const)('%s: loading until the first answer, never empty', async (_how, inSignal) => {
+  it.each([
+    ['given a client', false],
+    ['given a signal of clients', true],
+  ] as const)('%s: loading until the first answer, never empty', async (_how, inSignal) => {
     const { client, release, held } = clientWith();
     const api = inSignal ? connect(signal<Client | null>(client)) : connect(client);
     const list = api.live(todos, 2);

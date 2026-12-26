@@ -7,10 +7,26 @@ import { leftScreenScenarios } from './left-screen.ts';
 // react-dom decides whether it can use the DOM when it loads, so the window comes first.
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 
-const { Activity, Component, Suspense, StrictMode, startTransition, createElement, createContext, useContext, useEffect, useLayoutEffect, useState } = await import('react');
+const {
+  Activity,
+  Component,
+  Suspense,
+  StrictMode,
+  startTransition,
+  createElement,
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useState,
+} = await import('react');
 const { createRoot } = await import('react-dom/client');
 const bindings = await import('../src/react.ts');
 
@@ -22,7 +38,13 @@ class Boundary extends Component<{ children?: unknown }, { error: Error | undefi
   override render() {
     // A hand-written boundary: a click on its button resets it.
     const reset = () => this.setState({ error: undefined });
-    return this.state.error ? createElement('p', null, createElement('button', { 'data-reset': '', onClick: reset }, `error: ${this.state.error.message}`)) : (this.props.children as never);
+    return this.state.error
+      ? createElement(
+          'p',
+          null,
+          createElement('button', { 'data-reset': '', onClick: reset }, `error: ${this.state.error.message}`),
+        )
+      : (this.props.children as never);
   }
 }
 

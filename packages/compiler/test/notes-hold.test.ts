@@ -17,14 +17,32 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, droppedIn, resolveConfig, type BackendName, type LinkedOperation, type WhyDroppedGuard } from '../src/index.ts';
+import {
+  Compiler,
+  droppedIn,
+  resolveConfig,
+  type BackendName,
+  type LinkedOperation,
+  type WhyDroppedGuard,
+} from '../src/index.ts';
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 
 /** The offset of a 1-based line and column. */
-const offsetOf = (text: string, line: number, column: number) => text.split('\n').slice(0, line - 1).reduce((sum, each) => sum + each.length + 1, 0) + column - 1;
+const offsetOf = (text: string, line: number, column: number) =>
+  text
+    .split('\n')
+    .slice(0, line - 1)
+    .reduce((sum, each) => sum + each.length + 1, 0) +
+  column -
+  1;
 
-describe.each<[string, BackendName]>([['guards', 'typescript'], ['guards', 'tsrs'], ['guards-qa', 'typescript'], ['guards-qa', 'tsrs']])('the notes of fixtures/%s hold, on %s', (fixture, backend) => {
+describe.each<[string, BackendName]>([
+  ['guards', 'typescript'],
+  ['guards', 'tsrs'],
+  ['guards-qa', 'typescript'],
+  ['guards-qa', 'tsrs'],
+])('the notes of fixtures/%s hold, on %s', (fixture, backend) => {
   const root = join(fixtures, fixture);
   let compiler: Compiler;
   beforeAll(async () => {
@@ -50,7 +68,10 @@ describe.each<[string, BackendName]>([['guards', 'typescript'], ['guards', 'tsrs
       compiler.transform(file, edit(text));
       const again = compiler.transform(operation.file)!.operations.find((each) => each.name === operation.name);
       const ir = compiler.analyze(operation.file)?.operations.find((each) => each.name === operation.name);
-      return { document: again?.document, dropped: again && ir ? droppedIn(compiler, ir, again).map((entry) => entry.guard.text) : [] };
+      return {
+        document: again?.document,
+        dropped: again && ir ? droppedIn(compiler, ir, again).map((entry) => entry.guard.text) : [],
+      };
     } finally {
       compiler.transform(file, text);
     }
@@ -68,10 +89,14 @@ describe.each<[string, BackendName]>([['guards', 'typescript'], ['guards', 'tsrs
     const wrong: string[] = [];
     for (const group of groups.values()) {
       const { operation } = group[0]!;
-      const places = [...new Map(group.map(({ guard }) => [`${guard.around.line}:${guard.around.column}`, guard.around])).values()];
+      const places = [
+        ...new Map(group.map(({ guard }) => [`${guard.around.line}:${guard.around.column}`, guard.around])).values(),
+      ];
       if (places.some((around) => around.text.includes('…'))) continue; // (a place written over lines: its text is cut)
       const document = after(operation, places[0]!.file, (text) => {
-        const at = places.map((around) => ({ around, offset: offsetOf(text, around.line, around.column) })).sort((a, b) => b.offset - a.offset);
+        const at = places
+          .map((around) => ({ around, offset: offsetOf(text, around.line, around.column) }))
+          .sort((a, b) => b.offset - a.offset);
         for (const { around, offset } of at) {
           expect(text.slice(offset, offset + around.text.length)).toBe(around.text);
           text = text.slice(0, offset) + 'null' + text.slice(offset + around.text.length);
@@ -79,7 +104,12 @@ describe.each<[string, BackendName]>([['guards', 'typescript'], ['guards', 'tsrs
         return text;
       }).document;
       if (document === operation.document) {
-        wrong.push(...group.map(({ guard }) => `${operation.name}: "${guard.text}" around ${guard.around.text} (${guard.around.file.slice(root.length + 1)}:${guard.around.line})`));
+        wrong.push(
+          ...group.map(
+            ({ guard }) =>
+              `${operation.name}: "${guard.text}" around ${guard.around.text} (${guard.around.file.slice(root.length + 1)}:${guard.around.line})`,
+          ),
+        );
       }
     }
     expect(wrong).toEqual([]);
@@ -105,21 +135,34 @@ describe.each<[string, BackendName]>([['guards', 'typescript'], ['guards', 'tsrs
         if (late) {
           // It may use nothing declared between the start and itself.
           const moved = edited[from]!;
-          const declared = edited.slice(start, from).flatMap((line) => [...line.matchAll(/\b(?:const|let|var)\s+(?:\[([^\]]*)\]|\{([^}]*)\}|([\w$]+))/g)]
-            .flatMap((match) => (match[1] ?? match[2] ?? match[3] ?? '').split(',').map((name) => name.trim().split(/[:=\s]/)[0]!).filter(Boolean)));
+          const declared = edited.slice(start, from).flatMap((line) =>
+            [...line.matchAll(/\b(?:const|let|var)\s+(?:\[([^\]]*)\]|\{([^}]*)\}|([\w$]+))/g)].flatMap((match) =>
+              (match[1] ?? match[2] ?? match[3] ?? '')
+                .split(',')
+                .map((name) => name.trim().split(/[:=\s]/)[0]!)
+                .filter(Boolean),
+            ),
+          );
           const initializer = moved.slice(moved.indexOf('=') + 1);
-          const used = declared.filter((name) => new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}\\b`).test(initializer));
-          if (used.length) wrong.push(`${operation.name}: "${guard.text}" cannot move above line ${start + 1}: it uses ${used.join(', ')}`);
+          const used = declared.filter((name) =>
+            new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}\\b`).test(initializer),
+          );
+          if (used.length)
+            wrong.push(
+              `${operation.name}: "${guard.text}" cannot move above line ${start + 1}: it uses ${used.join(', ')}`,
+            );
           edited.splice(from, 1);
           edited.splice(start, 0, moved);
         } else {
           const line = guard.line - 1;
-          edited[line] = edited[line]!.slice(0, guard.column - 1) + 'ok' + edited[line]!.slice(guard.column - 1 + guard.text.length);
+          edited[line] =
+            edited[line]!.slice(0, guard.column - 1) + 'ok' + edited[line]!.slice(guard.column - 1 + guard.text.length);
           edited.splice(start, 0, `${indent}const ok = ${guard.text};`);
         }
         return edited.join('\n');
       });
-      if (result.dropped.includes(late ? guard.text : 'ok')) wrong.push(`${operation.name}: "${guard.text}" moved above the start is still dropped`);
+      if (result.dropped.includes(late ? guard.text : 'ok'))
+        wrong.push(`${operation.name}: "${guard.text}" moved above the start is still dropped`);
     }
     if (fixture === 'guards') expect(checked).toBeGreaterThan(1);
     expect(wrong).toEqual([]);

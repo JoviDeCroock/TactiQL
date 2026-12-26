@@ -13,7 +13,11 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
@@ -61,9 +65,20 @@ function serve(requested: (string | null)[]) {
       requested.push(after);
       const start = after !== null ? list.indexOf(after) + 1 : 0;
       const rows = list.slice(start, start + 2).map((id) => ({ __typename: 'Comment', id, text: id }));
-      return Response.json({ data: { issue: { __typename: 'Issue', id: 'issue-1', title: 'Issue', comments: {
-        __typename: 'Comments', rows, next: start + 2 < list.length ? rows.at(-1)!.id : null,
-      } } } });
+      return Response.json({
+        data: {
+          issue: {
+            __typename: 'Issue',
+            id: 'issue-1',
+            title: 'Issue',
+            comments: {
+              __typename: 'Comments',
+              rows,
+              next: start + 2 < list.length ? rows.at(-1)!.id : null,
+            },
+          },
+        },
+      });
     },
   });
 }
@@ -79,8 +94,17 @@ async function lateFeed(late: boolean): Promise<{ text: string; requested: (stri
   const shown: string[] = [];
   let feed!: Pages<unknown>;
   function Feed({ issue }: { issue: Issue }) {
-    feed = bindings.startPages(pages, (after: unknown = null) => [{ after }, after], issue, (source: Issue) => source.comments, (page: Page) => page.next) as Pages<unknown>;
-    const text = (feed.pages as Page[]).flatMap((page) => page.rows).map((row) => row.text).join(',');
+    feed = bindings.startPages(
+      pages,
+      (after: unknown = null) => [{ after }, after],
+      issue,
+      (source: Issue) => source.comments,
+      (page: Page) => page.next,
+    ) as Pages<unknown>;
+    const text = (feed.pages as Page[])
+      .flatMap((page) => page.rows)
+      .map((row) => row.text)
+      .join(',');
     shown.push(text);
     return h('p', null, text);
   }
@@ -93,8 +117,21 @@ async function lateFeed(late: boolean): Promise<{ text: string; requested: (stri
   document.body.appendChild(container);
   const root = reactDOM.createRoot(container);
   const render = (open: boolean) =>
-    root.render(h(react.StrictMode, null, h(bindings.Provider, { value: client },
-      h(bindings.QueryBoundary, { pending: 'loading', fallback: (error: Error) => error.message }, h(Screen, { open })))));
+    root.render(
+      h(
+        react.StrictMode,
+        null,
+        h(
+          bindings.Provider,
+          { value: client },
+          h(
+            bindings.QueryBoundary,
+            { pending: 'loading', fallback: (error: Error) => error.message },
+            h(Screen, { open }),
+          ),
+        ),
+      ),
+    );
   try {
     render(false);
     await until(() => expect(container.textContent).toBe('Issue'));
@@ -113,13 +150,17 @@ async function lateFeed(late: boolean): Promise<{ text: string; requested: (stri
 }
 
 describe('features', () => {
-  it('shows a feed installed after its screen\'s query mounted as one installed from the start, with the same requests', async () => {
-    const early = await lateFeed(false);
-    const late = await lateFeed(true);
-    // The parent's query, page two, and both again for the refetch (a nested feed's first page is its parent's).
-    expect(early.requested).toEqual([null, '2', null, '2']);
-    expect(late).toEqual(early);
-  }, compileLimit(1));
+  it(
+    "shows a feed installed after its screen's query mounted as one installed from the start, with the same requests",
+    async () => {
+      const early = await lateFeed(false);
+      const late = await lateFeed(true);
+      // The parent's query, page two, and both again for the refetch (a nested feed's first page is its parent's).
+      expect(early.requested).toEqual([null, '2', null, '2']);
+      expect(late).toEqual(early);
+    },
+    compileLimit(1),
+  );
 
   it('keeps the first install of a feature when it is installed again', async () => {
     const { features, feeds } = await freshRuntime();
@@ -134,102 +175,168 @@ describe('features', () => {
     expect(features.features.pages).toBe(first);
   });
 
-  it('says which import is missing when a feed starts with feeds not installed, in a render', async () => {
-    const { bindings } = await freshRuntime();
-    const client = serve([]);
-    function Feed() {
-      bindings.startPages(pages, (after: unknown = null) => [{ after }, after], { comments: { rows: [], next: null } }, (source: Issue) => source.comments, (page: Page) => page.next);
-      return null;
-    }
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root = reactDOM.createRoot(container);
-    // React logs the error the boundary caught.
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      root.render(h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { fallback: (error: Error) => error.message }, h(Feed))));
-      await until(() => expect(container.textContent).toContain('startPages() needs @tactiql/runtime/feeds, which is not loaded'));
-      expect(container.textContent).toContain("import { installFeeds } from '@tactiql/runtime/feeds'; installFeeds();");
-    } finally {
-      logged.mockRestore();
-      root.unmount();
-      container.remove();
-    }
-  }, compileLimit(1));
-
-  it('says which import is missing when a query with parts starts with later not installed, in a render', async () => {
-    const { bindings } = await freshRuntime();
-    const page: OperationArtifact = {
-      kind: 'query',
-      name: 'LatePartsQuery',
-      id: 'late-parts',
-      document: 'query LatePartsQuery { issue { __typename id title ...Comments_issue @defer(label: "Page_Comments") } } fragment Comments_issue on Issue { comments { __typename rows { __typename id text } } }',
-      typenames: ['Issue', 'Comment'],
-      parts: [{ label: 'Page_Comments', fragment: 'Comments_issue', path: ['issue'] }],
-    };
-    const requested: (string | null)[] = [];
-    function Page() {
-      return (bindings.startQuery(page) as { issue: Issue }).issue.title;
-    }
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root = reactDOM.createRoot(container);
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      root.render(h(bindings.Provider, { value: serve(requested) }, h(bindings.QueryBoundary, { fallback: (error: Error) => error.message }, h(Page))));
-      await until(() => expect(container.textContent).toContain('needs @tactiql/runtime/later, which is not loaded'));
-      expect(container.textContent).toContain("import { installLater } from '@tactiql/runtime/later'; installLater();");
-      // Nothing is sent without it.
-      expect(requested).toEqual([]);
-    } finally {
-      logged.mockRestore();
-      root.unmount();
-      container.remove();
-    }
-  }, compileLimit(1));
-
-  it('says which import is missing when a mutation or a subscription starts with mutations not installed; an api made before sends once they are', async () => {
-    const { bindings } = await freshRuntime();
-    const { connect } = await import('../src/client.ts');
-    const requested: (string | null)[] = [];
-    const client = serve(requested);
-    // Made before the store loads: connect() in a module that runs first, the mutation in a lazy route.
-    const api = connect(client);
-    const save: OperationArtifact = { kind: 'mutation', name: 'SaveIssue', id: 'save-issue', document: 'mutation SaveIssue { issue { __typename id title } }', typenames: ['Issue'], entities: { Issue: { keys: ['id'], fields: ['title'] } } };
-    const events: OperationArtifact = { kind: 'subscription', name: 'IssueEvents', id: 'issue-events', document: 'subscription IssueEvents { issue { __typename id title } }', typenames: ['Issue'] };
-    const line = "import { installMutations } from '@tactiql/runtime/mutations'; installMutations();";
-    expect(() => api.mutation(save, 'issue')).toThrow('a mutation needs @tactiql/runtime/mutations, which is not loaded');
-    function Mutator() {
-      bindings.startMutation();
-      return null;
-    }
-    function Events() {
-      (bindings.startSubscription() as unknown as (artifact: OperationArtifact, field: string) => unknown)(events, 'issue');
-      return null;
-    }
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root = reactDOM.createRoot(container);
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      for (const [call, Component] of [['startMutation()', Mutator], ['startSubscription()', Events]] as const) {
-        root.render(h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { key: call, fallback: (error: Error) => error.message }, h(Component))));
-        await until(() => expect(container.textContent).toContain(`${call} needs @tactiql/runtime/mutations, which is not loaded`));
-        expect(container.textContent).toContain(line);
+  it(
+    'says which import is missing when a feed starts with feeds not installed, in a render',
+    async () => {
+      const { bindings } = await freshRuntime();
+      const client = serve([]);
+      function Feed() {
+        bindings.startPages(
+          pages,
+          (after: unknown = null) => [{ after }, after],
+          { comments: { rows: [], next: null } },
+          (source: Issue) => source.comments,
+          (page: Page) => page.next,
+        );
+        return null;
       }
-      expect(requested).toEqual([]);
-      // Installed now, as the chunk of a lazy route does: the api made before sends through it.
-      (await import('../src/mutations.ts')).installMutations();
-      expect(await api.mutation(save, 'issue')).toMatchObject({ id: 'issue-1', title: 'Issue' });
-      expect(requested).toEqual([null]);
-    } finally {
-      logged.mockRestore();
-      root.unmount();
-      container.remove();
-    }
-  }, compileLimit(1));
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = reactDOM.createRoot(container);
+      // React logs the error the boundary caught.
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        root.render(
+          h(
+            bindings.Provider,
+            { value: client },
+            h(bindings.QueryBoundary, { fallback: (error: Error) => error.message }, h(Feed)),
+          ),
+        );
+        await until(() =>
+          expect(container.textContent).toContain('startPages() needs @tactiql/runtime/feeds, which is not loaded'),
+        );
+        expect(container.textContent).toContain(
+          "import { installFeeds } from '@tactiql/runtime/feeds'; installFeeds();",
+        );
+      } finally {
+        logged.mockRestore();
+        root.unmount();
+        container.remove();
+      }
+    },
+    compileLimit(1),
+  );
 
-  it('says which import is missing when the api\'s calls outside a render run with them not installed; an api made before calls them once they are', async () => {
+  it(
+    'says which import is missing when a query with parts starts with later not installed, in a render',
+    async () => {
+      const { bindings } = await freshRuntime();
+      const page: OperationArtifact = {
+        kind: 'query',
+        name: 'LatePartsQuery',
+        id: 'late-parts',
+        document:
+          'query LatePartsQuery { issue { __typename id title ...Comments_issue @defer(label: "Page_Comments") } } fragment Comments_issue on Issue { comments { __typename rows { __typename id text } } }',
+        typenames: ['Issue', 'Comment'],
+        parts: [{ label: 'Page_Comments', fragment: 'Comments_issue', path: ['issue'] }],
+      };
+      const requested: (string | null)[] = [];
+      function Page() {
+        return (bindings.startQuery(page) as { issue: Issue }).issue.title;
+      }
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = reactDOM.createRoot(container);
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        root.render(
+          h(
+            bindings.Provider,
+            { value: serve(requested) },
+            h(bindings.QueryBoundary, { fallback: (error: Error) => error.message }, h(Page)),
+          ),
+        );
+        await until(() => expect(container.textContent).toContain('needs @tactiql/runtime/later, which is not loaded'));
+        expect(container.textContent).toContain(
+          "import { installLater } from '@tactiql/runtime/later'; installLater();",
+        );
+        // Nothing is sent without it.
+        expect(requested).toEqual([]);
+      } finally {
+        logged.mockRestore();
+        root.unmount();
+        container.remove();
+      }
+    },
+    compileLimit(1),
+  );
+
+  it(
+    'says which import is missing when a mutation or a subscription starts with mutations not installed; an api made before sends once they are',
+    async () => {
+      const { bindings } = await freshRuntime();
+      const { connect } = await import('../src/client.ts');
+      const requested: (string | null)[] = [];
+      const client = serve(requested);
+      // Made before the store loads: connect() in a module that runs first, the mutation in a lazy route.
+      const api = connect(client);
+      const save: OperationArtifact = {
+        kind: 'mutation',
+        name: 'SaveIssue',
+        id: 'save-issue',
+        document: 'mutation SaveIssue { issue { __typename id title } }',
+        typenames: ['Issue'],
+        entities: { Issue: { keys: ['id'], fields: ['title'] } },
+      };
+      const events: OperationArtifact = {
+        kind: 'subscription',
+        name: 'IssueEvents',
+        id: 'issue-events',
+        document: 'subscription IssueEvents { issue { __typename id title } }',
+        typenames: ['Issue'],
+      };
+      const line = "import { installMutations } from '@tactiql/runtime/mutations'; installMutations();";
+      expect(() => api.mutation(save, 'issue')).toThrow(
+        'a mutation needs @tactiql/runtime/mutations, which is not loaded',
+      );
+      function Mutator() {
+        bindings.startMutation();
+        return null;
+      }
+      function Events() {
+        (bindings.startSubscription() as unknown as (artifact: OperationArtifact, field: string) => unknown)(
+          events,
+          'issue',
+        );
+        return null;
+      }
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = reactDOM.createRoot(container);
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        for (const [call, Component] of [
+          ['startMutation()', Mutator],
+          ['startSubscription()', Events],
+        ] as const) {
+          root.render(
+            h(
+              bindings.Provider,
+              { value: client },
+              h(bindings.QueryBoundary, { key: call, fallback: (error: Error) => error.message }, h(Component)),
+            ),
+          );
+          await until(() =>
+            expect(container.textContent).toContain(`${call} needs @tactiql/runtime/mutations, which is not loaded`),
+          );
+          expect(container.textContent).toContain(line);
+        }
+        expect(requested).toEqual([]);
+        // Installed now, as the chunk of a lazy route does: the api made before sends through it.
+        (await import('../src/mutations.ts')).installMutations();
+        expect(await api.mutation(save, 'issue')).toMatchObject({ id: 'issue-1', title: 'Issue' });
+        expect(requested).toEqual([null]);
+      } finally {
+        logged.mockRestore();
+        root.unmount();
+        container.remove();
+      }
+    },
+    compileLimit(1),
+  );
+
+  it("says which import is missing when the api's calls outside a render run with them not installed; an api made before calls them once they are", async () => {
     await freshRuntime();
     const { connect } = await import('../src/client.ts');
     const requested: (string | null)[] = [];
@@ -254,49 +361,90 @@ describe('features', () => {
     expect(requested).toEqual([null]);
   });
 
-  it('hands a client connect() made and used before <Hydrate> loaded what the server sent and streamed, asking nothing for it', async () => {
-    const { bindings } = await freshRuntime();
-    const { connect } = await import('../src/client.ts');
-    const { toDocument } = await import('../src/index.ts');
-    const { createRequest } = await import('@urql/core');
-    const query = (name: string, field: string): OperationArtifact => ({ kind: 'query', name, id: name, document: `query ${name} { ${field} { __typename id name } }`, typenames: ['User'] });
-    const [viewer, friend, streamed] = [query('EarlyViewerQuery', 'viewer'), query('EarlyFriendQuery', 'friend'), query('EarlyStreamedQuery', 'streamed')];
-    const keyOf = (artifact: OperationArtifact) => String(createRequest(toDocument(artifact), {}).key);
-    const sent = (field: string, name: string) => ({ data: JSON.stringify({ [field]: { __typename: 'User', id: field, name } }), at: Date.now() });
-    const requested: string[] = [];
-    // The setup guide's client, made in a module that runs before the chunk with <Hydrate>.
-    const api = connect({
-      url: 'http://localhost/graphql-early',
-      preferGetMethod: false,
-      fetch: async (_url, init) => {
-        const { query: text } = JSON.parse(String(init?.body)) as { query: string };
-        requested.push(/query (\w+)/.exec(text)![1]!);
-        return Response.json({ data: { viewer: { __typename: 'User', id: 'viewer', name: 'Ada' } } });
-      },
-    });
-    const Read = ({ artifact, field }: { artifact: OperationArtifact; field: string }) => h('p', null, (bindings.startQuery(artifact) as Record<string, { name: string }>)[field]!.name);
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root = reactDOM.createRoot(container);
-    const render = (...children: unknown[]) => root.render(h(bindings.Provider, { value: api.client }, h(bindings.QueryBoundary, { pending: 'loading' }, h(Read, { artifact: viewer, field: 'viewer' }), ...children)));
-    try {
-      render();
-      await until(() => expect(container.textContent).toBe('Ada'));
-      // A route with a <Hydrate> loads now, with what the HTML pass streamed for its tab in the page.
-      const { HydrateClient } = await import('../src/hydrate-client.ts');
-      const { tabId } = await import('../src/hydration.ts');
-      const config = { url: 'http://localhost/graphql-early' };
-      const list = ((globalThis as { [key: symbol]: unknown[] })[Symbol.for('tactiql.streamed')] ??= []);
-      list.push({ tab: tabId(config), sentAt: Date.now(), arrived: Date.now(), results: { [keyOf(streamed)]: sent('streamed', 'Cy') } });
-      render(h(HydrateClient, { results: { [keyOf(friend)]: sent('friend', 'Bea') }, sentAt: Date.now(), config },
-        h(Read, { artifact: friend, field: 'friend' }), h(Read, { artifact: streamed, field: 'streamed' })));
-      await until(() => expect(container.textContent).toBe('AdaBeaCy'));
-      expect(requested).toEqual(['EarlyViewerQuery']);
-    } finally {
-      root.unmount();
-      container.remove();
-    }
-  }, compileLimit(1));
+  it(
+    'hands a client connect() made and used before <Hydrate> loaded what the server sent and streamed, asking nothing for it',
+    async () => {
+      const { bindings } = await freshRuntime();
+      const { connect } = await import('../src/client.ts');
+      const { toDocument } = await import('../src/index.ts');
+      const { createRequest } = await import('@urql/core');
+      const query = (name: string, field: string): OperationArtifact => ({
+        kind: 'query',
+        name,
+        id: name,
+        document: `query ${name} { ${field} { __typename id name } }`,
+        typenames: ['User'],
+      });
+      const [viewer, friend, streamed] = [
+        query('EarlyViewerQuery', 'viewer'),
+        query('EarlyFriendQuery', 'friend'),
+        query('EarlyStreamedQuery', 'streamed'),
+      ];
+      const keyOf = (artifact: OperationArtifact) => String(createRequest(toDocument(artifact), {}).key);
+      const sent = (field: string, name: string) => ({
+        data: JSON.stringify({ [field]: { __typename: 'User', id: field, name } }),
+        at: Date.now(),
+      });
+      const requested: string[] = [];
+      // The setup guide's client, made in a module that runs before the chunk with <Hydrate>.
+      const api = connect({
+        url: 'http://localhost/graphql-early',
+        preferGetMethod: false,
+        fetch: async (_url, init) => {
+          const { query: text } = JSON.parse(String(init?.body)) as { query: string };
+          requested.push(/query (\w+)/.exec(text)![1]!);
+          return Response.json({ data: { viewer: { __typename: 'User', id: 'viewer', name: 'Ada' } } });
+        },
+      });
+      const Read = ({ artifact, field }: { artifact: OperationArtifact; field: string }) =>
+        h('p', null, (bindings.startQuery(artifact) as Record<string, { name: string }>)[field]!.name);
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = reactDOM.createRoot(container);
+      const render = (...children: unknown[]) =>
+        root.render(
+          h(
+            bindings.Provider,
+            { value: api.client },
+            h(
+              bindings.QueryBoundary,
+              { pending: 'loading' },
+              h(Read, { artifact: viewer, field: 'viewer' }),
+              ...children,
+            ),
+          ),
+        );
+      try {
+        render();
+        await until(() => expect(container.textContent).toBe('Ada'));
+        // A route with a <Hydrate> loads now, with what the HTML pass streamed for its tab in the page.
+        const { HydrateClient } = await import('../src/hydrate-client.ts');
+        const { tabId } = await import('../src/hydration.ts');
+        const config = { url: 'http://localhost/graphql-early' };
+        const list = ((globalThis as { [key: symbol]: unknown[] })[Symbol.for('tactiql.streamed')] ??= []);
+        list.push({
+          tab: tabId(config),
+          sentAt: Date.now(),
+          arrived: Date.now(),
+          results: { [keyOf(streamed)]: sent('streamed', 'Cy') },
+        });
+        render(
+          h(
+            HydrateClient,
+            { results: { [keyOf(friend)]: sent('friend', 'Bea') }, sentAt: Date.now(), config },
+            h(Read, { artifact: friend, field: 'friend' }),
+            h(Read, { artifact: streamed, field: 'streamed' }),
+          ),
+        );
+        await until(() => expect(container.textContent).toBe('AdaBeaCy'));
+        expect(requested).toEqual(['EarlyViewerQuery']);
+      } finally {
+        root.unmount();
+        container.remove();
+      }
+    },
+    compileLimit(1),
+  );
 
   it('says which import is missing when a mutation or an event inserts or removes with lists not installed', async () => {
     vi.resetModules();
@@ -304,18 +452,29 @@ describe('features', () => {
     const views = await import('../src/views.ts');
     installMutations();
     const client = serve([]);
-    const add: OperationArtifact = { kind: 'mutation', name: 'AddComment', id: 'add-comment', document: 'mutation AddComment { addComment { __typename id text } }', typenames: ['Comment'], entities: { Comment: { keys: ['id'], fields: ['text'] } } };
+    const add: OperationArtifact = {
+      kind: 'mutation',
+      name: 'AddComment',
+      id: 'add-comment',
+      document: 'mutation AddComment { addComment { __typename id text } }',
+      typenames: ['Comment'],
+      entities: { Comment: { keys: ['id'], fields: ['text'] } },
+    };
     const into = { parent: null, key: 'comments', type: 'Comment' };
     const value = { __typename: 'Comment', id: 'c9', text: 'new' };
-    const missing = "needs @tactiql/runtime/lists, which is not loaded";
+    const missing = 'needs @tactiql/runtime/lists, which is not loaded';
     const line = "import { installLists } from '@tactiql/runtime/lists'; installLists();";
     for (const request of [{ insert: { into, value } }, { remove: value }]) {
       expect(() => views.start(client, add, request)).toThrow(missing);
       expect(() => views.start(client, add, request)).toThrow(line);
     }
     const data = { addComment: value };
-    expect(() => views.event(client, { ...add, kind: 'subscription' }, data, undefined, { insert: { into }, overlays: new Map() })).toThrow(line);
-    expect(() => views.event(client, { ...add, kind: 'subscription' }, data, undefined, { remove: true, overlays: new Map() })).toThrow(line);
+    expect(() =>
+      views.event(client, { ...add, kind: 'subscription' }, data, undefined, { insert: { into }, overlays: new Map() }),
+    ).toThrow(line);
+    expect(() =>
+      views.event(client, { ...add, kind: 'subscription' }, data, undefined, { remove: true, overlays: new Map() }),
+    ).toThrow(line);
     // A mutation without them needs no lists.
     expect(() => views.start(client, add, {}).fail()).not.toThrow();
   });
@@ -327,9 +486,20 @@ describe('features', () => {
     installMutations();
     const client = serve([]);
     const shape = { keys: { Comment: ['id'] } };
-    const edit: OperationArtifact = { kind: 'mutation', name: 'EditComment', id: 'edit-comment', document: 'mutation EditComment { editComment { __typename id text } }', typenames: ['Comment'], entities: { Comment: { keys: ['id'], fields: ['text'] } }, optimistic: shape, patch: { keys: {}, typed: { Comment: shape } } };
+    const edit: OperationArtifact = {
+      kind: 'mutation',
+      name: 'EditComment',
+      id: 'edit-comment',
+      document: 'mutation EditComment { editComment { __typename id text } }',
+      typenames: ['Comment'],
+      entities: { Comment: { keys: ['id'], fields: ['text'] } },
+      optimistic: shape,
+      patch: { keys: {}, typed: { Comment: shape } },
+    };
     const line = "import { installPatches } from '@tactiql/runtime/patches'; installPatches();";
-    expect(() => views.start(client, edit, { optimistic: { id: 'c1', text: 'new' } })).toThrow('needs @tactiql/runtime/patches, which is not loaded');
+    expect(() => views.start(client, edit, { optimistic: { id: 'c1', text: 'new' } })).toThrow(
+      'needs @tactiql/runtime/patches, which is not loaded',
+    );
     expect(() => views.start(client, edit, { patch: { __typename: 'Comment', id: 'c1', text: 'new' } })).toThrow(line);
     // The same call without them needs no patches.
     expect(() => views.start(client, edit, {}).fail()).not.toThrow();

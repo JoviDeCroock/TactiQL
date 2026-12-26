@@ -161,8 +161,11 @@ export function mutationsAndSubscriptions(suite: Suite): void {
 
   it('reports what a mutation cannot know when it is sent, and executor fields that are not called', () => {
     const { diagnostics } = compiler.transform(file('executorErrors.ts'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
-      .toMatchInlineSnapshot(`
+    expect(
+      diagnostics.map(
+        (diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`,
+      ),
+    ).toMatchInlineSnapshot(`
         [
           "14:15 TACTIQL1010: Call "mutation.addTodo" directly, like mutation.addTodo({ ... }): each call of a mutation or subscription field is compiled into its own operation, so the field cannot be stored, passed around or picked at runtime.",
           "8:28 TACTIQL1009: "first" must be known when the mutation is sent, because fields read from the result of addTodo() are part of the same request. It comes from that result (mutation.addTodo({ text })), so it is known only once the request is answered: read the field in a follow-up query, in a component that receives the id of the object.",
@@ -247,8 +250,13 @@ export function mutationsAndSubscriptions(suite: Suite): void {
   });
 
   it('reports optimistic values it cannot read or show', () => {
-    expect(compiler.transform(file('executors/optimisticErrors.tsx'))!.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
-      .toMatchInlineSnapshot(`
+    expect(
+      compiler
+        .transform(file('executors/optimisticErrors.tsx'))!
+        .diagnostics.map(
+          (diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`,
+        ),
+    ).toMatchInlineSnapshot(`
         [
           "7:58 TACTIQL1070: Write the optimistic value of updateTodo() as an object literal with the fields to show, like { id: todo.id, done: true } (or a condition between literals, c ? { ... } : null), not "value": the compiler selects every field written in it, so it has to see them.",
           "8:46 TACTIQL1070: Write the optimistic value as an object literal in the call, { optimistic: { id: todo.id, done: !todo.done } }, not as a variable: the compiler selects every field written in it, so it has to see them.",
@@ -271,7 +279,11 @@ export function mutationsAndSubscriptions(suite: Suite): void {
   });
 
   const messages = (name: string) =>
-    compiler.transform(file(name))!.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`);
+    compiler
+      .transform(file(name))!
+      .diagnostics.map(
+        (diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`,
+      );
 
   it('picks an executor field by the value of a constant key, and rejects any other key', () => {
     const result = compiler.transform(file('executors/keys.ts'))!;
@@ -388,7 +400,9 @@ export function mutationsAndSubscriptions(suite: Suite): void {
       '  addTodo(text: "fixed") {',
       '  addTodo(text: "from settings") {',
     ]);
-    expect(body('executors/effects.ts')).toContain('mutation($tactiql_effects_Effects_addTodoMutation, "addTodo", { text: next() }),');
+    expect(body('executors/effects.ts')).toContain(
+      'mutation($tactiql_effects_Effects_addTodoMutation, "addTodo", { text: next() }),',
+    );
   });
 
   it('reports spread arguments to an executor call', () => {
@@ -418,7 +432,9 @@ export function mutationsAndSubscriptions(suite: Suite): void {
     process.emitWarning = () => {}; // stripTypeScriptTypes is experimental
     try {
       const js = stripTypeScriptTypes(code);
-      const artifacts = compiler.transform(file(name))!.operations.map((operation) => `const $tactiql_${operation.name} = '${operation.name}';`);
+      const artifacts = compiler
+        .transform(file(name))!
+        .operations.map((operation) => `const $tactiql_${operation.name} = '${operation.name}';`);
       return new Function(`${artifacts.join('')}${js}; return { ${exports.join(', ')} };`)();
     } finally {
       process.emitWarning = emitWarning;
@@ -483,7 +499,9 @@ export function mutationsAndSubscriptions(suite: Suite): void {
       }
       "
     `);
-    expect(result.code).toContain('mutation($tactiql_fragmentArgs_addAndShow_addTodoMutation, "addTodo", { count: props.count })');
+    expect(result.code).toContain(
+      'mutation($tactiql_fragmentArgs_addAndShow_addTodoMutation, "addTodo", { count: props.count })',
+    );
   });
 
   it('sends exactly the declared arguments of an object passed through, read once, with their defaults', () => {
@@ -546,13 +564,24 @@ export function mutationsAndSubscriptions(suite: Suite): void {
       extra: 'not an argument',
     };
     const sent: unknown[] = [];
-    const executor = (_artifact: unknown, _field: unknown, variables: unknown) => (sent.push(variables), Promise.resolve({ comments_115ad97c: [] }));
+    const executor = (_artifact: unknown, _field: unknown, variables: unknown) => (
+      sent.push(variables),
+      Promise.resolve({ comments_115ad97c: [] })
+    );
     save!(executor, input);
     saveAndCount!(executor, input, 3);
     follow!(executor, undefined);
     expect(reads).toBe(2);
-    expect(sent).toEqual([{ text: 'milk', done: undefined }, { text: 'milk', done: undefined, first: 3 }, { authorId: undefined }]);
-    expect(sent.map((variables) => Object.keys(variables as object))).toEqual([['text', 'done'], ['text', 'done', 'first'], ['authorId']]);
+    expect(sent).toEqual([
+      { text: 'milk', done: undefined },
+      { text: 'milk', done: undefined, first: 3 },
+      { authorId: undefined },
+    ]);
+    expect(sent.map((variables) => Object.keys(variables as object))).toEqual([
+      ['text', 'done'],
+      ['text', 'done', 'first'],
+      ['authorId'],
+    ]);
   });
 
   it('composes nested queries, executor calls and field reads inside-out', () => {
@@ -604,9 +633,15 @@ export function mutationsAndSubscriptions(suite: Suite): void {
     const { code } = compiler.transform(file('transforms/shapes.ts'))!;
     const lines = code!.split('\n');
     expect(lines[0]).toBe('/** @jsxImportSource preact */');
-    expect(lines[1]).toMatch(/^const \$tactiql_transforms_shapes_todoCountQuery = .*; import \{ startQuery \} from '..\/graphql';$/);
-    expect(lines[3]).toMatch(/^export const todoCount = \(\) => \(startQuery\(\$tactiql_transforms_shapes_todoCountQuery\)\.todos_[0-9a-f]+\)\.length;$/);
-    expect(lines[5]).toMatch(/^export const avatar = \(\) => startQuery\(\$tactiql_transforms_shapes_avatarQuery\)\.viewer\?\.\["avatar_[0-9a-f]+"\];$/);
+    expect(lines[1]).toMatch(
+      /^const \$tactiql_transforms_shapes_todoCountQuery = .*; import \{ startQuery \} from '..\/graphql';$/,
+    );
+    expect(lines[3]).toMatch(
+      /^export const todoCount = \(\) => \(startQuery\(\$tactiql_transforms_shapes_todoCountQuery\)\.todos_[0-9a-f]+\)\.length;$/,
+    );
+    expect(lines[5]).toMatch(
+      /^export const avatar = \(\) => startQuery\(\$tactiql_transforms_shapes_avatarQuery\)\.viewer\?\.\["avatar_[0-9a-f]+"\];$/,
+    );
   });
 
   it('reports a field call nested in arguments instead of failing to rewrite', () => {
@@ -616,6 +651,8 @@ export function mutationsAndSubscriptions(suite: Suite): void {
   });
 
   it('refuses an output path that would overwrite the schema', () => {
-    expect(() => resolveConfig({ root, schema: 'schema.graphql', output: 'schema.graphql' })).toThrow(/"output" must be/);
+    expect(() => resolveConfig({ root, schema: 'schema.graphql', output: 'schema.graphql' })).toThrow(
+      /"output" must be/,
+    );
   });
 }

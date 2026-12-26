@@ -10,7 +10,14 @@ import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Compiler, mutationAsks, resolveConfig, screenFixtureOf, type BackendName, type Diagnostic } from '../src/index.ts';
+import {
+  Compiler,
+  mutationAsks,
+  resolveConfig,
+  screenFixtureOf,
+  type BackendName,
+  type Diagnostic,
+} from '../src/index.ts';
 import { compileLimit, tscDiagnostics } from '../../../vitest.shared.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
@@ -181,15 +188,34 @@ function write(name: string, files: Record<string, string>): string {
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'schema.graphql'), SDL);
   const compilerOptions = {
-    target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', jsx: 'react-jsx', moduleResolution: 'bundler', strict: true, noEmit: true, allowImportingTsExtensions: true, skipLibCheck: true, types: [],
+    target: 'es2023',
+    lib: ['es2023', 'dom'],
+    module: 'esnext',
+    jsx: 'react-jsx',
+    moduleResolution: 'bundler',
+    strict: true,
+    noEmit: true,
+    allowImportingTsExtensions: true,
+    skipLibCheck: true,
+    types: [],
     paths: { react: [join(reactTypes, 'index.d.ts')], 'react/*': [join(reactTypes, '*')] },
   };
   writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions, include: ['src'] }));
-  writeFileSync(join(root, 'tsconfig.tsc.json'), JSON.stringify({
-    compilerOptions: { ...compilerOptions, paths: { ...compilerOptions.paths, '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')] } },
-    include: ['src'],
-    exclude: ['src/runtime.d.ts'],
-  }));
+  writeFileSync(
+    join(root, 'tsconfig.tsc.json'),
+    JSON.stringify({
+      compilerOptions: {
+        ...compilerOptions,
+        paths: {
+          ...compilerOptions.paths,
+          '@tactiql/runtime': [join(runtime, 'index.ts')],
+          '@tactiql/runtime/*': [join(runtime, '*.ts')],
+        },
+      },
+      include: ['src'],
+      exclude: ['src/runtime.d.ts'],
+    }),
+  );
   copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
   for (const [file, text] of Object.entries(files)) writeFileSync(join(root, 'src', file), text);
   return root;
@@ -202,7 +228,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
   let root: string;
   const src = (file: string) => join(root, 'src', file);
   const show = (diagnostics: readonly Diagnostic[]) =>
-    diagnostics.map((diagnostic) => `${diagnostic.file.slice(root.length + 5)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`);
+    diagnostics.map(
+      (diagnostic) =>
+        `${diagnostic.file.slice(root.length + 5)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`,
+    );
 
   beforeAll(async () => {
     root = write(backend, FILES);
@@ -241,72 +270,125 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
   it('marks the pages operation of a { previous } feed with its direction (what tactiql print shows); a forward feed has none', () => {
     const operations = compiler.check().operations;
     const direction = (name: string) => operations.find((candidate) => candidate.name === name)?.direction ?? 'next';
-    expect(operations.filter((candidate) => candidate.direction).map((candidate) => candidate.name).sort()).toEqual(['Chat_feedPagesQuery', 'Ends_chatPagesQuery', 'Ends_logPagesQuery', 'Returns_backPagesQuery', 'Send_feedPagesQuery', 'queries_historyPagesQuery']);
+    expect(
+      operations
+        .filter((candidate) => candidate.direction)
+        .map((candidate) => candidate.name)
+        .sort(),
+    ).toEqual([
+      'Chat_feedPagesQuery',
+      'Ends_chatPagesQuery',
+      'Ends_logPagesQuery',
+      'Returns_backPagesQuery',
+      'Send_feedPagesQuery',
+      'queries_historyPagesQuery',
+    ]);
     expect(direction('queries_todosPagesQuery')).toBe('next');
   });
 
   it('prints a fixture whose page one says there is a page before it, and whose earlier page is empty and says there is none (print --fixture)', () => {
     const code = screenFixtureOf(compiler, 'Chat', { files: [src('Chat.tsx')] })!.code;
-    type Page = { edges: { cursor: string; node: { text: string } }[]; pageInfo: { hasPreviousPage: boolean; startCursor: string | null } };
-    const fixture = new Function('mockClient', `return ${code};`)((value: object) => value) as { query: { messages: (args: { channel: string; before: string | null }) => Page } };
+    type Page = {
+      edges: { cursor: string; node: { text: string } }[];
+      pageInfo: { hasPreviousPage: boolean; startCursor: string | null };
+    };
+    const fixture = new Function('mockClient', `return ${code};`)((value: object) => value) as {
+      query: { messages: (args: { channel: string; before: string | null }) => Page };
+    };
     const first = fixture.query.messages({ channel: 'general', before: null });
     expect(first.edges.length).toBeGreaterThan(0);
     expect(first.pageInfo).toEqual({ hasPreviousPage: true, startCursor: expect.any(String) });
     // What loadPrevious() is answered: nothing more, so the feed's hasPrevious turns false.
-    expect(fixture.query.messages({ channel: 'general', before: first.pageInfo.startCursor })).toEqual({ edges: [], pageInfo: { hasPreviousPage: false, startCursor: null } });
+    expect(fixture.query.messages({ channel: 'general', before: first.pageInfo.startCursor })).toEqual({
+      edges: [],
+      pageInfo: { hasPreviousPage: false, startCursor: null },
+    });
   });
 
   it('passes the object to the runtime as written, and a definition names its direction', () => {
     const chat = compiler.transform(src('Chat.tsx'))!;
     expect(chat.diagnostics).toEqual([]);
-    expect(chat.code).toContain('{ previous: (page) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null) }');
+    expect(chat.code).toContain(
+      '{ previous: (page) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null) }',
+    );
     const { code, diagnostics } = compiler.transform(src('queries.ts'))!;
     expect(diagnostics).toEqual([]);
-    expect(code).toMatch(/export const history = \{ artifact: \$tactiql_queries_historyPagesQuery, arity: 1, variables: .*, read: [^]*, previous: \(page\) => \(page\.pageInfo\.hasPreviousPage \? page\.pageInfo\.startCursor : null\), pages: true \};/);
-    expect(code).toMatch(/export const todos = \{ artifact: [^]*, next: \(page\) => \(page\.pageInfo\.hasNextPage \? page\.pageInfo\.endCursor : null\), pages: true \};/);
+    expect(code).toMatch(
+      /export const history = \{ artifact: \$tactiql_queries_historyPagesQuery, arity: 1, variables: .*, read: [^]*, previous: \(page\) => \(page\.pageInfo\.hasPreviousPage \? page\.pageInfo\.startCursor : null\), pages: true \};/,
+    );
+    expect(code).toMatch(
+      /export const todos = \{ artifact: [^]*, next: \(page\) => \(page\.pageInfo\.hasNextPage \? page\.pageInfo\.endCursor : null\), pages: true \};/,
+    );
   });
 
-  it("asks nothing after an insert at the end of a { previous } feed paged by cursor, and the pages of one paged by offset (tactiql print, as the runtime decides)", () => {
+  it('asks nothing after an insert at the end of a { previous } feed paged by cursor, and the pages of one paged by offset (tactiql print, as the runtime decides)', () => {
     const operations = compiler.check().operations;
     const queries = operations.filter((candidate) => candidate.kind === 'query');
-    const call = (name: string) => operations.find((candidate) => candidate.kind === 'mutation' && candidate.name.startsWith(`Ends_${name}_`))!;
-    expect(call('send').insertsInto).toEqual([{ list: 'the feed', type: 'Message', feeds: ['Ends_chatPagesQuery'], quiet: 'appended at the end of a { previous } feed' }]);
+    const call = (name: string) =>
+      operations.find((candidate) => candidate.kind === 'mutation' && candidate.name.startsWith(`Ends_${name}_`))!;
+    expect(call('send').insertsInto).toEqual([
+      {
+        list: 'the feed',
+        type: 'Message',
+        feeds: ['Ends_chatPagesQuery'],
+        quiet: 'appended at the end of a { previous } feed',
+      },
+    ]);
     expect(call('note').insertsInto).toEqual([{ list: 'the feed', type: 'Message', feeds: ['Ends_logPagesQuery'] }]);
-    const asked = (name: string, query: string) => mutationAsks(call(name), queries).find((ask) => ask.query === query)!;
+    const asked = (name: string, query: string) =>
+      mutationAsks(call(name), queries).find((ask) => ask.query === query)!;
     expect(asked('send', 'Ends_chatPagesQuery').why).not.toContain('inserts into the feed');
-    expect(asked('note', 'Ends_logPagesQuery')).toMatchObject({ asked: 'yes', why: expect.arrayContaining(['inserts into the feed']) });
+    expect(asked('note', 'Ends_logPagesQuery')).toMatchObject({
+      asked: 'yes',
+      why: expect.arrayContaining(['inserts into the feed']),
+    });
   });
 
   it('reports { next, previous } together (TACTIQL1295), with what to write instead', () => {
     const { diagnostics } = compiler.transform(src('Both.tsx'))!;
     expect(show(diagnostics)).toEqual(['Both.tsx:6:5 TACTIQL1295', 'Both.tsx:13:3 TACTIQL1295']);
-    expect(diagnostics[0]!.message).toMatch(/^A feed pages one way for now: startPages\(\) takes \{ next \} or \{ previous \}, not both\..*start two feeds from its cursor/);
+    expect(diagnostics[0]!.message).toMatch(
+      /^A feed pages one way for now: startPages\(\) takes \{ next \} or \{ previous \}, not both\..*start two feeds from its cursor/,
+    );
     expect(diagnostics[1]!.message).toMatch(/^A feed pages one way for now: definePages\(\) takes/);
   });
 
   it("reports an insert into a { previous } feed that does not name its end (TACTIQL1296); at: 'end' and a forward feed's insert compile", () => {
     const { code, diagnostics } = compiler.transform(src('Send.tsx'))!;
     expect(show(diagnostics)).toEqual(['Send.tsx:14:63 TACTIQL1296']);
-    expect(diagnostics[0]!.message).toMatch(/^"feed" is a feed read from its end \(\{ previous \}\), so the insert of .* names the end it goes to: at: 'end' for a new item/);
+    expect(diagnostics[0]!.message).toMatch(
+      /^"feed" is a feed read from its end \(\{ previous \}\), so the insert of .* names the end it goes to: at: 'end' for a new item/,
+    );
     expect(diagnostics[0]!.help ?? '').toContain("at: 'end'");
     void code;
   });
 
-  it('types the feed by its direction: loadMore() on a { previous } feed and loadPrevious() on a forward one do not compile; a { previous } function of the wrong type is the error next gives', { timeout: compileLimit(12) }, () => {
-    const output = tscDiagnostics(root, ['-p', join(root, 'tsconfig.tsc.json')]);
-    // The project's own modules (Both.tsx is wrong on purpose, see TACTIQL1295), not the runtime's sources it is mapped to.
-    const errors = output.split('\n').filter((line) => /^src\/.*error TS\d+/.test(line) && !line.startsWith('src/Both.tsx')).map((line) => line.replace(/^src\//, ''));
-    expect(errors).toEqual([
-      expect.stringMatching(/^Returns\.tsx\(6,27\): error TS2769/),
-      expect.stringMatching(/^Returns\.tsx\(10,5\): error TS2769/),
-      expect.stringMatching(/^Wrong\.tsx\(7,45\): error TS2339: Property 'loadMore' does not exist on type 'PreviousPages</),
-      expect.stringMatching(/^Wrong\.tsx\(7,67\): error TS2339: Property 'loadPrevious' does not exist on type 'Pages</),
-    ]);
-    // What each says: the return type, not that the other direction's key is missing (one signature for both, not an overload each).
-    const said = (at: string) => output.slice(output.indexOf(`src/${at}`)).split(/\n(?=\S)/)[0]!;
-    for (const at of ['Returns.tsx(6,27)', 'Returns.tsx(10,5)']) {
-      expect(said(at)).toMatch(/Type 'number' is not assignable to type 'string'\./);
-      expect(said(at)).not.toMatch(/does not exist|'next'|'previous'/);
-    }
-  });
+  it(
+    'types the feed by its direction: loadMore() on a { previous } feed and loadPrevious() on a forward one do not compile; a { previous } function of the wrong type is the error next gives',
+    { timeout: compileLimit(12) },
+    () => {
+      const output = tscDiagnostics(root, ['-p', join(root, 'tsconfig.tsc.json')]);
+      // The project's own modules (Both.tsx is wrong on purpose, see TACTIQL1295), not the runtime's sources it is mapped to.
+      const errors = output
+        .split('\n')
+        .filter((line) => /^src\/.*error TS\d+/.test(line) && !line.startsWith('src/Both.tsx'))
+        .map((line) => line.replace(/^src\//, ''));
+      expect(errors).toEqual([
+        expect.stringMatching(/^Returns\.tsx\(6,27\): error TS2769/),
+        expect.stringMatching(/^Returns\.tsx\(10,5\): error TS2769/),
+        expect.stringMatching(
+          /^Wrong\.tsx\(7,45\): error TS2339: Property 'loadMore' does not exist on type 'PreviousPages</,
+        ),
+        expect.stringMatching(
+          /^Wrong\.tsx\(7,67\): error TS2339: Property 'loadPrevious' does not exist on type 'Pages</,
+        ),
+      ]);
+      // What each says: the return type, not that the other direction's key is missing (one signature for both, not an overload each).
+      const said = (at: string) => output.slice(output.indexOf(`src/${at}`)).split(/\n(?=\S)/)[0]!;
+      for (const at of ['Returns.tsx(6,27)', 'Returns.tsx(10,5)']) {
+        expect(said(at)).toMatch(/Type 'number' is not assignable to type 'string'\./);
+        expect(said(at)).not.toMatch(/does not exist|'next'|'previous'/);
+      }
+    },
+  );
 });

@@ -5,7 +5,16 @@
  * installed, and no `react`, so importing `@tactiql/runtime/react` fails.
  */
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -49,7 +58,10 @@ export async function texts(client: Client) {
 
 /** Runs `script` as an ES module in a plain node process started in `root`. */
 const node = (root: string, script: string) =>
-  execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script], { cwd: root, encoding: 'utf8' }).trim();
+  execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script], {
+    cwd: root,
+    encoding: 'utf8',
+  }).trim();
 
 describe.each<BackendName>(['typescript', 'tsrs'])('compiled definitions on %s', (backend) => {
   const roots: string[] = [];
@@ -96,7 +108,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiled definitions on %s',
     // The view library is not there: its binding cannot be imported. Nor are signals, which
     // only `signals: true` builds on.
     for (const missing of [bound, '@preact/signals-core']) {
-      expect(node(root, `await import(${JSON.stringify(missing)}).then(() => console.log('loaded'), (error) => console.log(error.code));`)).toBe('ERR_MODULE_NOT_FOUND');
+      expect(
+        node(
+          root,
+          `await import(${JSON.stringify(missing)}).then(() => console.log('loaded'), (error) => console.log(error.code));`,
+        ),
+      ).toBe('ERR_MODULE_NOT_FOUND');
     }
     const imported = node(
       root,
@@ -107,7 +124,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiled definitions on %s',
        const { feed, texts } = await import(${JSON.stringify(pathToFileURL(join(root, 'src', 'feed.ts')).href)});
        console.log(JSON.stringify({ operation: name.artifact.kind, load: typeof load, counted: counted.artifact.kind, viewer: viewer.artifact.kind, open: typeof open, feed: feed.pages, texts: typeof texts }));`,
     );
-    expect(JSON.parse(imported)).toEqual({ operation: 'query', load: 'function', counted: 'query', viewer: 'query', open: 'function', feed: true, texts: 'function' });
+    expect(JSON.parse(imported)).toEqual({
+      operation: 'query',
+      load: 'function',
+      counted: 'query',
+      viewer: 'query',
+      open: 'function',
+      feed: true,
+      texts: 'function',
+    });
   });
 });
 
@@ -129,7 +154,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     symlinkSync(realpathSync(join(runtime, 'node_modules', '@urql', 'core')), join(modules, '@urql', 'core'));
     // The stream library urql's exchanges are made of (hydration's exchange is one).
     symlinkSync(realpathSync(join(runtime, 'node_modules', 'wonka')), join(modules, 'wonka'));
-    symlinkSync(realpathSync(join(runtime, 'node_modules', '@preact', 'signals-core')), join(modules, '@preact', 'signals-core'));
+    symlinkSync(
+      realpathSync(join(runtime, 'node_modules', '@preact', 'signals-core')),
+      join(modules, '@preact', 'signals-core'),
+    );
     copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
     copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
     mkdirSync(join(root, 'src'));
@@ -144,7 +172,13 @@ export const name = () => viewer.data.peek()?.name;
     };
     for (const [file, text] of Object.entries(files)) writeFileSync(join(root, 'src', file), text);
 
-    const config = resolveConfig({ root, schema: 'schema.graphql', runtime: '@tactiql/runtime/preact', signals: true, backend });
+    const config = resolveConfig({
+      root,
+      schema: 'schema.graphql',
+      runtime: '@tactiql/runtime/preact',
+      signals: true,
+      backend,
+    });
     const compiler = await Compiler.create(config);
     try {
       compiler.update({ created: [config.output] });
@@ -158,7 +192,12 @@ export const name = () => viewer.data.peek()?.name;
     } finally {
       compiler.close();
     }
-    expect(node(root, `await import('@tactiql/runtime/preact').then(() => console.log('loaded'), (error) => console.log(error.code));`)).toBe('ERR_MODULE_NOT_FOUND');
+    expect(
+      node(
+        root,
+        `await import('@tactiql/runtime/preact').then(() => console.log('loaded'), (error) => console.log(error.code));`,
+      ),
+    ).toBe('ERR_MODULE_NOT_FOUND');
     const imported = node(
       root,
       `const { viewer, name } = await import(${JSON.stringify(pathToFileURL(join(root, 'src', 'live.ts')).href)});

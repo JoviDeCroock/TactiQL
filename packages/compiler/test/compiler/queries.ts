@@ -25,7 +25,9 @@ export function queries(suite: Suite): void {
   it('rewrites the module to pass the operation in and read aliased fields', () => {
     const { code } = compiler.transform(file('basic.ts'))!;
     const [declaration, ...rest] = code!.split('\n');
-    expect(declaration).toMatch(/^const \$tactiql_basic_ComponentQuery = \{"kind":"query","name":"basic_ComponentQuery","id":"[0-9a-f]{64}","document":"query basic_ComponentQuery .*","typenames":\["Todo"\],"open":\["\[Todo\]"\],"nullable":\{"todos_40b2a072":\{"__typename":0,"id":0\}\}\}; import \{ startQuery \} from '.\/graphql';$/);
+    expect(declaration).toMatch(
+      /^const \$tactiql_basic_ComponentQuery = \{"kind":"query","name":"basic_ComponentQuery","id":"[0-9a-f]{64}","document":"query basic_ComponentQuery .*","typenames":\["Todo"\],"open":\["\[Todo\]"\],"nullable":\{"todos_40b2a072":\{"__typename":0,"id":0\}\}\}; import \{ startQuery \} from '.\/graphql';$/,
+    );
     expect(rest.join('\n')).toMatchInlineSnapshot(`
       "
       export const Component = () => {
@@ -215,7 +217,11 @@ export function queries(suite: Suite): void {
     const { operations } = compiler.transform(file('soundness/nestedBranches.ts'))!;
     // The fixture's function names say which guard `text` needs: none, `outer`, `!outer`.
     const expected = (name: string) =>
-      name.startsWith('Always') ? 'text' : name.startsWith('Outer') ? 'text @include(if: $outer)' : 'text @include(if: $not_outer)';
+      name.startsWith('Always')
+        ? 'text'
+        : name.startsWith('Outer')
+          ? 'text @include(if: $outer)'
+          : 'text @include(if: $not_outer)';
     const shapes = operations.filter((operation) => !/FlagOnly|Different/.test(operation.name));
     expect(shapes).toHaveLength(11);
     for (const operation of shapes) {
@@ -278,7 +284,10 @@ export function queries(suite: Suite): void {
   it('tells the runtime when a query is not sent, which variables are guards, and checks errorsOf()', () => {
     const result = compiler.transform(file('policy.tsx'))!;
     const artifacts = Object.fromEntries(
-      result.operations.map((operation) => [operation.name.replace(/^policy_/, ''), { skip: operation.skip, guards: operation.guards }]),
+      result.operations.map((operation) => [
+        operation.name.replace(/^policy_/, ''),
+        { skip: operation.skip, guards: operation.guards },
+      ]),
     );
     expect(artifacts).toMatchInlineSnapshot(`
       {
@@ -370,8 +379,12 @@ export function queries(suite: Suite): void {
         },
       }
     `);
-    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code} ${diagnostic.message}`))
-      .toMatchInlineSnapshot(`
+    expect(
+      result.diagnostics.map(
+        (diagnostic) =>
+          `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code} ${diagnostic.message}`,
+      ),
+    ).toMatchInlineSnapshot(`
         [
           "67:10 warning TACTIQL1102 startQuery() is a hook, and "loadViewer" is neither a component (a capitalized name) nor a hook (a name that starts with use), and it is called outside of rendering (policy.tsx:70:33), where it fails at runtime with an invalid hook call. Rename it to useLoadViewer and call it while rendering; to load data outside of rendering, define the query with defineQuery() and run it with connect(client): api.fetch(definition, arg).",
           "36:10 warning TACTIQL1101 "isTokenValid()" cannot be decided when the query starts, so "viewer" is fetched regardless: policy_UndecidedQuery is sent even when it is false. Assign it to a const before startQuery() (const ok = isTokenValid();) and test that, so the query sends nothing when no root field is read.",
@@ -386,17 +399,27 @@ export function queries(suite: Suite): void {
     const generics = compiler.transform(file('registry/generics.ts'))!;
     // `holderText({ value: todo })`: the holder's fragment is spread on what it holds (was TACTIQL1007 "only named functions do").
     expect(generics.diagnostics).toEqual([]);
-    expect(generics.operations.find((operation) => operation.name === 'generics_FormattedQuery')!.document).toContain('text');
-    expect(generics.operations.find((operation) => operation.name === 'generics_HeldQuery')!.document).toContain('...generics_holderText_holder');
+    expect(generics.operations.find((operation) => operation.name === 'generics_FormattedQuery')!.document).toContain(
+      'text',
+    );
+    expect(generics.operations.find((operation) => operation.name === 'generics_HeldQuery')!.document).toContain(
+      '...generics_holderText_holder',
+    );
     // What a method of a generic interface returns is what the object was made with, not what the call passes (was: nothing fetched, no error).
     const got = compiler.transform(file('registry/genericsErrors.ts'))!;
     expect(got.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['10 TACTIQL1001']);
-    expect(got.diagnostics[0]!.message).toContain('"getter.get" is a method of a type of the project (get(): Row;), and the compiler does not follow which object\'s method runs to what it returns. Pass the data itself');
+    expect(got.diagnostics[0]!.message).toContain(
+      '"getter.get" is a method of a type of the project (get(): Row;), and the compiler does not follow which object\'s method runs to what it returns. Pass the data itself',
+    );
     const formatters = compiler.transform(file('registry/formatters.tsx'))!;
     // A formatter a call makes is no data (was TACTIQL1001); one kept in state holds a function the compiler cannot see (was: nothing fetched, no error).
-    expect(formatters.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['30:39 TACTIQL1055']);
+    expect(
+      formatters.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`),
+    ).toEqual(['30:39 TACTIQL1055']);
     expect(formatters.diagnostics[0]!.message).toContain('Cannot see which function "formatter" puts in "format"');
-    expect(formatters.operations.find((operation) => operation.name === 'formatters_CalledQuery')!.document).toContain('...formatters_Show_todo');
+    expect(formatters.operations.find((operation) => operation.name === 'formatters_CalledQuery')!.document).toContain(
+      '...formatters_Show_todo',
+    );
   });
 
   it('reports reads it cannot attribute to a query', () => {
@@ -406,7 +429,9 @@ export function queries(suite: Suite): void {
       '13:24 TACTIQL1004',
       '17:33 TACTIQL1005',
     ]);
-    expect(diagnostics[2]!.message).toContain('Compute the value in the parent and pass the result as a prop of dynamicFragment.');
+    expect(diagnostics[2]!.message).toContain(
+      'Compute the value in the parent and pass the result as a prop of dynamicFragment.',
+    );
   });
 
   it('picks up edited files', () => {

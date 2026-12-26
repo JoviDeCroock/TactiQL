@@ -55,10 +55,10 @@ export function $Page() {
   },
   // A search package's keys held in a list of the module: the list written in the call.
   K1013k: {
-    reported: ["TACTIQL1013[keys-in-the-call]"],
+    reported: ['TACTIQL1013[keys-in-the-call]'],
     says: "Write the list in the call: ['author.name', 'text']",
-    applied: { "Write the list in the call: ": 'keys: ' },
-    reads: ["Todo.author", "Todo.text", "User.name"],
+    applied: { 'Write the list in the call: ': 'keys: ' },
+    reads: ['Todo.author', 'Todo.text', 'User.name'],
     before: `import Keyed from 'keyed-search';
 import { startQuery } from './graphql';
 
@@ -80,8 +80,8 @@ export function $Search({ q }: { q: string }) {
   },
   // A library's function in the argument (lodash's clamp).
   K1004a: {
-    reported: ["TACTIQL1004[compute-before-call]"],
-    reads: ["Todo.text"],
+    reported: ['TACTIQL1004[compute-before-call]'],
+    reads: ['Todo.text'],
     before: `import { clamp } from 'lodash';
 import { startQuery } from './graphql';
 
@@ -102,8 +102,8 @@ export function $List({ size }: { size: number }) {
   },
   // A count of the same query as the limit.
   K1004b: {
-    reported: ["TACTIQL1004[second-query]"],
-    reads: ["Todo.text"],
+    reported: ['TACTIQL1004[second-query]'],
+    reads: ['Todo.text'],
     before: `import { startQuery } from './graphql';
 
 export function $Open() {
@@ -127,8 +127,8 @@ export function $Open() {
   },
   // The same, with the value taken out of the data by a pattern.
   K1004p: {
-    reported: ["TACTIQL1004[second-query]"],
-    reads: ["Todo.text", "User.id", "User.name"],
+    reported: ['TACTIQL1004[second-query]'],
+    reads: ['Todo.text', 'User.id', 'User.name'],
     before: `import { startQuery } from './graphql';
 
 export function $Mine() {
@@ -152,8 +152,8 @@ export function $Mine() {
   },
   // The viewer's id as the id of a todo of the same query.
   K1004e: {
-    reported: ["TACTIQL1004[second-query]"],
-    reads: ["Todo.text", "User.name"],
+    reported: ['TACTIQL1004[second-query]'],
+    reads: ['Todo.text', 'User.name'],
     before: `import { startQuery } from './graphql';
 
 export function $Mine() {
@@ -178,9 +178,9 @@ export function $Mine() {
   },
   // A lodash/fp map given an iteratee made of one key, then the data: the key goes beside the data in the map.
   K1013h: {
-    reported: ["TACTIQL1013[key-beside-the-data]"],
+    reported: ['TACTIQL1013[key-beside-the-data]'],
     says: "fp.map('text', todos)",
-    reads: ["Todo.text"],
+    reads: ['Todo.text'],
     before: `import fp from 'lodash/fp';
 import { startQuery } from './graphql';
 
@@ -200,8 +200,8 @@ export function $Texts() {
   },
   // A column key cast to the keys of Todo: said once, by TACTIQL1343, whose fix also ends the serialization of an object.
   K1013a: {
-    reported: ["TACTIQL1343[narrow-key]"],
-    reads: ["Todo.status", "Todo.text"],
+    reported: ['TACTIQL1343[narrow-key]'],
+    reads: ['Todo.status', 'Todo.text'],
     before: `import { startQuery } from './graphql';
 
 const columns = [{ key: 'text', label: 'Text' }, { key: 'status', label: 'Status' }];
@@ -223,8 +223,8 @@ export function $Table() {
   },
   // A sort key in state cast to the keys of Todo.
   K1013c: {
-    reported: ["TACTIQL1343[narrow-key]", "TACTIQL1343[narrow-key]"],
-    reads: ["Todo.status", "Todo.text"],
+    reported: ['TACTIQL1343[narrow-key]', 'TACTIQL1343[narrow-key]'],
+    reads: ['Todo.status', 'Todo.text'],
     before: `import { useState } from 'react';
 import { startQuery, type Todo } from './graphql';
 
@@ -248,8 +248,8 @@ export function $Sortable() {
   },
   // lodash's sortBy by a string prop.
   K1013d: {
-    reported: ["TACTIQL1013[type-key]"],
-    reads: ["Todo.status", "Todo.text"],
+    reported: ['TACTIQL1013[type-key]'],
+    reads: ['Todo.status', 'Todo.text'],
     before: `import { sortBy } from 'lodash';
 import { startQuery } from './graphql';
 
@@ -269,8 +269,8 @@ export function $Sorted({ by }: { by: 'text' | 'status' }) {
   },
   // lodash's groupBy by a string prop.
   K1013e: {
-    reported: ["TACTIQL1013[type-key]"],
-    reads: ["Todo.status", "Todo.text"],
+    reported: ['TACTIQL1013[type-key]'],
+    reads: ['Todo.status', 'Todo.text'],
     before: `import { groupBy } from 'lodash';
 import { startQuery } from './graphql';
 
@@ -292,8 +292,8 @@ export function $Grouped({ groupKey }: { groupKey: 'status' | 'text' }) {
   },
   // lodash's get by a path prop.
   K1013f: {
-    reported: ["TACTIQL1013[type-key]"],
-    reads: ["Todo.author", "Todo.text", "User.name"],
+    reported: ['TACTIQL1013[type-key]'],
+    reads: ['Todo.author', 'Todo.text', 'User.name'],
     before: `import { get } from 'lodash';
 import { startQuery } from './graphql';
 
@@ -313,8 +313,8 @@ export function $Field({ path }: { path: 'text' | 'author.name' }) {
   },
   // lodash's orderBy by a string in state.
   K1013g: {
-    reported: ["TACTIQL1013[type-key]"],
-    reads: ["Todo.status", "Todo.text"],
+    reported: ['TACTIQL1013[type-key]'],
+    reads: ['Todo.status', 'Todo.text'],
     before: `import { orderBy } from 'lodash';
 import { useState } from 'react';
 import { startQuery } from './graphql';
@@ -338,9 +338,9 @@ export function $Ordered() {
   },
   // An id asserted under a guard that reads the query.
   K1015b: {
-    reported: ["TACTIQL1015[guard-known-values]"],
-    says: "const id = route.params?.id;",
-    reads: ["Todo.text"],
+    reported: ['TACTIQL1015[guard-known-values]'],
+    says: 'const id = route.params?.id;',
+    reads: ['Todo.text'],
     before: `import { startQuery } from './graphql';
 
 export function $Detail({ route }: { route: { params?: { id: string } } }) {
@@ -361,9 +361,9 @@ export function $Detail({ route }: { route: { params?: { id: string } } }) {
   },
   // An id asserted under a guard on the length of a list of the query.
   K1015d: {
-    reported: ["TACTIQL1015[guard-known-values]"],
-    says: "const id = pinned?.id;",
-    reads: ["Todo.text"],
+    reported: ['TACTIQL1015[guard-known-values]'],
+    says: 'const id = pinned?.id;',
+    reads: ['Todo.text'],
     before: `import { startQuery } from './graphql';
 
 export function $Pinned({ pinned }: { pinned?: { id: string } }) {
@@ -384,9 +384,9 @@ export function $Pinned({ pinned }: { pinned?: { id: string } }) {
   },
   // An id asserted after an early return on a count of the query.
   K1015e: {
-    reported: ["TACTIQL1015[guard-known-values]"],
-    says: "const id = selection?.id;",
-    reads: ["Todo.author", "User.name"],
+    reported: ['TACTIQL1015[guard-known-values]'],
+    says: 'const id = selection?.id;',
+    reads: ['Todo.author', 'User.name'],
     before: `import { startQuery } from './graphql';
 
 export function $Selected({ selection }: { selection: { id: string } | null }) {
@@ -408,8 +408,8 @@ export function $Selected({ selection }: { selection: { id: string } | null }) {
   // The shape of the recipe's own example, a check() before the read kept.
   K1015f: {
     kept: ['TACTIQL1101[compute-before]'],
-    reported: ["TACTIQL1015[guard-known-values]", "TACTIQL1101[compute-before]"],
-    says: "const limit = props.filter?.limit;",
+    reported: ['TACTIQL1015[guard-known-values]', 'TACTIQL1101[compute-before]'],
+    says: 'const limit = props.filter?.limit;',
     reads: [],
     before: `import { startQuery } from './graphql';
 
@@ -435,9 +435,9 @@ export function $Count(props: { filter?: { limit: number } }) {
   },
   // A fragment argument from the index map() gives each item: one value, or a child that starts a query of its own.
   K1012i: {
-    reported: ["TACTIQL1012[second-query]"],
+    reported: ['TACTIQL1012[second-query]'],
     says: '"i + 1" is computed from "i", the index map() gives each item, and a query reads a field with one value, not one for each item. Read the field with one value for every item',
-    reads: ["Comment.body", "Query.todo", "Todo.comments", "Todo.id"],
+    reads: ['Comment.body', 'Query.todo', 'Todo.comments', 'Todo.id'],
     before: `import { startQuery, type Todo } from './graphql';
 
 function Latest({ todo, first }: { todo: Todo; first: number }) {
@@ -464,9 +464,9 @@ export function $List() {
   },
   // One from the query's own data.
   K1012d: {
-    reported: ["TACTIQL1012[second-query]"],
+    reported: ['TACTIQL1012[second-query]'],
     says: '"todo.text.length" is computed from data of the query ("todo"), which is there only once the query has run.',
-    reads: ["Comment.body", "Query.todo", "Todo.comments", "Todo.id", "Todo.text"],
+    reads: ['Comment.body', 'Query.todo', 'Todo.comments', 'Todo.id', 'Todo.text'],
     before: `import { startQuery, type Todo } from './graphql';
 
 function Latest({ todo, first }: { todo: Todo; first: number }) {

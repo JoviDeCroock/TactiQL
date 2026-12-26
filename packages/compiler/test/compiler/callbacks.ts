@@ -35,7 +35,8 @@ export function callbacks(suite: Suite): void {
     // `toggle(todo)` gives the action a fragment; `save` handed to a child as a callback prop selects in the child's.
     const result = compiler.transform(file('actionParams.tsx'))!;
     expect(result.diagnostics).toEqual([]);
-    expect(result.operations.find((operation) => operation.name === 'actionParams_listQuery')!.document).toMatchInlineSnapshot(`
+    expect(result.operations.find((operation) => operation.name === 'actionParams_listQuery')!.document)
+      .toMatchInlineSnapshot(`
       "query actionParams_listQuery {
         todos {
           __typename
@@ -67,8 +68,13 @@ export function callbacks(suite: Suite): void {
     const hooks = compiler.transform(file('actionHooks.ts'))!;
     expect(hooks.diagnostics).toEqual([]);
     const errors = compiler.transform(file('actionErrors.tsx'))!.diagnostics;
-    expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:86 TACTIQL1007', '15:92 TACTIQL1007']);
-    expect(errors[0]!.message).toContain('"again" runs a useAction() function, and the compiler cannot follow "again" back to the useAction() call');
+    expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '8:86 TACTIQL1007',
+      '15:92 TACTIQL1007',
+    ]);
+    expect(errors[0]!.message).toContain(
+      '"again" runs a useAction() function, and the compiler cannot follow "again" back to the useAction() call',
+    );
     expect(errors[0]!.message).toContain('Destructure run where useAction is called (const [run] = useAction(fn))');
   });
 
@@ -77,31 +83,50 @@ export function callbacks(suite: Suite): void {
     expect(tables.diagnostics).toEqual([]);
     // Two `cell`s of one list own a fragment each.
     expect(compiler.transform(file('registry/columns.ts'))!.diagnostics).toEqual([]);
-    const document = (name: string) => tables.operations.find((operation) => operation.name === `tables_${name}Query`)!.document.replace(/\s+/g, ' ');
+    const document = (name: string) =>
+      tables.operations.find((operation) => operation.name === `tables_${name}Query`)!.document.replace(/\s+/g, ' ');
     // Another module's registry, through `todoColumns.map((column) => column.cell(todo))`.
-    expect(document('RegistryTable')).toContain('todos_40b2a072: todos(limit: 10) { __typename author { __typename name } text }');
+    expect(document('RegistryTable')).toContain(
+      'todos_40b2a072: todos(limit: 10) { __typename author { __typename name } text }',
+    );
     // This module's registry in a `for...of`.
     expect(document('LocalTable')).toContain('comments_cfae54d3: comments(first: 1) { __typename } done');
     expect(document('InlineTable')).toContain('tags');
     // Typed `Column<Todo>[]`, handed to the generic table: what it holds is made here, not fetched.
     expect(document('TypedTable')).toContain('text');
     const errors = compiler.transform(file('registry/tableErrors.ts'))!.diagnostics;
-    expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['12 TACTIQL1055', '28 TACTIQL1055', '32 TACTIQL1055', '39 TACTIQL1055']);
+    expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual([
+      '12 TACTIQL1055',
+      '28 TACTIQL1055',
+      '32 TACTIQL1055',
+      '39 TACTIQL1055',
+    ]);
     expect(errors[0]!.message).toContain('"growing" is changed at tableErrors.ts:6:3 (`growing.push(column)`)');
     // Another module's registry handed to a generic table, which nothing writes to: what its cells read is spread on the rows passed with it.
-    const shared = compiler.transform(file('registry/tableErrors.ts'))!.operations.find((operation) => operation.name === 'tableErrors_SharedTableQuery')!;
-    expect(shared.document.replace(/\s+/g, ' ')).toContain('todos_bdede9dc: todos(limit: 7) { __typename author { __typename name } text }');
+    const shared = compiler
+      .transform(file('registry/tableErrors.ts'))!
+      .operations.find((operation) => operation.name === 'tableErrors_SharedTableQuery')!;
+    expect(shared.document.replace(/\s+/g, ' ')).toContain(
+      'todos_bdede9dc: todos(limit: 7) { __typename author { __typename name } text }',
+    );
     // A third module adds to a registry, or changes an item of one: every module of the project is searched for writes.
-    expect(errors[1]!.message).toContain('"addedColumns" is changed at extend.ts:5:1 (`addedColumns.push({ title: \'Done\', cell: (todo) => String...`)');
-    expect(errors[1]!.message).toContain('Write every item where "addedColumns" is declared and have no module add to it or change its items');
-    expect(errors[2]!.message).toContain('"changedColumns" is changed at extend.ts:8:1 (`changedColumns[0]!.cell = (todo) => todo.author?.name ?? \'\'`)');
+    expect(errors[1]!.message).toContain(
+      '"addedColumns" is changed at extend.ts:5:1 (`addedColumns.push({ title: \'Done\', cell: (todo) => String...`)',
+    );
+    expect(errors[1]!.message).toContain(
+      'Write every item where "addedColumns" is declared and have no module add to it or change its items',
+    );
+    expect(errors[2]!.message).toContain(
+      '"changedColumns" is changed at extend.ts:8:1 (`changedColumns[0]!.cell = (todo) => todo.author?.name ?? \'\'`)',
+    );
     expect(errors[3]!.message).toContain('"ownColumns" is changed at extend.ts:11:1 (`ownColumns.unshift(');
   });
 
   it('follows registry cells written as methods, picked by index, or re-mapped (was TACTIQL2001, TACTIQL1007, TACTIQL1055)', () => {
     const picked = compiler.transform(file('registry/picked.tsx'))!;
     expect(picked.diagnostics).toEqual([]);
-    const document = (name: string) => picked.operations.find((operation) => operation.name === `picked_${name}Query`)!.document.replace(/\s+/g, ' ');
+    const document = (name: string) =>
+      picked.operations.find((operation) => operation.name === `picked_${name}Query`)!.document.replace(/\s+/g, ' ');
     // Two `cell(todo) { ... }` methods of one list: a fragment each (merged here), not "Rename one of them".
     expect(document('MethodTable')).toContain('todos(limit: 2) { __typename done id text }');
     // `methodColumns[0]!.sortKey?.(a)` through a const, and `todoColumns[0]!.cell(todo)`: every item the index may pick.
@@ -183,8 +208,11 @@ export function callbacks(suite: Suite): void {
 
   it('reports callbacks and functions that may get or return data from anywhere', () => {
     const { diagnostics } = compiler.transform(file('returnErrors.tsx'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
-      .toMatchInlineSnapshot(`
+    expect(
+      diagnostics.map(
+        (diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`,
+      ),
+    ).toMatchInlineSnapshot(`
         [
           "17:23 TACTIQL1018: Cannot tell which query the data in "todo" comes from: "forEachTodo" declares "todo" as Todo, and its code is out of sight, so it may call this function with such data from anywhere. Call a function of this project whose code the compiler can see, declare only the fields this function reads (Pick<Todo, '<field>'>, with each field it reads in place of <field>: those are selected where "forEachTodo" calls it), or make "forEachTodo" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here.",
           "20:22 TACTIQL1018: Cannot tell which query the data in "todo" comes from: nothing passed to "Lone" alongside this function carries that data. Pass the data to the same call.",
@@ -216,7 +244,12 @@ export function callbacks(suite: Suite): void {
     `);
     const [list] = compiler.transform(file('callbacks/List.tsx'))!.operations;
     // Merged into the selection, not spread: the callback's fragment is bookkeeping.
-    expect(list!.fragments).toContainEqual({ name: 'callbacks_List_onSelect_t', file: file('callbacks/List.tsx'), merged: true, into: ['callbacks_Row_todo'] });
+    expect(list!.fragments).toContainEqual({
+      name: 'callbacks_List_onSelect_t',
+      file: file('callbacks/List.tsx'),
+      merged: true,
+      into: ['callbacks_Row_todo'],
+    });
     expect(list!.dependencies).toEqual([file('callbacks/Row.tsx')]);
   });
 
@@ -243,8 +276,13 @@ export function callbacks(suite: Suite): void {
     // Editing a caller's callback changes the query of the module that calls it, also
     // through a component that passes the callback on.
     expect(compiler.dependentsOf(file('callbacks/pickers.tsx'))).toEqual([file('callbacks/Picker.tsx')]);
-    expect(compiler.dependentsOf(file('callbacks/panelUser.tsx'))).toEqual([file('callbacks/Panel.tsx'), file('callbacks/Picker.tsx')]);
-    expect(compiler.transform(file('callbacks/Picker.tsx'))!.dependencies).toEqual(expect.arrayContaining([file('callbacks/panelUser.tsx'), file('callbacks/pickers.tsx')]));
+    expect(compiler.dependentsOf(file('callbacks/panelUser.tsx'))).toEqual([
+      file('callbacks/Panel.tsx'),
+      file('callbacks/Picker.tsx'),
+    ]);
+    expect(compiler.transform(file('callbacks/Picker.tsx'))!.dependencies).toEqual(
+      expect.arrayContaining([file('callbacks/panelUser.tsx'), file('callbacks/pickers.tsx')]),
+    );
   });
 
   it('follows render props, callbacks handed to list methods and callbacks passed on through components', () => {
@@ -395,15 +433,20 @@ export function callbacks(suite: Suite): void {
   it('compiles a component whose callback nobody in the project passes, selecting only what it reads', () => {
     const result = compiler.transform(file('callbacks/Unbound.tsx'))!;
     expect(result.diagnostics).toEqual([]);
-    expect(compiler.analyze(file('callbacks/Unbound.tsx'))!.fragments.get('Unbound_todo')!.set.fields.has('text')).toBe(true);
+    expect(compiler.analyze(file('callbacks/Unbound.tsx'))!.fragments.get('Unbound_todo')!.set.fields.has('text')).toBe(
+      true,
+    );
   });
 
   it('reports callbacks the compiler cannot connect to where they are called', () => {
     const { diagnostics, operations } = compiler.transform(file('callbacks/callbackErrors.tsx'))!;
     // A callback kept in a const ref (Stored) is followed to every function passed for it: what Stored's caller passes reads author.name.
     expect(operations.map((operation) => operation.document).join('\n')).toMatch(/author \{[^}]*name/);
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
-      .toMatchInlineSnapshot(`
+    expect(
+      diagnostics.map(
+        (diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`,
+      ),
+    ).toMatchInlineSnapshot(`
         [
           "19:14 TACTIQL1056: "pick" returns what the function passed for it returns, and the one at callbackErrors.tsx:34:37 returns data it does not get through its parameters, so the fields read from the result here cannot be added to its query. Return data from what "pick" is called with, or read the fields in that function.",
           "27:20 TACTIQL1018: Cannot tell which query the data in "todo" comes from: "eachTodo" declares "todo" as Todo, and its code is out of sight, so it may call this function with such data from anywhere. Call a function of this project whose code the compiler can see, declare only the fields this function reads (Pick<Todo, '<field>'>, with each field it reads in place of <field>: those are selected where "eachTodo" calls it), or make "eachTodo" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here.",
@@ -416,7 +459,7 @@ export function callbacks(suite: Suite): void {
       `);
   });
 
-  it('leaves a document and its id unchanged when a new caller\'s callback reads fields already selected', () => {
+  it("leaves a document and its id unchanged when a new caller's callback reads fields already selected", () => {
     const later = file('callbacks/laterPicker.tsx');
     const original = readFileSync(later, 'utf8');
     const picker = () => compiler.transform(file('callbacks/Picker.tsx'))!.operations[0]!;
@@ -424,7 +467,10 @@ export function callbacks(suite: Suite): void {
     expect(compiler.dependentsOf(later)).toEqual([]);
     try {
       compiler.update({
-        overlay: { [later]: "import { Picker } from './Picker';\nexport function Later() {\n  return <Picker onPick={(todo) => todo.done} />;\n}\n" },
+        overlay: {
+          [later]:
+            "import { Picker } from './Picker';\nexport function Later() {\n  return <Picker onPick={(todo) => todo.done} />;\n}\n",
+        },
       });
       expect(compiler.dependentsOf(later)).toEqual([file('callbacks/Picker.tsx')]);
       const same = picker();
@@ -432,7 +478,10 @@ export function callbacks(suite: Suite): void {
       expect(same.document).toBe(before.document);
       expect(same.id).toBe(before.id);
       compiler.update({
-        overlay: { [later]: "import { Picker } from './Picker';\nexport function Later() {\n  return <Picker onPick={(todo) => todo.comments({ first: 1 })} />;\n}\n" },
+        overlay: {
+          [later]:
+            "import { Picker } from './Picker';\nexport function Later() {\n  return <Picker onPick={(todo) => todo.comments({ first: 1 })} />;\n}\n",
+        },
       });
       expect(picker().document).toContain('comments_cfae54d3: comments(first: 1)');
     } finally {
@@ -482,9 +531,10 @@ export function callbacks(suite: Suite): void {
     `);
     // What the compiler cannot see into: a list from code out of sight, or one added to later.
     const { diagnostics } = compiler.transform(file('flows/columnErrors.tsx'))!;
-    expect(diagnostics.filter((diagnostic) => diagnostic.code !== 'TACTIQL2001').map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '26:44 TACTIQL1055',
-      '26:96 TACTIQL1055',
-    ]);
+    expect(
+      diagnostics
+        .filter((diagnostic) => diagnostic.code !== 'TACTIQL2001')
+        .map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`),
+    ).toEqual(['26:44 TACTIQL1055', '26:96 TACTIQL1055']);
   });
 }

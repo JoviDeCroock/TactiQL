@@ -19,7 +19,10 @@ const EDITED = ITEM.replace('user.avatar({ size: 24 })', 'user.avatar');
 /** What a check reports, comparable between compilers. */
 const reported = (compiler: Compiler, result: CheckResult) => ({
   diagnostics: result.diagnostics.map((each) => `${each.code} ${each.file}:${each.start} ${each.message}`).sort(),
-  notes: compiler.checkedNotes(result).map((each) => `${each.code} ${each.file}:${each.start}`).sort(),
+  notes: compiler
+    .checkedNotes(result)
+    .map((each) => `${each.code} ${each.file}:${each.start}`)
+    .sort(),
   operations: result.operations.map((operation) => `${operation.name} ${operation.sent}`).sort(),
 });
 
@@ -35,12 +38,20 @@ const analyses = (() => {
   afterAll(() => {
     prototype.run = run;
   });
-  return { reset: () => (count = 0), get count() { return count; } };
+  return {
+    reset: () => (count = 0),
+    get count() {
+      return count;
+    },
+  };
 })();
 
 // Both backends: whether the next check equals a fresh compiler's is the checker's answer after an update.
 describe.each<BackendName>(['typescript', 'tsrs'])('a check cancelled part way, on %s', (backend) => {
-  const config = resolveConfig({ schema: 'schema.graphql', output: 'src/graphql.ts', persisted: true, backend }, example);
+  const config = resolveConfig(
+    { schema: 'schema.graphql', output: 'src/graphql.ts', persisted: true, backend },
+    example,
+  );
   let compiler: Compiler;
   let expected: ReturnType<typeof reported>;
   /** The analyses a whole check runs after the edit. */
@@ -69,20 +80,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a check cancelled part way, 
     { after: 1, where: 'between two modules of its list', kept: 1 },
     { after: 2, where: 'inside a link', kept: 0 },
     { after: 12, where: 'deep inside a link', kept: 0 },
-  ])('stops after $after analyses ($where), reports nothing, and the next check is a fresh compiler\'s', { timeout: compileLimit(4) }, ({ after, kept }) => {
-    expect(whole).toBeGreaterThan(12);
-    edit();
-    analyses.reset();
-    expect(() => compiler.check(undefined, { cancelled: () => analyses.count >= after })).toThrow(CheckCancelled);
-    expect(analyses.count).toBeGreaterThanOrEqual(after);
-    expect(analyses.count).toBeLessThanOrEqual(after + 1);
-    // What it finished between two modules is kept; inside a link nothing is.
-    analyses.reset();
-    expect(reported(compiler, compiler.check())).toEqual(expected);
-    expect(analyses.count).toBe(whole - kept);
-  });
+  ])(
+    "stops after $after analyses ($where), reports nothing, and the next check is a fresh compiler's",
+    { timeout: compileLimit(4) },
+    ({ after, kept }) => {
+      expect(whole).toBeGreaterThan(12);
+      edit();
+      analyses.reset();
+      expect(() => compiler.check(undefined, { cancelled: () => analyses.count >= after })).toThrow(CheckCancelled);
+      expect(analyses.count).toBeGreaterThanOrEqual(after);
+      expect(analyses.count).toBeLessThanOrEqual(after + 1);
+      // What it finished between two modules is kept; inside a link nothing is.
+      analyses.reset();
+      expect(reported(compiler, compiler.check())).toEqual(expected);
+      expect(analyses.count).toBe(whole - kept);
+    },
+  );
 
-  it('stops while it makes the notes, and the next notes are a fresh compiler\'s', { timeout: compileLimit(4) }, () => {
+  it("stops while it makes the notes, and the next notes are a fresh compiler's", { timeout: compileLimit(4) }, () => {
     edit();
     const result = compiler.check();
     let asked = 0;

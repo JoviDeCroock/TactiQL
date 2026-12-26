@@ -21,9 +21,20 @@ async function Page() {
   const api = connect({ url: 'http://localhost/graphql', fetch, preferGetMethod: false });
   const [first] = await api.fetch(todosOf, 1);
   void api.preload(todosOf, 2);
-  return createElement(Hydrate, { api, url: '/graphql' }, createElement(Status, { todo: first }), ' / ', createElement(Count, { limit: 2 }));
+  return createElement(
+    Hydrate,
+    { api, url: '/graphql' },
+    createElement(Status, { todo: first }),
+    ' / ',
+    createElement(Count, { limit: 2 }),
+  );
 }
 
 // Every client reference resolves to its module, named by its URL.
-const manifest = new Proxy({}, { get: (_, id) => ({ id: String(id).split('#')[0], chunks: [], name: String(id).split('#')[1] }) });
-renderToPipeableStream(createElement(Page), manifest, { onError: (error) => console.error(error) }).pipe(process.stdout);
+const manifest = new Proxy(
+  {},
+  { get: (_, id) => ({ id: String(id).split('#')[0], chunks: [], name: String(id).split('#')[1] }) },
+);
+renderToPipeableStream(createElement(Page), manifest, { onError: (error) => console.error(error) }).pipe(
+  process.stdout,
+);

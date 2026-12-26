@@ -14,7 +14,8 @@ export const todosOf = {
     kind: 'query',
     name: 'queries_todosQuery',
     id: 'todos',
-    document: 'query queries_todosQuery($limit: Int) { todos_1: todos(limit: $limit) { __typename id text author { __typename id name } } }',
+    document:
+      'query queries_todosQuery($limit: Int) { todos_1: todos(limit: $limit) { __typename id text author { __typename id name } } }',
     typenames: ['Todo', 'User'],
   },
   arity: 1,

@@ -37,7 +37,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the keys of fields that read
       writeFileSync(join(root, 'src', 'avatars', 'sizes.ts'), SIZES);
       const file = join(root, 'src', 'avatars', 'Avatars.tsx');
       writeFileSync(file, AVATAR);
-      const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', output: 'src/graphql.ts', backend }));
+      const compiler = await Compiler.create(
+        resolveConfig({ root, schema: 'schema.graphql', output: 'src/graphql.ts', backend }),
+      );
       const result = compiler.transform(file, AVATAR)!;
       expect(result.diagnostics).toEqual([]);
       compiled.push(result.code!);

@@ -22,7 +22,10 @@ afterEach(() => {
 let run = 91000;
 
 describe.each(frameworks)('refetch sharing and newer answers: %s', (framework) => {
-  describe.each([['document cache', undefined], ['Graphcache', () => graphcache()]] as const)('%s', (_name, cache) => {
+  describe.each([
+    ['document cache', undefined],
+    ['Graphcache', () => graphcache()],
+  ] as const)('%s', (_name, cache) => {
     function setup() {
       const view = mount(framework);
       clear.push(view.unmount);
@@ -46,7 +49,11 @@ describe.each(frameworks)('refetch sharing and newer answers: %s', (framework) =
       await until(() => expect(view.text()).toBe('status: OPEN'));
       // A refresh (a poll, a click on Refresh) goes out and is slow: the server answered it from its state then (OPEN).
       const slow = gate();
-      server.hold = (request) => (request.operation === 'TicketQuery' && server.requests.filter((each) => each.operation === 'TicketQuery').length === 2 ? slow.promise : undefined);
+      server.hold = (request) =>
+        request.operation === 'TicketQuery' &&
+        server.requests.filter((each) => each.operation === 'TicketQuery').length === 2
+          ? slow.promise
+          : undefined;
       const first = view.bindings.refetch(seen.query);
       await until(() => expect(server.requests.filter((each) => each.operation === 'TicketQuery')).toHaveLength(2));
       // The mutation runs on the server, and its response is lost: the call rejects. The guide, Optimistic updates: "nothing is
@@ -70,7 +77,11 @@ describe.each(frameworks)('refetch sharing and newer answers: %s', (framework) =
       const { view, server, seen } = setup();
       await until(() => expect(view.text()).toBe('status: OPEN'));
       const slow = gate();
-      server.hold = (request) => (request.operation === 'TicketQuery' && server.requests.filter((each) => each.operation === 'TicketQuery').length === 2 ? slow.promise : undefined);
+      server.hold = (request) =>
+        request.operation === 'TicketQuery' &&
+        server.requests.filter((each) => each.operation === 'TicketQuery').length === 2
+          ? slow.promise
+          : undefined;
       const first = view.bindings.refetch(seen.query);
       await until(() => expect(server.requests.filter((each) => each.operation === 'TicketQuery')).toHaveLength(2));
       await seen.mutate(close, 'close', { id: 't1' }, { refetch: false });
@@ -82,11 +93,15 @@ describe.each(frameworks)('refetch sharing and newer answers: %s', (framework) =
       expect(view.text()).toBe('status: CLOSED');
     });
 
-    it('S3: a refresh from before a mutation answers after the mutation\'s own refetch did: the older answer does not show', async () => {
+    it("S3: a refresh from before a mutation answers after the mutation's own refetch did: the older answer does not show", async () => {
       const { view, server, seen } = setup();
       await until(() => expect(view.text()).toBe('status: OPEN'));
       const slow = gate();
-      server.hold = (request) => (request.operation === 'TicketQuery' && server.requests.filter((each) => each.operation === 'TicketQuery').length === 2 ? slow.promise : undefined);
+      server.hold = (request) =>
+        request.operation === 'TicketQuery' &&
+        server.requests.filter((each) => each.operation === 'TicketQuery').length === 2
+          ? slow.promise
+          : undefined;
       const first = view.bindings.refetch(seen.query);
       await until(() => expect(server.requests.filter((each) => each.operation === 'TicketQuery')).toHaveLength(2));
       await seen.mutate(close, 'close', { id: 't1' }, { refetch: ['Ticket'] });
@@ -103,13 +118,27 @@ describe.each(frameworks)('refetch sharing and newer answers: %s', (framework) =
     });
 
     /** A fetch elsewhere (`api.fetch`, `network-only`) on its way and slow; `write` runs before `refetch(query)` is called. */
-    async function sharing(write: (server: ReturnType<typeof helpdeskServer>, seen: { mutate?: any }) => Promise<void>) {
+    async function sharing(
+      write: (server: ReturnType<typeof helpdeskServer>, seen: { mutate?: any }) => Promise<void>,
+    ) {
       const { view, server, client, seen, log } = setup();
       await until(() => expect(view.text()).toBe('status: OPEN'));
       const slow = gate();
-      server.hold = (request) => (request.operation === 'TicketQuery' && server.requests.filter((each) => each.operation === 'TicketQuery').length === 2 ? slow.promise : undefined);
+      server.hold = (request) =>
+        request.operation === 'TicketQuery' &&
+        server.requests.filter((each) => each.operation === 'TicketQuery').length === 2
+          ? slow.promise
+          : undefined;
       const variables = { id: 't1', run };
-      const elsewhere = connect(client).fetch({ arity: 1, artifact: ticketQuery, variables: (given: unknown) => [given as Record<string, unknown>, given], read: (data: unknown) => data }, variables);
+      const elsewhere = connect(client).fetch(
+        {
+          arity: 1,
+          artifact: ticketQuery,
+          variables: (given: unknown) => [given as Record<string, unknown>, given],
+          read: (data: unknown) => data,
+        },
+        variables,
+      );
       await until(() => expect(server.requests.filter((each) => each.operation === 'TicketQuery')).toHaveLength(2));
       await write(server, seen);
       const refreshed = view.bindings.refetch(seen.query);
@@ -120,7 +149,7 @@ describe.each(frameworks)('refetch sharing and newer answers: %s', (framework) =
       return { view, server, log };
     }
 
-    it('S1b: a fetch elsewhere is on its way and the server changes by another path: refetch(query) shares it, and shows what it answers (sent after this client\'s last write)', async () => {
+    it("S1b: a fetch elsewhere is on its way and the server changes by another path: refetch(query) shares it, and shows what it answers (sent after this client's last write)", async () => {
       const { view, server } = await sharing(async (server) => {
         // Another tab, a webhook: nothing this client wrote.
         server.tickets[0]!.status = 'CLOSED';
@@ -137,7 +166,9 @@ describe.each(frameworks)('refetch sharing and newer answers: %s', (framework) =
       expect(view.text()).toBe('status: CLOSED');
       // The fetch's answer came after the refetch's: dropped before any cache stored it.
       // The fetch's answer came after the refetch's: dropped before any cache stored it, or let go of with the key.
-      expect(log.find((entry) => entry.operation === 'TicketQuery' && entry.reason === 'call')?.outcome).toMatch(/^(superseded|cancelled)$/);
+      expect(log.find((entry) => entry.operation === 'TicketQuery' && entry.reason === 'call')?.outcome).toMatch(
+        /^(superseded|cancelled)$/,
+      );
     });
   });
 });

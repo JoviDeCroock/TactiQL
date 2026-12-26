@@ -17,7 +17,12 @@ export function insertsAndRemoves(suite: CacheSuite): void {
     const held = gate();
     server.hold = (request) => (request.operation === 'DeleteMutation' ? held.promise : undefined);
     server.fail = (request) => request.operation === 'DeleteMutation';
-    const client = start(server.client(), h(Todos, { key: 'todos' }), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
+    const client = start(
+      server.client(),
+      h(Todos, { key: 'todos' }),
+      h(Feed, { key: 'feed' }),
+      h(Mutator, { key: 'mutator' }),
+    );
     await until(() => expect(text()).toBe(`${ALL}feed t1:o t2:o`));
     const done = seen.mutate(deleteTodo, 'deleteTodo', { id: 't2' }, { remove: { __typename: 'Todo', id: 't2' } });
     await until(() => expect(text()).toBe('t1:o t3:o t4:o t5:ofeed t1:o'));
@@ -38,7 +43,9 @@ export function insertsAndRemoves(suite: CacheSuite): void {
     await seen.mutate(deleteTodo, 'deleteTodo', { id: 't3' }, { remove: todo });
     await until(() => expect(after(server, 'TodosQuery', 1)).toHaveLength(1));
     await until(() => expect(plain(client)).toBe(true), 1000);
-    expect(seen.texts.every((shown, index) => index < seen.texts.indexOf('t1:o t2:o t4:o t5:o') || !shown.includes('t3'))).toBe(true);
+    expect(
+      seen.texts.every((shown, index) => index < seen.texts.indexOf('t1:o t2:o t4:o t5:o') || !shown.includes('t3')),
+    ).toBe(true);
     expect(text()).toBe('t1:o t2:o t4:o t5:o');
   });
 
@@ -46,7 +53,12 @@ export function insertsAndRemoves(suite: CacheSuite): void {
     const server = createServer();
     start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
-    await seen.mutate(deleteTodo, 'deleteTodo', { id: 't5' }, { remove: { __typename: 'Todo', id: 't5' }, refetch: false });
+    await seen.mutate(
+      deleteTodo,
+      'deleteTodo',
+      { id: 't5' },
+      { remove: { __typename: 'Todo', id: 't5' }, refetch: false },
+    );
     await sleep(60);
     expect(server.requests.filter((request) => request.after >= 1)).toEqual([]);
     expect(text()).toBe('t1:o t2:o t3:o t4:o');
@@ -58,10 +70,15 @@ export function insertsAndRemoves(suite: CacheSuite): void {
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
     const id = temporaryId();
-    const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
-      insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } },
-      refetch: [],
-    });
+    const done = seen.mutate(
+      addTodo,
+      'addTodo',
+      { text: 'new' },
+      {
+        insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } },
+        refetch: [],
+      },
+    );
     await until(() => expect(text()).toBe(`${id}:o ${ALL}`));
     await done;
     // The server's object takes the value's place. An insert refetches its list, with
@@ -75,14 +92,25 @@ export function insertsAndRemoves(suite: CacheSuite): void {
 
   // `refetch: false` with an insert: the developer's word that the server's list has the object
   // at `at`. Nothing is asked; the row stays until the list is next asked for any reason.
-  it('with refetch: false an insert asks nothing: the object the server returned takes the value\'s place until the list is next asked', async () => {
+  it("with refetch: false an insert asks nothing: the object the server returned takes the value's place until the list is next asked", async () => {
     const server = createServer();
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const id = temporaryId();
-      const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } }, refetch: false });
+      const done = seen.mutate(
+        addTodo,
+        'addTodo',
+        { text: 'new' },
+        {
+          insert: {
+            into: { parent: null, key: 'todos', type: 'Todo' },
+            value: { __typename: 'Todo', id, done: false },
+          },
+          refetch: false,
+        },
+      );
       await until(() => expect(text()).toBe(`${id}:o ${ALL}`));
       await done;
       await until(() => expect(text()).toBe(`t6:o ${ALL}`));
@@ -100,18 +128,32 @@ export function insertsAndRemoves(suite: CacheSuite): void {
     }
   });
 
-  it('with refetch: false, the list\'s next answer that has the object elsewhere than insert.at says so in development, and shows the server\'s list', async () => {
+  it("with refetch: false, the list's next answer that has the object elsewhere than insert.at says so in development, and shows the server's list", async () => {
     const server = createServer();
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id: temporaryId(), done: false }, at: 'end' }, refetch: false });
+      await seen.mutate(
+        addTodo,
+        'addTodo',
+        { text: 'new' },
+        {
+          insert: {
+            into: { parent: null, key: 'todos', type: 'Todo' },
+            value: { __typename: 'Todo', id: temporaryId(), done: false },
+            at: 'end',
+          },
+          refetch: false,
+        },
+      );
       await until(() => expect(text()).toBe(`${ALL} t6:o`));
       await seen.mutate(setDone, 'setDone', { id: 't2', done: true });
       await until(() => expect(plain(client)).toBe(true), 1000);
       expect(text()).toBe('t6:o t1:o t2:x t3:o t4:o t5:o');
-      expect(warn.mock.calls.flat().join('\n')).toMatch(/AddMutation inserted Todo:.*t6.* at the end .* with refetch: false, and the server's list has it at 0 of 6/);
+      expect(warn.mock.calls.flat().join('\n')).toMatch(
+        /AddMutation inserted Todo:.*t6.* at the end .* with refetch: false, and the server's list has it at 0 of 6/,
+      );
     } finally {
       warn.mockRestore();
     }
@@ -123,17 +165,37 @@ export function insertsAndRemoves(suite: CacheSuite): void {
     const limit = suite.run + 1;
     start(server.client(), h(Bounded, { key: 'todos', limit }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
-    await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo', args: { first: 5, limit } }, value: { __typename: 'Todo', id: temporaryId(), done: false }, at: 'end' }, refetch: false });
+    await seen.mutate(
+      addTodo,
+      'addTodo',
+      { text: 'new' },
+      {
+        insert: {
+          into: { parent: null, key: 'todos', type: 'Todo', args: { first: 5, limit } },
+          value: { __typename: 'Todo', id: temporaryId(), done: false },
+          at: 'end',
+        },
+        refetch: false,
+      },
+    );
     await until(() => expect(after(server, 'BoundedQuery', 1)).toHaveLength(1));
     await until(() => expect(text()).toBe(`t6:o ${ALL}`));
   });
 
-  it('with refetch: false, a result without an object of the list\'s type to take the value\'s place: the list is asked', async () => {
+  it("with refetch: false, a result without an object of the list's type to take the value's place: the list is asked", async () => {
     const server = createServer();
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
     const id = temporaryId();
-    await seen.mutate(deleteTodo, 'deleteTodo', { id: 't5' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } }, refetch: false });
+    await seen.mutate(
+      deleteTodo,
+      'deleteTodo',
+      { id: 't5' },
+      {
+        insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } },
+        refetch: false,
+      },
+    );
     await until(() => expect(after(server, 'TodosQuery', 1)).toHaveLength(1));
     await until(() => expect(plain(client)).toBe(true), 1000);
     expect(text()).toBe('t1:o t2:o t3:o t4:o');
@@ -141,13 +203,25 @@ export function insertsAndRemoves(suite: CacheSuite): void {
 
   // The compiler selects on the result every field the value writes; a field the result still lacks (one with
   // arguments, a hand-written artifact) would keep the value's: the list is asked, as for a result with no object.
-  it('with refetch: false, a result whose object lacks a field the value writes: the list is asked, and shows the server\'s', async () => {
+  it("with refetch: false, a result whose object lacks a field the value writes: the list is asked, and shows the server's", async () => {
     const server = createServer();
-    const keyOnly = artifact('AddKeyOnly', 'mutation AddKeyOnly($text: String!) { addTodo(text: $text) { __typename id } }', { typenames: ['Todo'], entities: { Todo: { keys: ['id'], fields: [] } } });
+    const keyOnly = artifact(
+      'AddKeyOnly',
+      'mutation AddKeyOnly($text: String!) { addTodo(text: $text) { __typename id } }',
+      { typenames: ['Todo'], entities: { Todo: { keys: ['id'], fields: [] } } },
+    );
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
     const id = temporaryId();
-    await seen.mutate(keyOnly, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: true } }, refetch: false });
+    await seen.mutate(
+      keyOnly,
+      'addTodo',
+      { text: 'new' },
+      {
+        insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: true } },
+        refetch: false,
+      },
+    );
     await until(() => expect(after(server, 'TodosQuery', 1)).toHaveLength(1));
     await until(() => expect(plain(client)).toBe(true), 1000);
     expect(text()).toBe(`t6:o ${ALL}`);
@@ -155,7 +229,11 @@ export function insertsAndRemoves(suite: CacheSuite): void {
 
   it('a result that carries every field an end insert into a feed writes takes its place, asking nothing with refetch: false; one that lacks a field asks the feed', async () => {
     const server = createServer();
-    const keyOnly = artifact('AddKeyOnly', 'mutation AddKeyOnly($text: String!) { addTodo(text: $text) { __typename id } }', { typenames: ['Todo'], entities: { Todo: { keys: ['id'], fields: [] } } });
+    const keyOnly = artifact(
+      'AddKeyOnly',
+      'mutation AddKeyOnly($text: String!) { addTodo(text: $text) { __typename id } }',
+      { typenames: ['Todo'], entities: { Todo: { keys: ['id'], fields: [] } } },
+    );
     const client = start(server.client(), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe('feed t1:o t2:o'));
     void seen.feed!.loadMore();
@@ -166,12 +244,22 @@ export function insertsAndRemoves(suite: CacheSuite): void {
     const pages = () => after(server, 'Feed_feedPagesQuery', 1);
     // The server makes it not done: the result says so, in place of the value's done.
     const into = { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' };
-    await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'Todo', id: temporaryId(), done: true }, at: 'end' }, refetch: false });
+    await seen.mutate(
+      addTodo,
+      'addTodo',
+      { text: 'new' },
+      { insert: { into, value: { __typename: 'Todo', id: temporaryId(), done: true }, at: 'end' }, refetch: false },
+    );
     await until(() => expect(text()).toBe(`feed ${ALL} t6:o`));
     await sleep(60);
     expect(pages()).toEqual([]);
     // Its result has no done: the row would keep the value's, so the feed is asked.
-    await seen.mutate(keyOnly, 'addTodo', { text: 'newer' }, { insert: { into, value: { __typename: 'Todo', id: temporaryId(), done: true }, at: 'end' }, refetch: false });
+    await seen.mutate(
+      keyOnly,
+      'addTodo',
+      { text: 'newer' },
+      { insert: { into, value: { __typename: 'Todo', id: temporaryId(), done: true }, at: 'end' }, refetch: false },
+    );
     await until(() => expect(pages().length).toBeGreaterThan(0));
     await until(() => expect(plain(client)).toBe(true), 1000);
     // The page it went into is the server's: no row shows the value's done.
@@ -187,9 +275,18 @@ export function insertsAndRemoves(suite: CacheSuite): void {
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
     const id = temporaryId();
-    const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
-      insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false }, at: 'end' },
-    });
+    const done = seen.mutate(
+      addTodo,
+      'addTodo',
+      { text: 'new' },
+      {
+        insert: {
+          into: { parent: null, key: 'todos', type: 'Todo' },
+          value: { __typename: 'Todo', id, done: false },
+          at: 'end',
+        },
+      },
+    );
     // oxlint-disable-next-line vitest/valid-expect -- awaited once the server may fail.
     const failed = expect(done).rejects.toThrow(/down/);
     await until(() => expect(text()).toBe(`${ALL} ${id}:o`));
@@ -209,8 +306,18 @@ export function insertsAndRemoves(suite: CacheSuite): void {
     const first = temporaryId();
     const last = temporaryId();
     const feed = { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' };
-    const atStart = seen.mutate(addTodo, 'addTodo', { text: 'a' }, { insert: { into: feed, value: { __typename: 'Todo', id: first, done: false } } });
-    const atEnd = seen.mutate(addTodo, 'addTodo', { text: 'b' }, { insert: { into: feed, value: { __typename: 'Todo', id: last, done: false }, at: 'end' } });
+    const atStart = seen.mutate(
+      addTodo,
+      'addTodo',
+      { text: 'a' },
+      { insert: { into: feed, value: { __typename: 'Todo', id: first, done: false } } },
+    );
+    const atEnd = seen.mutate(
+      addTodo,
+      'addTodo',
+      { text: 'b' },
+      { insert: { into: feed, value: { __typename: 'Todo', id: last, done: false }, at: 'end' } },
+    );
     await until(() => expect(text()).toBe(`feed ${first}:o t1:o t2:o`));
     // The edge has what the feed's edges select, with the cursor of the edge that was first: a page asked from it asks what it did.
     const edge = seen.feed!.pages[0]!.edges[0]!;
@@ -229,12 +336,22 @@ export function insertsAndRemoves(suite: CacheSuite): void {
     server.fail = (request) => request.operation === 'AddMutation';
     start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
-    const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
-      insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id: temporaryId() } },
-    });
+    const done = seen.mutate(
+      addTodo,
+      'addTodo',
+      { text: 'new' },
+      {
+        insert: {
+          into: { parent: null, key: 'todos', type: 'Todo' },
+          value: { __typename: 'Todo', id: temporaryId() },
+        },
+      },
+    );
     await expect(done).rejects.toThrow();
     expect(seen.texts.every((shown) => !shown.includes('temporary'))).toBe(true);
-    expect(warn.mock.calls.flat().join('\n')).toMatch(/the list's items select "done", which insert.value does not have/);
+    expect(warn.mock.calls.flat().join('\n')).toMatch(
+      /the list's items select "done", which insert.value does not have/,
+    );
   });
 
   it('inserts a value holding query data with a smaller selection: the object as the list has it, without reading what is not selected', async () => {
@@ -254,14 +371,21 @@ export function insertsAndRemoves(suite: CacheSuite): void {
       },
     });
     const id = temporaryId();
-    const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
-      insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false, author: viewer } },
-    });
+    const done = seen.mutate(
+      addTodo,
+      'addTodo',
+      { text: 'new' },
+      {
+        insert: {
+          into: { parent: null, key: 'todos', type: 'Todo' },
+          value: { __typename: 'Todo', id, done: false, author: viewer },
+        },
+      },
+    );
     await until(() => expect(text()).toBe(`${id}:Ada t1:Ada t2:Ada t3:Ada t4:Ada t5:Ada`));
     held.release();
     await done;
     await until(() => expect(plain(client)).toBe(true), 1000);
     expect(warn).not.toHaveBeenCalled();
   });
-
 }

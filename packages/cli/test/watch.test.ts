@@ -4,7 +4,16 @@
  * With `--poll` it has no file system events and finds an edit by looking.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,17 +27,25 @@ const fixture = join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture');
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-watch-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const BROKEN = "import type { User } from './graphql';\n\ndeclare function loadUser(): User;\n\nexport function untraceable() {\n  return loadUser().name;\n}\n";
+const BROKEN =
+  "import type { User } from './graphql';\n\ndeclare function loadUser(): User;\n\nexport function untraceable() {\n  return loadUser().name;\n}\n";
 
 /** A watch running in a copy of the fixture, and what it printed. */
 function watching(name: string, json: boolean, options: readonly string[] = [], prepare?: (root: string) => void) {
   const root = join(scratch, name);
   cpSync(fixture, root, { recursive: true });
   linkRuntime(root);
-  writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', runtime: '@tactiql/runtime', backend: 'typescript' }));
+  writeFileSync(
+    join(root, 'tactiql.config.json'),
+    JSON.stringify({ schema: 'schema.graphql', runtime: '@tactiql/runtime', backend: 'typescript' }),
+  );
   rmSync(join(root, 'tactiql.config.ts'));
   prepare?.(root);
-  const child: ChildProcess = spawn(process.execPath, [bin, 'check', '--watch', ...(json ? ['--json'] : []), ...options], { cwd: root, env: { ...process.env, NO_COLOR: '1' } });
+  const child: ChildProcess = spawn(
+    process.execPath,
+    [bin, 'check', '--watch', ...(json ? ['--json'] : []), ...options],
+    { cwd: root, env: { ...process.env, NO_COLOR: '1' } },
+  );
   let stdout = '';
   let stderr = '';
   child.stdout!.on('data', (chunk) => (stdout += chunk));
@@ -37,14 +54,19 @@ function watching(name: string, json: boolean, options: readonly string[] = [], 
   // The test's own limit can end it inside a wait (each allows 90 s): it says which, and what the watch printed.
   let waiting: { look: string; since: number } | undefined;
   onTestFailed(() => {
-    const wait = waiting ? `waiting ${Math.round(performance.now() - waiting.since)} ms for ${waiting.look}` : 'not waiting';
+    const wait = waiting
+      ? `waiting ${Math.round(performance.now() - waiting.since)} ms for ${waiting.look}`
+      : 'not waiting';
     console.log(`watch ${name}: ${wait}; exit code ${child.exitCode}\nstdout:\n${stdout}\nstderr:\n${stderr}`);
   });
   /** Waits until the output has what `found` looks for. */
   const until = async <T>(found: () => T | undefined, timeout = 90_000): Promise<T> => {
     waiting = { look: found.toString(), since: performance.now() };
     // lookUntil's rule: it gives up after `timeout` and as many looks every 100 ms, so a stall does not use the wait up.
-    const value = await lookUntil(found, (seen) => seen !== undefined || child.exitCode !== null, { timeout, every: 100 });
+    const value = await lookUntil(found, (seen) => seen !== undefined || child.exitCode !== null, {
+      timeout,
+      every: 100,
+    });
     waiting = undefined;
     if (value === undefined) {
       const reason = child.exitCode === null ? 'Timed out' : `Watch exited with ${child.exitCode}`;
@@ -52,7 +74,18 @@ function watching(name: string, json: boolean, options: readonly string[] = [], 
     }
     return value;
   };
-  const lines = () => stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown> & { ok: boolean; changed: string[]; diagnostics: { code: string; file: string }[] });
+  const lines = () =>
+    stdout
+      .split('\n')
+      .filter(Boolean)
+      .map(
+        (line) =>
+          JSON.parse(line) as Record<string, unknown> & {
+            ok: boolean;
+            changed: string[];
+            diagnostics: { code: string; file: string }[];
+          },
+      );
   return { root, child, exited, until, lines, output: () => ({ stdout, stderr }) };
 }
 
@@ -61,18 +94,31 @@ describe('tactiql check --watch', { timeout: compileLimit(3) }, () => {
     const watch = watching('json', true);
     try {
       const first = await watch.until(() => watch.lines()[0]);
-      expect(first).toMatchObject({ version: 1, ok: true, changed: [], diagnostics: [], durationMs: expect.any(Number) });
-      const viewer = (line: Record<string, unknown>) => (line.operations as { name: string; file: string; id: string }[]).find((operation) => operation.name === 'queries_viewerQuery');
+      expect(first).toMatchObject({
+        version: 1,
+        ok: true,
+        changed: [],
+        diagnostics: [],
+        durationMs: expect.any(Number),
+      });
+      const viewer = (line: Record<string, unknown>) =>
+        (line.operations as { name: string; file: string; id: string }[]).find(
+          (operation) => operation.name === 'queries_viewerQuery',
+        );
       expect(viewer(first)).toMatchObject({ file: 'src/queries.ts' });
 
       // Events that change nothing, as the copy's own arrive late on a busy machine: a module, the config and the
       // tsconfig saved with the same bytes, the directory touched. No check, no line: what `changed` lists differs
       // from what the last check read.
-      for (const file of ['src/queries.ts', 'tactiql.config.json', 'tsconfig.json']) writeFileSync(join(watch.root, file), readFileSync(join(watch.root, file)));
+      for (const file of ['src/queries.ts', 'tactiql.config.json', 'tsconfig.json'])
+        writeFileSync(join(watch.root, file), readFileSync(join(watch.root, file)));
       const now = new Date();
       utimesSync(join(watch.root, 'src'), now, now);
       writeFileSync(join(watch.root, 'src', 'broken.ts'), BROKEN);
-      const at = await watch.until(() => { const index = watch.lines().findIndex((line) => !line.ok); return index < 0 ? undefined : index; });
+      const at = await watch.until(() => {
+        const index = watch.lines().findIndex((line) => !line.ok);
+        return index < 0 ? undefined : index;
+      });
       // The next line after the first, of the one file that changed.
       expect(at).toBe(1);
       const broken = watch.lines()[at]!;
@@ -89,10 +135,14 @@ describe('tactiql check --watch', { timeout: compileLimit(3) }, () => {
       // The new config names a schema that has not been generated yet.
       // Creating it alone must retry the config. keyFields: false leaves id out.
       writeFileSync(config, JSON.stringify({ ...JSON.parse(good), schema: 'next.graphql', keyFields: false }));
-      const waiting = await watch.until(() => watch.lines().find((line) => String(line.configError).includes('next.graphql')));
+      const waiting = await watch.until(() =>
+        watch.lines().find((line) => String(line.configError).includes('next.graphql')),
+      );
       expect(viewer(waiting)!.id).toBe(viewer(first)!.id);
       writeFileSync(join(watch.root, 'next.graphql'), readFileSync(join(watch.root, 'schema.graphql')));
-      const followed = await watch.until(() => watch.lines().find((line) => line.changed.includes('next.graphql') && !line.configError));
+      const followed = await watch.until(() =>
+        watch.lines().find((line) => line.changed.includes('next.graphql') && !line.configError),
+      );
       expect(viewer(followed)!.id).not.toBe(viewer(first)!.id);
 
       watch.child.kill('SIGINT');
@@ -114,9 +164,15 @@ describe('tactiql check --watch', { timeout: compileLimit(3) }, () => {
       writeFileSync(contact, readFileSync(contact));
       // An existing module edited: only its time says so.
       writeFileSync(contact, BROKEN);
-      const at = await watch.until(() => { const index = watch.lines().findIndex((line) => !line.ok); return index < 0 ? undefined : index; });
+      const at = await watch.until(() => {
+        const index = watch.lines().findIndex((line) => !line.ok);
+        return index < 0 ? undefined : index;
+      });
       expect(at).toBe(1);
-      expect(watch.lines()[at]).toMatchObject({ changed: ['src/contact.ts'], diagnostics: [expect.objectContaining({ code: 'TACTIQL1001', file: 'src/contact.ts' })] });
+      expect(watch.lines()[at]).toMatchObject({
+        changed: ['src/contact.ts'],
+        diagnostics: [expect.objectContaining({ code: 'TACTIQL1001', file: 'src/contact.ts' })],
+      });
       // The schema is briefly incomplete while a tool replaces it. Even after
       // a successful check, a failed reload used to escape the poll callback.
       const schema = join(watch.root, 'schema.graphql');
@@ -124,8 +180,12 @@ describe('tactiql check --watch', { timeout: compileLimit(3) }, () => {
       writeFileSync(schema, 'type Query {');
       const failed = await watch.until(() => watch.lines()[at + 1]);
       expect(failed).toMatchObject({
-        version: 1, ok: false, changed: ['schema.graphql'], operations: [],
-        error: expect.stringContaining('not GraphQL SDL'), diagnostics: [expect.objectContaining({ code: 'config', severity: 'error' })],
+        version: 1,
+        ok: false,
+        changed: ['schema.graphql'],
+        operations: [],
+        error: expect.stringContaining('not GraphQL SDL'),
+        diagnostics: [expect.objectContaining({ code: 'config', severity: 'error' })],
       });
       // An edit made while the schema was unreadable reaches the next check.
       rmSync(contact);
@@ -133,20 +193,30 @@ describe('tactiql check --watch', { timeout: compileLimit(3) }, () => {
       const fixed = await watch.until(() => watch.lines()[at + 2]);
       expect(fixed).toMatchObject({ ok: true, diagnostics: [] });
       expect(fixed.changed).toEqual(expect.arrayContaining(['src/contact.ts', 'schema.graphql']));
-      expect(fixed.operations).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'queries_viewerQuery' })]));
+      expect(fixed.operations).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: 'queries_viewerQuery' })]),
+      );
       // Replacing a config can take two polls. While it's gone the old
       // operations are available, but this is not a successful check.
       const config = join(watch.root, 'tactiql.config.json');
       const good = readFileSync(config);
       rmSync(config);
       const removed = await watch.until(() => watch.lines()[at + 3]);
-      expect(removed).toMatchObject({ ok: false, configError: expect.stringContaining('tactiql.config.json'), operations: fixed.operations });
+      expect(removed).toMatchObject({
+        ok: false,
+        configError: expect.stringContaining('tactiql.config.json'),
+        operations: fixed.operations,
+      });
       writeFileSync(config, good);
       const restored = await watch.until(() => watch.lines()[at + 4]);
       expect(restored).toMatchObject({ ok: true, changed: ['tactiql.config.json'], operations: fixed.operations });
       rmSync(schema);
       const missing = await watch.until(() => watch.lines()[at + 5]);
-      expect(missing).toMatchObject({ ok: false, operations: [], error: expect.stringContaining('cannot read the schema file') });
+      expect(missing).toMatchObject({
+        ok: false,
+        operations: [],
+        error: expect.stringContaining('cannot read the schema file'),
+      });
       watch.child.kill('SIGINT');
       expect(await watch.exited).toBe(1);
       expect(watch.output().stderr).toBe('');

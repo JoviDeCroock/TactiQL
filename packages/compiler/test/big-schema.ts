@@ -19,12 +19,82 @@ function random(seed: number): () => number {
   };
 }
 
-const PARTS = ['Added', 'Assigned', 'Base', 'Blocked', 'Branch', 'Check', 'Closed', 'Comment', 'Commit', 'Connected', 'Converted', 'Deployed',
-  'Draft', 'Head', 'Issue', 'Label', 'Locked', 'Marked', 'Merged', 'Milestone', 'Moved', 'Pinned', 'Project', 'Pull', 'Ready', 'Referenced',
-  'Removed', 'Renamed', 'Reopened', 'Review', 'Status', 'Subscribed', 'Team', 'Transferred', 'Unlabeled', 'Unlocked', 'User', 'Workflow'];
-const ACTIONS = ['add', 'approve', 'archive', 'cancel', 'clone', 'close', 'convert', 'create', 'delete', 'dismiss', 'enable', 'follow',
-  'link', 'lock', 'mark', 'merge', 'move', 'pin', 'publish', 'remove', 'rerun', 'resolve', 'revert', 'set', 'start', 'submit', 'transfer',
-  'unarchive', 'unfollow', 'unlink', 'unlock', 'unpin', 'update', 'verify'];
+const PARTS = [
+  'Added',
+  'Assigned',
+  'Base',
+  'Blocked',
+  'Branch',
+  'Check',
+  'Closed',
+  'Comment',
+  'Commit',
+  'Connected',
+  'Converted',
+  'Deployed',
+  'Draft',
+  'Head',
+  'Issue',
+  'Label',
+  'Locked',
+  'Marked',
+  'Merged',
+  'Milestone',
+  'Moved',
+  'Pinned',
+  'Project',
+  'Pull',
+  'Ready',
+  'Referenced',
+  'Removed',
+  'Renamed',
+  'Reopened',
+  'Review',
+  'Status',
+  'Subscribed',
+  'Team',
+  'Transferred',
+  'Unlabeled',
+  'Unlocked',
+  'User',
+  'Workflow',
+];
+const ACTIONS = [
+  'add',
+  'approve',
+  'archive',
+  'cancel',
+  'clone',
+  'close',
+  'convert',
+  'create',
+  'delete',
+  'dismiss',
+  'enable',
+  'follow',
+  'link',
+  'lock',
+  'mark',
+  'merge',
+  'move',
+  'pin',
+  'publish',
+  'remove',
+  'rerun',
+  'resolve',
+  'revert',
+  'set',
+  'start',
+  'submit',
+  'transfer',
+  'unarchive',
+  'unfollow',
+  'unlink',
+  'unlock',
+  'unpin',
+  'update',
+  'verify',
+];
 
 export interface BigSchema {
   sdl: string;
@@ -41,7 +111,7 @@ export function bigSchema(seed = 1): BigSchema {
   const unique = (make: () => string) => {
     for (;;) {
       const name = make();
-      if (!names.has(name)) return names.add(name), name;
+      if (!names.has(name)) return (names.add(name), name);
     }
   };
   const nodes = Array.from({ length: 300 }, () => unique(() => `${pick(PARTS)}${pick(PARTS)}Event`));
@@ -54,16 +124,23 @@ export function bigSchema(seed = 1): BigSchema {
     'enum State {\n  OPEN\n  CLOSED\n  MERGED\n}',
     'scalar DateTime',
   ];
-  for (const actor of actors) parts.push(`type ${actor} implements Node & Actor {\n  id: ID!\n  login: String!\n  url: String!\n  name: String\n}`);
+  for (const actor of actors)
+    parts.push(
+      `type ${actor} implements Node & Actor {\n  id: ID!\n  login: String!\n  url: String!\n  name: String\n}`,
+    );
   for (const [index, node] of nodes.entries()) {
     const other = nodes[(index * 7 + 3) % nodes.length]!;
-    parts.push(`type ${node} implements Node {\n  id: ID!\n  title: String\n  createdAt: DateTime!\n  state: State\n  actor: Actor\n  subject: ${other}\n  count: Int!\n}`);
+    parts.push(
+      `type ${node} implements Node {\n  id: ID!\n  title: String\n  createdAt: DateTime!\n  state: State\n  actor: Actor\n  subject: ${other}\n  count: Int!\n}`,
+    );
   }
   parts.push(`union TimelineItem = ${timeline.join(' | ')}`);
   parts.push('type PageInfo {\n  endCursor: String\n  hasNextPage: Boolean!\n}');
   parts.push('type TimelineConnection {\n  totalCount: Int!\n  nodes: [TimelineItem]\n  pageInfo: PageInfo!\n}');
   parts.push('type Board {\n  name: String!\n  items(first: Int, after: String): TimelineConnection!\n}');
-  parts.push('type Issue implements Node {\n  id: ID!\n  title: String!\n  number: Int!\n  author: Actor\n  timelineItems(first: Int, after: String): TimelineConnection!\n}');
+  parts.push(
+    'type Issue implements Node {\n  id: ID!\n  title: String!\n  number: Int!\n  author: Actor\n  timelineItems(first: Int, after: String): TimelineConnection!\n}',
+  );
   const mutations: string[] = [];
   for (let index = 0; index < 750; index++) {
     const field = unique(() => `${pick(ACTIONS)}${pick(PARTS)}${pick(PARTS)}`);
@@ -72,8 +149,14 @@ export function bigSchema(seed = 1): BigSchema {
     parts.push(`type ${type}Payload {\n  clientMutationId: String\n  subject: Node\n  actor: Actor\n}`);
     mutations.push(`  ${field}(input: ${type}Input!): ${type}Payload`);
   }
-  parts.push('type Query {\n  node(id: ID!): Node\n  issue(number: Int!): Issue\n  board(name: String!): Board\n  viewer: User!\n}');
+  parts.push(
+    'type Query {\n  node(id: ID!): Node\n  issue(number: Int!): Issue\n  board(name: String!): Board\n  viewer: User!\n}',
+  );
   parts.push(`type Mutation {\n${mutations.join('\n')}\n}`);
   const sdl = `${parts.join('\n\n')}\n`;
-  return { sdl, mutation: mutations[0]!.trim().split('(')[0]!, types: (sdl.match(/^(type|interface|union|enum|input|scalar) /gm) ?? []).length };
+  return {
+    sdl,
+    mutation: mutations[0]!.trim().split('(')[0]!,
+    types: (sdl.match(/^(type|interface|union|enum|input|scalar) /gm) ?? []).length,
+  };
 }

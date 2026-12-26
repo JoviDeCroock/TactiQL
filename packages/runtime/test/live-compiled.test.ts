@@ -17,7 +17,11 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 
 const { effect } = await import('@preact/signals-core');
@@ -161,9 +165,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
     expect(compiled.diagnostics).toEqual([]);
   });
 
-  describe.each([['development', true], ['production', false]] as const)('as a %s build', (_mode, verify) => {
+  describe.each([
+    ['development', true],
+    ['production', false],
+  ] as const)('as a %s build', (_mode, verify) => {
     /** The modules of a fresh build: new signals and live queries, on a new client. */
-    const load = async <T,>(entry: string) => {
+    const load = async <T>(entry: string) => {
       compiled.sent.length = 0;
       const build = compiled.build({ verify });
       return { queries: await build.load<Queries>('queries.ts'), module: await build.load<T>(entry), build };
@@ -186,7 +193,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
       queries.size.value = 1;
       await until(() => expect(queries.included.loading.peek()).toBe(false));
       expect(module.view()).toEqual(['todo 1', 'user 1', 'avatar-8', 'ab', null]);
-      expect(compiled.sent.filter((each) => each.operation === 'queries_includeQueryQuery').map((each) => each.variables)).toEqual([
+      expect(
+        compiled.sent.filter((each) => each.operation === 'queries_includeQueryQuery').map((each) => each.variables),
+      ).toEqual([
         { id: '1', details: false, not_details: true, more: false },
         { id: '1', details: true, not_details: false, more: true },
         { id: '1', details: true, not_details: false, more: false },
@@ -224,7 +233,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
       queries.config.locale = 'fr';
       await sleep(30);
       expect(compiled.sent.length).toBe(2);
-      if (verify) expect(() => module.view()).toThrow('is read only when the live query runs: call refetch() on it after changing the value');
+      if (verify)
+        expect(() => module.view()).toThrow(
+          'is read only when the live query runs: call refetch() on it after changing the value',
+        );
       // refetch() runs the definition with what it holds now.
       await refetch(queries.argued);
       expect(module.view()).toEqual([2, 'note fr', 3]);
@@ -236,19 +248,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
       stop();
     });
 
-    it('in Preact components: the guide\'s details pattern (and-details) and conditions on the live query\'s own loading and error', async () => {
+    it("in Preact components: the guide's details pattern (and-details) and conditions on the live query's own loading and error", async () => {
       const { queries, module, build } = await load<{ App(): unknown }>('include.tsx');
       const loading = await build.load<{ App(): unknown }>('loading.tsx');
       const root = document.createElement('div');
       document.body.appendChild(root as never);
-      await act(() => render(h('div', null, h(module.App as never, null), h(loading.App as never, null)), root as never));
+      await act(() =>
+        render(h('div', null, h(module.App as never, null), h(loading.App as never, null)), root as never),
+      );
       await until(() => expect(root.textContent).toBe('1 open a, btodo 1'));
       await act(() => void (queries.details.value = true));
       await until(() => expect(root.textContent).toBe('1 open a, ba, btodo 1'));
       await act(() => render(null, root as never));
     });
 
-    it('a condition on a reader component\'s own props and state is widened: the field is fetched whatever it says', async () => {
+    it("a condition on a reader component's own props and state is widened: the field is fetched whatever it says", async () => {
       const { module } = await load<{ App(): unknown; toggle(): void }>('props.tsx');
       const root = document.createElement('div');
       await act(() => render(h(module.App as never, null), root as never));
@@ -279,8 +293,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
  * `mockLive(current, mock<Todo>(...))`, pasted into a test, type-checks and renders the
  * component and the children it hands the data to.
  */
-describe.each<BackendName>(['typescript', 'tsrs'])('a fixture printed for a reader of a live query on %s', (backend) => {
-  const TITLE = `import type { ReadonlySignal } from '@preact/signals';
+describe.each<BackendName>(['typescript', 'tsrs'])(
+  'a fixture printed for a reader of a live query on %s',
+  (backend) => {
+    const TITLE = `import type { ReadonlySignal } from '@preact/signals';
 import type { Todo, User } from './graphql';
 import { current } from './queries';
 
@@ -297,7 +313,7 @@ export function TodoTitle() {
   return <h1>{current.data.value?.text} by {author && <Author user={author} />}<TodoView data={current.data} /></h1>;
 }
 `;
-  const QUERIES = `import { signal } from '@preact/signals';
+    const QUERIES = `import { signal } from '@preact/signals';
 import { client } from './client';
 import { connect, defineQuery } from './graphql';
 
@@ -306,7 +322,7 @@ export const todo = defineQuery((query, id: string) => query.todo({ id }));
 export const selected = signal('1');
 export const current = api.live(todo, selected);
 `;
-  const test = (printed: string) => `import { renderToString } from 'preact-render-to-string';
+    const test = (printed: string) => `import { renderToString } from 'preact-render-to-string';
 import { mock, mockLive } from '@tactiql/runtime/testing';
 import type { Todo } from './graphql';
 import { current } from './queries';
@@ -321,36 +337,50 @@ export function run(): string {
   }
 }
 `;
-  let compiled: Project;
-  beforeAll(async () => {
-    compiled = await project('fixture', backend, { 'queries.ts': QUERIES, 'title.tsx': TITLE, 'title.test.tsx': test('() => {}') });
-  });
-  afterAll(() => compiled.close());
+    let compiled: Project;
+    beforeAll(async () => {
+      compiled = await project('fixture', backend, {
+        'queries.ts': QUERIES,
+        'title.tsx': TITLE,
+        'title.test.tsx': test('() => {}'),
+      });
+    });
+    afterAll(() => compiled.close());
 
-  it('prints mockLive() with every field the component and its children read, which type-checks and renders', async () => {
-    const { fixturesOf } = await import('../../compiler/src/index.ts');
-    const printed = fixturesOf(compiled.compiler, 'TodoTitle').map((fixture) => fixture.code);
-    expect(printed).toEqual(["mockLive(current, mock<Todo>({ author: { name: 'name' }, text: 'text', comments: [{ id: '1', body: 'body' }] }))"]);
-    const file = join(compiled.root, 'src', 'title.test.tsx');
-    writeFileSync(file, test(printed[0]!));
-    compiled.compiler.update({ overlay: { [file]: readFileSync(file, 'utf8') } });
-    // Type-checked against the runtime's published types: the printed fixture is the same on both backends (above), so once.
-    if (backend === 'typescript') {
-      const dist = join(import.meta.dirname, '..', 'dist');
-      writeFileSync(join(compiled.root, 'tsconfig.check.json'), JSON.stringify({
-        extends: './tsconfig.json',
-        compilerOptions: { paths: { '@tactiql/runtime': [join(dist, 'index.d.ts')], '@tactiql/runtime/*': [join(dist, '*.d.ts')] } },
-      }));
-      const tsc = join(import.meta.dirname, '..', '..', '..', 'node_modules', '.bin', 'tsc');
-      const checked = spawnSync(tsc, ['--noEmit', '-p', join(compiled.root, 'tsconfig.check.json')], { encoding: 'utf8' });
-      expect(checked.stdout + checked.stderr).toBe('');
-      expect(checked.status).toBe(0);
-    }
-    for (const verify of [true, false]) {
-      const { load } = compiled.build({ verify });
-      const { run } = await load<{ run(): string }>('title.test.tsx');
-      expect(run()).toBe('<h1>text by <b>name</b><article><p>body</p></article></h1>');
-    }
-    expect(compiled.sent).toEqual([]);
-  });
-});
+    it('prints mockLive() with every field the component and its children read, which type-checks and renders', async () => {
+      const { fixturesOf } = await import('../../compiler/src/index.ts');
+      const printed = fixturesOf(compiled.compiler, 'TodoTitle').map((fixture) => fixture.code);
+      expect(printed).toEqual([
+        "mockLive(current, mock<Todo>({ author: { name: 'name' }, text: 'text', comments: [{ id: '1', body: 'body' }] }))",
+      ]);
+      const file = join(compiled.root, 'src', 'title.test.tsx');
+      writeFileSync(file, test(printed[0]!));
+      compiled.compiler.update({ overlay: { [file]: readFileSync(file, 'utf8') } });
+      // Type-checked against the runtime's published types: the printed fixture is the same on both backends (above), so once.
+      if (backend === 'typescript') {
+        const dist = join(import.meta.dirname, '..', 'dist');
+        writeFileSync(
+          join(compiled.root, 'tsconfig.check.json'),
+          JSON.stringify({
+            extends: './tsconfig.json',
+            compilerOptions: {
+              paths: { '@tactiql/runtime': [join(dist, 'index.d.ts')], '@tactiql/runtime/*': [join(dist, '*.d.ts')] },
+            },
+          }),
+        );
+        const tsc = join(import.meta.dirname, '..', '..', '..', 'node_modules', '.bin', 'tsc');
+        const checked = spawnSync(tsc, ['--noEmit', '-p', join(compiled.root, 'tsconfig.check.json')], {
+          encoding: 'utf8',
+        });
+        expect(checked.stdout + checked.stderr).toBe('');
+        expect(checked.status).toBe(0);
+      }
+      for (const verify of [true, false]) {
+        const { load } = compiled.build({ verify });
+        const { run } = await load<{ run(): string }>('title.test.tsx');
+        expect(run()).toBe('<h1>text by <b>name</b><article><p>body</p></article></h1>');
+      }
+      expect(compiled.sent).toEqual([]);
+    });
+  },
+);

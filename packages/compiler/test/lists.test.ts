@@ -25,8 +25,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
   let own: Compiler;
   let values: Compiler;
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }));
-    values = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend, mutationResults: 'shared' }));
+    compiler = await Compiler.create(
+      resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'shared' }),
+    );
+    values = await Compiler.create(
+      resolveConfig({ root: small, schema: 'schema.graphql', backend, mutationResults: 'shared' }),
+    );
     own = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'own' }));
     compiler.transform(file('executors/lists.tsx'));
     own.transform(file('executors/lists.tsx'));
@@ -37,7 +41,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     values.close();
   });
 
-  const transform = (name: string, by = compiler) => by.transform(by === values ? join(small, 'src', name) : file(name))!;
+  const transform = (name: string, by = compiler) =>
+    by.transform(by === values ? join(small, 'src', name) : file(name))!;
   const operation = (name: string, operationName: string, by = compiler) =>
     transform(name, by).operations.find((candidate) => candidate.name === operationName)!;
   const artifact = (code: string, name: string) => {
@@ -70,7 +75,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     `);
     // `InsertNested` reads nothing of its query (it only names the list to insert into): the warning says so. The insert
     // with refetch: false writes comments and note, which take arguments and no result carries: its list is asked anyway.
-    expect(transform('executors/lists.tsx').diagnostics.map(({ code, line }) => `${code}:${line}`)).toEqual(['TACTIQL1175:67', 'TACTIQL1360:79']);
+    expect(transform('executors/lists.tsx').diagnostics.map(({ code, line }) => `${code}:${line}`)).toEqual([
+      'TACTIQL1175:67',
+      'TACTIQL1360:79',
+    ]);
   });
 
   it('selects only what the code reads with mutationResults: own, and the keyed objects of a payload', () => {
@@ -214,7 +222,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     // Where a fragment reads the list, its variables are named by each query that spreads it:
     // `fields` are the paths into the arguments, which the runtime compares with the field's
     // arguments in the document of each query on screen.
-    expect(operation('executors/lists.tsx', 'lists_InsertFragmentHostQuery').document).toMatch(/todoPages_115ad97c: todoPages\(first: \$\w+\)/);
+    expect(operation('executors/lists.tsx', 'lists_InsertFragmentHostQuery').document).toMatch(
+      /todoPages_115ad97c: todoPages\(first: \$\w+\)/,
+    );
     // A nested object of an insert gets the field's type written in.
     expect(code).toContain(`author: { __typename: "User", id: 'u2', name: 'Bea', avatar: null }`);
     // A list read with runtime arguments is read like the list on screen: one field, one response key.
@@ -244,17 +254,28 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     const { code, diagnostics } = transform('inserts/Thread.tsx', values);
     expect(diagnostics).toEqual([]);
     // Items of a list get their type written in, in a map's callback too.
-    expect(code).toContain('comments: bodies.map((body) => ({ __typename: "Comment", id: temporaryId(), body, author: viewer }))');
-    expect(code).toContain(`comments: [{ __typename: "Comment", id: temporaryId(), body: 'first', author: { __typename: "User", id: 'u5', name: 'Eve' } }]`);
+    expect(code).toContain(
+      'comments: bodies.map((body) => ({ __typename: "Comment", id: temporaryId(), body, author: viewer }))',
+    );
+    expect(code).toContain(
+      `comments: [{ __typename: "Comment", id: temporaryId(), body: 'first', author: { __typename: "User", id: 'u5', name: 'Eve' } }]`,
+    );
     // A list of a union has the shape of its items per type, for a list that is still empty.
     const found = artifact(code!, 'Thread_FoundQuery').nullable as Record<string, unknown>;
-    expect(Object.keys(found).filter((path) => path.includes('|'))).toEqual(['search_7a447010|Todo', 'search_7a447010|User']);
+    expect(Object.keys(found).filter((path) => path.includes('|'))).toEqual([
+      'search_7a447010|Todo',
+      'search_7a447010|User',
+    ]);
     expect(found['search_7a447010|User']).toEqual({ __typename: 0, id: 0, name: 0 });
   });
 
   it('reports an inserted value that lacks a field the items of its list read, naming the reader', () => {
     const diagnostics = transform('executors/insertListErrors.tsx', values).diagnostics;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
+    expect(
+      diagnostics.map(
+        (diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`,
+      ),
+    ).toMatchInlineSnapshot(`
       [
         "24:138 TACTIQL1129: Write "comments" of the value addTodo() inserts as a list the compiler can see the items of: [] for none yet, a list of object literals ([{ id: temporaryId(), ... }]) or picked.map((item) => ({ ... })), not "picked": each Comment is checked like the value, against what the list's items read of it.",
         "25:160 TACTIQL1129: The Comment in comments in the value addTodo() inserts has no id: write id: temporaryId() for an object the server has not made yet (temporaryId() from the runtime makes one that cannot collide).",
@@ -281,19 +302,32 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       __typename: 0,
       id: 0,
       links: 0,
-      owner: { '|Team': { __typename: 0, id: 0, name: 0, size: 0 }, '|User': { __typename: 0, id: 0, name: 0, email: 0 } },
+      owner: {
+        '|Team': { __typename: 0, id: 0, name: 0, size: 0 },
+        '|User': { __typename: 0, id: 0, name: 0, email: 0 },
+      },
       related: { '|Todo': { __typename: 0, id: 0, text: 0 }, '|User': { __typename: 0, id: 0, name: 0 } },
     });
     // A list of a union under the row by path; a link of one per member too, for a patch that writes it where a row has null.
-    expect(Object.keys(nullable).filter((path) => path !== items).sort()).toEqual([`${items}.links|Todo`, `${items}.links|User`, `${items}.owner`, `${items}.related`]);
+    expect(
+      Object.keys(nullable)
+        .filter((path) => path !== items)
+        .sort(),
+    ).toEqual([`${items}.links|Todo`, `${items}.links|User`, `${items}.owner`, `${items}.related`]);
     expect(nullable[`${items}.related`]).toEqual(nullable[items!]!.related);
     // A list whose items may be null has the shape of its items too.
-    expect(Object.values(artifact(code!, 'Related_MaybeQuery').nullable as object)).toEqual([{ __typename: 0, id: 0, text: 0 }]);
+    expect(Object.values(artifact(code!, 'Related_MaybeQuery').nullable as object)).toEqual([
+      { __typename: 0, id: 0, text: 0 },
+    ]);
   });
 
   it('reports an inserted value whose field of a union or interface lacks what the list reads on its member, naming the member', () => {
     const diagnostics = transform('executors/insertUnionErrors.tsx', values).diagnostics;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
+    expect(
+      diagnostics.map(
+        (diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`,
+      ),
+    ).toMatchInlineSnapshot(`
       [
         "20:106 TACTIQL1129: related: viewer in the value addTodo() inserts into query.todos({ limit: 41 }) is query data without "name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:15) reads on the related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read viewer.name where viewer comes from (so its query fetches it), or write related as an object literal: { __typename: 'User', id: viewer.id, name: viewer.name }.",
         "22:103 TACTIQL1129: related: hit in the value addTodo() inserts into query.todos({ limit: 41 }) is query data without "name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:15) reads on the related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read it where hit comes from, hit.__typename === 'User' ? hit.name : null (so its query fetches it).",
@@ -323,7 +357,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     expect(transform('inserts/RelatedAdvice.tsx', values).diagnostics).toEqual([]);
   });
 
-  it('takes an optimistic value and a typed patch that write a link of a union or interface, with the query\'s shape there per member', async () => {
+  it("takes an optimistic value and a typed patch that write a link of a union or interface, with the query's shape there per member", async () => {
     const { code, diagnostics } = transform('patches/RelatedPatch.tsx', values);
     expect(diagnostics).toEqual([]);
     // Each object names its member; the runtime finds it by that member's key fields.
@@ -337,8 +371,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     });
     // Where the todo holds null, the object written shows when it has what the query selects on its member.
     const nullable = artifact(code!, 'RelatedPatchQuery').nullable as Record<string, unknown>;
-    expect(Object.fromEntries(Object.entries(nullable).map(([path, shape]) => [path.replace(/_\w+/, ''), shape]))).toEqual({
-      'todo.owner': { '|Team': { __typename: 0, id: 0, name: 0, size: 0 }, '|User': { __typename: 0, id: 0, name: 0, email: 0 } },
+    expect(
+      Object.fromEntries(Object.entries(nullable).map(([path, shape]) => [path.replace(/_\w+/, ''), shape])),
+    ).toEqual({
+      'todo.owner': {
+        '|Team': { __typename: 0, id: 0, name: 0, size: 0 },
+        '|User': { __typename: 0, id: 0, name: 0, email: 0 },
+      },
       'todo.related': { '|Todo': { __typename: 0, id: 0, text: 0 }, '|User': { __typename: 0, id: 0, name: 0 } },
     });
   });
@@ -361,7 +400,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       '{"keys":{},"typed":{"Todo":{"keys":{"Todo":["id"]}}}}',
     ]);
     const errors = transform('patches/BulkErrors.tsx', values).diagnostics;
-    expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
+    expect(
+      errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`),
+    ).toMatchInlineSnapshot(`
       [
         "8:49 TACTIQL1125: clearCompleted() returns Int!, not an object, so its optimistic value names the objects it changes: write each as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, or a list of them made with todos.map((todo) => ({ __typename: 'Todo', id: todo.id, done: true })), not "todos.map(done)", so the compiler sees which type each is and which fields it writes.",
         "9:69 TACTIQL1125: clearCompleted() returns Int!, so its optimistic value cannot be shaped like the result: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }.",
@@ -384,30 +425,36 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     expect(`${diagnostic!.message}\n${diagnostic!.help}`).not.toContain('ambient_');
   });
 
-  it('with refetch: false, leaves an insert\'s list alone where the result has an object to take the row\'s place, and warns where it has none (TACTIQL1360)', () => {
+  it("with refetch: false, leaves an insert's list alone where the result has an object to take the row's place, and warns where it has none (TACTIQL1360)", () => {
     const { operations, diagnostics } = transform('inserts/Promised.tsx', values);
-    expect(diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.severity} ${diagnostic.line}`)).toEqual(['TACTIQL1360 warning 11', 'TACTIQL1360 warning 12']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.severity} ${diagnostic.line}`)).toEqual([
+      'TACTIQL1360 warning 11',
+      'TACTIQL1360 warning 12',
+    ]);
     expect(diagnostics[0]!.message).toBe(
-      'addTodos() inserts into query.todos({ limit: 1360 }) with refetch: false, but addTodos returns [Todo!]!, no Todo to take the row\'s place: ' +
+      "addTodos() inserts into query.todos({ limit: 1360 }) with refetch: false, but addTodos returns [Todo!]!, no Todo to take the row's place: " +
         'the row would stay as the value wrote it, so the list is asked again once the mutation succeeds, whatever refetch says. ' +
         'Call a mutation that returns the new Todo (addTodo), or leave refetch: false out.',
     );
     expect(diagnostics[1]!.message).toContain('but deleteTodo returns Boolean!, no Todo');
     // Quiet where the result has the object: the row stays at insert.at, as tactiql print says.
-    const quiet = (name: string) => operations.find((operation) => operation.name === name)!.insertsInto?.map((target) => target.quiet);
+    const quiet = (name: string) =>
+      operations.find((operation) => operation.name === name)!.insertsInto?.map((target) => target.quiet);
     expect([quiet('Promised_kept_addTodoMutation'), quiet('Promised_wrapped_saveTodoMutation')]).toEqual([
       ['you said refetch: false; the row is at the start until the list is next asked'],
       ['you said refetch: false; the row is at the end until the list is next asked'],
     ]);
   });
 
-  it('selects what an inserted value writes on the object that takes its place, and asks the list where the value writes a field with arguments (TACTIQL1360)', async () => {
-    // mutationResults: 'own' (the default): the result selects only what the code reads of it, and what the value writes.
-    const ownValues = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend }));
-    try {
-      const { operations, diagnostics } = ownValues.transform(join(small, 'src', 'inserts/Selected.tsx'))!;
-      const printed = (name: string) => operations.find((operation) => operation.name === name)!.annotated;
-      expect(printed('Selected_added_addTodoMutation')).toMatchInlineSnapshot(`
+  it(
+    'selects what an inserted value writes on the object that takes its place, and asks the list where the value writes a field with arguments (TACTIQL1360)',
+    async () => {
+      // mutationResults: 'own' (the default): the result selects only what the code reads of it, and what the value writes.
+      const ownValues = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend }));
+      try {
+        const { operations, diagnostics } = ownValues.transform(join(small, 'src', 'inserts/Selected.tsx'))!;
+        const printed = (name: string) => operations.find((operation) => operation.name === name)!.annotated;
+        expect(printed('Selected_added_addTodoMutation')).toMatchInlineSnapshot(`
         "mutation Selected_added_addTodoMutation($text: String!) {
           addTodo(text: $text) {
             __typename
@@ -422,7 +469,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
         }
         "
       `);
-      expect(printed('Selected_saved_saveTodoMutation')).toMatchInlineSnapshot(`
+        expect(printed('Selected_saved_saveTodoMutation')).toMatchInlineSnapshot(`
         "mutation Selected_saved_saveTodoMutation($text: String) {
           saveTodo(input: {id: "n", text: $text}) {
             __typename
@@ -441,18 +488,29 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
         }
         "
       `);
-      expect(diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.severity} ${diagnostic.line}`)).toEqual(['TACTIQL1360 warning 12']);
-      expect(diagnostics[0]!.message).toMatchInlineSnapshot(`"addTodo() inserts into query.todos({ limit: 1371 }) with refetch: false, but the value writes Todo.note, which takes arguments: addTodo cannot return it for the row, which would keep the value's, so the list is asked again once the mutation succeeds, whatever refetch says. Leave refetch: false out, or leave note out of the value (the row shows the server's once the list is next asked)."`);
-      const quiet = (name: string) => operations.find((operation) => operation.name === name)!.insertsInto?.map((target) => target.quiet);
-      expect([quiet('Selected_added_addTodoMutation'), quiet('Selected_saved_saveTodoMutation'), quiet('Selected_noted_addTodoMutation')]).toEqual([
-        ['you said refetch: false; the row is at the start until the list is next asked'],
-        ['you said refetch: false; the row is at the end until the list is next asked'],
-        [undefined],
-      ]);
-    } finally {
-      ownValues.close();
-    }
-  }, COLD_START);
+        expect(diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.severity} ${diagnostic.line}`)).toEqual(
+          ['TACTIQL1360 warning 12'],
+        );
+        expect(diagnostics[0]!.message).toMatchInlineSnapshot(
+          `"addTodo() inserts into query.todos({ limit: 1371 }) with refetch: false, but the value writes Todo.note, which takes arguments: addTodo cannot return it for the row, which would keep the value's, so the list is asked again once the mutation succeeds, whatever refetch says. Leave refetch: false out, or leave note out of the value (the row shows the server's once the list is next asked)."`,
+        );
+        const quiet = (name: string) =>
+          operations.find((operation) => operation.name === name)!.insertsInto?.map((target) => target.quiet);
+        expect([
+          quiet('Selected_added_addTodoMutation'),
+          quiet('Selected_saved_saveTodoMutation'),
+          quiet('Selected_noted_addTodoMutation'),
+        ]).toEqual([
+          ['you said refetch: false; the row is at the start until the list is next asked'],
+          ['you said refetch: false; the row is at the end until the list is next asked'],
+          [undefined],
+        ]);
+      } finally {
+        ownValues.close();
+      }
+    },
+    COLD_START,
+  );
 
   it('puts each event of a subscription with insert into the list: the subscription selects what the rows read, and nothing is asked', () => {
     const { code, operations, diagnostics } = transform('inserts/Events.tsx', values);
@@ -462,8 +520,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     const added = linked('Events_todoAddedSubscription');
     expect(added.document).toContain('note_a6c47aec: note(locale: "en")');
     expect(added.annotated).toContain('name  # selected for query.todos({ limit: 1361 })');
-    expect(linked('Events_todoSavedSubscription').annotated).toMatch(/todoSaved \{\n\s+__typename\n\s+todo \{  # selected for query\.todos\(\{ limit: 1361 \}\)/);
-    expect(added.insertsInto).toEqual([{ list: 'Query.todos', type: 'Todo', key: 'todos_dee03ee7', quiet: "an event's row: it is at the end until the list is next asked" }]);
+    expect(linked('Events_todoSavedSubscription').annotated).toMatch(
+      /todoSaved \{\n\s+__typename\n\s+todo \{  # selected for query\.todos\(\{ limit: 1361 \}\)/,
+    );
+    expect(added.insertsInto).toEqual([
+      {
+        list: 'Query.todos',
+        type: 'Todo',
+        key: 'todos_dee03ee7',
+        quiet: "an event's row: it is at the end until the list is next asked",
+      },
+    ]);
     // Nothing is asked: what an event cannot bring of what other queries read stays as it was, and print says what and how to ask.
     // Of this fixture: comments(first:) and note({ locale }) with a variable, links (objects with keys), avatar(size:), owner.size and owner.email on Named's members.
     expect(eventLines('todoAdded', added)).toEqual([
@@ -475,67 +542,116 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       '# each todoDeleted event removes the Todo it names from every list on screen: asked again: nothing',
     ]);
     // `into` becomes what the runtime finds the list by, as for a mutation's insert.
-    expect(code).toContain('subscription($tactiql_Events_todoAddedSubscription, "todoAdded", undefined, { insert: { into: { parent: null, key: "todos_dee03ee7", type: "Todo", args: {"limit":1361} }, at: \'end\' } })');
-    expect(code).toContain('{ remove: \'Todo\' }');
+    expect(code).toContain(
+      'subscription($tactiql_Events_todoAddedSubscription, "todoAdded", undefined, { insert: { into: { parent: null, key: "todos_dee03ee7", type: "Todo", args: {"limit":1361} }, at: \'end\' } })',
+    );
+    expect(code).toContain("{ remove: 'Todo' }");
   });
 
-  it('compiles connect(client).subscription with insert and remove as a component\'s subscription: the list as the runtime finds it, and what its rows read', () => {
+  it("compiles connect(client).subscription with insert and remove as a component's subscription: the list as the runtime finds it, and what its rows read", () => {
     const { code, operations, diagnostics } = transform('inserts/ConnectEvents.tsx', values);
     expect(diagnostics).toEqual([]);
     expect(code).toContain(
       'connect(client).subscription($tactiql_ConnectEvents_listen_todoAddedSubscription, "todoAdded", undefined, ' +
         '{ insert: { into: { parent: null, key: "todos_02390586", type: "Todo", args: {"limit":1364} }, at: \'end\' } })',
     );
-    expect(code).toContain('connect(client).subscription($tactiql_ConnectEvents_forget_todoDeletedSubscription, "todoDeleted", undefined, { remove: \'Todo\' })');
+    expect(code).toContain(
+      'connect(client).subscription($tactiql_ConnectEvents_forget_todoDeletedSubscription, "todoDeleted", undefined, { remove: \'Todo\' })',
+    );
     const added = operations.find((operation) => operation.name === 'ConnectEvents_listen_todoAddedSubscription')!;
     expect(added.annotated).toContain('text  # selected for query.todos({ limit: 1364 })');
-    expect(added.insertsInto).toEqual([{ list: 'Query.todos', type: 'Todo', key: 'todos_02390586', quiet: "an event's row: it is at the end until the list is next asked" }]);
-    expect(operations.find((operation) => operation.name === 'ConnectEvents_forget_todoDeletedSubscription')!.removes).toEqual(['Todo']);
+    expect(added.insertsInto).toEqual([
+      {
+        list: 'Query.todos',
+        type: 'Todo',
+        key: 'todos_02390586',
+        quiet: "an event's row: it is at the end until the list is next asked",
+      },
+    ]);
+    expect(
+      operations.find((operation) => operation.name === 'ConnectEvents_forget_todoDeletedSubscription')!.removes,
+    ).toEqual(['Todo']);
   });
 
   // The config's keys: an inserted row (an event's, a mutation's) is told from the list's rows by the key it sets.
   const withKeys = async (keys: Record<string, string[] | null>, names: readonly string[]) => {
-    const keyed = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend, keys, mutationResults: 'shared' }));
+    const keyed = await Compiler.create(
+      resolveConfig({ root: small, schema: 'schema.graphql', backend, keys, mutationResults: 'shared' }),
+    );
     try {
       return names.map((name) => keyed.transform(join(small, 'src', name))!);
     } finally {
       keyed.close();
     }
   };
-  const entitiesOf = (code: string, name: string) => (artifact(code, name).entities as Record<string, { keys: string[] }>);
+  const entitiesOf = (code: string, name: string) =>
+    artifact(code, name).entities as Record<string, { keys: string[] }>;
 
-  it('finds an inserted or removed row by the key the config sets for its type (keys: { Todo: [\'text\'] })', async () => {
-    const [own, events] = await withKeys({ Todo: ['text'] }, ['inserts/EventKeys.tsx', 'inserts/Events.tsx']);
-    expect(own!.diagnostics).toEqual([]);
-    // The event's object, the payload's todo a remove takes out, and the mutation's value: by text.
-    expect(entitiesOf(own!.code!, 'EventKeys_todoAddedSubscription').Todo!.keys).toEqual(['text']);
-    expect(entitiesOf(own!.code!, 'EventKeys_todoSavedSubscription').Todo!.keys).toEqual(['text']);
-    expect(entitiesOf(own!.code!, 'EventKeys_add_addTodoMutation').Todo!.keys).toEqual(['text']);
-    expect(own!.operations.find((operation) => operation.name === 'EventKeys_todoAddedSubscription')!.document).toContain('\n    text\n  }');
-    // remove: 'Todo' takes each event as a Todo's key: a text now, and todoDeleted's events are IDs.
-    expect(events!.diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}: ${diagnostic.message}`)).toEqual([
-      "TACTIQL1362[event-remove] 17: remove: 'Todo' takes each event as the ID of the Todo to remove, a String as its text is, but each todoDeleted() event is ID!. " +
-        "Subscribe to a field that returns the Todo's text.",
-    ]);
-  }, COLD_START);
+  it(
+    "finds an inserted or removed row by the key the config sets for its type (keys: { Todo: ['text'] })",
+    async () => {
+      const [own, events] = await withKeys({ Todo: ['text'] }, ['inserts/EventKeys.tsx', 'inserts/Events.tsx']);
+      expect(own!.diagnostics).toEqual([]);
+      // The event's object, the payload's todo a remove takes out, and the mutation's value: by text.
+      expect(entitiesOf(own!.code!, 'EventKeys_todoAddedSubscription').Todo!.keys).toEqual(['text']);
+      expect(entitiesOf(own!.code!, 'EventKeys_todoSavedSubscription').Todo!.keys).toEqual(['text']);
+      expect(entitiesOf(own!.code!, 'EventKeys_add_addTodoMutation').Todo!.keys).toEqual(['text']);
+      expect(
+        own!.operations.find((operation) => operation.name === 'EventKeys_todoAddedSubscription')!.document,
+      ).toContain('\n    text\n  }');
+      // remove: 'Todo' takes each event as a Todo's key: a text now, and todoDeleted's events are IDs.
+      expect(
+        events!.diagnostics.map(
+          (diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}: ${diagnostic.message}`,
+        ),
+      ).toEqual([
+        "TACTIQL1362[event-remove] 17: remove: 'Todo' takes each event as the ID of the Todo to remove, a String as its text is, but each todoDeleted() event is ID!. " +
+          "Subscribe to a field that returns the Todo's text.",
+      ]);
+    },
+    COLD_START,
+  );
 
-  it('inserts and removes no row of a type the config gives no key (keys: { Todo: null }): TACTIQL1362 for events, TACTIQL1129 for a mutation\'s value', async () => {
-    const [none, events] = await withKeys({ Todo: null }, ['inserts/EventKeys.tsx', 'inserts/Events.tsx']);
-    const found = (result: typeof none) => result!.diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}`);
-    expect(found(none)).toEqual(['TACTIQL1362[event-key] 9', 'TACTIQL1362[event-remove] 11', 'TACTIQL1129[keyless] 12']);
-    for (const diagnostic of none!.diagnostics) expect(diagnostic.message).toContain('the config says Todo has none (keys: { Todo: null })');
-    expect(none!.diagnostics[0]!.message).toContain("Leave insert out and refetch the list on each event (refetch: ['Todo']), or give Todo key fields.");
-    expect(found(events)).toEqual(['TACTIQL1362[event-key] 13', 'TACTIQL1362[event-key] 15', 'TACTIQL1362[event-remove] 17']);
-    expect(events!.diagnostics[2]!.message).toBe(
-      "remove: 'Todo' takes each event of todoDeleted() as the ID of the Todo to remove: the config says Todo has none (keys: { Todo: null }). " +
-        "Refetch the lists on each event (refetch: ['Todo']), or give Todo key fields in keys.",
-    );
-  }, COLD_START);
+  it(
+    "inserts and removes no row of a type the config gives no key (keys: { Todo: null }): TACTIQL1362 for events, TACTIQL1129 for a mutation's value",
+    async () => {
+      const [none, events] = await withKeys({ Todo: null }, ['inserts/EventKeys.tsx', 'inserts/Events.tsx']);
+      const found = (result: typeof none) =>
+        result!.diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}`);
+      expect(found(none)).toEqual([
+        'TACTIQL1362[event-key] 9',
+        'TACTIQL1362[event-remove] 11',
+        'TACTIQL1129[keyless] 12',
+      ]);
+      for (const diagnostic of none!.diagnostics)
+        expect(diagnostic.message).toContain('the config says Todo has none (keys: { Todo: null })');
+      expect(none!.diagnostics[0]!.message).toContain(
+        "Leave insert out and refetch the list on each event (refetch: ['Todo']), or give Todo key fields.",
+      );
+      expect(found(events)).toEqual([
+        'TACTIQL1362[event-key] 13',
+        'TACTIQL1362[event-key] 15',
+        'TACTIQL1362[event-remove] 17',
+      ]);
+      expect(events!.diagnostics[2]!.message).toBe(
+        "remove: 'Todo' takes each event of todoDeleted() as the ID of the Todo to remove: the config says Todo has none (keys: { Todo: null }). " +
+          "Refetch the lists on each event (refetch: ['Todo']), or give Todo key fields in keys.",
+      );
+    },
+    COLD_START,
+  );
 
   it('refuses a row read the events cannot be asked with (TACTIQL1361), and an insert or remove the events have no object for (TACTIQL1362)', () => {
     const { diagnostics } = transform('inserts/EventErrors.tsx', values);
-    expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.severity} ${diagnostic.line}`)).toEqual([
-      'TACTIQL1362[event-type] error 16', 'TACTIQL1362[event-remove] error 17', 'TACTIQL1362[event-remove] error 18', 'TACTIQL1361[constant] error 8',
+    expect(
+      diagnostics.map(
+        (diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.severity} ${diagnostic.line}`,
+      ),
+    ).toEqual([
+      'TACTIQL1362[event-type] error 16',
+      'TACTIQL1362[event-remove] error 17',
+      'TACTIQL1362[event-remove] error 18',
+      'TACTIQL1361[constant] error 8',
     ]);
     expect(diagnostics[3]!.message).toBe(
       'Each todoAdded() event goes into query.todos({ limit: 1362 }), whose items EventErrors_LocalizedQuery (EventErrors.tsx:9) reads with a value of ' +
@@ -551,7 +667,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     const patch = (name: string) => JSON.stringify(artifact(code!, name).patch);
     // An object, with optimistic beside it (the optimistic value keeps its own shape), with insert and with remove.
     expect(patch('PatchOption_updateTodoMutation')).toBe('{"keys":{},"typed":{"Todo":{"keys":{"Todo":["id"]}}}}');
-    expect(patch('PatchOption_updateTodoMutation2')).toBe('{"keys":{},"typed":{"Todo":{"keys":{"Todo":["id"]}},"Query":{"keys":{"Query":[]}}}}');
+    expect(patch('PatchOption_updateTodoMutation2')).toBe(
+      '{"keys":{},"typed":{"Todo":{"keys":{"Todo":["id"]}},"Query":{"keys":{"Query":[]}}}}',
+    );
     expect(artifact(code!, 'PatchOption_updateTodoMutation2').optimistic).toEqual({ keys: { Todo: ['id'] } });
     expect(patch('PatchOption_addTodoMutation')).toBe('{"keys":{},"typed":{"Query":{"keys":{"Query":[]}}}}');
     // A list, a payload wrapper and a scalar.
@@ -560,9 +678,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     expect(patch('PatchOption_deleteTodoMutation')).toBe('{"keys":{},"typed":{"Query":{"keys":{"Query":[]}}}}');
     expect(patch('PatchOption_clearCompletedMutation')).toBe('{"keys":{},"typed":{"Todo":{"keys":{"Todo":["id"]}}}}');
     // Nothing is selected for a patch: a scalar mutation's document is its field alone.
-    expect(operation('patches/PatchOption.tsx', 'PatchOption_clearCompletedMutation', values).document).toBe('mutation PatchOption_clearCompletedMutation {\n  clearCompleted\n}\n');
+    expect(operation('patches/PatchOption.tsx', 'PatchOption_clearCompletedMutation', values).document).toBe(
+      'mutation PatchOption_clearCompletedMutation {\n  clearCompleted\n}\n',
+    );
     const errors = transform('patches/PatchErrors.tsx', values).diagnostics;
-    expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
+    expect(
+      errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`),
+    ).toMatchInlineSnapshot(`
       [
         "8:105 TACTIQL1125: clearCompleted() returns Int!, so its optimistic value and patch are the same thing: a typed patch of the objects it changes. Keep patch (it says what it is next to any mutation) and move the objects of optimistic into it: { patch: [{ __typename: 'Todo', id: todo.id, done: true }, ...] }.",
         "9:45 TACTIQL1070: Write the patch as an object literal in the call, { patch: { __typename: 'Todo', id: todo.id, done: true } }, not as a variable: the compiler checks every object and field written in it, so it has to see them.",
@@ -589,7 +711,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
   it('reads the refetch a mutation call gives, for what print says is asked again after it (QA #19)', () => {
     const { operations, diagnostics } = transform('patches/PatchRefetch.tsx', values);
     expect(diagnostics).toEqual([]);
-    expect(operations.filter((operation) => operation.kind === 'mutation').map((operation) => operation.refetch)).toEqual([
+    expect(
+      operations.filter((operation) => operation.kind === 'mutation').map((operation) => operation.refetch),
+    ).toEqual([
       { kind: 'false' },
       { kind: 'types', types: [] },
       { kind: 'types', types: ['Todo'] },
@@ -600,37 +724,57 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     ]);
   });
 
-  it('counts the fields of a patch\'s nested objects with key fields as theirs, as deep as they go (QA #18)', () => {
+  it("counts the fields of a patch's nested objects with key fields as theirs, as deep as they go (QA #18)", () => {
     const { operations, diagnostics } = transform('patches/NestedPatch.tsx', values);
     expect(diagnostics).toEqual([]);
-    expect(operations.filter((operation) => operation.kind === 'mutation').map((operation) => operation.patch)).toEqual([
-      { Todo: ['author'], User: ['name'] },
-      { Todo: ['related', 'author'], User: ['name'] },
-      { Todo: ['done', 'author'], User: ['email'] },
-    ]);
+    expect(operations.filter((operation) => operation.kind === 'mutation').map((operation) => operation.patch)).toEqual(
+      [
+        { Todo: ['author'], User: ['name'] },
+        { Todo: ['related', 'author'], User: ['name'] },
+        { Todo: ['done', 'author'], User: ['email'] },
+      ],
+    );
   });
 
   it('takes optimistic and patch on a scalar mutation where one of them is nothing, or may be (QA #20)', () => {
     const { operations, diagnostics } = transform('patches/PatchUndefined.tsx', values);
     // Both from variables: each is a variable the compiler cannot see, not both given.
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['20 TACTIQL1125 literal', '20 TACTIQL1125 literal']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
+      '20 TACTIQL1125 literal',
+      '20 TACTIQL1125 literal',
+    ]);
     expect(diagnostics.map((diagnostic) => diagnostic.message.slice(diagnostic.message.lastIndexOf('not "')))).toEqual([
       'not "first", so the compiler sees which type each is and which fields it writes.',
       'not "second", so the compiler sees which type each is and which fields it writes.',
     ]);
     const mutations = operations.filter((operation) => operation.kind === 'mutation');
-    expect(mutations.map((operation) => operation.patch)).toEqual([{ Query: ['openCount'] }, { Query: ['openCount'] }, undefined, undefined]);
+    expect(mutations.map((operation) => operation.patch)).toEqual([
+      { Query: ['openCount'] },
+      { Query: ['openCount'] },
+      undefined,
+      undefined,
+    ]);
   });
 
   it('reads a patch written after a spread of the options, and refuses a spread that may replace it (QA #24)', () => {
     const { operations, diagnostics } = transform('patches/PatchSpread.tsx', values);
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['23:90 TACTIQL1070', '25:102 TACTIQL1070']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '23:90 TACTIQL1070',
+      '25:102 TACTIQL1070',
+    ]);
     expect(diagnostics[0]!.message).toContain('"options" may hold a patch, which would replace the one written here');
     expect(diagnostics[1]!.message).toContain('"more" may hold a patch, which would replace the one written here');
     expect(diagnostics[1]!.message).toContain('or write it in the call after the spread, where it wins');
     // The patch after one spread, after two, after a known object, and a known object's own: read.
     const patches = operations.filter((operation) => operation.kind === 'mutation').map((operation) => operation.patch);
-    expect(patches).toEqual([{ Query: ['openCount'] }, { Query: ['openCount'] }, { Query: ['openCount'] }, { Query: ['openCount'] }, undefined, undefined]);
+    expect(patches).toEqual([
+      { Query: ['openCount'] },
+      { Query: ['openCount'] },
+      { Query: ['openCount'] },
+      { Query: ['openCount'] },
+      undefined,
+      undefined,
+    ]);
   });
 
   it('takes optimistic and inserted values written as conditions, each arm checked alone', () => {
@@ -638,12 +782,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     expect(diagnostics).toEqual([]);
     // Both arms are selected: done from one, text from the other; a nested arm's object has its keys.
     expect(operation('choices/Choices.tsx', 'Choices_updateTodoMutation', values).document).toContain('text');
-    expect(artifact(code!, 'Choices_updateTodoMutation4').optimistic).toEqual({ keys: { Todo: ['id'] }, fields: { author: { keys: { User: ['id'] } } } });
-    expect(artifact(code!, 'Choices_clearCompletedMutation2').optimistic).toEqual({ keys: {}, typed: { Todo: { keys: { Todo: ['id'] } } } });
+    expect(artifact(code!, 'Choices_updateTodoMutation4').optimistic).toEqual({
+      keys: { Todo: ['id'] },
+      fields: { author: { keys: { User: ['id'] } } },
+    });
+    expect(artifact(code!, 'Choices_clearCompletedMutation2').optimistic).toEqual({
+      keys: {},
+      typed: { Todo: { keys: { Todo: ['id'] } } },
+    });
     // A nested object in an arm of an inserted value gets its type written in.
     expect(code).toContain(`author: quick ? { __typename: "User", id: 'u9', name: 'Ann' } : viewer`);
     const errors = transform('choices/ChoiceErrors.tsx', values).diagnostics;
-    expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
+    expect(
+      errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`),
+    ).toMatchInlineSnapshot(`
       [
         "14:94 TACTIQL1071: The Todo in the optimistic value of updateTodo() has no id: objects on screen are found by their key fields, so without it the value changes nothing; write id in it. An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.",
         "15:56 TACTIQL1070: Write the optimistic value of updateTodo() as an object literal with the fields to show, like { id: todo.id, done: true } (or a condition between literals, c ? { ... } : null), not "patch": the compiler selects every field written in it, so it has to see them.",
@@ -664,8 +816,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
   });
 
   it('reports payload wrappers, typed patches, remove and insert it cannot read', () => {
-    expect(transform('executors/listErrors.tsx').diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
-      .toMatchInlineSnapshot(`
+    expect(
+      transform('executors/listErrors.tsx').diagnostics.map(
+        (diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`,
+      ),
+    ).toMatchInlineSnapshot(`
         [
           "10:68 TACTIQL1071: SaveTodoPayload in saveTodo() has no key fields, so nothing finds it on screen and its own fields ("clientMutationId") cannot be shown: it only leads to the objects inside it that have them. Leave it out, and write the objects with an id, like { issue: { id: issue.id, status: 'DONE' } }.",
           "11:57 TACTIQL1125: deleteTodo() returns Boolean!, so its optimistic value cannot be shaped like the result: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }.",

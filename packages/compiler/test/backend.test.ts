@@ -17,7 +17,10 @@ function projectOn(version: string): string {
   roots.push(root);
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'app', devDependencies: { typescript: version } }));
   mkdirSync(join(root, 'node_modules/typescript/lib'), { recursive: true });
-  writeFileSync(join(root, 'node_modules/typescript/package.json'), JSON.stringify({ name: 'typescript', version, main: 'lib/typescript.js' }));
+  writeFileSync(
+    join(root, 'node_modules/typescript/package.json'),
+    JSON.stringify({ name: 'typescript', version, main: 'lib/typescript.js' }),
+  );
   writeFileSync(join(root, 'node_modules/typescript/lib/typescript.js'), 'module.exports = {};');
   return root;
 }
@@ -54,7 +57,10 @@ describe('the type checker', () => {
   });
 
   it('has the TypeScript 7 API from 7.1 on', () => {
-    expect(['5.9.3', '6.0.2', '7.0.2', '7.1.0-beta', '7.1.1-rc', '7.2.0-dev.20261209.1', '8.0.0', undefined].map(hasCheckerApi))
-      .toEqual([false, false, false, true, true, true, true, false]);
+    expect(
+      ['5.9.3', '6.0.2', '7.0.2', '7.1.0-beta', '7.1.1-rc', '7.2.0-dev.20261209.1', '8.0.0', undefined].map(
+        hasCheckerApi,
+      ),
+    ).toEqual([false, false, false, true, true, true, true, false]);
   });
 });

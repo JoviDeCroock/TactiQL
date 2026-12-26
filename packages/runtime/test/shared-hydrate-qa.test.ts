@@ -25,10 +25,18 @@ afterEach(() => {
 });
 
 function flight(scenario: string) {
-  const output = execFileSync(process.execPath, [
-    '--conditions', 'react-server', '--import', at('./flight/register.mjs'),
-    at('./flight/server-shared-qa.mjs'), scenario,
-  ], { encoding: 'utf8', env: { ...process.env, NODE_ENV: 'production' }, timeout: compileLimit(2) });
+  const output = execFileSync(
+    process.execPath,
+    [
+      '--conditions',
+      'react-server',
+      '--import',
+      at('./flight/register.mjs'),
+      at('./flight/server-shared-qa.mjs'),
+      scenario,
+    ],
+    { encoding: 'utf8', env: { ...process.env, NODE_ENV: 'production' }, timeout: compileLimit(2) },
+  );
   return JSON.parse(output) as { first: string; second: string; sent: string[] };
 }
 
@@ -44,7 +52,11 @@ async function html(payload: string) {
     createFromNodeStream(stream: Readable, manifest: object): Promise<ReactNode>;
   };
   const moduleMap = new Proxy({}, { get: (_, id) => new Proxy({}, { get: (_, name) => ({ id, chunks: [], name }) }) });
-  const tree = await createFromNodeStream(Readable.from([payload]), { moduleMap, serverModuleMap: null, moduleLoading: null });
+  const tree = await createFromNodeStream(Readable.from([payload]), {
+    moduleMap,
+    serverModuleMap: null,
+    moduleLoading: null,
+  });
   return new Promise<string>((resolve, reject) => {
     let output = '';
     const out = new Writable({
@@ -63,7 +75,12 @@ function results(payload: string) {
   const batches: Record<string, { data: string }>[] = [];
   for (const row of payload.split('\n')) {
     if (!/^[\da-f]+:\[/.test(row) || !row.includes('"results":')) continue;
-    const element = JSON.parse(row.slice(row.indexOf(':') + 1)) as [unknown, unknown, unknown, { results?: Record<string, { data: string }> }];
+    const element = JSON.parse(row.slice(row.indexOf(':') + 1)) as [
+      unknown,
+      unknown,
+      unknown,
+      { results?: Record<string, { data: string }> },
+    ];
     if (element[3].results) batches.push(element[3].results);
   }
   expect(batches).toHaveLength(1);
@@ -73,56 +90,88 @@ function results(payload: string) {
 const ordinary = {
   different: { ids: ['first', 'second'], prices: ['first price', 'second price'], sent: ['first', 'second'] },
   normalized: { ids: ['first', 'second'], prices: ['first price', 'second price'], sent: ['first', 'second'] },
-  countries: { ids: ['market', 'market'], countries: ['CA', 'US'], prices: ['market CA', 'market US'], sent: ['market:CA', 'market:US'] },
+  countries: {
+    ids: ['market', 'market'],
+    countries: ['CA', 'US'],
+    prices: ['market CA', 'market US'],
+    sent: ['market:CA', 'market:US'],
+  },
   same: { ids: ['same', 'same'], prices: ['same revision 1', 'same revision 1'], sent: ['same'] },
   'same-in-flight': { ids: ['same', 'same'], prices: ['same revision 1', 'same revision 1'], sent: ['same'] },
   'same-revalidated': { ids: ['same', 'same'], prices: ['same revision 1', 'same revision 2'], sent: ['same', 'same'] },
   error: { ids: ['first', 'second'], prices: ['first price', 'second price'], sent: ['first', 'second', 'error'] },
-  aborted: { ids: ['first', 'second'], prices: ['first price', 'second price'], sent: ['aborted', 'first', 'second', 'aborted'] },
-  'late-preload': { ids: ['first', 'second'], prices: ['first price', 'second price'], sent: ['first', 'late', 'second'] },
+  aborted: {
+    ids: ['first', 'second'],
+    prices: ['first price', 'second price'],
+    sent: ['aborted', 'first', 'second', 'aborted'],
+  },
+  'late-preload': {
+    ids: ['first', 'second'],
+    prices: ['first price', 'second price'],
+    sent: ['first', 'late', 'second'],
+  },
 };
 
-it.each(Object.keys(ordinary) as (keyof typeof ordinary)[])('isolates overlapping shared API pages (%s)', async (scenario) => {
-  const actual = flight(scenario);
-  const expected = ordinary[scenario];
-  const htmlRequests: string[] = [];
-  vi.stubGlobal('fetch', async (url: string) => {
-    htmlRequests.push(url);
-    throw new Error('an HTML reader should already have its result');
-  });
-  const observed = [];
-  const wanted = [];
-  for (const [index, page] of [actual.first, actual.second].entries()) {
-    const id = expected.ids[index]!;
-    const price = expected.prices[index]!;
-    const country = 'countries' in expected ? expected.countries[index] : undefined;
-    observed.push({ results: results(page), html: await html(page) });
-    wanted.push({
-      results: { [keyOf(product, country ? { id, country } : { id })]: { product: { __typename: 'Product', id, price } } },
-      html: '<section><h1>' + price + '</h1>' + (scenario === 'late-preload' && index === 0 ? '' : '<p>' + price + '</p>') + '</section>',
+it.each(Object.keys(ordinary) as (keyof typeof ordinary)[])(
+  'isolates overlapping shared API pages (%s)',
+  async (scenario) => {
+    const actual = flight(scenario);
+    const expected = ordinary[scenario];
+    const htmlRequests: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      htmlRequests.push(url);
+      throw new Error('an HTML reader should already have its result');
     });
-  }
-  expect({ observed, sent: actual.sent, htmlRequests }).toEqual({ observed: wanted, sent: expected.sent, htmlRequests: [] });
-}, compileLimit(2));
+    const observed = [];
+    const wanted = [];
+    for (const [index, page] of [actual.first, actual.second].entries()) {
+      const id = expected.ids[index]!;
+      const price = expected.prices[index]!;
+      const country = 'countries' in expected ? expected.countries[index] : undefined;
+      observed.push({ results: results(page), html: await html(page) });
+      wanted.push({
+        results: {
+          [keyOf(product, country ? { id, country } : { id })]: { product: { __typename: 'Product', id, price } },
+        },
+        html:
+          '<section><h1>' +
+          price +
+          '</h1>' +
+          (scenario === 'late-preload' && index === 0 ? '' : '<p>' + price + '</p>') +
+          '</section>',
+      });
+    }
+    expect({ observed, sent: actual.sent, htmlRequests }).toEqual({
+      observed: wanted,
+      sent: expected.sent,
+      htmlRequests: [],
+    });
+  },
+  compileLimit(2),
+);
 
-it('isolates each page’s streamed Later data', async () => {
-  const { first, second, sent } = flight('later');
-  const firstKey = keyOf(todoPage, { id: 't1' });
-  const secondKey = keyOf(todoPage, { id: 't2' });
-  expect(Object.keys(results(first))).toEqual([firstKey]);
-  expect(Object.keys(results(second))).toEqual([secondKey]);
-  expect(first).toContain('hello');
-  expect(first).not.toContain('second');
-  expect(first).not.toContain(secondKey);
-  expect(second).not.toContain('hello');
-  expect(second).not.toContain(firstKey);
-  const htmlFirst = await html(first);
-  const htmlSecond = await html(second);
-  expect(htmlFirst).toContain('<h1>first</h1>');
-  expect(htmlFirst).toContain('<p>hello</p>');
-  expect(htmlFirst).not.toContain('second');
-  expect(htmlSecond).toContain('<h1>second</h1>');
-  expect(htmlSecond).toContain('<p>hi<!-- -->yo</p>');
-  expect(htmlSecond).not.toContain('hello');
-  expect(sent).toEqual(['t1', 't2']);
-}, compileLimit(2));
+it(
+  'isolates each page’s streamed Later data',
+  async () => {
+    const { first, second, sent } = flight('later');
+    const firstKey = keyOf(todoPage, { id: 't1' });
+    const secondKey = keyOf(todoPage, { id: 't2' });
+    expect(Object.keys(results(first))).toEqual([firstKey]);
+    expect(Object.keys(results(second))).toEqual([secondKey]);
+    expect(first).toContain('hello');
+    expect(first).not.toContain('second');
+    expect(first).not.toContain(secondKey);
+    expect(second).not.toContain('hello');
+    expect(second).not.toContain(firstKey);
+    const htmlFirst = await html(first);
+    const htmlSecond = await html(second);
+    expect(htmlFirst).toContain('<h1>first</h1>');
+    expect(htmlFirst).toContain('<p>hello</p>');
+    expect(htmlFirst).not.toContain('second');
+    expect(htmlSecond).toContain('<h1>second</h1>');
+    expect(htmlSecond).toContain('<p>hi<!-- -->yo</p>');
+    expect(htmlSecond).not.toContain('hello');
+    expect(sent).toEqual(['t1', 't2']);
+  },
+  compileLimit(2),
+);

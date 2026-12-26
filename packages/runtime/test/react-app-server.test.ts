@@ -11,7 +11,13 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type Compiler, SchemaModel, schemaTable, screenFixtureOf, type BackendName } from '../../compiler/src/index.ts';
+import {
+  type Compiler,
+  SchemaModel,
+  schemaTable,
+  screenFixtureOf,
+  type BackendName,
+} from '../../compiler/src/index.ts';
 import { app, cleanCompiled, fixtureCompiler, compileFixtures, executorClient, type Sent } from './compiled.ts';
 import { mockClientOf, type SchemaTable } from '../src/testing.ts';
 
@@ -36,9 +42,14 @@ async function render(module: string, name = 'App', props: Record<string, unknow
   const exports = (await import(/* @vite-ignore */ module)) as Record<string, (props: unknown) => unknown>;
   const sent: Sent[] = [];
   const errors: string[] = [];
-  const tree = React.createElement(Provider, { value: executorClient(sent) },
-    React.createElement(React.Suspense, { fallback: 'loading' }, React.createElement(exports[name] as never, props)));
-  const { prelude } = await prerender(tree, { onError: (error: unknown) => void errors.push(String((error as Error)?.message ?? error)) });
+  const tree = React.createElement(
+    Provider,
+    { value: executorClient(sent) },
+    React.createElement(React.Suspense, { fallback: 'loading' }, React.createElement(exports[name] as never, props)),
+  );
+  const { prelude } = await prerender(tree, {
+    onError: (error: unknown) => void errors.push(String((error as Error)?.message ?? error)),
+  });
   const html = (await new Response(prelude).text()).replace(/<!--.*?-->/g, '');
   return { html, errors, sent };
 }
@@ -48,7 +59,8 @@ const table = schemaTable(SchemaModel.fromSDL(readFileSync(join(app, 'schema.gra
 const dirs = ['context/consumers', 'context/narrowed', 'hooks', 'pages'];
 
 /** Evaluates a printed fixture as a test that pastes it does: `mockClient` is the generated module's. */
-const evaluate = (code: string) => new Function('mockClient', `return ${code};`)((fixture: object) => mockClientOf(table, fixture as never));
+const evaluate = (code: string) =>
+  new Function('mockClient', `return ${code};`)((fixture: object) => mockClientOf(table, fixture as never));
 
 afterAll(() => cleanCompiled());
 
@@ -71,10 +83,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the test app, rendered on th
       const { html, errors: thrown, sent } = await render(join(out, 'Named.tsx'));
       expect(thrown).toEqual([]);
       expect(sent.map((each) => each.operation)).toEqual(['Named_AppQuery']);
-      for (const text of ['user 0', 'u0', 'avatar-1', 'avatar-2', 'avatar-3', 'avatar-4', 'avatar-5', 'avatar-6']) expect(html).toContain(text);
+      for (const text of ['user 0', 'u0', 'avatar-1', 'avatar-2', 'avatar-3', 'avatar-4', 'avatar-5', 'avatar-6'])
+        expect(html).toContain(text);
     });
 
-    it('fetches what readers read under the type a provider\'s value was narrowed to', async () => {
+    it("fetches what readers read under the type a provider's value was narrowed to", async () => {
       const { out, errors } = compileFixtures(compiler, 'context/narrowed');
       expect(errors).toEqual([]);
       const expected: Record<string, string> = {
@@ -93,7 +106,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the test app, rendered on th
       }
     });
 
-    it('reads a default that holds no schema data outside every provider, and the provider\'s data inside', async () => {
+    it("reads a default that holds no schema data outside every provider, and the provider's data inside", async () => {
       const { out, errors } = compileFixtures(compiler, 'context/defaults');
       expect(errors).toEqual([]);
       const inside = await render(join(out, 'defaults.tsx'));
@@ -119,7 +132,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the test app, rendered on th
     it('decides a condition on a value every query can compute with @include where the query starts, wherever it is read', async () => {
       const { out, errors } = compileFixtures(compiler, 'ambient/guards');
       expect(errors).toEqual([]);
-      const settings = (await import(/* @vite-ignore */ join(out, 'settings.ts'))) as { CFG: { detailed: boolean; deep: { on: boolean } }; show: { value: boolean } };
+      const settings = (await import(/* @vite-ignore */ join(out, 'settings.ts'))) as {
+        CFG: { detailed: boolean; deep: { on: boolean } };
+        show: { value: boolean };
+      };
       const module = join(out, 'guards.tsx');
       const run = async (name: string, props: Record<string, unknown> = {}) => {
         const result = await render(module, name, props);
@@ -128,8 +144,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the test app, rendered on th
       };
       try {
         const on = await run('App', { on: true });
-        expect(on.html).toBe('<div><i>todo 1</i><i>false</i><i>1</i><i>user 1</i><i>note 1 x</i><i>1</i><i>u1</i></div>');
-        expect(on.sent[0]!.variables).toEqual({ detailed: true, on: true, show: true, shown: true, detailed_2: true, on_2: true });
+        expect(on.html).toBe(
+          '<div><i>todo 1</i><i>false</i><i>1</i><i>user 1</i><i>note 1 x</i><i>1</i><i>u1</i></div>',
+        );
+        expect(on.sent[0]!.variables).toEqual({
+          detailed: true,
+          on: true,
+          show: true,
+          shown: true,
+          detailed_2: true,
+          on_2: true,
+        });
         expect((await run('HookCaller')).html).toBe('<b>todo 2/true/1</b>');
         expect((await run('Provider')).html).toBe('<b>user 0/u0/1</b>');
         expect((await run('DefinitionReader')).html).toBe('<b>todo 3/false</b>');
@@ -139,7 +164,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the test app, rendered on th
         settings.show.value = false;
         const off = await run('Wrapped');
         expect(off.html).toBe('<div><i></i><i>no</i><i></i><i></i><i></i><i>none</i><i>off</i></div>');
-        expect(off.sent[0]!.variables).toEqual({ detailed: false, on: false, show: false, shown: false, detailed_2: false, on_2: false });
+        expect(off.sent[0]!.variables).toEqual({
+          detailed: false,
+          on: false,
+          show: false,
+          shown: false,
+          detailed_2: false,
+          on_2: false,
+        });
         expect((await run('HookCaller')).html).toBe('<b>//1</b>');
         expect((await run('Provider')).html).toBe('<b>//1</b>');
         expect((await run('DefinitionReader')).html).toBe('<b>/</b>');
@@ -151,9 +183,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the test app, rendered on th
 
     it('sends the value read when an ambient value is written only by handlers, effects, or after the read', async () => {
       const { out, errors } = compileFixtures(compiler, 'ambient/writes');
-      expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`).sort()).toEqual([
-        7, 15, 28, 34, 43, 51, 60, 69, 78, 88, 96,
-      ].map((line) => `ambient/writes/writes.tsx:${line} TACTIQL1004`).sort());
+      expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`).sort()).toEqual(
+        [7, 15, 28, 34, 43, 51, 60, 69, 78, 88, 96]
+          .map((line) => `ambient/writes/writes.tsx:${line} TACTIQL1004`)
+          .sort(),
+      );
       const { html, errors: thrown, sent } = await render(join(out, 'fine.tsx'), 'Fine');
       expect(thrown).toEqual([]);
       expect(sent[0]!.variables).toEqual({ size: 32, currency: 'EUR', show: false });
@@ -161,16 +195,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the test app, rendered on th
       expect(html).toBe('<div><button>avatar-32</button><div><i></i><i>note 1 EUR</i></div></div>');
     });
 
-    it('sends a value every query can compute that a component receiving data passes on as a child\'s prop', async () => {
+    it("sends a value every query can compute that a component receiving data passes on as a child's prop", async () => {
       const { out, errors } = compileFixtures(compiler, 'ambient/passed');
       expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`)).toEqual([
-        'ambient/passed/passedErrors.tsx:11 TACTIQL1004', 'ambient/passed/passedErrors.tsx:23 TACTIQL1004',
-        'ambient/passed/passedErrors.tsx:34 TACTIQL1137', 'ambient/passed/passedErrors.tsx:44 TACTIQL1012',
+        'ambient/passed/passedErrors.tsx:11 TACTIQL1004',
+        'ambient/passed/passedErrors.tsx:23 TACTIQL1004',
+        'ambient/passed/passedErrors.tsx:34 TACTIQL1137',
+        'ambient/passed/passedErrors.tsx:44 TACTIQL1012',
       ]);
       // With the argument check on: each child reads with what the query was started with.
       const rows = await render(join(out, 'passed.tsx'), 'Rows');
       expect(rows.errors).toEqual([]);
-      expect(rows.sent[0]).toMatchObject({ operation: 'passed_RowsQuery', variables: { avatar: 32, shown: true, page: 2, first: 3 } });
+      expect(rows.sent[0]).toMatchObject({
+        operation: 'passed_RowsQuery',
+        variables: { avatar: 32, shown: true, page: 2, first: 3 },
+      });
       expect(rows.html).toContain('avatar-32');
       const twice = await render(join(out, 'passed.tsx'), 'Twice');
       expect(twice.errors).toEqual([]);
@@ -178,7 +217,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the test app, rendered on th
       expect(twice.html).toContain('avatar-40');
     });
 
-    it('renders what a reader reads after checking its data context, which the provider\'s query selects regardless', async () => {
+    it("renders what a reader reads after checking its data context, which the provider's query selects regardless", async () => {
       const { out, errors } = compileFixtures(compiler, 'context/checked');
       expect(errors).toEqual([]);
       const { html, errors: thrown } = await render(join(out, 'checked.tsx'), 'Checked');
@@ -199,9 +238,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the test app, rendered on th
       ]);
     });
 
-    it('reads a context of the component that starts the query again where it starts, and a fragment\'s peeked signal as its value', async () => {
-      const { out, errors } = compileFixtures(compiler, 'ambient/own', 'ambient/session.ts', 'ambient/guards/settings.ts');
-      expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`)).toEqual(['ambient/own/ownErrors.tsx:8 TACTIQL1004']);
+    it("reads a context of the component that starts the query again where it starts, and a fragment's peeked signal as its value", async () => {
+      const { out, errors } = compileFixtures(
+        compiler,
+        'ambient/own',
+        'ambient/session.ts',
+        'ambient/guards/settings.ts',
+      );
+      expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`)).toEqual([
+        'ambient/own/ownErrors.tsx:8 TACTIQL1004',
+      ]);
       const module = join(out, 'own.tsx');
       const owner = await render(module, 'Owner');
       expect(owner.errors).toEqual([]);
@@ -210,7 +256,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the test app, rendered on th
       const inline = await render(module, 'Inline');
       expect(inline.errors).toEqual([]);
       expect(inline.html).toBe('<b>note 2 en/user 0</b>');
-      const settings = (await import(/* @vite-ignore */ join(out, '../guards/settings.ts'))) as { show: { value: boolean } };
+      const settings = (await import(/* @vite-ignore */ join(out, '../guards/settings.ts'))) as {
+        show: { value: boolean };
+      };
       try {
         const peeked = await render(module, 'PeekOwner');
         expect(peeked.errors).toEqual([]);
@@ -229,13 +277,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the test app, rendered on th
   describe('screen fixtures', () => {
     it('renders each screen on the mockClient fixture printed for it', async () => {
       const screens: { dir: string; file: string; name: string; code: string; operations: string[] }[] = [];
-      const walk = (path: string): string[] => (statSync(path).isDirectory() ? readdirSync(path).flatMap((name) => walk(join(path, name))) : [path]);
+      const walk = (path: string): string[] =>
+        statSync(path).isDirectory() ? readdirSync(path).flatMap((name) => walk(join(path, name))) : [path];
       for (const dir of dirs) {
         for (const file of walk(join(app, 'src', dir))) {
           if (!/\.tsx$/.test(file) || /errors|preact/i.test(file)) continue;
           for (const match of readFileSync(file, 'utf8').matchAll(/export function ([A-Z]\w*)\(\)/g)) {
             const fixture = screenFixtureOf(compiler, match[1]!, { files: [file] });
-            if (fixture) screens.push({ dir, file, name: match[1]!, code: fixture.code, operations: fixture.operations });
+            if (fixture)
+              screens.push({ dir, file, name: match[1]!, code: fixture.code, operations: fixture.operations });
           }
         }
       }
@@ -243,15 +293,26 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the test app, rendered on th
       for (const dir of dirs) {
         const { out, errors: failed } = compileFixtures(compiler, dir, 'helpers.ts', 'TodoItem.tsx');
         // A module the compiler reports an error in is not compiled: its screen is not rendered.
-        for (const screen of screens.filter((each) => each.dir === dir && !failed.some((error) => error.file === each.file))) {
+        for (const screen of screens.filter(
+          (each) => each.dir === dir && !failed.some((error) => error.file === each.file),
+        )) {
           const module = join(out, screen.file.slice(join(app, 'src', dir).length));
           const errors: string[] = [];
           let html = '';
           try {
             const exports = (await import(/* @vite-ignore */ module)) as Record<string, () => unknown>;
-            const tree = React.createElement(Provider, { value: evaluate(screen.code) },
-              React.createElement(React.Suspense, { fallback: 'pending' }, React.createElement(exports[screen.name] as never)));
-            const { prelude } = await prerender(tree, { onError: (error: unknown) => void errors.push(String((error as Error)?.message ?? error)) });
+            const tree = React.createElement(
+              Provider,
+              { value: evaluate(screen.code) },
+              React.createElement(
+                React.Suspense,
+                { fallback: 'pending' },
+                React.createElement(exports[screen.name] as never),
+              ),
+            );
+            const { prelude } = await prerender(tree, {
+              onError: (error: unknown) => void errors.push(String((error as Error)?.message ?? error)),
+            });
             html = (await new Response(prelude).text()).replace(/<!--.*?-->/g, '');
           } catch (error) {
             errors.push(String((error as Error)?.message ?? error));
@@ -281,7 +342,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the test app, rendered on th
           "pages/nullableSourceFixed.tsx#MaybeViewer",
         ]
       `);
-      expect(results.filter((result) => result.errors.length || result.html === '' || result.html.includes('pending'))).toEqual([]);
+      expect(
+        results.filter((result) => result.errors.length || result.html === '' || result.html.includes('pending')),
+      ).toEqual([]);
     });
   });
 });

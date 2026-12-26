@@ -3,7 +3,16 @@
  * build of the files on disk makes (shared by the tools that run on one backend), and how what a tool
  * serves or writes differs from it.
  */
-import { BuildSession, manifestText, renderSnapshot, SNAPSHOT_FILE, snapshotFile, snapshotOf, type BuildMode, type LinkedOperation } from '@tactiql/compiler';
+import {
+  BuildSession,
+  manifestText,
+  renderSnapshot,
+  SNAPSHOT_FILE,
+  snapshotFile,
+  snapshotOf,
+  type BuildMode,
+  type LinkedOperation,
+} from '@tactiql/compiler';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -68,14 +77,18 @@ export async function cold(root: string, mode: BuildMode): Promise<Cold> {
       const text = readFileSync(join(copy, file), 'utf8');
       const result = session.transform(join(real, file), text);
       if (!result) continue;
-      modules.set(file, result.errors.length ? errorOf(result.errors.map((error) => error.code)) : named(result.code ?? text));
+      modules.set(
+        file,
+        result.errors.length ? errorOf(result.errors.map((error) => error.code)) : named(result.code ?? text),
+      );
       operations.push(...result.operations);
     }
     // The snapshot `tactiql codegen` would write now (none while the project has errors).
     const compiler = session.compiler;
     if (compiler && snapshotFile(compiler.config)) {
       const checked = compiler.check();
-      if (!checked.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) snapshot = named(renderSnapshot(snapshotOf(compiler, checked.operations)));
+      if (!checked.diagnostics.some((diagnostic) => diagnostic.severity === 'error'))
+        snapshot = named(renderSnapshot(snapshotOf(compiler, checked.operations)));
     }
   } catch (error) {
     modules.set('(session)', errorText(error));
@@ -93,7 +106,11 @@ export function stamps(root: string): Map<string, string> {
   const out = new Map<string, string>();
   const visit = (directory: string) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      if (['dist', '.vite', '.cache', 'persisted-operations.json', SNAPSHOT_FILE].includes(entry.name) || entry.isSymbolicLink()) continue;
+      if (
+        ['dist', '.vite', '.cache', 'persisted-operations.json', SNAPSHOT_FILE].includes(entry.name) ||
+        entry.isSymbolicLink()
+      )
+        continue;
       const path = join(directory, entry.name);
       if (entry.isDirectory()) visit(path);
       else {
@@ -111,7 +128,11 @@ function digestOfTree(root: string): string {
   const visit = (directory: string) => {
     for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       // Packages a scenario writes count; those linked in (React) do not change.
-      if (['dist', '.vite', '.cache', 'persisted-operations.json', SNAPSHOT_FILE].includes(entry.name) || entry.isSymbolicLink()) continue;
+      if (
+        ['dist', '.vite', '.cache', 'persisted-operations.json', SNAPSHOT_FILE].includes(entry.name) ||
+        entry.isSymbolicLink()
+      )
+        continue;
       const path = join(directory, entry.name);
       if (entry.isDirectory()) visit(path);
       else if (statSync(path).isFile()) hash.update(`${relative(root, path)}\0${readFileSync(path)}\0`);
@@ -129,7 +150,11 @@ export function snapshotDifferences(written: string | undefined, expected: strin
   const want = new Set(expected.split('\n'));
   const lacks = [...want].filter((line) => !have.has(line));
   const extra = [...have].filter((line) => !want.has(line));
-  const shown = (lines: string[]) => lines.slice(0, 6).map((line) => line.trim()).join(' | ') + (lines.length > 6 ? ` (+${lines.length - 6})` : '');
+  const shown = (lines: string[]) =>
+    lines
+      .slice(0, 6)
+      .map((line) => line.trim())
+      .join(' | ') + (lines.length > 6 ? ` (+${lines.length - 6})` : '');
   return [`snapshot (${SNAPSHOT_FILE}) is stale: lacks [${shown(lacks)}], has [${shown(extra)}]`];
 }
 
@@ -142,7 +167,6 @@ function coldManifest(operations: LinkedOperation[]): string {
     return errorText(error);
   }
 }
-
 
 /** Every compiled operation of a module's text, by name. */
 function artifacts(code: string): Map<string, { document?: string }> {
@@ -170,10 +194,18 @@ export function differences(served: Served, reference: Cold): string[] {
     // A tool stops at a module's first error: its codes are among the cold build's.
     if (live.startsWith('ERROR ') && expected.startsWith('ERROR ')) {
       const codes = new Set(expected.slice(6).split(','));
-      if (live.slice(6).split(',').every((code) => codes.has(code))) continue;
+      if (
+        live
+          .slice(6)
+          .split(',')
+          .every((code) => codes.has(code))
+      )
+        continue;
     }
     if (/^(ERROR|THROWS)/.test(live) || /^(ERROR|THROWS)/.test(expected)) {
-      lines.push(`${file}: served ${/^(ERROR|THROWS)/.test(live) ? live : 'code'}, cold ${/^(ERROR|THROWS)/.test(expected) ? expected : 'code'}`);
+      lines.push(
+        `${file}: served ${/^(ERROR|THROWS)/.test(live) ? live : 'code'}, cold ${/^(ERROR|THROWS)/.test(expected) ? expected : 'code'}`,
+      );
       continue;
     }
     const a = artifacts(live);
@@ -188,13 +220,17 @@ export function differences(served: Served, reference: Cold): string[] {
       const ys = new Set(y.split('\n').map((line) => line.trim()));
       const missing = [...ys].filter((line) => !xs.has(line));
       const surplus = [...xs].filter((line) => !ys.has(line));
-      lines.push(`${file}: ${name} is stale: lacks [${missing.join(' | ')}]${surplus.length ? `, has [${surplus.join(' | ')}]` : ''}`);
+      lines.push(
+        `${file}: ${name} is stale: lacks [${missing.join(' | ')}]${surplus.length ? `, has [${surplus.join(' | ')}]` : ''}`,
+      );
     }
     if (!said) {
       const a = live.split('\n');
       const b = expected.split('\n');
       const at = a.findIndex((line, index) => line !== b[index]);
-      lines.push(`${file}: compiled code differs (operations equal) at line ${at + 1}: served ${JSON.stringify(a[at]?.slice(0, 160))}, cold ${JSON.stringify(b[at]?.slice(0, 160))}`);
+      lines.push(
+        `${file}: compiled code differs (operations equal) at line ${at + 1}: served ${JSON.stringify(a[at]?.slice(0, 160))}, cold ${JSON.stringify(b[at]?.slice(0, 160))}`,
+      );
     }
   }
   if (reference.modules.has('(session)')) lines.push(`cold session: ${reference.modules.get('(session)')}`);
@@ -213,9 +249,14 @@ export function manifestDifferences(written: string | undefined, expected: strin
   } catch {
     return [`manifest: written ${written.slice(0, 80)}, cold ${expected.slice(0, 80)}`];
   }
-  const name = (document: string) => /(?:query|mutation|subscription) (\w+)/.exec(document)?.[1] ?? document.slice(0, 40);
-  const missing = Object.keys(b).filter((id) => !(id in a)).map((id) => name(b[id]!));
-  const surplus = Object.keys(a).filter((id) => !(id in b)).map((id) => name(a[id]!));
+  const name = (document: string) =>
+    /(?:query|mutation|subscription) (\w+)/.exec(document)?.[1] ?? document.slice(0, 40);
+  const missing = Object.keys(b)
+    .filter((id) => !(id in a))
+    .map((id) => name(b[id]!));
+  const surplus = Object.keys(a)
+    .filter((id) => !(id in b))
+    .map((id) => name(a[id]!));
   if (!missing.length && !surplus.length) return ['manifest: same operations, different text (key order or format)'];
   return [`manifest: lacks [${missing.join(', ')}], has [${surplus.join(', ')}]`];
 }

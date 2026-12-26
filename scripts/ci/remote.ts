@@ -7,11 +7,23 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { setTimeout as wait } from 'node:timers/promises';
 
-const run = (command: string, ...args: string[]) => execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 2 ** 30 }).trim();
-interface Run { databaseId: number; url: string }
-interface Job { databaseId: number; name: string; status: string; conclusion: string; startedAt: string; completedAt: string }
+const run = (command: string, ...args: string[]) =>
+  execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 2 ** 30 }).trim();
+interface Run {
+  databaseId: number;
+  url: string;
+}
+interface Job {
+  databaseId: number;
+  name: string;
+  status: string;
+  conclusion: string;
+  startedAt: string;
+  completedAt: string;
+}
 
-if (run('git', 'status', '--porcelain', '--untracked-files=no')) throw new Error('CI tests a commit, and files here have changes that are not in one. Commit them first.');
+if (run('git', 'status', '--porcelain', '--untracked-files=no'))
+  throw new Error('CI tests a commit, and files here have changes that are not in one. Commit them first.');
 const commit = run('git', 'rev-parse', 'HEAD');
 const branch = `${process.argv[2] ?? 'ci'}/${commit.slice(0, 12)}`;
 const runs = () => JSON.parse(run('gh', 'run', 'list', '--branch', branch, '--json', 'databaseId,url')) as Run[];
@@ -45,7 +57,9 @@ try {
   const said = new Set<number>();
   const failed: Job[] = [];
   for (;;) {
-    const { status, conclusion, jobs } = JSON.parse(run('gh', 'run', 'view', String(id), '--json', 'status,conclusion,jobs')) as { status: string; conclusion: string; jobs: Job[] };
+    const { status, conclusion, jobs } = JSON.parse(
+      run('gh', 'run', 'view', String(id), '--json', 'status,conclusion,jobs'),
+    ) as { status: string; conclusion: string; jobs: Job[] };
     for (const job of jobs) {
       if (job.status !== 'completed' || said.has(job.databaseId)) continue;
       said.add(job.databaseId);
@@ -55,7 +69,9 @@ try {
     }
     if (status === 'completed') {
       for (const job of failed) {
-        console.log(`\n${job.name}:\n${reasonOf(run('gh', 'run', 'view', '--job', String(job.databaseId), '--log-failed'))}`);
+        console.log(
+          `\n${job.name}:\n${reasonOf(run('gh', 'run', 'view', '--job', String(job.databaseId), '--log-failed'))}`,
+        );
       }
       process.exitCode = conclusion === 'success' ? 0 : 1;
       break;

@@ -6,7 +6,19 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { connect } from 'node:net';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,10 +38,16 @@ mkdirSync(join(root, 'src'), { recursive: true });
 copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
 copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
 copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
-writeFileSync(join(root, 'src', 'viewer.ts'), `import { startQuery } from './graphql';\nexport function useName() { return startQuery().viewer?.name; }\n`);
+writeFileSync(
+  join(root, 'src', 'viewer.ts'),
+  `import { startQuery } from './graphql';\nexport function useName() { return startQuery().viewer?.name; }\n`,
+);
 writeFileSync(join(root, 'src', 'plain.ts'), `export const plain = 1;\n`);
 const outside = join(scratch, 'outside.ts');
-writeFileSync(outside, `import { startQuery } from './graphql';\nexport function useName() { return startQuery().viewer?.name; }\n`);
+writeFileSync(
+  outside,
+  `import { startQuery } from './graphql';\nexport function useName() { return startQuery().viewer?.name; }\n`,
+);
 const options: LoaderOptions = { root, config: { schema: 'schema.graphql' } };
 
 let trace: string;
@@ -84,7 +102,8 @@ async function worker(): Promise<(file: string) => Promise<{ code?: string; erro
           resourcePath: file,
           mode: 'production',
           getOptions: () => options,
-          async: () => (error: Error | null, code?: string) => resolve({ ...(code !== undefined ? { code } : {}), ...(error ? { error } : {}), warnings }),
+          async: () => (error: Error | null, code?: string) =>
+            resolve({ ...(code !== undefined ? { code } : {}), ...(error ? { error } : {}), warnings }),
           addDependency: () => {},
           addContextDependency: () => {},
           emitWarning: (warning: Error) => void warnings.push(warning.message),
@@ -94,7 +113,14 @@ async function worker(): Promise<(file: string) => Promise<{ code?: string; erro
     });
 }
 
-const calls = () => (existsSync(trace) ? readFileSync(trace, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as TracedCall).filter((line) => 'file' in line) : []);
+const calls = () =>
+  existsSync(trace)
+    ? readFileSync(trace, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as TracedCall)
+        .filter((line) => 'file' in line)
+    : [];
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -105,7 +131,8 @@ const alive = (pid: number) => {
 };
 /** Looks every 100 ms until `check` holds; gives up after `ms` and as many looks (lookUntil's rule), so a stall does not use the wait up. */
 async function until(check: () => boolean, what: string, ms = 15_000): Promise<void> {
-  if (!(await lookUntil(check, (held) => held, { timeout: ms, every: 100 }))) throw new Error(`not within ${ms / 1000} s and ${ms / 100} looks: ${what}`);
+  if (!(await lookUntil(check, (held) => held, { timeout: ms, every: 100 })))
+    throw new Error(`not within ${ms / 1000} s and ${ms / 100} looks: ${what}`);
 }
 const sockets = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.sock')) : []);
 
@@ -139,9 +166,18 @@ describe('the shared compiler of a build', { timeout: compileLimit(2) }, () => {
   it("the owner's parent killed (next dev's supervisor, which leaves its server running): once no request came for a while, the compiler process ends, and takes its checker, socket and directory with it", async () => {
     const dir = privateDir();
     // A supervisor that starts the owner, as `next dev` starts its server, and says its id.
-    const supervisor = spawn(process.execPath, ['-e', "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e9)'], { stdio: 'ignore' }); console.log(c.pid); setInterval(() => {}, 1e9);"], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const supervisor = spawn(
+      process.execPath,
+      [
+        '-e',
+        "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e9)'], { stdio: 'ignore' }); console.log(c.pid); setInterval(() => {}, 1e9);",
+      ],
+      { stdio: ['ignore', 'pipe', 'ignore'] },
+    );
     owners.add(supervisor);
-    const ownerPid = await new Promise<number>((resolve) => supervisor.stdout!.once('data', (data: Buffer) => resolve(Number(String(data).trim()))));
+    const ownerPid = await new Promise<number>((resolve) =>
+      supervisor.stdout!.once('data', (data: Buffer) => resolve(Number(String(data).trim()))),
+    );
     vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', dir);
     vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(ownerPid));
     // How long the compiler process waits for a request once the supervisor is gone (a minute by default).
@@ -163,8 +199,17 @@ describe('the shared compiler of a build', { timeout: compileLimit(2) }, () => {
     const dir = privateDir();
     // An owner whose parent has already left it, so that the system takes it as it is killed: gone at
     // once, as a killed build is, rather than a child of this test until the test notices.
-    const launcher = spawn(process.execPath, ['-e', "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e9)'], { stdio: 'ignore', detached: true }); c.unref(); console.log(c.pid);"], { stdio: ['ignore', 'pipe', 'ignore'] });
-    const ownerPid = await new Promise<number>((resolve) => launcher.stdout!.once('data', (data: Buffer) => resolve(Number(String(data).trim()))));
+    const launcher = spawn(
+      process.execPath,
+      [
+        '-e',
+        "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e9)'], { stdio: 'ignore', detached: true }); c.unref(); console.log(c.pid);",
+      ],
+      { stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    const ownerPid = await new Promise<number>((resolve) =>
+      launcher.stdout!.once('data', (data: Buffer) => resolve(Number(String(data).trim()))),
+    );
     vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', dir);
     vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(ownerPid));
     try {
@@ -179,7 +224,14 @@ describe('the shared compiler of a build', { timeout: compileLimit(2) }, () => {
       while (alive(ownerPid)) await new Promise((resolve) => setImmediate(resolve));
       // A compile can take seconds (a module the session has not seen yet): one for a build that has
       // ended keeps the process, its checker and its socket that much longer, for an answer nobody reads.
-      const request = { file, code: readFileSync(file, 'utf8'), given: options, options, current: true, production: true };
+      const request = {
+        file,
+        code: readFileSync(file, 'utf8'),
+        given: options,
+        options,
+        current: true,
+        production: true,
+      };
       socket.write(Array.from({ length: 6 }, (_, id) => `${JSON.stringify({ id, request })}\n`).join(''));
       await until(() => !alive(first!.pid) && !alive(first!.checker!), 'the compiler process and its checker ended');
       socket.destroy();
@@ -218,12 +270,14 @@ describe('the shared compiler of a build', { timeout: compileLimit(2) }, () => {
     owner.kill('SIGKILL');
     await until(() => !alive(owner.pid!), 'the build ended');
     const result = await compile(join(root, 'src', 'plain.ts'));
-    expect(result.error?.message).toBe(`tactiql: the build this worker compiled for has ended (process ${owner.pid}); nothing is compiled for it.`);
+    expect(result.error?.message).toBe(
+      `tactiql: the build this worker compiled for has ended (process ${owner.pid}); nothing is compiled for it.`,
+    );
     expect(readdirSync(temporary)).toEqual([]);
     expect(calls()).toEqual([]);
   });
 
-  it('a worker process that loads the loader only after its build was killed (its parent is then the system\'s first process) starts no compiler process either', async () => {
+  it("a worker process that loads the loader only after its build was killed (its parent is then the system's first process) starts no compiler process either", async () => {
     const temporary = privateDir();
     const said = join(scratch, `orphan-${count}.json`);
     const script = join(scratch, `orphan-${count}.mjs`);
@@ -246,15 +300,26 @@ describe('the shared compiler of a build', { timeout: compileLimit(2) }, () => {
     );
     vi.stubEnv('TMPDIR', temporary);
     vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', join(temporary, 'tactiql-gone'));
-    const build = spawn(process.execPath, ['-e', `const worker = require('node:child_process').spawn(process.execPath, [${JSON.stringify(script)}], { stdio: ['ignore', 'pipe', 'inherit'] }); worker.stdout.once('data', () => process.stdout.write(String(worker.pid))); setInterval(() => {}, 1e9);`], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const build = spawn(
+      process.execPath,
+      [
+        '-e',
+        `const worker = require('node:child_process').spawn(process.execPath, [${JSON.stringify(script)}], { stdio: ['ignore', 'pipe', 'inherit'] }); worker.stdout.once('data', () => process.stdout.write(String(worker.pid))); setInterval(() => {}, 1e9);`,
+      ],
+      { stdio: ['ignore', 'pipe', 'inherit'] },
+    );
     owners.add(build);
-    const workerPid = await new Promise<number>((resolve) => build.stdout!.once('data', (data) => resolve(Number(String(data)))));
+    const workerPid = await new Promise<number>((resolve) =>
+      build.stdout!.once('data', (data) => resolve(Number(String(data)))),
+    );
     build.kill('SIGKILL');
     await until(() => existsSync(said), 'the worker compiled after its build ended');
     const { parent, error } = JSON.parse(readFileSync(said, 'utf8')) as { parent: number; error?: string };
     // On macOS and Linux without a subreaper, an orphan goes to the first process.
     expect(parent).toBe(1);
-    expect(error).toBe('tactiql: the build this worker compiled for has ended (process 1); nothing is compiled for it.');
+    expect(error).toBe(
+      'tactiql: the build this worker compiled for has ended (process 1); nothing is compiled for it.',
+    );
     expect(readdirSync(temporary)).toEqual([]);
     expect(calls()).toEqual([]);
     await until(() => !alive(workerPid), 'the worker ended');
@@ -275,7 +340,18 @@ describe('the shared compiler of a build', { timeout: compileLimit(2) }, () => {
     vi.resetModules();
     const { compileShared } = await import('../src/shared-compiler.ts');
     const file = join(root, 'src', 'plain.ts');
-    await expect(compileShared({ file, code: readFileSync(file, 'utf8'), given: options, options, current: true, production: true })).rejects.toThrow(`tactiql: the build this worker compiled for has ended (process ${buildPid}); nothing is compiled for it.`);
+    await expect(
+      compileShared({
+        file,
+        code: readFileSync(file, 'utf8'),
+        given: options,
+        options,
+        current: true,
+        production: true,
+      }),
+    ).rejects.toThrow(
+      `tactiql: the build this worker compiled for has ended (process ${buildPid}); nothing is compiled for it.`,
+    );
     expect(sockets(dir)).toEqual([]);
     expect(calls()).toEqual([]);
   });
@@ -288,7 +364,11 @@ describe('the shared compiler of a build', { timeout: compileLimit(2) }, () => {
     const { socketPathOf } = await import('../src/shared-compiler.ts');
     const socket = socketPathOf(dir, { options, production: true }, owner.pid!);
     // A process killed while it listened leaves its socket file: nothing answers on it.
-    const left = spawn(process.execPath, ['-e', `require('node:net').createServer().listen(${JSON.stringify(socket)}, () => process.stdout.write('up'))`], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const left = spawn(
+      process.execPath,
+      ['-e', `require('node:net').createServer().listen(${JSON.stringify(socket)}, () => process.stdout.write('up'))`],
+      { stdio: ['ignore', 'pipe', 'ignore'] },
+    );
     await new Promise((resolve) => left.stdout!.once('data', resolve));
     left.kill('SIGKILL');
     await until(() => !alive(left.pid!), 'the process that left the socket ended');
@@ -304,25 +384,37 @@ describe('the shared compiler of a build', { timeout: compileLimit(2) }, () => {
 describe('where the socket goes', { timeout: compileLimit(2) }, () => {
   it.each([
     ['open to other users', (dir: string) => chmodSync(dir, 0o755), 'is open to other users (mode 755)'],
-    ['a link', (dir: string) => {
-      const target = privateDir();
-      rmSync(dir, { recursive: true });
-      symlinkSync(target, dir);
-    }, 'is a link'],
-  ])("withTactiql's directory %s: refused, the workers compile on their own, and the build says why once", async (_, spoil, problem) => {
-    const dir = privateDir();
-    spoil(dir);
-    vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', dir);
-    vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(newOwner().pid));
-    // Where the build says it once: this user's own directory in the temporary directory.
-    vi.stubEnv('TMPDIR', privateDir());
-    const results = [await (await worker())(join(root, 'src', 'plain.ts')), await (await worker())(join(root, 'src', 'plain.ts'))];
-    expect(results.map((result) => result.error)).toEqual([undefined, undefined]);
-    expect(results.flatMap((result) => result.warnings)).toEqual([expect.stringContaining(`${dir} ${problem}`)]);
-    expect(results.flatMap((result) => result.warnings)[0]).toMatch(/^tactiql: the shared compiler of this build did not start \(.*\); this worker compiles with a type checker of its own, and the build uses more memory\.$/);
-    expect(new Set(calls().map((call) => call.pid))).toEqual(new Set([process.pid]));
-    expect(sockets(dir)).toEqual([]);
-  });
+    [
+      'a link',
+      (dir: string) => {
+        const target = privateDir();
+        rmSync(dir, { recursive: true });
+        symlinkSync(target, dir);
+      },
+      'is a link',
+    ],
+  ])(
+    "withTactiql's directory %s: refused, the workers compile on their own, and the build says why once",
+    async (_, spoil, problem) => {
+      const dir = privateDir();
+      spoil(dir);
+      vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', dir);
+      vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(newOwner().pid));
+      // Where the build says it once: this user's own directory in the temporary directory.
+      vi.stubEnv('TMPDIR', privateDir());
+      const results = [
+        await (await worker())(join(root, 'src', 'plain.ts')),
+        await (await worker())(join(root, 'src', 'plain.ts')),
+      ];
+      expect(results.map((result) => result.error)).toEqual([undefined, undefined]);
+      expect(results.flatMap((result) => result.warnings)).toEqual([expect.stringContaining(`${dir} ${problem}`)]);
+      expect(results.flatMap((result) => result.warnings)[0]).toMatch(
+        /^tactiql: the shared compiler of this build did not start \(.*\); this worker compiles with a type checker of its own, and the build uses more memory\.$/,
+      );
+      expect(new Set(calls().map((call) => call.pid))).toEqual(new Set([process.pid]));
+      expect(sockets(dir)).toEqual([]);
+    },
+  );
 
   it("without withTactiql's directory: tactiql-<uid> in the temporary directory, made for this user only; refused when it is open to others", async () => {
     const temporary = privateDir();
@@ -369,14 +461,17 @@ describe('where the socket goes', { timeout: compileLimit(2) }, () => {
   }
   const checkers = () => new Set(calls().map((call) => call.checker));
 
-  it("a socket path longer than a socket takes: the socket goes to tactiql-<uid> in /tmp instead, and the workers share one compiler process", async () => {
+  it('a socket path longer than a socket takes: the socket goes to tactiql-<uid> in /tmp instead, and the workers share one compiler process', async () => {
     vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', longDir());
     // /tmp, as the test has it.
     const short = privateDir();
     vi.stubEnv('TACTIQL_NEXT_COMPILER_SHORT_DIR', short);
     const owner = newOwner();
     vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(owner.pid));
-    const results = [await (await worker())(join(root, 'src', 'plain.ts')), await (await worker())(join(root, 'src', 'viewer.ts'))];
+    const results = [
+      await (await worker())(join(root, 'src', 'plain.ts')),
+      await (await worker())(join(root, 'src', 'viewer.ts')),
+    ];
     expect(results.flatMap((result) => result.warnings)).toEqual([]);
     expect(checkers().size, 'the checkers of two workers').toBe(1);
     expect(sockets(join(short, `tactiql-${process.getuid!()}`))).toHaveLength(1);
@@ -392,7 +487,10 @@ describe('where the socket goes', { timeout: compileLimit(2) }, () => {
     chmodSync(refused, 0o755);
     vi.stubEnv('TACTIQL_NEXT_COMPILER_SHORT_DIR', short);
     vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(newOwner().pid));
-    const results = [await (await worker())(join(root, 'src', 'plain.ts')), await (await worker())(join(root, 'src', 'viewer.ts'))];
+    const results = [
+      await (await worker())(join(root, 'src', 'plain.ts')),
+      await (await worker())(join(root, 'src', 'viewer.ts')),
+    ];
     const warnings = results.flatMap((result) => result.warnings);
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain(`the socket's path ${dir}/`);
@@ -421,7 +519,7 @@ describe('where the socket goes', { timeout: compileLimit(2) }, () => {
     return { warned, dir: process.env.TACTIQL_NEXT_COMPILER_DIR || undefined };
   }
 
-  it("withTactiql in a temporary directory this user cannot write in: its directory goes to /tmp instead, and the workers share one compiler process", async () => {
+  it('withTactiql in a temporary directory this user cannot write in: its directory goes to /tmp instead, and the workers share one compiler process', async () => {
     const temporary = readOnlyDir();
     const short = privateDir();
     vi.stubEnv('TMPDIR', temporary);
@@ -431,7 +529,10 @@ describe('where the socket goes', { timeout: compileLimit(2) }, () => {
     expect(dir).toMatch(new RegExp(`^${short}/tactiql-`));
     const owner = newOwner();
     vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(owner.pid));
-    const results = [await (await worker())(join(root, 'src', 'plain.ts')), await (await worker())(join(root, 'src', 'viewer.ts'))];
+    const results = [
+      await (await worker())(join(root, 'src', 'plain.ts')),
+      await (await worker())(join(root, 'src', 'viewer.ts')),
+    ];
     expect(results.flatMap((result) => result.warnings)).toEqual([]);
     expect(checkers().size, 'the checkers of two workers').toBe(1);
     expect(sockets(dir!)).toHaveLength(1);
@@ -446,10 +547,15 @@ describe('where the socket goes', { timeout: compileLimit(2) }, () => {
     const { warned, dir } = await configure();
     expect(dir).toBeUndefined();
     expect(warned).toHaveLength(1);
-    expect(warned[0]).toMatch(/^tactiql: the shared compiler of this build cannot start \(.*\); each worker compiles with a type checker of its own, and the build uses more memory\.$/);
+    expect(warned[0]).toMatch(
+      /^tactiql: the shared compiler of this build cannot start \(.*\); each worker compiles with a type checker of its own, and the build uses more memory\.$/,
+    );
     expect(warned[0]).toContain(temporary);
     vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(newOwner().pid));
-    const results = [await (await worker())(join(root, 'src', 'plain.ts')), await (await worker())(join(root, 'src', 'viewer.ts'))];
+    const results = [
+      await (await worker())(join(root, 'src', 'plain.ts')),
+      await (await worker())(join(root, 'src', 'viewer.ts')),
+    ];
     expect(results.map((result) => result.error)).toEqual([undefined, undefined]);
     expect(results.flatMap((result) => result.warnings)).toEqual([]);
     expect(new Set(calls().map((call) => call.pid))).toEqual(new Set([process.pid]));
@@ -464,12 +570,25 @@ describe('where the socket goes', { timeout: compileLimit(2) }, () => {
     vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', missing);
     // The build's process: next.config calls withTactiql in it, and it runs Turbopack, whose workers' owner it is.
     const index = join(here, '..', 'src', 'index.ts');
-    const build = spawn(process.execPath, ['--input-type=module', '-e', `import { withTactiql } from ${JSON.stringify(index)}; withTactiql({}, { root: ${JSON.stringify(root)} }); process.on('SIGTERM', () => process.exit(0)); process.stdout.write('up'); setInterval(() => {}, 1e9);`], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const build = spawn(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { withTactiql } from ${JSON.stringify(index)}; withTactiql({}, { root: ${JSON.stringify(root)} }); process.on('SIGTERM', () => process.exit(0)); process.stdout.write('up'); setInterval(() => {}, 1e9);`,
+      ],
+      { stdio: ['ignore', 'pipe', 'inherit'] },
+    );
     owners.add(build);
     await new Promise((resolve) => build.stdout!.once('data', resolve));
     vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(build.pid));
-    const results = [await (await worker())(join(root, 'src', 'plain.ts')), await (await worker())(join(root, 'src', 'plain.ts'))];
-    expect(results.flatMap((result) => result.warnings)).toEqual([expect.stringContaining(`${missing} cannot be made`)]);
+    const results = [
+      await (await worker())(join(root, 'src', 'plain.ts')),
+      await (await worker())(join(root, 'src', 'plain.ts')),
+    ];
+    expect(results.flatMap((result) => result.warnings)).toEqual([
+      expect.stringContaining(`${missing} cannot be made`),
+    ]);
     const markers = () => (existsSync(own) ? readdirSync(own).filter((name) => name.endsWith('.own')) : []);
     expect(markers()).toHaveLength(1);
     const exited = new Promise((resolve) => build.once('exit', resolve));

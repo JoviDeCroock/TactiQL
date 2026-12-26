@@ -33,36 +33,43 @@ export const comments = () => selected.data.value?.comments({ first: size.value 
 it.each([
   ['document cache', (): undefined => undefined],
   ['Graphcache', () => graphcache()],
-] as const)('starts following a later reader field argument before that reader mounts (%s)', async (_name, cache) => {
-  const fixture = await project('late-reader', 'typescript', files);
-  try {
-    expect(fixture.diagnostics).toEqual([]);
-    const built = fixture.build({ verify: true, exchange: cache() });
-    const module = await built.load<{ size: Signal<number>; selected: { loading: Signal<boolean>; dispose(): void } }>('queries.ts');
-    const early = await built.load<{ title(): string | undefined }>('early.ts');
-    const stop = effect(() => void early.title());
+] as const)(
+  'starts following a later reader field argument before that reader mounts (%s)',
+  async (_name, cache) => {
+    const fixture = await project('late-reader', 'typescript', files);
     try {
-      await until(() => expect(early.title()).toBe('todo 1'));
-      expect(fixture.sent).toHaveLength(1);
-      module.size.value = 3;
-      await until(() => expect(fixture.sent).toHaveLength(2));
-      await until(() => expect(module.selected.loading.peek()).toBe(false));
-
-      const late = await built.load<{ comments(): string[] | undefined }>('late.ts');
-      const observed: (string[] | undefined)[] = [];
-      const stopLate = effect(() => void observed.push(late.comments()));
+      expect(fixture.diagnostics).toEqual([]);
+      const built = fixture.build({ verify: true, exchange: cache() });
+      const module = await built.load<{
+        size: Signal<number>;
+        selected: { loading: Signal<boolean>; dispose(): void };
+      }>('queries.ts');
+      const early = await built.load<{ title(): string | undefined }>('early.ts');
+      const stop = effect(() => void early.title());
       try {
-        expect(observed).toEqual([['comment 0', 'comment 1', 'comment 2']]);
-        expect(fixture.sent).toHaveLength(2);
+        await until(() => expect(early.title()).toBe('todo 1'));
+        expect(fixture.sent).toHaveLength(1);
+        module.size.value = 3;
+        await until(() => expect(fixture.sent).toHaveLength(2));
+        await until(() => expect(module.selected.loading.peek()).toBe(false));
+
+        const late = await built.load<{ comments(): string[] | undefined }>('late.ts');
+        const observed: (string[] | undefined)[] = [];
+        const stopLate = effect(() => void observed.push(late.comments()));
+        try {
+          expect(observed).toEqual([['comment 0', 'comment 1', 'comment 2']]);
+          expect(fixture.sent).toHaveLength(2);
+        } finally {
+          stopLate();
+        }
       } finally {
-        stopLate();
+        stop();
+        module.selected.dispose();
       }
     } finally {
-      stop();
-      module.selected.dispose();
+      fixture.close();
+      cleanUp();
     }
-  } finally {
-    fixture.close();
-    cleanUp();
-  }
-}, compileLimit(5));
+  },
+  compileLimit(5),
+);

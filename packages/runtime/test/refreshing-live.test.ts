@@ -39,7 +39,11 @@ function watchTicket(client: Parameters<typeof connect>[0], artifact: OperationA
     // Only the fields its query selects (the development guard throws on another).
     const subject = 'subject' in ticket ? ticket.subject : '';
     const note = 'internalNote' in ticket ? ticket.internalNote : '';
-    seen.push(`${ticket.id} ${subject}${ticket.status} ${note}${isStale(ticket) ? '[stale]' : ''}${isRefreshing(ticket) ? '[refreshing]' : ''}`.replace(/ +/g, ' ').trim());
+    seen.push(
+      `${ticket.id} ${subject}${ticket.status} ${note}${isStale(ticket) ? '[stale]' : ''}${isRefreshing(ticket) ? '[refreshing]' : ''}`
+        .replace(/ +/g, ' ')
+        .trim(),
+    );
   });
   return { live, seen, last: () => seen.at(-1), stop: () => (stop(), live.dispose()) };
 }
@@ -71,25 +75,26 @@ describe.each([
   });
 
   // Under the document cache only: no request of it is a refresh, whatever the cache (a mutation's ask, above, is the cache's).
-  if (name === 'the document cache') it('is never true on the first load, nor while keepPrevious shows an earlier argument\'s data (isStale)', async () => {
-    const server = helpdeskServer();
-    const client = server.client(exchanges());
-    const held = gate();
-    server.hold = (request) => (request.operation === 'TicketQuery' ? held.promise : undefined);
-    const id = signal('t1');
-    const reader = watchTicket(client, ticketQuery, id as never, { keepPrevious: true });
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    held.release();
-    await until(() => expect(reader.last()).toBe('t1 PrinterOPEN'));
-    const again = gate();
-    server.hold = (request) => (request.operation === 'TicketQuery' ? again.promise : undefined);
-    id.value = 't2';
-    await until(() => expect(reader.last()).toBe('t1 PrinterOPEN [stale]'));
-    again.release();
-    await until(() => expect(reader.last()).toBe('t2 LoginOPEN'));
-    expect(reader.seen.filter((line) => line.includes('[refreshing]'))).toEqual([]);
-    reader.stop();
-  });
+  if (name === 'the document cache')
+    it("is never true on the first load, nor while keepPrevious shows an earlier argument's data (isStale)", async () => {
+      const server = helpdeskServer();
+      const client = server.client(exchanges());
+      const held = gate();
+      server.hold = (request) => (request.operation === 'TicketQuery' ? held.promise : undefined);
+      const id = signal('t1');
+      const reader = watchTicket(client, ticketQuery, id as never, { keepPrevious: true });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      held.release();
+      await until(() => expect(reader.last()).toBe('t1 PrinterOPEN'));
+      const again = gate();
+      server.hold = (request) => (request.operation === 'TicketQuery' ? again.promise : undefined);
+      id.value = 't2';
+      await until(() => expect(reader.last()).toBe('t1 PrinterOPEN [stale]'));
+      again.release();
+      await until(() => expect(reader.last()).toBe('t2 LoginOPEN'));
+      expect(reader.seen.filter((line) => line.includes('[refreshing]'))).toEqual([]);
+      reader.stop();
+    });
 });
 
 /** Two todos a page by offset. */
@@ -99,7 +104,8 @@ const listFeed: CompiledFeedDefinition = {
     kind: 'query',
     name: 'LiveListPagesQuery',
     id: 'live-list-pages',
-    document: 'query LiveListPagesQuery($offset: Int!, $limit: Int!) { todoList(offset: $offset, limit: $limit) { __typename id text } }',
+    document:
+      'query LiveListPagesQuery($offset: Int!, $limit: Int!) { todoList(offset: $offset, limit: $limit) { __typename id text } }',
     typenames: ['Todo'],
   },
   variables: (param) => [{ offset: param ?? 0, limit: 2 }, param ?? 0],
@@ -119,7 +125,10 @@ describe.each([
     const feed = connect(server.client(cache === true ? true : graphcache())).live(listFeed);
     const seen: string[] = [];
     const stop = effect(() => {
-      const rows = (feed.pages.value as { text: string }[][]).flat().map((row) => row.text).join(',');
+      const rows = (feed.pages.value as { text: string }[][])
+        .flat()
+        .map((row) => row.text)
+        .join(',');
       seen.push(`${rows}${feed.loading.value ? ' [loading]' : ''}${isRefreshing(feed) ? ' [refreshing]' : ''}`);
     });
     await until(() => expect(seen.at(-1)).toBe('t1,t2'));

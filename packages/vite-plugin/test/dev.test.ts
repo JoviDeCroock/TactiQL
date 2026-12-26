@@ -38,7 +38,19 @@ async function serve(root: string, warnings?: string[], plugins: Plugin[] = []):
     root,
     configFile: false,
     logLevel: 'silent',
-    ...(warnings ? { customLogger: { info: quiet, warn: (message: string) => void warnings.push(message), warnOnce: (message: string) => void warnings.push(message), error: quiet, clearScreen: quiet, hasErrorLogged: () => false, hasWarned: false } } : {}),
+    ...(warnings
+      ? {
+          customLogger: {
+            info: quiet,
+            warn: (message: string) => void warnings.push(message),
+            warnOnce: (message: string) => void warnings.push(message),
+            error: quiet,
+            clearScreen: quiet,
+            hasErrorLogged: () => false,
+            hasWarned: false,
+          },
+        }
+      : {}),
     appType: 'custom',
     plugins: [tactiql(), ...plugins],
     // Polling (see watching.ts): what the watcher reports does not wait on the machine's file events.
@@ -46,7 +58,10 @@ async function serve(root: string, warnings?: string[], plugins: Plugin[] = []):
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   // An edit before the watcher has the file is never reported (see `watched`).
-  expect(await watched(server.watcher, projectFiles(root), 20_000), `not watched: ${unwatched(server.watcher, projectFiles(root)).join(', ')}`).toBe(true);
+  expect(
+    await watched(server.watcher, projectFiles(root), 20_000),
+    `not watched: ${unwatched(server.watcher, projectFiles(root)).join(', ')}`,
+  ).toBe(true);
   return server;
 }
 
@@ -64,17 +79,18 @@ function until(read: () => Promise<string>, includes: string): Promise<string> {
 describe('vite dev server', { timeout: compileLimit(5) }, () => {
   it('prints a note once, on the save that brings it, not again on every rebuild while it stays', async () => {
     const root = project('notes');
-    const guarded = (marker: string, extra = '') => [
-      "import type { Client } from '@urql/core';",
-      "import { badge } from './badge';",
-      "import { connect } from './graphql';",
-      `export const marker = '${marker}';`,
-      'export async function guarded(client: Client) {',
-      '  const user = await connect(client).query((query) => query.viewer);',
-      `  return user && user.handle === 'ada' ? badge(user) : '';`,
-      '}',
-      extra,
-    ].join('\n');
+    const guarded = (marker: string, extra = '') =>
+      [
+        "import type { Client } from '@urql/core';",
+        "import { badge } from './badge';",
+        "import { connect } from './graphql';",
+        `export const marker = '${marker}';`,
+        'export async function guarded(client: Client) {',
+        '  const user = await connect(client).query((query) => query.viewer);',
+        `  return user && user.handle === 'ada' ? badge(user) : '';`,
+        '}',
+        extra,
+      ].join('\n');
     writeFileSync(join(root, 'src', 'guarded.ts'), guarded('one'));
     const warnings: string[] = [];
     const server = await serve(root, warnings);
@@ -88,13 +104,20 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
       expect(await until(code, '"two"')).toContain('"two"');
       expect(notes()).toHaveLength(1);
       // A save that brings a second one prints that one.
-      writeFileSync(join(root, 'src', 'guarded.ts'), '// A line above moves the first note: it is not new.\n' + guarded('three', [
-        'export async function other(client: Client) {',
-        '  const user = await connect(client).query((query) => query.viewer);',
-        "  return user && user.handle === 'bob' ? badge(user) : '';",
-        '}',
-        '',
-      ].join('\n')));
+      writeFileSync(
+        join(root, 'src', 'guarded.ts'),
+        '// A line above moves the first note: it is not new.\n' +
+          guarded(
+            'three',
+            [
+              'export async function other(client: Client) {',
+              '  const user = await connect(client).query((query) => query.viewer);',
+              "  return user && user.handle === 'bob' ? badge(user) : '';",
+              '}',
+              '',
+            ].join('\n'),
+          ),
+      );
       expect(await until(code, '"three"')).toContain('"three"');
       expect(notes()).toHaveLength(2);
       expect(notes()[1]).toContain(`"user.handle === 'bob'" is query data`);
@@ -125,15 +148,20 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
 
       // A module that did not run the definition starts to: it was not a dependency of it.
       expect(await document(server, 'queries.ts')).not.toContain('handle');
-      edit(root, 'badge.ts', 'export function badge', [
-        "import type { Client } from '@urql/core';",
-        "import { connect } from './graphql';",
-        "import { viewer } from './queries';",
-        'export async function viewerHandle(client: Client) {',
-        '  return (await connect(client).fetch(viewer))?.handle;',
-        '}',
+      edit(
+        root,
+        'badge.ts',
         'export function badge',
-      ].join('\n'));
+        [
+          "import type { Client } from '@urql/core';",
+          "import { connect } from './graphql';",
+          "import { viewer } from './queries';",
+          'export async function viewerHandle(client: Client) {',
+          '  return (await connect(client).fetch(viewer))?.handle;',
+          '}',
+          'export function badge',
+        ].join('\n'),
+      );
       reportBadge();
       expect(await until(() => document(server, 'queries.ts'), 'handle')).toContain('handle');
     } finally {
@@ -143,15 +171,24 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
 
   it('a live query: a reader edited in another module changes its document, and the module as loaded again asks for the new field', async () => {
     const root = project('signals');
-    writeFileSync(join(root, 'tactiql.config.ts'), "export default { schema: 'schema.graphql', runtime: '@tactiql/runtime', signals: true };\n");
-    writeFileSync(join(root, 'src', 'live.ts'), [
-      "import { connect } from './graphql';",
-      "import { viewer } from './queries';",
-      "import { client } from './server';",
-      'export const current = connect(client()).live(viewer);',
-      '',
-    ].join('\n'));
-    writeFileSync(join(root, 'src', 'liveReader.ts'), "import { current } from './live';\nexport { current };\nexport const read = () => current.data.value?.name;\n");
+    writeFileSync(
+      join(root, 'tactiql.config.ts'),
+      "export default { schema: 'schema.graphql', runtime: '@tactiql/runtime', signals: true };\n",
+    );
+    writeFileSync(
+      join(root, 'src', 'live.ts'),
+      [
+        "import { connect } from './graphql';",
+        "import { viewer } from './queries';",
+        "import { client } from './server';",
+        'export const current = connect(client()).live(viewer);',
+        '',
+      ].join('\n'),
+    );
+    writeFileSync(
+      join(root, 'src', 'liveReader.ts'),
+      "import { current } from './live';\nexport { current };\nexport const read = () => current.data.value?.name;\n",
+    );
     const server = await serve(root);
     // What a page holds: the reader module, and through it the live query, run in the dev server.
     const load = async () => {
@@ -160,7 +197,10 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
       // would wait for one while the reader reads the other.
       const reader = (await server.ssrLoadModule('/src/liveReader.ts')) as {
         read(): unknown;
-        current: { data: { peek(): unknown; subscribe(fn: () => void): () => void }; error: { value: Error | undefined; peek(): Error | undefined; subscribe(fn: () => void): () => void } };
+        current: {
+          data: { peek(): unknown; subscribe(fn: () => void): () => void };
+          error: { value: Error | undefined; peek(): Error | undefined; subscribe(fn: () => void): () => void };
+        };
       };
       const { current } = reader;
       // The state the test means: an answer, data or an error (which fails it with its message).
@@ -189,27 +229,44 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
 
   it('a hot update of a module disposes its live queries; the module that reads them runs again with the new ones', async () => {
     const root = project('hot');
-    writeFileSync(join(root, 'tactiql.config.ts'), "export default { schema: 'schema.graphql', runtime: '@tactiql/runtime', signals: true };\n");
-    writeFileSync(join(root, 'src', 'live.ts'), [
-      "import { connect } from './graphql';",
-      "import { viewer } from './queries';",
-      "import { client } from './server';",
-      'export const current = connect(client()).live(viewer);',
-      '',
-    ].join('\n'));
+    writeFileSync(
+      join(root, 'tactiql.config.ts'),
+      "export default { schema: 'schema.graphql', runtime: '@tactiql/runtime', signals: true };\n",
+    );
+    writeFileSync(
+      join(root, 'src', 'live.ts'),
+      [
+        "import { connect } from './graphql';",
+        "import { viewer } from './queries';",
+        "import { client } from './server';",
+        'export const current = connect(client()).live(viewer);',
+        '',
+      ].join('\n'),
+    );
     // Another module that reads it: the update reaches it through its import of live.ts,
     // and it accepts it (runs again).
-    writeFileSync(join(root, 'src', 'shown.ts'), [
-      "import { current } from './live';",
-      'export const read = () => current.data.value?.name;',
-      'if (import.meta.hot) import.meta.hot.accept();',
-      '',
-    ].join('\n'));
-    type Live = { data: { value: { name?: string } | undefined; subscribe(fn: () => void): () => void }; loading: { value: boolean }; dispose(): void };
+    writeFileSync(
+      join(root, 'src', 'shown.ts'),
+      [
+        "import { current } from './live';",
+        'export const read = () => current.data.value?.name;',
+        'if (import.meta.hot) import.meta.hot.accept();',
+        '',
+      ].join('\n'),
+    );
+    type Live = {
+      data: { value: { name?: string } | undefined; subscribe(fn: () => void): () => void };
+      loading: { value: boolean };
+      dispose(): void;
+    };
     const server = await serve(root);
     const runner = createServerModuleRunner(server.environments.ssr);
     const loaded = async (live: Live) => {
-      await lookUntil(() => !live.loading.value && !!live.data.value, (done) => done, { timeout: 30_000, every: 20 });
+      await lookUntil(
+        () => !live.loading.value && !!live.data.value,
+        (done) => done,
+        { timeout: 30_000, every: 20 },
+      );
       return live.data.value?.name;
     };
     try {
@@ -227,7 +284,10 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
       expect(shown.read()).toBe('Ada');
       let disposed = 0;
       const dispose = old.dispose.bind(old);
-      old.dispose = () => { disposed++; dispose(); };
+      old.dispose = () => {
+        disposed++;
+        dispose();
+      };
 
       edit(root, 'live.ts', 'export const current', '// Edited.\nexport const current');
       const replaced = await lookUntil(live, (current) => current !== old, { timeout: 30_000, every: 50 });
@@ -276,18 +336,22 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
       hotUpdate({ modules }) {
         // Any update after the file is created: the compiler finds a file the project's directories hold that it
         // has not seen whatever change it hears of, and a late event of the copy (macOS's under load) can come first.
-        if (created && this.environment.name === 'client') reloaded.push(...modules.flatMap((module) => (module.file ? [module.file.slice(root.length + 1)] : [])));
+        if (created && this.environment.name === 'client')
+          reloaded.push(...modules.flatMap((module) => (module.file ? [module.file.slice(root.length + 1)] : [])));
       },
     };
-    writeFileSync(join(root, 'src', 'later.ts'), [
-      "import type { Client } from '@urql/core';",
-      "import { connect } from './graphql';",
-      "import { contactLine } from './contactLine';",
-      'export async function later(client: Client) {',
-      '  const user = await connect(client).query((query) => query.viewer);',
-      "  return user ? contactLine(user) : '';",
-      '}',
-    ].join('\n'));
+    writeFileSync(
+      join(root, 'src', 'later.ts'),
+      [
+        "import type { Client } from '@urql/core';",
+        "import { connect } from './graphql';",
+        "import { contactLine } from './contactLine';",
+        'export async function later(client: Client) {',
+        '  const user = await connect(client).query((query) => query.viewer);',
+        "  return user ? contactLine(user) : '';",
+        '}',
+      ].join('\n'),
+    );
     const server = await serve(root, undefined, [record]);
     const transformed = async () => {
       try {
@@ -300,9 +364,16 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
       const before = await transformed();
       expect(before).toContain('TACTIQL1160');
       expect(before).toContain("the module './contactLine' it is imported from does not resolve");
-      writeFileSync(join(root, 'src', 'contactLine.ts'), "import type { User } from './graphql';\nexport const contactLine = (user: User) => `@${user.handle}`;\n");
+      writeFileSync(
+        join(root, 'src', 'contactLine.ts'),
+        "import type { User } from './graphql';\nexport const contactLine = (user: User) => `@${user.handle}`;\n",
+      );
       created = true;
-      await lookUntil(() => reloaded.includes('src/later.ts'), (done) => done, { timeout: 30_000, every: 50 });
+      await lookUntil(
+        () => reloaded.includes('src/later.ts'),
+        (done) => done,
+        { timeout: 30_000, every: 50 },
+      );
       expect(reloaded).toContain('src/later.ts');
       const after = await transformed();
       expect(after).not.toContain('TACTIQL1160');

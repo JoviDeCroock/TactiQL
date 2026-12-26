@@ -147,12 +147,23 @@ function write(name: string, files: Record<string, string>): string {
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'schema.graphql'), SDL);
-  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-    compilerOptions: {
-      target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', jsx: 'react-jsx', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [],
-    },
-    include: ['src'],
-  }));
+  writeFileSync(
+    join(root, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        target: 'es2023',
+        lib: ['es2023', 'dom'],
+        module: 'esnext',
+        jsx: 'react-jsx',
+        moduleResolution: 'bundler',
+        strict: true,
+        noEmit: true,
+        skipLibCheck: true,
+        types: [],
+      },
+      include: ['src'],
+    }),
+  );
   copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
   for (const [file, text] of Object.entries(files)) writeFileSync(join(root, 'src', file), text);
   return root;
@@ -165,7 +176,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions on %s', (ba
   let root: string;
   const src = (file: string) => join(root, 'src', file);
   const show = (diagnostics: readonly Diagnostic[]) =>
-    diagnostics.map((diagnostic) => `${diagnostic.file.slice(root.length + 5)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`);
+    diagnostics.map(
+      (diagnostic) =>
+        `${diagnostic.file.slice(root.length + 5)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`,
+    );
 
   beforeAll(async () => {
     root = write(backend, FILES);
@@ -228,8 +242,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions on %s', (ba
       "
     `);
     // Its readers' modules are among its fragments' modules: a change to one of them compiles it again.
-    expect(compiler.check().operations.filter((candidate) => candidate.name.includes('PagesQuery')).map((candidate) => candidate.name).sort())
-      .toEqual(['errors_changingPagesQuery', 'errors_makePagesQuery', 'queries_allTodosPagesQuery', 'queries_todoFeedPagesQuery']);
+    expect(
+      compiler
+        .check()
+        .operations.filter((candidate) => candidate.name.includes('PagesQuery'))
+        .map((candidate) => candidate.name)
+        .sort(),
+    ).toEqual([
+      'errors_changingPagesQuery',
+      'errors_makePagesQuery',
+      'queries_allTodosPagesQuery',
+      'queries_todoFeedPagesQuery',
+    ]);
   });
 
   it('compiles a feed definition into plain data: the operation, the variables of a page for an argument, and both functions', () => {
@@ -244,10 +268,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions on %s', (ba
       "
     `);
     // Readers are left as written: the definition carries its operation.
-    expect(compiler.transform(src('Feed.tsx'))?.code ?? readFileSync(src('Feed.tsx'), 'utf8')).toContain('startPages(todoFeed, { status }, { pollInterval: 1000 })');
+    expect(compiler.transform(src('Feed.tsx'))?.code ?? readFileSync(src('Feed.tsx'), 'utf8')).toContain(
+      'startPages(todoFeed, { status }, { pollInterval: 1000 })',
+    );
   });
 
-  it('names the definition\'s operation in why for a read of a page', () => {
+  it("names the definition's operation in why for a read of a page", () => {
     const lines = readFileSync(src('script.ts'), 'utf8').split('\n');
     const line = lines.findIndex((text) => text.includes('edge.node.done')) + 1;
     const result = why(compiler, src('script.ts'), line, lines[line - 1]!.indexOf('done') + 1)!;
@@ -275,28 +301,38 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions on %s', (ba
     expect(diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toMatchSnapshot();
   });
 
-  it('checks a value inserted into a feed of a definition against what the feed\'s items read', () => {
+  it("checks a value inserted into a feed of a definition against what the feed's items read", () => {
     const diagnostics = compiler.check().diagnostics.filter((diagnostic) => diagnostic.file.endsWith('/Add.tsx'));
     expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}: ${diagnostic.message}`)).toEqual([
-      expect.stringMatching(/^8 TACTIQL1129: The value addTodo\(\) inserts into feed has no "text", which Row_todo \(Row\.tsx:\d+\) reads on each Todo of that list/),
+      expect.stringMatching(
+        /^8 TACTIQL1129: The value addTodo\(\) inserts into feed has no "text", which Row_todo \(Row\.tsx:\d+\) reads on each Todo of that list/,
+      ),
     ]);
   });
 
-  it('compiles the definition again when a reader in another module changes what it reads', { timeout: compileLimit(10) }, async () => {
-    const session = new BuildSession({ config: { schema: 'schema.graphql', backend } });
-    const copy = write(`${backend}-session`, FILES);
-    const file = (name: string) => join(copy, 'src', name);
-    await session.start(copy, { serve: false, production: false });
-    try {
-      const definition = () => session.transform(file('queries.ts'), readFileSync(file('queries.ts'), 'utf8'))!.code ?? '';
-      expect(definition()).toMatch(/fragment Row_todo on Todo \{\\n  __typename\\n  id\\n  text\\n\}/);
-      writeFileSync(file('Row.tsx'), readFileSync(file('Row.tsx'), 'utf8').replace('{todo.text}', '{todo.text} {todo.status}'));
-      utimesSync(file('Row.tsx'), Date.now() / 1000 + 10, Date.now() / 1000 + 10);
-      const affected = session.rebuild().map((path) => path.slice(copy.length + 5));
-      expect(affected).toContain('queries.ts');
-      expect(definition()).toMatch(/fragment Row_todo on Todo \{\\n  __typename\\n  id\\n  status\\n  text\\n\}/);
-    } finally {
-      session.close();
-    }
-  });
+  it(
+    'compiles the definition again when a reader in another module changes what it reads',
+    { timeout: compileLimit(10) },
+    async () => {
+      const session = new BuildSession({ config: { schema: 'schema.graphql', backend } });
+      const copy = write(`${backend}-session`, FILES);
+      const file = (name: string) => join(copy, 'src', name);
+      await session.start(copy, { serve: false, production: false });
+      try {
+        const definition = () =>
+          session.transform(file('queries.ts'), readFileSync(file('queries.ts'), 'utf8'))!.code ?? '';
+        expect(definition()).toMatch(/fragment Row_todo on Todo \{\\n  __typename\\n  id\\n  text\\n\}/);
+        writeFileSync(
+          file('Row.tsx'),
+          readFileSync(file('Row.tsx'), 'utf8').replace('{todo.text}', '{todo.text} {todo.status}'),
+        );
+        utimesSync(file('Row.tsx'), Date.now() / 1000 + 10, Date.now() / 1000 + 10);
+        const affected = session.rebuild().map((path) => path.slice(copy.length + 5));
+        expect(affected).toContain('queries.ts');
+        expect(definition()).toMatch(/fragment Row_todo on Todo \{\\n  __typename\\n  id\\n  status\\n  text\\n\}/);
+      } finally {
+        session.close();
+      }
+    },
+  );
 });

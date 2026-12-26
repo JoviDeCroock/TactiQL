@@ -57,7 +57,9 @@ describe('module names', () => {
   });
 
   it('give a test beside its module the module name, and never rename a module for a test elsewhere', () => {
-    expect(names(['src/List.tsx', 'src/List.test.tsx', 'test/List.test.tsx', 'src/app/actions.ts', 'test/actions.test.tsx'])).toEqual({
+    expect(
+      names(['src/List.tsx', 'src/List.test.tsx', 'test/List.test.tsx', 'src/app/actions.ts', 'test/actions.test.tsx']),
+    ).toEqual({
       'src/List.tsx': 'List',
       'src/List.test.tsx': 'List',
       'test/List.test.tsx': 'test_List',
@@ -74,12 +76,19 @@ describe('module names', () => {
   });
 
   it("name a package's index src alone, and by its package beside another package's", () => {
-    expect(names(['packages/ui/src/index.tsx', 'packages/ui/src/TodoCard.tsx', 'packages/web/src/TodoCard.tsx'], ['packages/ui', 'packages/web'])).toEqual({
+    expect(
+      names(
+        ['packages/ui/src/index.tsx', 'packages/ui/src/TodoCard.tsx', 'packages/web/src/TodoCard.tsx'],
+        ['packages/ui', 'packages/web'],
+      ),
+    ).toEqual({
       'packages/ui/src/index.tsx': 'src',
       'packages/ui/src/TodoCard.tsx': 'ui_TodoCard',
       'packages/web/src/TodoCard.tsx': 'web_TodoCard',
     });
-    expect(names(['packages/ui/src/index.tsx', 'packages/core/src/index.ts'], ['packages/ui', 'packages/core'])).toEqual({
+    expect(
+      names(['packages/ui/src/index.tsx', 'packages/core/src/index.ts'], ['packages/ui', 'packages/core']),
+    ).toEqual({
       'packages/ui/src/index.tsx': 'ui',
       'packages/core/src/index.ts': 'core',
     });
@@ -89,8 +98,14 @@ describe('module names', () => {
 
   it('are a function of the set of paths: the same whatever order the files are found in', () => {
     const files = [
-      'src/features/users/List.tsx', 'src/features/orders/List.tsx', 'src/admin/users/List.tsx', 'src/List.test.tsx',
-      'test/List.test.tsx', 'src/list.tsx', 'src/a/b/List.tsx', 'src/c/b/List.tsx',
+      'src/features/users/List.tsx',
+      'src/features/orders/List.tsx',
+      'src/admin/users/List.tsx',
+      'src/List.test.tsx',
+      'test/List.test.tsx',
+      'src/list.tsx',
+      'src/a/b/List.tsx',
+      'src/c/b/List.tsx',
     ];
     const expected = names(files);
     for (let shift = 1; shift < files.length; shift++) {
@@ -113,7 +128,14 @@ describe('module names', () => {
   });
 
   it('name a Next route file by its route', () => {
-    expect(names(['src/app/page.tsx', 'src/app/todos/[id]/page.tsx', 'src/app/(shop)/cart/page.tsx', 'src/app/inbox/page.tsx'])).toEqual({
+    expect(
+      names([
+        'src/app/page.tsx',
+        'src/app/todos/[id]/page.tsx',
+        'src/app/(shop)/cart/page.tsx',
+        'src/app/inbox/page.tsx',
+      ]),
+    ).toEqual({
       'src/app/page.tsx': 'page',
       'src/app/todos/[id]/page.tsx': 'todos_id_page',
       'src/app/(shop)/cart/page.tsx': 'shop_cart_page',
@@ -135,9 +157,14 @@ describe('module names', () => {
       mkdirSync(join(app, 'src'), { recursive: true });
       copyFileSync(join(fixture, 'schema.graphql'), join(app, 'schema.graphql'));
       copyFileSync(join(fixture, 'tsconfig.json'), join(app, 'tsconfig.json'));
-      writeFileSync(errors, "import { reason } from '../../runtime/src/errors';\nexport function Errors() {\n  return reason;\n}\n");
+      writeFileSync(
+        errors,
+        "import { reason } from '../../runtime/src/errors';\nexport function Errors() {\n  return reason;\n}\n",
+      );
       for (const first of [own, errors]) {
-        const compiler = await Compiler.create(resolveConfig({ root: app, schema: 'schema.graphql', backend: 'typescript' }));
+        const compiler = await Compiler.create(
+          resolveConfig({ root: app, schema: 'schema.graphql', backend: 'typescript' }),
+        );
         try {
           compiler.moduleNameFor(first);
           expect(compiler.moduleNameFor(errors)).toBe('Errors');
@@ -151,74 +178,99 @@ describe('module names', () => {
     }
   });
 
-  it("list the program's files once per program, however many modules are named", async () => {
-    // Every module's name is asked on each compile, some of them often: an answer that walked
-    // the program's files made a project of n modules cost n passes over them, each time a file changed.
-    const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-names-')));
-    const files = ['src/users/List.tsx', 'src/orders/List.tsx', 'src/Detail.tsx', 'src/admin/Detail.tsx', 'src/Home.tsx', 'src/About.tsx'].map((file) => join(dir, file));
-    const listed = vi.spyOn(Compiler.prototype as unknown as { namingFiles(): string[] }, 'namingFiles');
-    try {
-      copyFileSync(join(fixture, 'schema.graphql'), join(dir, 'schema.graphql'));
-      copyFileSync(join(fixture, 'tsconfig.json'), join(dir, 'tsconfig.json'));
-      for (const file of files) {
-        mkdirSync(dirname(file), { recursive: true });
-        writeFileSync(file, 'export const one = 1;\n');
-      }
-      const compiler = await Compiler.create(resolveConfig({ root: dir, schema: 'schema.graphql', backend: 'typescript' }));
+  it(
+    "list the program's files once per program, however many modules are named",
+    async () => {
+      // Every module's name is asked on each compile, some of them often: an answer that walked
+      // the program's files made a project of n modules cost n passes over them, each time a file changed.
+      const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-names-')));
+      const files = [
+        'src/users/List.tsx',
+        'src/orders/List.tsx',
+        'src/Detail.tsx',
+        'src/admin/Detail.tsx',
+        'src/Home.tsx',
+        'src/About.tsx',
+      ].map((file) => join(dir, file));
+      const listed = vi.spyOn(Compiler.prototype as unknown as { namingFiles(): string[] }, 'namingFiles');
       try {
-        listed.mockClear();
-        const named = () => files.map((file) => compiler.moduleNameFor(file));
-        expect(named()).toEqual(['users_List', 'orders_List', 'Detail', 'admin_Detail', 'Home', 'About']);
-        expect(named()).toEqual(['users_List', 'orders_List', 'Detail', 'admin_Detail', 'Home', 'About']);
-        expect(files.map((file) => compiler.namesakesOf(file).length)).toEqual([1, 1, 1, 1, 0, 0]);
-        // A file that is not in the program is named among them, without another pass.
-        expect(compiler.moduleNameFor(join(dir, 'src/new/Home.tsx'))).toBe('new_Home');
-        expect(compiler.moduleNameFor(join(dir, 'src/new/Home.tsx'))).toBe('new_Home');
-        expect(listed).toHaveBeenCalledTimes(1);
+        copyFileSync(join(fixture, 'schema.graphql'), join(dir, 'schema.graphql'));
+        copyFileSync(join(fixture, 'tsconfig.json'), join(dir, 'tsconfig.json'));
+        for (const file of files) {
+          mkdirSync(dirname(file), { recursive: true });
+          writeFileSync(file, 'export const one = 1;\n');
+        }
+        const compiler = await Compiler.create(
+          resolveConfig({ root: dir, schema: 'schema.graphql', backend: 'typescript' }),
+        );
+        try {
+          listed.mockClear();
+          const named = () => files.map((file) => compiler.moduleNameFor(file));
+          expect(named()).toEqual(['users_List', 'orders_List', 'Detail', 'admin_Detail', 'Home', 'About']);
+          expect(named()).toEqual(['users_List', 'orders_List', 'Detail', 'admin_Detail', 'Home', 'About']);
+          expect(files.map((file) => compiler.namesakesOf(file).length)).toEqual([1, 1, 1, 1, 0, 0]);
+          // A file that is not in the program is named among them, without another pass.
+          expect(compiler.moduleNameFor(join(dir, 'src/new/Home.tsx'))).toBe('new_Home');
+          expect(compiler.moduleNameFor(join(dir, 'src/new/Home.tsx'))).toBe('new_Home');
+          expect(listed).toHaveBeenCalledTimes(1);
+        } finally {
+          compiler.close();
+        }
       } finally {
-        compiler.close();
+        listed.mockRestore();
+        rmSync(dir, { recursive: true, force: true });
       }
-    } finally {
-      listed.mockRestore();
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }, compileLimit(1));
+    },
+    compileLimit(1),
+  );
 
-  it('are listed in a result by the base names its code holds, as each emitter writes them', async () => {
-    // A read whose arguments are checked at run time names the fragment it reads in; a file of its base name coming
-    // or going renames that fragment, which webpack and Rspack would not compile again without this record.
-    const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-names-')));
-    const file = (name: string) => join(dir, 'src', name);
-    try {
-      copyFileSync(join(fixture, 'schema.graphql'), join(dir, 'schema.graphql'));
-      copyFileSync(join(fixture, 'tsconfig.json'), join(dir, 'tsconfig.json'));
-      mkdirSync(file('sized'), { recursive: true });
-      copyFileSync(runtimeStub, file('runtime.d.ts'));
-      writeFileSync(file('sized/avatar.ts'), "import type { User } from '../graphql';\n\nexport class Sizes {\n  static size = 40;\n}\nexport function sizedAvatar(user: User) {\n  return user.avatar({ size: Sizes.size });\n}\n");
-      writeFileSync(file('avatars.ts'), "import { startQuery } from './graphql';\nimport { sizedAvatar } from './sized/avatar';\n\nexport const avatars = () => startQuery().viewer?.todos.map((todo) => sizedAvatar(todo.author));\n");
-      // The app's own text that looks like a name is the app's: no emitter wrote it.
-      writeFileSync(file('plain.ts'), "export const label = 'avatar_sizedAvatar_user and title_';\n");
-      const compiler = await Compiler.create(resolveConfig({ root: dir, schema: 'schema.graphql', backend: 'typescript' }));
+  it(
+    'are listed in a result by the base names its code holds, as each emitter writes them',
+    async () => {
+      // A read whose arguments are checked at run time names the fragment it reads in; a file of its base name coming
+      // or going renames that fragment, which webpack and Rspack would not compile again without this record.
+      const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-names-')));
+      const file = (name: string) => join(dir, 'src', name);
       try {
-        const compiled = (name: string, verify: boolean) => {
-          const result = compiler.transform(file(name), compiler.sourceTextOf(file(name))!, { verify })!;
-          return { code: result.code ?? '', names: result.namesInCode, operations: result.operations.length };
-        };
-        const checked = compiled('sized/avatar.ts', true);
-        expect(checked.code).toContain('"avatar_sizedAvatar_user"');
-        expect(checked).toMatchObject({ names: ['avatar'], operations: 0 });
-        // Without the check the read compiles to its response key: no name in the code.
-        expect(compiled('sized/avatar.ts', false)).toMatchObject({ names: [] });
-        // A query's artifact holds its name and the fragments it spreads.
-        expect(compiled('avatars.ts', false)).toMatchObject({ names: ['avatar', 'avatars'], operations: 1 });
-        expect(compiled('plain.ts', true).names).toEqual([]);
+        copyFileSync(join(fixture, 'schema.graphql'), join(dir, 'schema.graphql'));
+        copyFileSync(join(fixture, 'tsconfig.json'), join(dir, 'tsconfig.json'));
+        mkdirSync(file('sized'), { recursive: true });
+        copyFileSync(runtimeStub, file('runtime.d.ts'));
+        writeFileSync(
+          file('sized/avatar.ts'),
+          "import type { User } from '../graphql';\n\nexport class Sizes {\n  static size = 40;\n}\nexport function sizedAvatar(user: User) {\n  return user.avatar({ size: Sizes.size });\n}\n",
+        );
+        writeFileSync(
+          file('avatars.ts'),
+          "import { startQuery } from './graphql';\nimport { sizedAvatar } from './sized/avatar';\n\nexport const avatars = () => startQuery().viewer?.todos.map((todo) => sizedAvatar(todo.author));\n",
+        );
+        // The app's own text that looks like a name is the app's: no emitter wrote it.
+        writeFileSync(file('plain.ts'), "export const label = 'avatar_sizedAvatar_user and title_';\n");
+        const compiler = await Compiler.create(
+          resolveConfig({ root: dir, schema: 'schema.graphql', backend: 'typescript' }),
+        );
+        try {
+          const compiled = (name: string, verify: boolean) => {
+            const result = compiler.transform(file(name), compiler.sourceTextOf(file(name))!, { verify })!;
+            return { code: result.code ?? '', names: result.namesInCode, operations: result.operations.length };
+          };
+          const checked = compiled('sized/avatar.ts', true);
+          expect(checked.code).toContain('"avatar_sizedAvatar_user"');
+          expect(checked).toMatchObject({ names: ['avatar'], operations: 0 });
+          // Without the check the read compiles to its response key: no name in the code.
+          expect(compiled('sized/avatar.ts', false)).toMatchObject({ names: [] });
+          // A query's artifact holds its name and the fragments it spreads.
+          expect(compiled('avatars.ts', false)).toMatchObject({ names: ['avatar', 'avatars'], operations: 1 });
+          expect(compiled('plain.ts', true).names).toEqual([]);
+        } finally {
+          compiler.close();
+        }
       } finally {
-        compiler.close();
+        rmSync(dir, { recursive: true, force: true });
       }
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }, compileLimit(1));
+    },
+    compileLimit(1),
+  );
 });

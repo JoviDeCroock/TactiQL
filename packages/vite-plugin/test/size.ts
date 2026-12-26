@@ -25,18 +25,94 @@ export interface SizeApp {
 }
 
 export const APPS: readonly SizeApp[] = [
-  { name: 'urql', project: 'urql', entry: 'urql.tsx', feature: 'urql alone', turnsOn: '`@urql/core` and `urql`, without TactiQL' },
+  {
+    name: 'urql',
+    project: 'urql',
+    entry: 'urql.tsx',
+    feature: 'urql alone',
+    turnsOn: '`@urql/core` and `urql`, without TactiQL',
+  },
   { name: 'query', project: 'react', entry: 'query.tsx', feature: 'Queries', turnsOn: '`startQuery()`', over: 'urql' },
-  { name: 'connect', project: 'react', entry: 'connect.tsx', feature: 'Queries on connect()', turnsOn: '`connect({ url })` and its client in the `Provider`, as [Setup](setup.md) writes it', over: 'query' },
-  { name: 'mutation', project: 'react', entry: 'mutation.tsx', feature: 'Mutations and events', turnsOn: '`startMutation()`, `startSubscription()`, `api.accept()`', over: 'query' },
-  { name: 'optimistic', project: 'react', entry: 'optimistic.tsx', feature: 'Optimistic updates', turnsOn: '`optimistic` or `patch` in a call', over: 'mutation' },
-  { name: 'lists', project: 'react', entry: 'lists.tsx', feature: 'Lists', turnsOn: '`insert` or `remove` in a call', over: 'mutation' },
-  { name: 'later', project: 'react', entry: 'later.tsx', feature: 'Parts that come later', turnsOn: '`<Later>` (`@defer`)', over: 'query' },
-  { name: 'feed', project: 'react', entry: 'feed.tsx', feature: 'Feeds', turnsOn: '`startPages()`, `definePages()`', over: 'query' },
-  { name: 'normalized', project: 'react', entry: 'normalized.tsx', feature: 'Normalized cache', turnsOn: "`normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included", over: 'query' },
-  { name: 'hydrate', project: 'react', entry: 'hydrate.tsx', feature: 'Server rendering', turnsOn: '`<Hydrate>`', over: 'connect' },
-  { name: 'preact', project: 'preact', entry: 'query.tsx', feature: 'Queries in Preact', turnsOn: "`runtime: '@tactiql/runtime/preact'`", over: 'urql' },
-  { name: 'live', project: 'signals', entry: 'live.ts', feature: 'Live queries, no view library', turnsOn: '`api.live()` with `signals: true`', over: 'urql' },
+  {
+    name: 'connect',
+    project: 'react',
+    entry: 'connect.tsx',
+    feature: 'Queries on connect()',
+    turnsOn: '`connect({ url })` and its client in the `Provider`, as [Setup](setup.md) writes it',
+    over: 'query',
+  },
+  {
+    name: 'mutation',
+    project: 'react',
+    entry: 'mutation.tsx',
+    feature: 'Mutations and events',
+    turnsOn: '`startMutation()`, `startSubscription()`, `api.accept()`',
+    over: 'query',
+  },
+  {
+    name: 'optimistic',
+    project: 'react',
+    entry: 'optimistic.tsx',
+    feature: 'Optimistic updates',
+    turnsOn: '`optimistic` or `patch` in a call',
+    over: 'mutation',
+  },
+  {
+    name: 'lists',
+    project: 'react',
+    entry: 'lists.tsx',
+    feature: 'Lists',
+    turnsOn: '`insert` or `remove` in a call',
+    over: 'mutation',
+  },
+  {
+    name: 'later',
+    project: 'react',
+    entry: 'later.tsx',
+    feature: 'Parts that come later',
+    turnsOn: '`<Later>` (`@defer`)',
+    over: 'query',
+  },
+  {
+    name: 'feed',
+    project: 'react',
+    entry: 'feed.tsx',
+    feature: 'Feeds',
+    turnsOn: '`startPages()`, `definePages()`',
+    over: 'query',
+  },
+  {
+    name: 'normalized',
+    project: 'react',
+    entry: 'normalized.tsx',
+    feature: 'Normalized cache',
+    turnsOn: '`normalizedCache()` of `@tactiql/runtime/graphcache`, Graphcache included',
+    over: 'query',
+  },
+  {
+    name: 'hydrate',
+    project: 'react',
+    entry: 'hydrate.tsx',
+    feature: 'Server rendering',
+    turnsOn: '`<Hydrate>`',
+    over: 'connect',
+  },
+  {
+    name: 'preact',
+    project: 'preact',
+    entry: 'query.tsx',
+    feature: 'Queries in Preact',
+    turnsOn: "`runtime: '@tactiql/runtime/preact'`",
+    over: 'urql',
+  },
+  {
+    name: 'live',
+    project: 'signals',
+    entry: 'live.ts',
+    feature: 'Live queries, no view library',
+    turnsOn: '`api.live()` with `signals: true`',
+    over: 'urql',
+  },
 ];
 
 /** What a build of one app weighs: the chunk's bytes gzipped, and each module's rendered bytes in it. */
@@ -66,7 +142,9 @@ export function sizeProjects(scratch: string): string {
   link('@tactiql/runtime', runtime);
   const installed = join(runtime, 'node_modules');
   for (const name of readdirSync(installed).filter((name) => !name.startsWith('.'))) {
-    for (const inner of name.startsWith('@') ? readdirSync(join(installed, name)).map((inner) => `${name}/${inner}`) : [name]) {
+    for (const inner of name.startsWith('@')
+      ? readdirSync(join(installed, name)).map((inner) => `${name}/${inner}`)
+      : [name]) {
       link(inner, join(installed, inner));
     }
   }
@@ -76,7 +154,11 @@ export function sizeProjects(scratch: string): string {
 const EXTERNAL = /^(react|react-dom|preact)(\/|$)/;
 
 /** Builds one app for production and measures its chunk. */
-export async function measure(scratch: string, app: SizeApp, mode: 'production' | 'development' = 'production'): Promise<Measured> {
+export async function measure(
+  scratch: string,
+  app: SizeApp,
+  mode: 'production' | 'development' = 'production',
+): Promise<Measured> {
   const root = join(scratch, app.project);
   const outDir = join(scratch, 'dist', `${app.name}-${mode}`);
   const config: InlineConfig = {
@@ -106,8 +188,11 @@ export async function measure(scratch: string, app: SizeApp, mode: 'production' 
   } finally {
     process.env.NODE_ENV = previous;
   }
-  const chunks = (Array.isArray(output) ? output : [output]).flatMap((result) => result.output).filter((file) => file.type === 'chunk');
-  if (chunks.length !== 1) throw new Error(`${app.name}: expected one chunk, got ${chunks.map((chunk) => chunk.fileName).join(', ')}`);
+  const chunks = (Array.isArray(output) ? output : [output])
+    .flatMap((result) => result.output)
+    .filter((file) => file.type === 'chunk');
+  if (chunks.length !== 1)
+    throw new Error(`${app.name}: expected one chunk, got ${chunks.map((chunk) => chunk.fileName).join(', ')}`);
   const [chunk] = chunks as Rolldown.OutputChunk[];
   const modules = new Map<string, number>();
   for (const [id, info] of Object.entries(chunk!.modules)) {
@@ -119,7 +204,8 @@ export async function measure(scratch: string, app: SizeApp, mode: 'production' 
 /** A module by its package and file: `@tactiql/runtime/optimistic.js`, `urql`, `app`. */
 function moduleName(id: string): string {
   const path = id.replace(/\\/g, '/').replace(/\?.*$/, '');
-  if (path.includes('/runtime/dist/')) return `runtime/${path.slice(path.lastIndexOf('/runtime/dist/') + '/runtime/dist/'.length)}`;
+  if (path.includes('/runtime/dist/'))
+    return `runtime/${path.slice(path.lastIndexOf('/runtime/dist/') + '/runtime/dist/'.length)}`;
   const at = path.lastIndexOf('/node_modules/');
   if (at >= 0) {
     const rest = path.slice(at + '/node_modules/'.length).split('/');

@@ -20,20 +20,44 @@ const ADDED: Record<string, readonly [body: string, before?: string]> = {
   'in a list': [`const c = { ...list[0]!, owners: [first.author!] }; return c.owners.map((each) => each.name);`],
   'a list of data': [`const c = { ...list[0]!, others: [first] }; return c.others.map((each) => each.author?.name);`],
   'of copies mapped': [`return list.map((t) => ({ ...t, owner: first.author })).map((r) => r.owner?.name);`],
-  'of copies mapped, taken apart': [`return list.map((t) => ({ ...t, owner: first.author })).map(({ owner, text }) => [text, owner?.name]);`],
-  'of copies filtered by it': [`return list.map((t) => ({ ...t, owner: first.author })).filter((r) => r.owner?.name === key).length;`],
+  'of copies mapped, taken apart': [
+    `return list.map((t) => ({ ...t, owner: first.author })).map(({ owner, text }) => [text, owner?.name]);`,
+  ],
+  'of copies filtered by it': [
+    `return list.map((t) => ({ ...t, owner: first.author })).filter((r) => r.owner?.name === key).length;`,
+  ],
   'of the copy found': [`return list.map((t) => ({ ...t, owner: first.author })).find((r) => r.done)?.owner?.name;`],
-  'of copies in a map': [`const by = new Map(list.map((t) => [t.id, { ...t, owner: first.author }])); return by.get(key)?.owner?.name;`],
-  'of copies pushed in a loop': [`const out: (Todo & { owner: Todo['author'] })[] = []; for (const t of list) out.push({ ...t, owner: first.author }); return out.map((r) => r.owner?.name);`],
-  'taken out of the copy': [`const { owner, text } = { ...list[0]!, owner: first.author }; return [text, owner?.name];`],
-  'taken out of it whole': [`const { owner: by } = { ...list[0]!, owner: first.author! }; const { name } = by; return name;`],
-  'of a rest of the copy': [`const c = { ...list[0]!, owner: first.author }; const { text, ...rest } = c; return [text, rest.owner?.name];`],
-  'of a copy of the copy': [`const c = { ...list[0]!, owner: first.author }; const d = { ...c, n: 1 }; return d.owner?.name;`],
+  'of copies in a map': [
+    `const by = new Map(list.map((t) => [t.id, { ...t, owner: first.author }])); return by.get(key)?.owner?.name;`,
+  ],
+  'of copies pushed in a loop': [
+    `const out: (Todo & { owner: Todo['author'] })[] = []; for (const t of list) out.push({ ...t, owner: first.author }); return out.map((r) => r.owner?.name);`,
+  ],
+  'taken out of the copy': [
+    `const { owner, text } = { ...list[0]!, owner: first.author }; return [text, owner?.name];`,
+  ],
+  'taken out of it whole': [
+    `const { owner: by } = { ...list[0]!, owner: first.author! }; const { name } = by; return name;`,
+  ],
+  'of a rest of the copy': [
+    `const c = { ...list[0]!, owner: first.author }; const { text, ...rest } = c; return [text, rest.owner?.name];`,
+  ],
+  'of a copy of the copy': [
+    `const c = { ...list[0]!, owner: first.author }; const d = { ...c, n: 1 }; return d.owner?.name;`,
+  ],
   'by a key': [`const c = { ...list[0]!, owner: first.author }; const at = 'owner' as const; return c[at]?.name;`],
   'by Object.assign': [`const c = Object.assign({}, list[0]!, { owner: first.author }); return c.owner?.name;`],
-  'of a copy a function makes': [`return withOwner(list[0]!, first.author!).owner.name;`, `function withOwner(t: Todo, by: User) { return { ...t, owner: by }; }\n`],
-  'of copies a function makes': [`return list.map((t) => withOwner(t, first.author!)).map((r) => r.owner.name);`, `const withOwner = (t: Todo, by: User) => ({ ...t, owner: by });\n`],
-  'one of two': [`const c = key ? { ...list[0]!, owner: first.author } : { ...list[1]!, owner: null }; return c.owner?.name;`],
+  'of a copy a function makes': [
+    `return withOwner(list[0]!, first.author!).owner.name;`,
+    `function withOwner(t: Todo, by: User) { return { ...t, owner: by }; }\n`,
+  ],
+  'of copies a function makes': [
+    `return list.map((t) => withOwner(t, first.author!)).map((r) => r.owner.name);`,
+    `const withOwner = (t: Todo, by: User) => ({ ...t, owner: by });\n`,
+  ],
+  'one of two': [
+    `const c = key ? { ...list[0]!, owner: first.author } : { ...list[1]!, owner: null }; return c.owner?.name;`,
+  ],
 };
 /** The same read by a path a package is given (lodash's, match-sorter's, Fuse's, AG Grid's and remeda's types). */
 const ROWS = 'const rows = list.map((t) => ({ ...t, owner: first.author! }));';
@@ -59,8 +83,14 @@ const BY_PATH: Record<string, string> = {
 const STEPS: Record<string, readonly [body: string, reads: RegExp]> = {
   'a key for each step': [`return prop(first, 'author', 'todos', 0, 'done');`, /author \{ [^}]*todos \{ [^}]*done/],
   'the value for a path that leads nowhere': [`return pathOr(first, ['author', 'name'], 'x');`, /author \{ [^}]*name/],
-  'keys of a search': [`return matchSorter(list, 'x', { keys: ['author.name', { key: 'done' }] }).length;`, /author \{ [^}]*name[^}]*\} done/],
-  'two fields to sort by, the first an object': [`return sortBy(list, ['author', 'done']).length;`, /author \{ [^}]*\} done/],
+  'keys of a search': [
+    `return matchSorter(list, 'x', { keys: ['author.name', { key: 'done' }] }).length;`,
+    /author \{ [^}]*name[^}]*\} done/,
+  ],
+  'two fields to sort by, the first an object': [
+    `return sortBy(list, ['author', 'done']).length;`,
+    /author \{ [^}]*\} done/,
+  ],
   'a plain member of a copy': [`return get({ ...first, rank: 1, text: first.text }, 'rank');`, /text/],
 };
 /** A key of a search known only when the program runs: said. */
@@ -68,14 +98,33 @@ const RUNTIME = `return matchSorter(list, 'x', { keys: [key] }).length;`;
 /** A path past a member the code added that no field of its type continues. */
 const MISSPELT = `const c = { ...list[0]!, owner: first.author! }; return get(c, 'owner.nam');`;
 /** A copy handed to a function whose parameter is typed with the member: said there, never silent. */
-const HANDED = [`const c = { ...list[0]!, owner: first.author! }; return ownerOf(c);`, `function ownerOf(t: Todo & { owner: User }) { return t.owner.name; }\n`] as const;
+const HANDED = [
+  `const c = { ...list[0]!, owner: first.author! }; return ownerOf(c);`,
+  `function ownerOf(t: Todo & { owner: User }) { return t.owner.name; }\n`,
+] as const;
 /** A call that puts data into a copy of other data under a name it is given: followed as `{ ...data, name: value }`. */
 const PUT: Record<string, readonly [body: string, first: string, list: string]> = {
-  'under a field': [`const c = assoc('author', first.author!, list[0]!); return [c.text, c.author.name];`, 'author name', 'text'],
+  'under a field': [
+    `const c = assoc('author', first.author!, list[0]!); return [c.text, c.author.name];`,
+    'author name',
+    'text',
+  ],
   'under a field, not read': [`return assoc('author', first.author!, list[0]!).text;`, 'author', 'text'],
-  'under a name of its own': [`const c = add(list[0]!, 'owner', first.author!); return [c.text, c.owner.name];`, 'author name', 'text'],
-  'under a field, typed as a field of the data': [`const c = set(list[0]!, 'author', first.author); return [c.text, c.author?.name];`, 'author name', 'text'],
-  'on each item': [`return list.map((t) => assoc('owner', first.author!, t)).map((c) => [c.text, c.owner.name]);`, 'author name', 'text'],
+  'under a name of its own': [
+    `const c = add(list[0]!, 'owner', first.author!); return [c.text, c.owner.name];`,
+    'author name',
+    'text',
+  ],
+  'under a field, typed as a field of the data': [
+    `const c = set(list[0]!, 'author', first.author); return [c.text, c.author?.name];`,
+    'author name',
+    'text',
+  ],
+  'on each item': [
+    `return list.map((t) => assoc('owner', first.author!, t)).map((c) => [c.text, c.owner.name]);`,
+    'author name',
+    'text',
+  ],
   'read by a path': [`return get(add(list[0]!, 'owner', first.author!), 'owner.name');`, 'author name', ''],
 };
 /** The same where both are of one type, which does not say which is under the name: said. */
@@ -87,14 +136,16 @@ const OPEN: Record<string, readonly [body: string, before?: string]> = {
   'in an object handed to a function of any object': [`return template('<%= todo.text %>')({ todo: first });`],
   'whole, for a computed type': [`return <Trans i18nKey="hello" values={first} />;`],
   'spread, for a computed type': [`return <Trans i18nKey="hello" values={{ ...first }} />;`],
-  'held in a const, for a computed type': [`const values = { ...first }; return <Trans i18nKey="hello" values={values} />;`],
+  'held in a const, for a computed type': [
+    `const values = { ...first }; return <Trans i18nKey="hello" values={values} />;`,
+  ],
   'in an object, for a computed type': [`return <Trans i18nKey="hello" values={{ todo: first }} />;`],
   'beside a key that is no field': [`return say('hello', first);`],
 };
 /** Functions handed to a call that returns the function taking the data. */
 const CURRIED: Record<string, readonly [body: string, before?: string]> = {
   'find, held': [`const found = R.find((t: Todo) => t.done)(list); return found?.id;`],
-  'map': [`const texts = R.map((t: Todo) => t.text)(list); return texts.join();`],
+  map: [`const texts = R.map((t: Todo) => t.text)(list); return texts.join();`],
   'kept in a const': [`const pick = R.find((t: Todo) => t.done); return pick(list)?.id;`],
   'map of a default import': [`const texts = fp.map((t: Todo) => t.text)(list); return texts.join();`],
 };
@@ -109,20 +160,44 @@ const CLEAN: Record<string, readonly [body: string, before?: string]> = {
  * A plain value the project adds to a copy, under a name the data's type does not have and another schema type does (`name`
  * of a user, on a copy of a todo): the project's own, with what is read of the copy itself (`done`) still fetched.
  */
-const VM = "type VM = Todo & { name: string };\n";
+const VM = 'type VM = Todo & { name: string };\n';
 const OWN: Record<string, readonly [body: string, before?: string]> = {
-  'by a helper': ['const c = vm(first); return [c.name, c.done];', 'const vm = (t: Todo) => ({ ...t, name: t.text });\n'],
-  'by a function declaration, a constant': ['const c = vm(first); return [c.name, c.done];', "function vm(t: Todo) { return { ...t, name: 'x' }; }\n"],
-  'by a helper given to map': ['return list.map(vm).map((m) => [m.name, m.done]);', 'const vm = (t: Todo) => ({ ...t, name: t.text });\n'],
-  'by a helper called in map, after a check': ['if (!first) return null; return list.map((t, i) => vm(t, i)).map((m) => [m.name, m.done]);', 'const vm = (t: Todo, i: number) => ({ ...t, name: i + t.text });\n'],
-  'by a helper that says what it returns': ['const c = vm(first); return [c.name, c.done];', `${VM}const vm = (t: Todo): VM => ({ ...t, name: t.text });\n`],
-  'read by a component typed with it': ['return <Show m={vm(first)} />;', `${VM}const vm = (t: Todo) => ({ ...t, name: t.text });\nfunction Show({ m }: { m: VM }) { return <p>{m.name}{String(m.done)}</p>; }\n`],
+  'by a helper': [
+    'const c = vm(first); return [c.name, c.done];',
+    'const vm = (t: Todo) => ({ ...t, name: t.text });\n',
+  ],
+  'by a function declaration, a constant': [
+    'const c = vm(first); return [c.name, c.done];',
+    "function vm(t: Todo) { return { ...t, name: 'x' }; }\n",
+  ],
+  'by a helper given to map': [
+    'return list.map(vm).map((m) => [m.name, m.done]);',
+    'const vm = (t: Todo) => ({ ...t, name: t.text });\n',
+  ],
+  'by a helper called in map, after a check': [
+    'if (!first) return null; return list.map((t, i) => vm(t, i)).map((m) => [m.name, m.done]);',
+    'const vm = (t: Todo, i: number) => ({ ...t, name: i + t.text });\n',
+  ],
+  'by a helper that says what it returns': [
+    'const c = vm(first); return [c.name, c.done];',
+    `${VM}const vm = (t: Todo): VM => ({ ...t, name: t.text });\n`,
+  ],
+  'read by a component typed with it': [
+    'return <Show m={vm(first)} />;',
+    `${VM}const vm = (t: Todo) => ({ ...t, name: t.text });\nfunction Show({ m }: { m: VM }) { return <p>{m.name}{String(m.done)}</p>; }\n`,
+  ],
 };
 /** The same name on data that has no such value: still said. */
 const CLAIMED: Record<string, readonly [body: string, before?: string]> = {
   'a cast': ['const c = vm(first); return c.name;', `${VM}const vm = (t: Todo) => t as VM;\n`],
-  'a type predicate': ['return has(first) ? first.name : null;', `${VM}function has(t: Todo): t is VM { return 'name' in t; }\n`],
-  'a field of the other type': ['const c = vm(first); return c.name;', "const vm = (t: Todo): Todo & Pick<User, 'name'> => ({ ...t, name: t.text });\n"],
+  'a type predicate': [
+    'return has(first) ? first.name : null;',
+    `${VM}function has(t: Todo): t is VM { return 'name' in t; }\n`,
+  ],
+  'a field of the other type': [
+    'const c = vm(first); return c.name;',
+    "const vm = (t: Todo): Todo & Pick<User, 'name'> => ({ ...t, name: t.text });\n",
+  ],
 };
 /** Two components, each with a function `show` of its own, and the module's, handed on by name. */
 const SHOWS = `import { useMemo } from 'react';
@@ -140,13 +215,26 @@ export function Ninth() { const list = startQuery().todos({ limit: 9 }); const p
 export function Tenth() { const list = startQuery().todos({ limit: 10 }); const pick = useMemo(() => { return (t: Todo) => !!t.author?.name; }, []); return <p>{list.filter(pick).length}</p>; }
 export function Fifth() { return <p>{startQuery().todos({ limit: 5 }).map(show)}</p>; }
 `;
-const cases = Object.entries({ ...ADDED, HANDED, ...OPEN, ...CURRIED, ...CLEAN, ...OWN, ...CLAIMED, MISSPELT: [MISSPELT] as const, RUNTIME: [RUNTIME] as const,
-  ...Object.fromEntries(Object.entries(BY_PATH).map(([name, body]) => [`by path: ${name}`, [body] as const])), ...Object.fromEntries(Object.entries(STEPS).map(([name, [body]]) => [`step: ${name}`, [body] as const])),
-  PUT_SAME: [PUT_SAME] as const, TEMPLATE: [TEMPLATE] as const,
-  ...Object.fromEntries(Object.entries(PUT).map(([name, [body]]) => [name, [body] as const])) });
+const cases = Object.entries({
+  ...ADDED,
+  HANDED,
+  ...OPEN,
+  ...CURRIED,
+  ...CLEAN,
+  ...OWN,
+  ...CLAIMED,
+  MISSPELT: [MISSPELT] as const,
+  RUNTIME: [RUNTIME] as const,
+  ...Object.fromEntries(Object.entries(BY_PATH).map(([name, body]) => [`by path: ${name}`, [body] as const])),
+  ...Object.fromEntries(Object.entries(STEPS).map(([name, [body]]) => [`step: ${name}`, [body] as const])),
+  PUT_SAME: [PUT_SAME] as const,
+  TEMPLATE: [TEMPLATE] as const,
+  ...Object.fromEntries(Object.entries(PUT).map(([name, [body]]) => [name, [body] as const])),
+});
 const fileOf = (name: string) => `case${cases.findIndex(([each]) => each === name)}.tsx`;
 const PACKAGES = {
-  curried: 'export function find<T>(f: (a: T) => boolean, list: readonly T[]): T | undefined;\nexport function find<T>(f: (a: T) => boolean): (list: readonly T[]) => T | undefined;\n' +
+  curried:
+    'export function find<T>(f: (a: T) => boolean, list: readonly T[]): T | undefined;\nexport function find<T>(f: (a: T) => boolean): (list: readonly T[]) => T | undefined;\n' +
     'export function map<T, U>(f: (a: T) => U): (list: readonly T[]) => U[];\n' +
     'export function assoc<T, U, K extends PropertyKey>(prop: K, val: T, obj: U): K extends keyof U ? U[K] extends T ? U : Record<K, T> & Omit<U, K> : U & Record<K, T>;\n' +
     'export function add<T, K extends PropertyKey, V>(data: T, prop: K, value: V): T & Record<K, V>;\n' +
@@ -181,7 +269,8 @@ type PathValue<T, A extends keyof T, B extends keyof NonNullable<T[A]>> = NonNul
 export function pathOr<T, A extends keyof T, B extends keyof NonNullable<T[A]>>(data: T, path: readonly [A, B], defaultValue: PathValue<T, A, B>): PathValue<T, A, B>;
 `,
   react: 'export function useMemo<T>(factory: () => T, deps: readonly unknown[]): T;\n',
-  trans: 'type Named<S> = S extends `${string}{{${infer V}}}${string}` ? Record<V, unknown> : {};\n' +
+  trans:
+    'type Named<S> = S extends `${string}{{${infer V}}}${string}` ? Record<V, unknown> : {};\n' +
     'type Text<K, O extends { objects?: boolean }> = O["objects"] extends true ? object : K extends string ? string : never;\n' +
     'export function Trans<const K extends string, O extends { objects?: boolean } = {}, E = { title?: string }>(props: { i18nKey: K; options?: O; values?: Named<Text<K, O>> } & E): JSX.Element;\n' +
     'export function say<K extends string>(key: K, values: Named<K>): string;\n' +
@@ -194,16 +283,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('data beside data, on %s', (b
   beforeAll(async () => {
     mkdirSync(join(root, 'src'));
     copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
-    for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(import.meta.dirname, 'fixtures', 'app', name), join(root, name));
-    writeFileSync(join(root, 'src', 'jsx.d.ts'), 'declare namespace JSX { interface Element { x: 1 } interface IntrinsicElements { [name: string]: any } }');
+    for (const name of ['schema.graphql', 'tsconfig.json'])
+      copyFileSync(join(import.meta.dirname, 'fixtures', 'app', name), join(root, name));
+    writeFileSync(
+      join(root, 'src', 'jsx.d.ts'),
+      'declare namespace JSX { interface Element { x: 1 } interface IntrinsicElements { [name: string]: any } }',
+    );
     writeFileSync(join(root, 'src', 'Shows.tsx'), SHOWS);
     for (const [name, types] of Object.entries(PACKAGES)) {
       mkdirSync(join(root, 'node_modules', name), { recursive: true });
-      writeFileSync(join(root, 'node_modules', name, 'package.json'), JSON.stringify({ name, version: '1.0.0', types: 'index.d.ts' }));
+      writeFileSync(
+        join(root, 'node_modules', name, 'package.json'),
+        JSON.stringify({ name, version: '1.0.0', types: 'index.d.ts' }),
+      );
       writeFileSync(join(root, 'node_modules', name, 'index.d.ts'), types);
     }
     for (const [name, [body, before = '']] of cases) {
-      writeFileSync(join(root, 'src', fileOf(name)), `import * as R from 'curried';
+      writeFileSync(
+        join(root, 'src', fileOf(name)),
+        `import * as R from 'curried';
 import fp, { add, assoc, set, template } from 'curried';
 import { findBy, get, Grid, Index, matchSorter, pathOr, pluck, prop, sortBy } from 'paths';
 import { fill, say, Trans } from 'trans';
@@ -214,7 +312,8 @@ export function Page({ id: key }: { id: string }) {
   const list = startQuery().todos({ limit: 5 });
   ${body}
 }
-`);
+`,
+      );
     }
     const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
     try {
@@ -227,23 +326,42 @@ export function Page({ id: key }: { id: string }) {
   const found = (file: string) => checked.diagnostics.filter((diagnostic) => diagnostic.file.endsWith(`/${file}`));
   const errors = (name: string) => found(fileOf(name)).map((diagnostic) => diagnostic.code);
 
-  it.each([...Object.keys(ADDED), ...Object.keys(BY_PATH).map((name) => `by path: ${name}`)])('selects what is read of a member added to a copy where its value comes from: %s', (name) => {
-    expect(errors(name)).toEqual([]);
-    const document = checked.operations.filter((operation) => operation.file?.endsWith(`/${fileOf(name)}`)).map((operation) => operation.document).join(' ').replace(/\s+/g, ' ');
-    const at = [document.indexOf('todo('), document.indexOf('todos(')] as const;
-    const [first, list] = at[0] < at[1] ? [document.slice(at[0], at[1]), document.slice(at[1])] : [document.slice(at[0]), document.slice(at[1], at[0])];
-    expect(first).toMatch(/author (@include\(if: \$key\) )?\{ __typename (id )?name/);
-    expect(list).not.toMatch(/\bauthor\b/);
-  });
+  it.each([...Object.keys(ADDED), ...Object.keys(BY_PATH).map((name) => `by path: ${name}`)])(
+    'selects what is read of a member added to a copy where its value comes from: %s',
+    (name) => {
+      expect(errors(name)).toEqual([]);
+      const document = checked.operations
+        .filter((operation) => operation.file?.endsWith(`/${fileOf(name)}`))
+        .map((operation) => operation.document)
+        .join(' ')
+        .replace(/\s+/g, ' ');
+      const at = [document.indexOf('todo('), document.indexOf('todos(')] as const;
+      const [first, list] =
+        at[0] < at[1]
+          ? [document.slice(at[0], at[1]), document.slice(at[1])]
+          : [document.slice(at[0]), document.slice(at[1], at[0])];
+      expect(first).toMatch(/author (@include\(if: \$key\) )?\{ __typename (id )?name/);
+      expect(list).not.toMatch(/\bauthor\b/);
+    },
+  );
 
-  it.each(Object.keys(STEPS))('selects what a call names of the data and says nothing of what stands beside its keys: %s', (name) => {
-    expect(found(fileOf(`step: ${name}`)).map((diagnostic) => diagnostic.message)).toEqual([]);
-    const document = checked.operations.filter((operation) => operation.file?.endsWith(`/${fileOf(`step: ${name}`)}`)).map((operation) => operation.document).join(' ').replace(/\s+/g, ' ');
-    expect(document).toMatch(STEPS[name]![1]);
-  });
+  it.each(Object.keys(STEPS))(
+    'selects what a call names of the data and says nothing of what stands beside its keys: %s',
+    (name) => {
+      expect(found(fileOf(`step: ${name}`)).map((diagnostic) => diagnostic.message)).toEqual([]);
+      const document = checked.operations
+        .filter((operation) => operation.file?.endsWith(`/${fileOf(`step: ${name}`)}`))
+        .map((operation) => operation.document)
+        .join(' ')
+        .replace(/\s+/g, ' ');
+      expect(document).toMatch(STEPS[name]![1]);
+    },
+  );
 
   it('says that a path past an added member names no field', () => {
-    expect(found(fileOf('MISSPELT')).map((diagnostic) => diagnostic.message)).toEqual([expect.stringContaining('"owner.nam" of "c" by key, and "nam" is no field of User')]);
+    expect(found(fileOf('MISSPELT')).map((diagnostic) => diagnostic.message)).toEqual([
+      expect.stringContaining('"owner.nam" of "c" by key, and "nam" is no field of User'),
+    ]);
   });
 
   it('says that a key of a search known only when the program runs names a field it cannot see', () => {
@@ -254,13 +372,25 @@ export function Page({ id: key }: { id: string }) {
     expect(errors('HANDED')).toContain('TACTIQL1001');
   });
 
-  it.each(Object.keys(PUT))('follows data a call puts into a copy of other data, as the object it makes: %s', (name) => {
-    expect(found(fileOf(name)).map((diagnostic) => diagnostic.message)).toEqual([]);
-    const document = checked.operations.filter((operation) => operation.file?.endsWith(`/${fileOf(name)}`)).map((operation) => operation.document).join(' ').replace(/\s+/g, ' ');
-    const at = [document.indexOf('todo('), document.indexOf('todos(')] as const;
-    const parts = at[0] < at[1] ? [document.slice(at[0], at[1]), document.slice(at[1])] : [document.slice(at[0]), document.slice(at[1], at[0])];
-    expect(parts.map((part) => (part.match(/\b(author|name|text|owner)\b/g) ?? []).join(' '))).toEqual(PUT[name]!.slice(1));
-  });
+  it.each(Object.keys(PUT))(
+    'follows data a call puts into a copy of other data, as the object it makes: %s',
+    (name) => {
+      expect(found(fileOf(name)).map((diagnostic) => diagnostic.message)).toEqual([]);
+      const document = checked.operations
+        .filter((operation) => operation.file?.endsWith(`/${fileOf(name)}`))
+        .map((operation) => operation.document)
+        .join(' ')
+        .replace(/\s+/g, ' ');
+      const at = [document.indexOf('todo('), document.indexOf('todos(')] as const;
+      const parts =
+        at[0] < at[1]
+          ? [document.slice(at[0], at[1]), document.slice(at[1])]
+          : [document.slice(at[0]), document.slice(at[1], at[0])];
+      expect(parts.map((part) => (part.match(/\b(author|name|text|owner)\b/g) ?? []).join(' '))).toEqual(
+        PUT[name]!.slice(1),
+      );
+    },
+  );
 
   it('says that a call puts data into a copy of data of the same type', () => {
     const said = found(fileOf('PUT_SAME')).filter((diagnostic) => diagnostic.code === 'TACTIQL1352');
@@ -277,19 +407,28 @@ export function Page({ id: key }: { id: string }) {
     expect(errors(name)).toEqual(['TACTIQL1352']);
   });
 
-  it.each(Object.keys(CURRIED))('says a read that no query selects in a function a call takes before the data: %s', (name) => {
-    expect(errors(name)).toEqual(['TACTIQL1020']);
-  });
+  it.each(Object.keys(CURRIED))(
+    'says a read that no query selects in a function a call takes before the data: %s',
+    (name) => {
+      expect(errors(name)).toEqual(['TACTIQL1020']);
+    },
+  );
 
   it.each(Object.keys(CLEAN))('says nothing of %s', (name) => {
     expect(errors(name)).toEqual([]);
   });
 
-  it.each(Object.keys(OWN))('takes a plain value added to a copy for the project\'s own, whatever other type has a field of that name: %s', (name) => {
-    expect(errors(name)).toEqual([]);
-    const document = checked.operations.filter((operation) => operation.file?.endsWith(`/${fileOf(name)}`)).map((operation) => operation.document).join(' ');
-    expect(document).toMatch(/\bdone\b/);
-  });
+  it.each(Object.keys(OWN))(
+    "takes a plain value added to a copy for the project's own, whatever other type has a field of that name: %s",
+    (name) => {
+      expect(errors(name)).toEqual([]);
+      const document = checked.operations
+        .filter((operation) => operation.file?.endsWith(`/${fileOf(name)}`))
+        .map((operation) => operation.document)
+        .join(' ');
+      expect(document).toMatch(/\bdone\b/);
+    },
+  );
 
   it.each(Object.keys(CLAIMED))('says that the data has no field of a name only its type claims: %s', (name) => {
     expect(errors(name)).toEqual([expect.stringMatching(/^TACTIQL(1001|1085)$/)]);
@@ -297,8 +436,12 @@ export function Page({ id: key }: { id: string }) {
 
   it('follows functions of one name in several components, each as its own', () => {
     expect(found('Shows.tsx').map((diagnostic) => diagnostic.message)).toEqual([]);
-    const selected = (name: string) => checked.operations.find((operation) => operation.name === `Shows_${name}Query`)!.document.match(/\b(author|text|done)\b/g) ?? [];
-    expect(['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth'].map(selected))
-      .toEqual([['author'], ['text'], ['done'], [], [], ['text'], ['done'], ['done'], ['text'], ['author']]);
+    const selected = (name: string) =>
+      checked.operations
+        .find((operation) => operation.name === `Shows_${name}Query`)!
+        .document.match(/\b(author|text|done)\b/g) ?? [];
+    expect(
+      ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth'].map(selected),
+    ).toEqual([['author'], ['text'], ['done'], [], [], ['text'], ['done'], ['done'], ['text'], ['author']]);
   });
 });

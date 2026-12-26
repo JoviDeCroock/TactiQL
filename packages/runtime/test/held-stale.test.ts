@@ -9,11 +9,19 @@ import { describe, expect, it } from 'vitest';
 import { heldStale, type Result, type ResultObject } from '../src/refetch-rule.ts';
 
 const keyOf = (object: Record<string, unknown>) =>
-  typeof object.__typename === 'string' && object.id !== undefined && object.__typename !== 'Address' ? `${object.__typename}:${object.id}` : undefined;
+  typeof object.__typename === 'string' && object.id !== undefined && object.__typename !== 'Address'
+    ? `${object.__typename}:${object.id}`
+    : undefined;
 
 const result = (fields: Record<string, unknown>): Result => {
   const issue: ResultObject = { typename: 'Issue', keys: { id: '1' }, fields: new Map(Object.entries(fields)) };
-  return { objects: new Map([['Issue:1', issue]]), direct: new Set(['Issue:1']), unkeyed: new Set(), refOf: () => undefined, keyOf };
+  return {
+    objects: new Map([['Issue:1', issue]]),
+    direct: new Set(['Issue:1']),
+    unkeyed: new Set(),
+    refOf: () => undefined,
+    keyOf,
+  };
 };
 
 // The result's patch keeps no list of objects with keys (`comments` here): it writes the items by key.
@@ -29,16 +37,22 @@ const data = {
 };
 
 describe('what Graphcache asks of an object of the result a query holds', () => {
-  it('asks a link to an object with keys the result does not carry, in print\'s words', () => {
-    expect(heldStale(result({ title: 'New', comments: undefined, address: undefined }), data)).toBe('reads Issue.author');
+  it("asks a link to an object with keys the result does not carry, in print's words", () => {
+    expect(heldStale(result({ title: 'New', comments: undefined, address: undefined }), data)).toBe(
+      'reads Issue.author',
+    );
   });
 
   it('asks a list of objects with keys the result does not carry', () => {
-    expect(heldStale(result({ title: 'New', author: 'User:u1', address: undefined }), data)).toBe('reads Issue.comments[]');
+    expect(heldStale(result({ title: 'New', author: 'User:u1', address: undefined }), data)).toBe(
+      'reads Issue.comments[]',
+    );
   });
 
   it('says `{}` only for an object without keys', () => {
-    expect(heldStale(result({ title: 'New', author: 'User:u1', comments: undefined }), data)).toBe('reads Issue.address{}');
+    expect(heldStale(result({ title: 'New', author: 'User:u1', comments: undefined }), data)).toBe(
+      'reads Issue.address{}',
+    );
   });
 
   it('counts a link the query holds by its type as a link, also where the result has no key fields for it', () => {

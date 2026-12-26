@@ -5,7 +5,18 @@
  * one line added (with the line above it that says where it is read), and the file names
  * places, not lines: lines added above a read change no byte of it.
  */
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -138,7 +149,11 @@ const CASES: Case[] = [
   {
     // The guide's "List costs": a details panel given todos.find(...) reads comments.
     name: 'list-field-find',
-    edit: replace('Details.tsx', '<p>{todo.text}</p>', '<p>{todo.text}{todo.comments({ first: 5 }).map((comment) => <i key={comment.id}>{comment.body}</i>)}</p>'),
+    edit: replace(
+      'Details.tsx',
+      '<p>{todo.text}</p>',
+      '<p>{todo.text}{todo.comments({ first: 5 }).map((comment) => <i key={comment.id}>{comment.body}</i>)}</p>',
+    ),
     kinds: ['list-field'],
   },
   {
@@ -148,8 +163,20 @@ const CASES: Case[] = [
     edit: replace('List.tsx', '<li>{todo.text}</li>', "<li>{todo.text}{todo.done ? ' ✓' : ''}</li>"),
     kinds: ['list-field'],
   },
-  { name: 'field', edit: replace('Sidebar.tsx', '{showName && viewer?.name}', '{showName && viewer?.name}{viewer?.avatar({ size: 24 })}'), kinds: ['field'] },
-  { name: 'unconditional', edit: replace('Sidebar.tsx', '{showName && viewer?.name}', '{showName}{viewer?.name}'), kinds: ['unconditional'] },
+  {
+    name: 'field',
+    edit: replace(
+      'Sidebar.tsx',
+      '{showName && viewer?.name}',
+      '{showName && viewer?.name}{viewer?.avatar({ size: 24 })}',
+    ),
+    kinds: ['field'],
+  },
+  {
+    name: 'unconditional',
+    edit: replace('Sidebar.tsx', '{showName && viewer?.name}', '{showName}{viewer?.name}'),
+    kinds: ['unconditional'],
+  },
   { name: 'arguments', edit: replace('List.tsx', 'limit: 50', 'limit: 20'), kinds: ['arguments'] },
   {
     // The page reads the todo's comments: addTodo's result does not have them, so the page is asked again after it.
@@ -164,15 +191,27 @@ const CASES: Case[] = [
   {
     // The call writes the viewer's name beside the result: the sidebar, which reads it, is asked again after it.
     name: 'patch',
-    edit: replace('Add.tsx', "mutation.addTodo({ text: 'x' })", "mutation.addTodo({ text: 'x' }, { patch: { __typename: 'User', id: 'u1', name: 'x' } })"),
+    edit: replace(
+      'Add.tsx',
+      "mutation.addTodo({ text: 'x' })",
+      "mutation.addTodo({ text: 'x' }, { patch: { __typename: 'User', id: 'u1', name: 'x' } })",
+    ),
     kinds: ['patch'],
   },
   // refetch: false: the list the cache would ask is left alone (QA9 F: such a call asks nothing).
-  { name: 'left-alone', edit: replace('Add.tsx', "mutation.addTodo({ text: 'x' })", "mutation.addTodo({ text: 'x' }, { refetch: false })"), kinds: ['left-alone'] },
+  {
+    name: 'left-alone',
+    edit: replace('Add.tsx', "mutation.addTodo({ text: 'x' })", "mutation.addTodo({ text: 'x' }, { refetch: false })"),
+    kinds: ['left-alone'],
+  },
   {
     // refetch names User: the sidebar is asked, the list left alone.
     name: 'refetch-types',
-    edit: replace('Add.tsx', "mutation.addTodo({ text: 'x' })", "mutation.addTodo({ text: 'x' }, { refetch: ['User'] })"),
+    edit: replace(
+      'Add.tsx',
+      "mutation.addTodo({ text: 'x' })",
+      "mutation.addTodo({ text: 'x' }, { refetch: ['User'] })",
+    ),
     kinds: ['refetch', 'left-alone'],
   },
   {
@@ -190,7 +229,11 @@ const CASES: Case[] = [
 
 /** The reverse of a case: the edited project is the base. */
 const REVERSED: Case[] = [
-  { name: 'conditional', edit: replace('Sidebar.tsx', '{showName && viewer?.name}', '{showName}{viewer?.name}'), kinds: ['conditional'] },
+  {
+    name: 'conditional',
+    edit: replace('Sidebar.tsx', '{showName && viewer?.name}', '{showName}{viewer?.name}'),
+    kinds: ['conditional'],
+  },
   {
     name: 'patched',
     edit: replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1>{todo?.text} ({todo?.comments({ first: 2 }).length})</h1>'),
@@ -198,7 +241,11 @@ const REVERSED: Case[] = [
   },
   {
     name: 'unpatch',
-    edit: replace('Add.tsx', "mutation.addTodo({ text: 'x' })", "mutation.addTodo({ text: 'x' }, { patch: { __typename: 'User', id: 'u1', name: 'x' } })"),
+    edit: replace(
+      'Add.tsx',
+      "mutation.addTodo({ text: 'x' })",
+      "mutation.addTodo({ text: 'x' }, { patch: { __typename: 'User', id: 'u1', name: 'x' } })",
+    ),
     kinds: ['unpatch'],
   },
 ];
@@ -243,7 +290,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
     copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
     copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
     mkdirSync(join(root, 'src'));
-    for (const name of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
+    for (const name of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts'])
+      copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
     copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     for (const [name, text] of Object.entries(APP)) writeFileSync(join(root, 'src', name), text);
     present = new Set(Object.keys(APP).map((name) => join(root, 'src', name)));
@@ -270,27 +318,38 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
     // As tactiql diff reads them: the base's file as git show gives it, the working tree compiled (with its lines).
     const diff = diffSnapshots(parseSnapshot(renderSnapshot(before)), after);
     // The same changes as between the two files; only where they are told differs (lines, not places).
-    const placeless = (each: typeof diff) => each.operations.map(({ at, ...operation }) => ({
-      ...operation,
-      changes: operation.changes.map(({ provenance, because, ...change }) => change),
-    }));
-    expect(placeless(diff)).toEqual(placeless(diffSnapshots(parseSnapshot(renderSnapshot(before)), parseSnapshot(renderSnapshot(after)))));
+    const placeless = (each: typeof diff) =>
+      each.operations.map(({ at, ...operation }) => ({
+        ...operation,
+        changes: operation.changes.map(({ provenance, because, ...change }) => change),
+      }));
+    expect(placeless(diff)).toEqual(
+      placeless(diffSnapshots(parseSnapshot(renderSnapshot(before)), parseSnapshot(renderSnapshot(after)))),
+    );
     expect(placeless(diff)).toEqual(placeless(diffSnapshots(before, after)));
     const kinds = [...new Set(diff.operations.flatMap((operation) => operation.changes.map((change) => change.kind)))];
     expect(kinds.sort()).toEqual([...each.kinds].sort());
     // Most expensive first.
-    const ranks = diff.operations.map((operation) => Math.min(...operation.changes.map((change) => CHANGE_KINDS.indexOf(change.kind))));
+    const ranks = diff.operations.map((operation) =>
+      Math.min(...operation.changes.map((change) => CHANGE_KINDS.indexOf(change.kind))),
+    );
     expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
     await expect(formatDiff(diff, BASE)).toMatchFileSnapshot(join(outputs, `${each.name}.txt`));
     await expect(formatDiffMarkdown(diff, BASE)).toMatchFileSnapshot(join(outputs, `${each.name}.md`));
-    await expect(`${JSON.stringify(diffJson(diff, BASE), null, 2)}\n`).toMatchFileSnapshot(join(outputs, `${each.name}.json`));
+    await expect(`${JSON.stringify(diffJson(diff, BASE), null, 2)}\n`).toMatchFileSnapshot(
+      join(outputs, `${each.name}.json`),
+    );
     return diff;
   };
 
   it.each(CASES)('$name', async (each) => {
     const diff = await run(each, false);
     // A changed document is a changed persisted id, said once per operation; what the cache does after a mutation is not in it.
-    const documentChanged = diff.operations.filter((each) => each.status === 'changed' && each.changes.some((change) => !['refetch', 'patched', 'patch', 'unpatch', 'left-alone'].includes(change.kind)));
+    const documentChanged = diff.operations.filter(
+      (each) =>
+        each.status === 'changed' &&
+        each.changes.some((change) => !['refetch', 'patched', 'patch', 'unpatch', 'left-alone'].includes(change.kind)),
+    );
     for (const operation of documentChanged) expect(operation.id).toBeDefined();
   });
   it.each(REVERSED)('$name', async (each) => {
@@ -298,7 +357,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
   });
 
   it('counts a call with refetch: false as asking nothing, and one with refetch types as asking those (QA9 F)', () => {
-    const lines = (edit: Record<string, string>) => project(edit).operations.find((operation) => operation.name === 'Add_addTodoMutation')!.after;
+    const lines = (edit: Record<string, string>) =>
+      project(edit).operations.find((operation) => operation.name === 'Add_addTodoMutation')!.after;
     expect(lines(CASES.find((each) => each.name === 'left-alone')!.edit as Record<string, string>)).toEqual([
       'ListQuery: not asked again: refetch: false',
       'PageQuery: not asked again: refetch: false',
@@ -317,7 +377,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
     await expect(renderSnapshot(after)).toMatchFileSnapshot(join(outputs, 'list-field-find.graphql'));
     // The guide (docs/guide/costs.md) shows this change as the snapshot's diff: its lines are the two files'.
     const readme = readFileSync(join(here, '..', '..', '..', 'docs', 'guide', 'costs.md'), 'utf8');
-    const block = /```diff\n([\s\S]*?)```/.exec(readme.slice(readme.indexOf('## What a change costs')))![1]!.trimEnd().split('\n');
+    const block = /```diff\n([\s\S]*?)```/
+      .exec(readme.slice(readme.indexOf('## What a change costs')))![1]!
+      .trimEnd()
+      .split('\n');
     const base = renderSnapshot(before).split('\n');
     const head = renderSnapshot(after).split('\n');
     // Each side, read without the other's lines, is a run of lines of its file.
@@ -336,14 +399,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
       everyItem: LIST_ITEM_COST,
     });
     // In the diff, lines of the working tree; in the file, places.
-    expect(list!.changes[0]!.provenance).toBe('read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`');
+    expect(list!.changes[0]!.provenance).toBe(
+      'read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`',
+    );
     const [placed] = diffSnapshots(before, parseSnapshot(renderSnapshot(after))).operations;
     expect(placed!.changes[0]).toMatchObject({
-      provenance: 'read at src/Details.tsx › Details · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`',
+      provenance:
+        'read at src/Details.tsx › Details · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`',
       everyItem: LIST_ITEM_COST,
     });
     // A row of the list reads its item: every item is shown, nothing to say.
-    const rows = diffSnapshots(before, project(CASES[2]!.edit)).operations.find((operation) => operation.kind === 'query')!;
+    const rows = diffSnapshots(before, project(CASES[2]!.edit)).operations.find(
+      (operation) => operation.kind === 'query',
+    )!;
     expect(rows.changes[0]!.everyItem).toBeUndefined();
     // The guide's bullet (docs/guide/queries.md, "Costs to know") says the same, in the same words.
     const queries = readFileSync(join(here, '..', '..', '..', 'docs', 'guide', 'queries.md'), 'utf8');
@@ -378,11 +446,16 @@ export function Selected() {
 }
 `;
     const lines = renderSnapshot(project({ 'Selected.tsx': selected })).split('\n');
-    const text = lines.findIndex((line, index) => index > lines.findIndex((each) => each.startsWith('# SelectedQuery')) && line.startsWith('    text '));
+    const text = lines.findIndex(
+      (line, index) =>
+        index > lines.findIndex((each) => each.startsWith('# SelectedQuery')) && line.startsWith('    text '),
+    );
     expect(lines[text - 1]).toBe('    #@ read at src/Selected.tsx › Selected › selected (state)');
     const answer = why(compiler, join(root, 'src', 'Selected.tsx'), 5, 110)!;
     expect(answer.read?.text).toBe('selected?.text');
-    expect(answer.landings).toEqual([expect.objectContaining({ field: 'text', state: { name: 'selected', line: 4, column: 10 } })]);
+    expect(answer.landings).toEqual([
+      expect.objectContaining({ field: 'text', state: { name: 'selected', line: 4, column: 10 } }),
+    ]);
     project({});
   });
 
@@ -390,7 +463,9 @@ export function Selected() {
     const before = renderSnapshot(project({})).split('\n');
     const after = renderSnapshot(project(CASES[3]!.edit)).split('\n');
     // The operation's header holds its persisted id.
-    expect(minus(before, after)).toEqual([expect.stringMatching(/^# SidebarQuery · query · src\/Sidebar\.tsx › Sidebar · id \w{12}$/)]);
+    expect(minus(before, after)).toEqual([
+      expect.stringMatching(/^# SidebarQuery · query · src\/Sidebar\.tsx › Sidebar · id \w{12}$/),
+    ]);
     expect(minus(after, before).sort()).toEqual([
       '    #@ read at src/Sidebar.tsx › Sidebar',
       '    avatar(size: 24)',
@@ -403,18 +478,35 @@ export function Selected() {
 
   it('names places, not lines: blank lines and an import added at the top of a module change no byte', () => {
     const before = renderSnapshot(project({}));
-    const shifted = Object.fromEntries(Object.entries(APP).map(([name, text]) => [name, `import type {} from './graphql';\n\n\n\n${text}`]));
+    const shifted = Object.fromEntries(
+      Object.entries(APP).map(([name, text]) => [name, `import type {} from './graphql';\n\n\n\n${text}`]),
+    );
     expect(renderSnapshot(project(shifted))).toBe(before);
     // The diff, from the working tree, shows the lines where they are now.
-    const diff = diffSnapshots(parseSnapshot(before), project({ ...shifted, ...Object.fromEntries(Object.entries(CASES[3]!.edit).map(([name, text]) => [name, `import type {} from './graphql';\n\n\n\n${text}`])) }));
-    expect(diff.operations[0]).toMatchObject({ at: 'src/Sidebar.tsx:8', changes: [{ kind: 'field', provenance: 'read at src/Sidebar.tsx:9' }] });
+    const diff = diffSnapshots(
+      parseSnapshot(before),
+      project({
+        ...shifted,
+        ...Object.fromEntries(
+          Object.entries(CASES[3]!.edit).map(([name, text]) => [
+            name,
+            `import type {} from './graphql';\n\n\n\n${text}`,
+          ]),
+        ),
+      }),
+    );
+    expect(diff.operations[0]).toMatchObject({
+      at: 'src/Sidebar.tsx:8',
+      changes: [{ kind: 'field', provenance: 'read at src/Sidebar.tsx:9' }],
+    });
   });
 
   it('a read moved to another component changes exactly the lines that name where it is read, and the persisted id', () => {
     const before = renderSnapshot(project({})).split('\n');
     // Details no longer reads the text; a new Title component, given the same todo, does.
-    const after = renderSnapshot(project({
-      'Details.tsx': `import type { Todo } from './graphql';
+    const after = renderSnapshot(
+      project({
+        'Details.tsx': `import type { Todo } from './graphql';
 
 function Title({ todo }: { todo: Todo }) {
   return <b>{todo.text}</b>;
@@ -425,7 +517,8 @@ export function Details({ todo }: { todo: Todo | undefined }) {
   return <p><Title todo={todo} /></p>;
 }
 `,
-    })).split('\n');
+      }),
+    ).split('\n');
     const lines = (place: string) => [
       // The mutation's response selects the text for the reads of other queries: this one among them.
       `    #@ for other queries (Todo.text): ${place}, src/List.tsx › Row, src/Page.tsx › Page`,
@@ -493,25 +586,37 @@ export function Feed() {
     };
     const before = project(parts);
     // live/Live.tsx and admin/Item.tsx come: later/Live.tsx and parts/Item.tsx take their directories.
-    const after = project({ ...parts, 'live/Live.tsx': 'export function Live() {\n  return null;\n}\n', 'admin/Item.tsx': 'export function Item() {\n  return null;\n}\n' });
-    const namesakes = (file: string) => ({ 'src/later/Live.tsx': ['src/live/Live.tsx'], 'src/parts/Item.tsx': ['src/admin/Item.tsx'] })[file] ?? [];
+    const after = project({
+      ...parts,
+      'live/Live.tsx': 'export function Live() {\n  return null;\n}\n',
+      'admin/Item.tsx': 'export function Item() {\n  return null;\n}\n',
+    });
+    const namesakes = (file: string) =>
+      ({ 'src/later/Live.tsx': ['src/live/Live.tsx'], 'src/parts/Item.tsx': ['src/admin/Item.tsx'] })[file] ?? [];
     const diff = diffSnapshots(before, after, namesakes);
     const ids = Object.fromEntries(diff.operations.map((operation) => [operation.name, operation.id!]));
     // Both kept their names; what changed is in their documents: a part's label and its retry, a spread fragment's name.
     expect(diff.operations.map(({ name, status, renamed, changes }) => ({ name, status, renamed, changes }))).toEqual([
-      { name: 'FeedQuery', status: 'renamed', renamed: { from: 'FeedQuery', through: [{ file: 'src/parts/Item.tsx', because: ['src/admin/Item.tsx'] }] }, changes: [] },
+      {
+        name: 'FeedQuery',
+        status: 'renamed',
+        renamed: { from: 'FeedQuery', through: [{ file: 'src/parts/Item.tsx', because: ['src/admin/Item.tsx'] }] },
+        changes: [],
+      },
       {
         name: 'StoryQuery',
         status: 'renamed',
         renamed: {
           from: 'StoryQuery',
-          parts: [{
-            from: 'Live_Comments',
-            to: 'later_Live_Comments',
-            retry: { from: 'Live_Comments_retry', to: 'later_Live_Comments_retry' },
-            file: 'src/later/Live.tsx',
-            because: ['src/live/Live.tsx'],
-          }],
+          parts: [
+            {
+              from: 'Live_Comments',
+              to: 'later_Live_Comments',
+              retry: { from: 'Live_Comments_retry', to: 'later_Live_Comments_retry' },
+              file: 'src/later/Live.tsx',
+              because: ['src/live/Live.tsx'],
+            },
+          ],
         },
         changes: [],
       },
@@ -537,16 +642,23 @@ export function Feed() {
     // Many at once: the first five, then how many more.
     const many: SnapshotDiff = {
       operations: Array.from({ length: 7 }, (_, index) => ({
-        name: `pages_Page${index}Query`, kind: 'query', at: `src/pages/Page${index}.tsx:4`, status: 'renamed' as const,
-        renamed: { from: `Page${index}Query` }, id: { before: 'aaaaaaaaaaaa', after: 'bbbbbbbbbbbb' }, changes: [],
+        name: `pages_Page${index}Query`,
+        kind: 'query',
+        at: `src/pages/Page${index}.tsx:4`,
+        status: 'renamed' as const,
+        renamed: { from: `Page${index}Query` },
+        id: { before: 'aaaaaaaaaaaa', after: 'bbbbbbbbbbbb' },
+        changes: [],
       })),
     };
-    expect(renameNote(many)).toMatch(/: Page4Query is now pages_Page4Query\. And 2 more; "tactiql diff" lists them\. The persisted ids changed/);
+    expect(renameNote(many)).toMatch(
+      /: Page4Query is now pages_Page4Query\. And 2 more; "tactiql diff" lists them\. The persisted ids changed/,
+    );
     expect(renameNote(many)).not.toContain('Page5Query');
     project({});
   });
 
-  it('a guard the query cannot keep is said where the field is: why every row pays, in the TACTIQL1342 note\'s words', async () => {
+  it("a guard the query cannot keep is said where the field is: why every row pays, in the TACTIQL1342 note's words", async () => {
     const sidebar = (state: 'before' | 'after') => ({
       'Sidebar.tsx': `import { startQuery } from './graphql';
 
@@ -558,255 +670,334 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
     });
     const kept = project(sidebar('before'));
     const dropped = project(sidebar('after'));
-    const field = (snapshot: Snapshot) => snapshot.operations.find((each) => each.name === 'SidebarQuery')!.fields.find((each) => each.text.startsWith('avatar'))!;
-    expect(field(kept)).toMatchObject({ text: 'avatar(size: 24) @include(if: $open)', provenance: 'read at src/Sidebar.tsx › Sidebar' });
+    const field = (snapshot: Snapshot) =>
+      snapshot.operations
+        .find((each) => each.name === 'SidebarQuery')!
+        .fields.find((each) => each.text.startsWith('avatar'))!;
+    expect(field(kept)).toMatchObject({
+      text: 'avatar(size: 24) @include(if: $open)',
+      provenance: 'read at src/Sidebar.tsx › Sidebar',
+    });
     // The file names the place the guard is decided, without its line; the diff, from the working tree, with it.
     expect(field(dropped)).toMatchObject({
       text: 'avatar(size: 24)',
-      provenance: 'read at src/Sidebar.tsx › Sidebar · fetched whatever "open" says (declared after startQuery()) in src/Sidebar.tsx › Sidebar',
-      lines: 'read at src/Sidebar.tsx:6 · fetched whatever "open" says (declared at line 5, after startQuery()) at src/Sidebar.tsx:6',
+      provenance:
+        'read at src/Sidebar.tsx › Sidebar · fetched whatever "open" says (declared after startQuery()) in src/Sidebar.tsx › Sidebar',
+      lines:
+        'read at src/Sidebar.tsx:6 · fetched whatever "open" says (declared at line 5, after startQuery()) at src/Sidebar.tsx:6',
     });
     expect(renderSnapshot(dropped)).toContain(
       '    #@ read at src/Sidebar.tsx › Sidebar · fetched whatever "open" says (declared after startQuery()) in src/Sidebar.tsx › Sidebar\n    avatar(size: 24)\n',
     );
     // The note says the same guard, with the same reason.
     const notes = compiler.notes(compiler.check().operations).filter((diagnostic) => diagnostic.code === 'TACTIQL1342');
-    expect(notes.map((note) => note.message)).toEqual([expect.stringContaining('"open" is declared at line 5, after startQuery(), so the query cannot keep it as a condition')]);
+    expect(notes.map((note) => note.message)).toEqual([
+      expect.stringContaining(
+        '"open" is declared at line 5, after startQuery(), so the query cannot keep it as a condition',
+      ),
+    ]);
     const diff = diffSnapshots(parseSnapshot(renderSnapshot(kept)), dropped);
-    expect(diff.operations[0]!.changes).toEqual([expect.objectContaining({
-      kind: 'unconditional',
-      field: 'avatar(size: 24)',
-      before: '@include(if: $open)',
-      after: 'always',
-      provenance: 'read at src/Sidebar.tsx:6 · fetched whatever "open" says (declared at line 5, after startQuery()) at src/Sidebar.tsx:6',
-    })]);
+    expect(diff.operations[0]!.changes).toEqual([
+      expect.objectContaining({
+        kind: 'unconditional',
+        field: 'avatar(size: 24)',
+        before: '@include(if: $open)',
+        after: 'always',
+        provenance:
+          'read at src/Sidebar.tsx:6 · fetched whatever "open" says (declared at line 5, after startQuery()) at src/Sidebar.tsx:6',
+      }),
+    ]);
     expect(formatDiff(diff, BASE)).toContain('fetched whatever "open" says (declared at line 5, after startQuery())');
   });
 
   it("a read in a lazy component is that component's place, as for one imported", () => {
     const imported = renderSnapshot(project({}));
-    const loaded = renderSnapshot(project({
-      'List.tsx': APP['List.tsx']!.replace("import { Details } from './Details';", "import { lazy } from 'react';\n\nconst Details = lazy(() => import('./Details').then((module) => ({ default: module.Details })));"),
-    }));
+    const loaded = renderSnapshot(
+      project({
+        'List.tsx': APP['List.tsx']!.replace(
+          "import { Details } from './Details';",
+          "import { lazy } from 'react';\n\nconst Details = lazy(() => import('./Details').then((module) => ({ default: module.Details })));",
+        ),
+      }),
+    );
     // The same reads, the same places: only the list's module moved its lines.
     expect(loaded).toBe(imported);
-    expect(loaded).toContain('    #@ read at src/Details.tsx › Details, src/List.tsx › Row · from src/List.tsx › List `todo`\n    text  # per item of todos(limit: 50)\n');
+    expect(loaded).toContain(
+      '    #@ read at src/Details.tsx › Details, src/List.tsx › Row · from src/List.tsx › List `todo`\n    text  # per item of todos(limit: 50)\n',
+    );
   });
 
   it('two reads in one function are one place; a named function inside a component is a place of its own', () => {
-    const twice = renderSnapshot(project(replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1 title={todo?.text}>{todo?.text}</h1>')));
+    const twice = renderSnapshot(
+      project(replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1 title={todo?.text}>{todo?.text}</h1>')),
+    );
     expect(twice).toBe(renderSnapshot(project({})));
     expect(twice).toContain('    #@ read at src/Page.tsx › Page\n    text\n');
-    const inner = renderSnapshot(project(replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1 onClick={function onShow() { alert(todo?.text); }}>{todo?.text}</h1>')));
+    const inner = renderSnapshot(
+      project(
+        replace(
+          'Page.tsx',
+          '<h1>{todo?.text}</h1>',
+          '<h1 onClick={function onShow() { alert(todo?.text); }}>{todo?.text}</h1>',
+        ),
+      ),
+    );
     expect(inner).toContain('    #@ read at src/Page.tsx › Page, src/Page.tsx › Page › onShow\n    text\n');
   });
 
-  it('a dev server follows the modules it compiles again: after each edit, the same file as a check of the whole project, written a step at a time', async () => {
-    // Its own copy of the project: a build session as the dev plugins run it, every module handed out.
-    const dev = realpathSync(mkdtempSync(join(scratch, 'snapshot-dev-')));
-    cpSync(root, dev, { recursive: true });
-    for (const [name, text] of Object.entries(APP)) writeFileSync(join(dev, 'src', name), text);
-    // A subscription no edit touches: its event lists where queries read the fields it selects for them (`for other queries`), which edits elsewhere move.
-    writeFileSync(join(dev, 'src', 'Latest.tsx'), LATEST);
-    for (const name of ['Comments.tsx', 'List.test.tsx']) rmSync(join(dev, 'src', name), { force: true });
-    rmSync(join(dev, 'tactiql.operations.graphql'), { force: true });
-    const session = new BuildSession({ config: { root: dev, schema: 'schema.graphql', backend, snapshot: true } });
-    await session.start(dev, { serve: true, production: false });
-    try {
-      const file = join(dev, 'tactiql.operations.graphql');
-      const whole = () => renderSnapshot(snapshotOf(session.compiler!, session.compiler!.check().operations));
-      const handOut = (files: readonly string[]) => {
-        for (const each of files) if (existsSync(each)) session.transform(each, readFileSync(each, 'utf8'));
-      };
-      handOut(session.compiler!.sourceFiles());
-      /** A turn of the event loop: a write in steps runs one step a turn. */
-      const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
-      /** The write a dev server schedules, run to its end a step at a time (no delay). Whether it wrote. */
-      const scheduled = () => new Promise<boolean>((resolve) => expect(session.scheduleSnapshot(0, resolve)).toBe(true));
-      expect(await scheduled()).toBe(true);
-      expect(readFileSync(file, 'utf8')).toBe(whole());
-      let files: Record<string, string> = { ...APP };
-      /** Saves these files (null: deleted) as a dev server is told and compiles what it says changed. */
-      const edit = (edit: Record<string, string | null>) => {
-        const reported: { file: string; event: 'create' | 'update' | 'delete' }[] = [];
-        for (const [name, text] of Object.entries(edit)) {
-          const path = join(dev, 'src', name);
-          if (text === null) {
-            rmSync(path);
-            reported.push({ file: path, event: 'delete' });
-            const { [name]: _, ...rest } = files;
-            files = rest;
-          } else {
-            reported.push({ file: path, event: name in files ? 'update' : 'create' });
-            writeFileSync(path, text);
-            files = { ...files, [name]: text };
+  it(
+    'a dev server follows the modules it compiles again: after each edit, the same file as a check of the whole project, written a step at a time',
+    async () => {
+      // Its own copy of the project: a build session as the dev plugins run it, every module handed out.
+      const dev = realpathSync(mkdtempSync(join(scratch, 'snapshot-dev-')));
+      cpSync(root, dev, { recursive: true });
+      for (const [name, text] of Object.entries(APP)) writeFileSync(join(dev, 'src', name), text);
+      // A subscription no edit touches: its event lists where queries read the fields it selects for them (`for other queries`), which edits elsewhere move.
+      writeFileSync(join(dev, 'src', 'Latest.tsx'), LATEST);
+      for (const name of ['Comments.tsx', 'List.test.tsx']) rmSync(join(dev, 'src', name), { force: true });
+      rmSync(join(dev, 'tactiql.operations.graphql'), { force: true });
+      const session = new BuildSession({ config: { root: dev, schema: 'schema.graphql', backend, snapshot: true } });
+      await session.start(dev, { serve: true, production: false });
+      try {
+        const file = join(dev, 'tactiql.operations.graphql');
+        const whole = () => renderSnapshot(snapshotOf(session.compiler!, session.compiler!.check().operations));
+        const handOut = (files: readonly string[]) => {
+          for (const each of files) if (existsSync(each)) session.transform(each, readFileSync(each, 'utf8'));
+        };
+        handOut(session.compiler!.sourceFiles());
+        /** A turn of the event loop: a write in steps runs one step a turn. */
+        const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+        /** The write a dev server schedules, run to its end a step at a time (no delay). Whether it wrote. */
+        const scheduled = () =>
+          new Promise<boolean>((resolve) => expect(session.scheduleSnapshot(0, resolve)).toBe(true));
+        expect(await scheduled()).toBe(true);
+        expect(readFileSync(file, 'utf8')).toBe(whole());
+        let files: Record<string, string> = { ...APP };
+        /** Saves these files (null: deleted) as a dev server is told and compiles what it says changed. */
+        const edit = (edit: Record<string, string | null>) => {
+          const reported: { file: string; event: 'create' | 'update' | 'delete' }[] = [];
+          for (const [name, text] of Object.entries(edit)) {
+            const path = join(dev, 'src', name);
+            if (text === null) {
+              rmSync(path);
+              reported.push({ file: path, event: 'delete' });
+              const { [name]: _, ...rest } = files;
+              files = rest;
+            } else {
+              reported.push({ file: path, event: name in files ? 'update' : 'create' });
+              writeFileSync(path, text);
+              files = { ...files, [name]: text };
+            }
           }
+          handOut([...reported.map((each) => each.file), ...session.changed(reported)]);
+        };
+        /** Saves these files, and writes the snapshot as a dev server does: the file then. */
+        const save = async (changes: Record<string, string | null>) => {
+          edit(changes);
+          await scheduled();
+          return readFileSync(file, 'utf8');
+        };
+        const back = (edit: Record<string, string | null>) =>
+          Object.fromEntries(Object.keys(edit).map((name) => [name, APP[name] ?? null]));
+        const moved = {
+          'Details.tsx':
+            "import type { Todo } from './graphql';\n\nfunction Title({ todo }: { todo: Todo }) {\n  return <b>{todo.text}</b>;\n}\n\nexport function Details({ todo }: { todo: Todo | undefined }) {\n  if (!todo) return null;\n  return <p><Title todo={todo} /></p>;\n}\n",
+        };
+        const inner = replace(
+          'Page.tsx',
+          '<h1>{todo?.text}</h1>',
+          '<h1 onClick={function onShow() { alert(todo?.text); }}>{todo?.text}</h1>',
+        );
+        const renamed = replace(
+          'Page.tsx',
+          '<h1>{todo?.text}</h1>',
+          '<h1 onClick={function onReveal() { alert(todo?.text); }}>{todo?.text}</h1>',
+        );
+        const spread = replace('List.tsx', 'todo.id === selected', 'selected === todo.id');
+        const shifted = { 'List.tsx': `\n\n${APP['List.tsx']}` };
+        // A module whose component has another's name: its operations are named after the module.
+        const twice = { 'Sidebar2.tsx': APP['Sidebar.tsx']! };
+        for (const edit of [
+          ...[...CASES, ...REVERSED].map((each) => each.edit),
+          moved,
+          inner,
+          renamed,
+          spread,
+          shifted,
+          twice,
+        ]) {
+          expect(await save(edit)).toBe(whole());
+          expect(await save(back(edit))).toBe(whole());
         }
-        handOut([...reported.map((each) => each.file), ...session.changed(reported)]);
-      };
-      /** Saves these files, and writes the snapshot as a dev server does: the file then. */
-      const save = async (changes: Record<string, string | null>) => {
-        edit(changes);
-        await scheduled();
-        return readFileSync(file, 'utf8');
-      };
-      const back = (edit: Record<string, string | null>) => Object.fromEntries(Object.keys(edit).map((name) => [name, APP[name] ?? null]));
-      const moved = {
-        'Details.tsx': "import type { Todo } from './graphql';\n\nfunction Title({ todo }: { todo: Todo }) {\n  return <b>{todo.text}</b>;\n}\n\nexport function Details({ todo }: { todo: Todo | undefined }) {\n  if (!todo) return null;\n  return <p><Title todo={todo} /></p>;\n}\n",
-      };
-      const inner = replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1 onClick={function onShow() { alert(todo?.text); }}>{todo?.text}</h1>');
-      const renamed = replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1 onClick={function onReveal() { alert(todo?.text); }}>{todo?.text}</h1>');
-      const spread = replace('List.tsx', 'todo.id === selected', 'selected === todo.id');
-      const shifted = { 'List.tsx': `\n\n${APP['List.tsx']}` };
-      // A module whose component has another's name: its operations are named after the module.
-      const twice = { 'Sidebar2.tsx': APP['Sidebar.tsx']! };
-      for (const edit of [...[...CASES, ...REVERSED].map((each) => each.edit), moved, inner, renamed, spread, shifted, twice]) {
-        expect(await save(edit)).toBe(whole());
-        expect(await save(back(edit))).toBe(whole());
-      }
-      // The write after an edit of one module analyses no module the dev server did not compile for it: not every module
-      // with a query (it did, to learn that none asks a query again by its key: `# asked once per ...`).
-      const analysed = () => new Set([...(session.compiler as unknown as { analyses: Map<string, unknown> }).analyses].filter(([, analysis]) => analysis).map(([path]) => relative(join(dev, 'src'), path)));
-      const sidebar = replace('Sidebar.tsx', 'showName && viewer?.name', 'showName ? viewer?.name : null');
-      const sidebarFile = join(dev, 'src', 'Sidebar.tsx');
-      writeFileSync(sidebarFile, sidebar['Sidebar.tsx']!);
-      files = { ...files, ...sidebar };
-      handOut([sidebarFile, ...session.changed([{ file: sidebarFile, event: 'update' }])]);
-      const held = analysed();
-      session.writeSnapshot();
-      expect(held.has('Sidebar.tsx')).toBe(true);
-      expect([...analysed()].filter((path) => !held.has(path))).toEqual([]);
-      expect(readFileSync(file, 'utf8')).toBe(whole());
-      expect(await save(back(sidebar))).toBe(whole());
-      // A row that asks its todo again by its key: the rows that render it say how often, also after an edit of
-      // another module, which keeps the row's operations as they were.
-      const keyed = replace('List.tsx', 'return <li>{todo.text}</li>;', "const more = startQuery(todo);\n  return <li>{todo.text}{more.done ? ' (done)' : ''}</li>;");
-      expect(await save(keyed)).toBe(whole());
-      expect(readFileSync(file, 'utf8')).toContain('# asked once per item of todos that renders Row');
-      expect(await save(sidebar)).toBe(whole());
-      expect(await save(back(sidebar))).toBe(whole());
-      expect(await save(back(keyed))).toBe(whole());
-      expect(readFileSync(file, 'utf8')).not.toContain('# asked once per');
-      // A module with an error: nothing written, and the next write checks the whole project.
-      const before = readFileSync(file, 'utf8');
-      const broken = replace('Sidebar.tsx', 'viewer?.name', '(viewer as any).name');
-      expect(await save(broken)).toBe(before);
-      expect(session.compiler!.check().diagnostics.some((diagnostic) => diagnostic.severity === 'error')).toBe(true);
-      expect(await save(back(broken))).toBe(whole());
-      // A callback whose component an edit of another module takes away: what it reads is in no query (TACTIQL1020), which
-      // only a check of the whole project says. Nothing written then either.
-      const pick = "import { startQuery, type Todo } from './graphql';\n\nexport function Pick({ onPick }: { onPick: (todo: Todo) => void }) {\n" +
-        '  return startQuery().todos({ limit: 5 }).map((todo) => <button key={todo.id} onClick={() => onPick(todo)}>{todo.text}</button>);\n}\n';
-      const picks = {
-        'Pick.tsx': pick,
-        'Panel.tsx': "import type { Todo } from './graphql';\nimport { Pick } from './Pick';\n\nexport function Panel(props: { onPick: (todo: Todo) => void }) {\n  return <Pick onPick={props.onPick} />;\n}\n",
-        'Picks.tsx': "import { Panel } from './Panel';\n\nexport function Picks() {\n  return <Panel onPick={(todo) => alert(todo.author?.name)} />;\n}\n",
-      };
-      const picked = await save(picks);
-      expect(picked).toBe(whole());
-      expect(await save({ 'Pick.tsx': pick.replace('function Pick(', 'function PickOne(') })).toBe(picked);
-      expect(session.compiler!.check().diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1020']);
-      expect(await save({ 'Pick.tsx': pick })).toBe(picked);
-      expect(await save({ 'Pick.tsx': null, 'Panel.tsx': null, 'Picks.tsx': null })).toBe(whole());
+        // The write after an edit of one module analyses no module the dev server did not compile for it: not every module
+        // with a query (it did, to learn that none asks a query again by its key: `# asked once per ...`).
+        const analysed = () =>
+          new Set(
+            [...(session.compiler as unknown as { analyses: Map<string, unknown> }).analyses]
+              .filter(([, analysis]) => analysis)
+              .map(([path]) => relative(join(dev, 'src'), path)),
+          );
+        const sidebar = replace('Sidebar.tsx', 'showName && viewer?.name', 'showName ? viewer?.name : null');
+        const sidebarFile = join(dev, 'src', 'Sidebar.tsx');
+        writeFileSync(sidebarFile, sidebar['Sidebar.tsx']!);
+        files = { ...files, ...sidebar };
+        handOut([sidebarFile, ...session.changed([{ file: sidebarFile, event: 'update' }])]);
+        const held = analysed();
+        session.writeSnapshot();
+        expect(held.has('Sidebar.tsx')).toBe(true);
+        expect([...analysed()].filter((path) => !held.has(path))).toEqual([]);
+        expect(readFileSync(file, 'utf8')).toBe(whole());
+        expect(await save(back(sidebar))).toBe(whole());
+        // A row that asks its todo again by its key: the rows that render it say how often, also after an edit of
+        // another module, which keeps the row's operations as they were.
+        const keyed = replace(
+          'List.tsx',
+          'return <li>{todo.text}</li>;',
+          "const more = startQuery(todo);\n  return <li>{todo.text}{more.done ? ' (done)' : ''}</li>;",
+        );
+        expect(await save(keyed)).toBe(whole());
+        expect(readFileSync(file, 'utf8')).toContain('# asked once per item of todos that renders Row');
+        expect(await save(sidebar)).toBe(whole());
+        expect(await save(back(sidebar))).toBe(whole());
+        expect(await save(back(keyed))).toBe(whole());
+        expect(readFileSync(file, 'utf8')).not.toContain('# asked once per');
+        // A module with an error: nothing written, and the next write checks the whole project.
+        const before = readFileSync(file, 'utf8');
+        const broken = replace('Sidebar.tsx', 'viewer?.name', '(viewer as any).name');
+        expect(await save(broken)).toBe(before);
+        expect(session.compiler!.check().diagnostics.some((diagnostic) => diagnostic.severity === 'error')).toBe(true);
+        expect(await save(back(broken))).toBe(whole());
+        // A callback whose component an edit of another module takes away: what it reads is in no query (TACTIQL1020), which
+        // only a check of the whole project says. Nothing written then either.
+        const pick =
+          "import { startQuery, type Todo } from './graphql';\n\nexport function Pick({ onPick }: { onPick: (todo: Todo) => void }) {\n" +
+          '  return startQuery().todos({ limit: 5 }).map((todo) => <button key={todo.id} onClick={() => onPick(todo)}>{todo.text}</button>);\n}\n';
+        const picks = {
+          'Pick.tsx': pick,
+          'Panel.tsx':
+            "import type { Todo } from './graphql';\nimport { Pick } from './Pick';\n\nexport function Panel(props: { onPick: (todo: Todo) => void }) {\n  return <Pick onPick={props.onPick} />;\n}\n",
+          'Picks.tsx':
+            "import { Panel } from './Panel';\n\nexport function Picks() {\n  return <Panel onPick={(todo) => alert(todo.author?.name)} />;\n}\n",
+        };
+        const picked = await save(picks);
+        expect(picked).toBe(whole());
+        expect(await save({ 'Pick.tsx': pick.replace('function Pick(', 'function PickOne(') })).toBe(picked);
+        expect(session.compiler!.check().diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1020']);
+        expect(await save({ 'Pick.tsx': pick })).toBe(picked);
+        expect(await save({ 'Pick.tsx': null, 'Panel.tsx': null, 'Picks.tsx': null })).toBe(whole());
 
-      // While a write is under way: what holds it, what drops it, what ends it. The session's bookkeeping: one checker.
-      if (backend === 'typescript') {
-        const told: boolean[] = [];
-        /** Schedules the write, and lets it run this many steps. */
-        const begin = async (steps: number) => {
-          expect(session.scheduleSnapshot(0, (wrote) => told.push(wrote))).toBe(true);
-          const from = session.snapshotSlices;
-          while (session.snapshotSlices < from + steps) {
-            expect(session.snapshotPending).toBe(true);
+        // While a write is under way: what holds it, what drops it, what ends it. The session's bookkeeping: one checker.
+        if (backend === 'typescript') {
+          const told: boolean[] = [];
+          /** Schedules the write, and lets it run this many steps. */
+          const begin = async (steps: number) => {
+            expect(session.scheduleSnapshot(0, (wrote) => told.push(wrote))).toBe(true);
+            const from = session.snapshotSlices;
+            while (session.snapshotSlices < from + steps) {
+              expect(session.snapshotPending).toBe(true);
+              await turn();
+            }
+          };
+          const text = () => readFileSync(file, 'utf8');
+          const field = CASES.find((each) => each.name === 'field')!.edit;
+          // A request in flight (`hold`, which the Vite plugin takes from a request's arrival to its answer): no step runs.
+          const last = text();
+          edit(field);
+          await begin(3);
+          const release = session.hold();
+          const at = session.snapshotSlices;
+          for (let index = 0; index < 50; index++) await turn();
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          expect(session.snapshotSlices).toBe(at);
+          expect(text()).toBe(last);
+          release();
+          while (session.snapshotPending) await turn();
+          expect(told).toEqual([true]);
+          expect(text()).toBe(whole());
+          // An edit between two steps: the write begun before it writes nothing, and the one after it is written whole.
+          const before = text();
+          edit(back(field));
+          await begin(3);
+          const meant = whole();
+          edit(keyed);
+          const seen = new Set<string>();
+          while (session.snapshotPending) {
+            seen.add(text());
             await turn();
           }
-        };
-        const text = () => readFileSync(file, 'utf8');
-        const field = CASES.find((each) => each.name === 'field')!.edit;
-        // A request in flight (`hold`, which the Vite plugin takes from a request's arrival to its answer): no step runs.
-        const last = text();
-        edit(field);
-        await begin(3);
-        const release = session.hold();
-        const at = session.snapshotSlices;
-        for (let index = 0; index < 50; index++) await turn();
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        expect(session.snapshotSlices).toBe(at);
-        expect(text()).toBe(last);
-        release();
-        while (session.snapshotPending) await turn();
-        expect(told).toEqual([true]);
-        expect(text()).toBe(whole());
-        // An edit between two steps: the write begun before it writes nothing, and the one after it is written whole.
-        const before = text();
-        edit(back(field));
-        await begin(3);
-        const meant = whole();
-        edit(keyed);
-        const seen = new Set<string>();
-        while (session.snapshotPending) {
-          seen.add(text());
-          await turn();
+          const after = text();
+          expect(after).toBe(whole());
+          expect(new Set([before, meant, after]).size).toBe(3);
+          expect([...seen].filter((each) => each !== before)).toEqual([]);
+          expect(told).toEqual([true, true]);
+          // A process that ends (`flushSnapshot`): the steps left are run at once.
+          edit(back(keyed));
+          await begin(3);
+          session.flushSnapshot();
+          expect(session.snapshotPending).toBe(false);
+          expect(told).toEqual([true, true, true]);
+          expect(text()).toBe(whole());
+          // A session closed mid-write: the file as it was, nothing told.
+          const kept = text();
+          edit(field);
+          await begin(3);
+          session.close();
+          for (let index = 0; index < 20; index++) await turn();
+          expect(session.snapshotPending).toBe(false);
+          expect(text()).toBe(kept);
+          expect(told).toEqual([true, true, true]);
         }
-        const after = text();
-        expect(after).toBe(whole());
-        expect(new Set([before, meant, after]).size).toBe(3);
-        expect([...seen].filter((each) => each !== before)).toEqual([]);
-        expect(told).toEqual([true, true]);
-        // A process that ends (`flushSnapshot`): the steps left are run at once.
-        edit(back(keyed));
-        await begin(3);
-        session.flushSnapshot();
-        expect(session.snapshotPending).toBe(false);
-        expect(told).toEqual([true, true, true]);
-        expect(text()).toBe(whole());
-        // A session closed mid-write: the file as it was, nothing told.
-        const kept = text();
-        edit(field);
-        await begin(3);
+      } finally {
         session.close();
-        for (let index = 0; index < 20; index++) await turn();
-        expect(session.snapshotPending).toBe(false);
-        expect(text()).toBe(kept);
-        expect(told).toEqual([true, true, true]);
+        rmSync(dev, { recursive: true, force: true });
       }
-    } finally {
-      session.close();
-      rmSync(dev, { recursive: true, force: true });
-    }
-    // A dev session saving the snapshot after each edit: 4.3 s user + sys CPU alone on typescript, 3.3 on tsrs (Dec 21).
-  }, compileLimit(5));
+      // A dev session saving the snapshot after each edit: 4.3 s user + sys CPU alone on typescript, 3.3 on tsrs (Dec 21).
+    },
+    compileLimit(5),
+  );
 
-  it('is the same whatever order the operations come in, and after a rebuild', async () => {
-    const result = compiler.check();
-    const text = renderSnapshot(snapshotOf(compiler, result.operations));
-    expect(renderSnapshot(snapshotOf(compiler, [...result.operations].reverse()))).toBe(text);
-    const again = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', mutationResults: 'shared', backend }));
-    try {
-      expect(renderSnapshot(snapshotOf(again, again.check().operations))).toBe(text);
-    } finally {
-      again.close();
-    }
-  }, compileLimit(1));
+  it(
+    'is the same whatever order the operations come in, and after a rebuild',
+    async () => {
+      const result = compiler.check();
+      const text = renderSnapshot(snapshotOf(compiler, result.operations));
+      expect(renderSnapshot(snapshotOf(compiler, [...result.operations].reverse()))).toBe(text);
+      const again = await Compiler.create(
+        resolveConfig({ root, schema: 'schema.graphql', mutationResults: 'shared', backend }),
+      );
+      try {
+        expect(renderSnapshot(snapshotOf(again, again.check().operations))).toBe(text);
+      } finally {
+        again.close();
+      }
+    },
+    compileLimit(1),
+  );
 
   it('writes no description on a variable definition into a document (printInline leaves one out)', () => {
     const operations = compiler.check().operations;
     expect(operations.some((operation) => operation.document.includes('$'))).toBe(true);
     for (const operation of operations) {
       for (const definition of parse(operation.document).definitions) {
-        if (definition.kind === 'OperationDefinition') expect(definition.variableDefinitions?.filter((each) => each.description) ?? []).toEqual([]);
+        if (definition.kind === 'OperationDefinition')
+          expect(definition.variableDefinitions?.filter((each) => each.description) ?? []).toEqual([]);
       }
     }
   });
 
   it('leaves out the operations only tests start, as the manifest does', () => {
-    const snapshot = project({ 'List.test.tsx': "import { startQuery } from './graphql';\nexport function Probe() {\n  return startQuery().todos({ limit: 3 }).map((todo) => todo.done);\n}\n" });
+    const snapshot = project({
+      'List.test.tsx':
+        "import { startQuery } from './graphql';\nexport function Probe() {\n  return startQuery().todos({ limit: 3 }).map((todo) => todo.done);\n}\n",
+    });
     expect(compiler.check().operations.some((operation) => operation.test)).toBe(true);
     expect(snapshot.operations.map((operation) => operation.at).filter((at) => at.includes('.test.'))).toEqual([]);
   });
 
   it('writes nothing it cannot read back: every output file was made', () => {
-    for (const each of [...CASES, ...REVERSED]) for (const format of ['txt', 'md', 'json']) expect(existsSync(join(outputs, `${each.name}.${format}`))).toBe(true);
+    for (const each of [...CASES, ...REVERSED])
+      for (const format of ['txt', 'md', 'json'])
+        expect(existsSync(join(outputs, `${each.name}.${format}`))).toBe(true);
   });
 });
 
@@ -815,7 +1006,9 @@ describe("a mutation call's patch in the snapshot", () => {
   const optimistic = join(here, 'fixtures', 'optimistic');
   let compiler: Compiler;
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root: optimistic, schema: 'schema.graphql', mutationResults: 'shared', backend: 'typescript' }));
+    compiler = await Compiler.create(
+      resolveConfig({ root: optimistic, schema: 'schema.graphql', mutationResults: 'shared', backend: 'typescript' }),
+    );
   }, compileLimit(1));
   afterAll(() => compiler?.close());
 
@@ -823,14 +1016,18 @@ describe("a mutation call's patch in the snapshot", () => {
     const snapshot = snapshotOf(compiler, compiler.check().operations);
     const after = (name: string) => snapshot.operations.find((operation) => operation.name === name)!.after;
     // Todo.done is not in the result: ChoicesQuery is asked again for its list whatever the result carries.
-    expect(after('PatchOption_updateTodoMutation2')).toEqual(expect.arrayContaining([
-      // A User is in the result only where its data has one (QA9 #10).
-      'ChoicesQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Query, Todo; patch writes Todo.done',
-      'PatchOptionQuery: asked again: list of Todo; patch writes Query.openCount',
-    ]));
+    expect(after('PatchOption_updateTodoMutation2')).toEqual(
+      expect.arrayContaining([
+        // A User is in the result only where its data has one (QA9 #10).
+        'ChoicesQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Query, Todo; patch writes Todo.done',
+        'PatchOptionQuery: asked again: list of Todo; patch writes Query.openCount',
+      ]),
+    );
     // A field no query reads asks nothing again.
     expect(after('PatchOption_clearCompletedMutation').join('\n')).not.toContain('patch writes');
-    expect(renderSnapshot(snapshot)).toContain('# after this mutation: PatchOptionQuery: asked again: list of Todo; patch writes Query.openCount\n');
+    expect(renderSnapshot(snapshot)).toContain(
+      '# after this mutation: PatchOptionQuery: asked again: list of Todo; patch writes Query.openCount\n',
+    );
   });
 });
 
@@ -886,7 +1083,8 @@ query SearchPage_feedPagesQuery($deferredTerm: String, $filter: SearchInput = {
   }
 }
 `;
-  const INPUT = '{ term: $deferredTerm, note: "a block string\\nwith \\"quotes\\" and a ( bracket", groupByProduct: true, take: 12, skip: $skip }';
+  const INPUT =
+    '{ term: $deferredTerm, note: "a block string\\nwith \\"quotes\\" and a ( bracket", groupByProduct: true, take: 12, skip: $skip }';
   const ONE_LINE = `# CheckoutPage_setOrderShippingAddressMutation · mutation · src/pages/CheckoutPage.tsx › CheckoutPage · id d2057fd8b762
 mutation CheckoutPage_setOrderShippingAddressMutation($fullName: String) {
   setOrderShippingAddress(input: { fullName: $fullName, streetLine1: "1 Test Street", city: "Ghent", postalCode: "9000", countryCode: "BE" }) {
@@ -927,9 +1125,16 @@ query SearchPage_feedPagesQuery($deferredTerm: String, $filter: SearchInput = { 
     expect(diffSnapshots(snapshot, snapshot).operations).toEqual([]);
   });
 
-  it("a value changed inside a long argument: the field once, with its old and new arguments", () => {
-    const diff = diffSnapshots(parseSnapshot(WRAPPED), parseSnapshot(ONE_LINE.replace('city: "Ghent"', 'city: "Antwerp"')));
-    expect(formatDiff(diff, BASE).split('\n').filter((line) => line.startsWith('  '))).toEqual([
+  it('a value changed inside a long argument: the field once, with its old and new arguments', () => {
+    const diff = diffSnapshots(
+      parseSnapshot(WRAPPED),
+      parseSnapshot(ONE_LINE.replace('city: "Ghent"', 'city: "Antwerp"')),
+    );
+    expect(
+      formatDiff(diff, BASE)
+        .split('\n')
+        .filter((line) => line.startsWith('  ')),
+    ).toEqual([
       '  ~ setOrderShippingAddress(input: { fullName: $fullName, streetLine1: "1 Test Street", city: "Ghent", postalCode: "9000", countryCode: "BE" }) → ' +
         'setOrderShippingAddress(input: { fullName: $fullName, streetLine1: "1 Test Street", city: "Antwerp", postalCode: "9000", countryCode: "BE" })',
     ]);
@@ -938,40 +1143,58 @@ query SearchPage_feedPagesQuery($deferredTerm: String, $filter: SearchInput = { 
   it.each([
     ['an object', 'f(a: { b: 1, c: $x })'],
     ['an empty object and list', 'f(a: {}, b: [])'],
-    ['a list of objects', `f(a: [${Array.from({ length: 6 }, (_, index) => `{ id: "item-${index}", deep: { list: [1, 2, 3] } }`).join(', ')}])`],
+    [
+      'a list of objects',
+      `f(a: [${Array.from({ length: 6 }, (_, index) => `{ id: "item-${index}", deep: { list: [1, 2, 3] } }`).join(', ')}])`,
+    ],
     ['a nested object', `f(a: { b: { c: { d: ${JSON.stringify('x'.repeat(90))} } } })`],
     ['a string with escapes', `f(a: ${JSON.stringify('a "quoted" \\ back\tslash\nand a line'.repeat(4))})`],
     ['a block string', 'f(a: """\n  two\n  lines\n""")'],
-    ['a directive beside long arguments', `f(a: { b: ${JSON.stringify('y'.repeat(100))} }) @include(if: $x) @custom(v: { w: ${JSON.stringify('z'.repeat(90))} })`],
+    [
+      'a directive beside long arguments',
+      `f(a: { b: ${JSON.stringify('y'.repeat(100))} }) @include(if: $x) @custom(v: { w: ${JSON.stringify('z'.repeat(90))} })`,
+    ],
   ])('printInline puts %s on one line, as graphql-js prints what fits', (_name, source) => {
-    const field = (parse(`{ ${source} }`).definitions[0] as OperationDefinitionNode).selectionSet.selections[0] as FieldNode;
+    const field = (parse(`{ ${source} }`).definitions[0] as OperationDefinitionNode).selectionSet
+      .selections[0] as FieldNode;
     const inline = [...field.arguments!.map(printInline), ...(field.directives ?? []).map(printInline)];
     for (const text of inline) expect(text).not.toContain('\n');
     // Parsed again, the same values; what graphql-js prints on one line is printed the same.
-    const again = (parse(`{ f(${field.arguments!.map(printInline).join(', ')}) }`).definitions[0] as OperationDefinitionNode).selectionSet.selections[0] as FieldNode;
-    expect(again.arguments!.map((argument) => valueFromASTUntyped(argument.value))).toEqual(field.arguments!.map((argument) => valueFromASTUntyped(argument.value)));
+    const again = (
+      parse(`{ f(${field.arguments!.map(printInline).join(', ')}) }`).definitions[0] as OperationDefinitionNode
+    ).selectionSet.selections[0] as FieldNode;
+    expect(again.arguments!.map((argument) => valueFromASTUntyped(argument.value))).toEqual(
+      field.arguments!.map((argument) => valueFromASTUntyped(argument.value)),
+    );
     for (const [index, argument] of field.arguments!.entries()) {
       if (!print(argument).includes('\n')) expect(inline[index]).toBe(print(argument));
     }
   });
 
   it('a variable definition with a long default value on one line', () => {
-    const operation = parse(`query Q($a: [TodoFilter!] = [${Array.from({ length: 5 }, () => '{ done: true, authorIds: ["someone-with-a-long-id"] }').join(', ')}] @deprecated) { f }`).definitions[0] as OperationDefinitionNode;
+    const operation = parse(
+      `query Q($a: [TodoFilter!] = [${Array.from({ length: 5 }, () => '{ done: true, authorIds: ["someone-with-a-long-id"] }').join(', ')}] @deprecated) { f }`,
+    ).definitions[0] as OperationDefinitionNode;
     const text = printInline(operation.variableDefinitions![0]!);
     expect(print(operation.variableDefinitions![0]!)).toContain('\n');
-    expect(text).toBe(`$a: [TodoFilter!] = [${Array.from({ length: 5 }, () => '{ done: true, authorIds: ["someone-with-a-long-id"] }').join(', ')}] @deprecated`);
+    expect(text).toBe(
+      `$a: [TodoFilter!] = [${Array.from({ length: 5 }, () => '{ done: true, authorIds: ["someone-with-a-long-id"] }').join(', ')}] @deprecated`,
+    );
   });
 
   // The committed snapshots of the examples: each reads back as the file it is, and diffs empty against itself.
   const examples = join(here, '..', '..', '..', 'examples');
-  it.each(readdirSync(examples).filter((name) => existsSync(join(examples, name, 'tactiql.operations.graphql'))))("the %s example's snapshot reads back as written", (name) => {
-    const text = readFileSync(join(examples, name, 'tactiql.operations.graphql'), 'utf8');
-    const snapshot = parseSnapshot(text);
-    expect(snapshot.operations.length).toBeGreaterThan(0);
-    expect(renderSnapshot(snapshot)).toBe(text);
-    expect(parseSnapshot(renderSnapshot(snapshot))).toEqual(snapshot);
-    expect(diffSnapshots(snapshot, snapshot).operations).toEqual([]);
-  });
+  it.each(readdirSync(examples).filter((name) => existsSync(join(examples, name, 'tactiql.operations.graphql'))))(
+    "the %s example's snapshot reads back as written",
+    (name) => {
+      const text = readFileSync(join(examples, name, 'tactiql.operations.graphql'), 'utf8');
+      const snapshot = parseSnapshot(text);
+      expect(snapshot.operations.length).toBeGreaterThan(0);
+      expect(renderSnapshot(snapshot)).toBe(text);
+      expect(parseSnapshot(renderSnapshot(snapshot))).toEqual(snapshot);
+      expect(diffSnapshots(snapshot, snapshot).operations).toEqual([]);
+    },
+  );
 });
 
 describe('what a string argument holds', () => {
@@ -991,14 +1214,30 @@ query Q($s: String = ${quoted}) {
 }
 `;
   /** The list's string changed, in its line and in the labels that name it. */
-  const changed = (to: string) => TEXT.replace(`search(text: ${quoted}) @custom`, `search(text: ${JSON.stringify(to)}) @custom`).replaceAll(`per item of search(text: ${quoted})`, `per item of search(text: ${JSON.stringify(to)})`);
+  const changed = (to: string) =>
+    TEXT.replace(`search(text: ${quoted}) @custom`, `search(text: ${JSON.stringify(to)}) @custom`).replaceAll(
+      `per item of search(text: ${quoted})`,
+      `per item of search(text: ${JSON.stringify(to)})`,
+    );
 
   it('reads each field, its notes and the signature whatever its strings hold, and a `#@` line cut mid-bracket before a field', () => {
     const [operation] = parseSnapshot(TEXT).operations;
     expect(operation!.signature).toBe(`query Q($s: String = ${quoted})`);
     expect(operation!.fields).toEqual([
-      { text: `search(text: ${quoted}) @custom(v: ${quoted})`, depth: 1, open: true, notes: ['list'], provenance: 'read at src/Q.tsx › Q `query.search({ text: (`' },
-      { text: 'comments', depth: 2, open: true, notes: ['list', `per item of search(text: ${quoted})`], provenance: 'read at src/Q.tsx › Q' },
+      {
+        text: `search(text: ${quoted}) @custom(v: ${quoted})`,
+        depth: 1,
+        open: true,
+        notes: ['list'],
+        provenance: 'read at src/Q.tsx › Q `query.search({ text: (`',
+      },
+      {
+        text: 'comments',
+        depth: 2,
+        open: true,
+        notes: ['list', `per item of search(text: ${quoted})`],
+        provenance: 'read at src/Q.tsx › Q',
+      },
       { text: 'body', depth: 3, open: false, notes: [`per item of search(text: ${quoted}) › comments`] },
       { text: `other: todo(id: ${quoted}) @include(if: $s)`, depth: 1, open: false, notes: [] },
     ]);
@@ -1014,23 +1253,29 @@ query Q($s: String = ${quoted}) {
   it('a string changed: the field once, its directives and lists read outside the string', () => {
     const after = parseSnapshot(changed(`${ODD}!`));
     const diff = diffSnapshots(parseSnapshot(TEXT), after);
-    expect(formatDiff(diff, BASE).split('\n').filter((line) => line.startsWith('  '))).toEqual([
-      `  ~ search(text: ${quoted}) → search(text: ${JSON.stringify(`${ODD}!`)})`,
-    ]);
+    expect(
+      formatDiff(diff, BASE)
+        .split('\n')
+        .filter((line) => line.startsWith('  ')),
+    ).toEqual([`  ~ search(text: ${quoted}) → search(text: ${JSON.stringify(`${ODD}!`)})`]);
     // A field added under the list: per item of the list as written, its string whole.
-    const added = parseSnapshot(TEXT.replace('      body  #', `      id  # per item of search(text: ${quoted}) › comments\n      body  #`));
+    const added = parseSnapshot(
+      TEXT.replace('      body  #', `      id  # per item of search(text: ${quoted}) › comments\n      body  #`),
+    );
     const [change] = diffSnapshots(parseSnapshot(TEXT), added).operations[0]!.changes;
     expect(change).toMatchObject({ field: 'id', perItemOf: [`search(text: ${quoted})`, 'comments'] });
   });
 
   it('printInline writes such a string as GraphQL reads it back', () => {
-    const field = (parse(`{ f(a: ${quoted}) @d(v: ${quoted}) }`).definitions[0] as OperationDefinitionNode).selectionSet.selections[0] as FieldNode;
+    const field = (parse(`{ f(a: ${quoted}) @d(v: ${quoted}) }`).definitions[0] as OperationDefinitionNode).selectionSet
+      .selections[0] as FieldNode;
     expect(printInline(field.arguments![0]!)).toBe(`a: ${quoted}`);
     expect(printInline(field.directives![0]!)).toBe(`@d(v: ${quoted})`);
   });
 
   it('a variable definition is written without a description', () => {
-    const operation = parse('query Q("""what it is for""" $a: Int = 1) { f }').definitions[0] as OperationDefinitionNode;
+    const operation = parse('query Q("""what it is for""" $a: Int = 1) { f }')
+      .definitions[0] as OperationDefinitionNode;
     expect(printInline(operation.variableDefinitions![0]!)).toBe('$a: Int = 1');
   });
 });
@@ -1042,64 +1287,84 @@ query Q($s: String = ${quoted}) {
 // is the one its app modules make: emptying its test modules (whatever they read) changes no id.
 describe("every example's committed snapshot", () => {
   const examples = join(here, '..', '..', '..', 'examples');
-  it.each(readdirSync(examples).filter((name) => existsSync(join(examples, name, 'tactiql.operations.graphql'))))('is current in the %s example, also written a step at a time, and its manifest the same without its test modules', async (name) => {
-    const compiler = await Compiler.create({ ...(await loadConfig(join(examples, name))), backend: 'typescript' });
-    try {
-      // As a dev server writes it, first: a step at a time, other modules analysed between the steps as its requests
-      // would have them (last first), the file committed all the same.
-      const others = [...compiler.sourceFiles()];
-      const tracker = new SnapshotTracker(compiler);
-      const steps = (function* () {
-        return yield* tracker.resetSteps(yield* compiler.checkSteps());
-      })();
-      let stepped;
-      for (let index = 0; ; index++) {
-        const step = steps.next();
-        if (step.done) {
-          stepped = step.value;
-          break;
+  it.each(readdirSync(examples).filter((name) => existsSync(join(examples, name, 'tactiql.operations.graphql'))))(
+    'is current in the %s example, also written a step at a time, and its manifest the same without its test modules',
+    async (name) => {
+      const compiler = await Compiler.create({ ...(await loadConfig(join(examples, name))), backend: 'typescript' });
+      try {
+        // As a dev server writes it, first: a step at a time, other modules analysed between the steps as its requests
+        // would have them (last first), the file committed all the same.
+        const others = [...compiler.sourceFiles()];
+        const tracker = new SnapshotTracker(compiler);
+        const steps = (function* () {
+          return yield* tracker.resetSteps(yield* compiler.checkSteps());
+        })();
+        let stepped;
+        for (let index = 0; ; index++) {
+          const step = steps.next();
+          if (step.done) {
+            stepped = step.value;
+            break;
+          }
+          if (index % 3 === 0 && others.length) compiler.analyze(others.pop()!);
         }
-        if (index % 3 === 0 && others.length) compiler.analyze(others.pop()!);
+        expect(renderSnapshot(stepped!), `examples/${name}/tactiql.operations.graphql, written a step at a time`).toBe(
+          readFileSync(join(examples, name, 'tactiql.operations.graphql'), 'utf8'),
+        );
+        const result = compiler.check();
+        expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
+        const state = snapshotState(compiler, result.operations)!;
+        expect(state.current, `examples/${name}/tactiql.operations.graphql is stale: run tactiql codegen there`).toBe(
+          state.text,
+        );
+        expect(result.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1320')).toEqual([]);
+        const tests = compiler.sourceFiles().filter((file) => compiler.testOnly(file));
+        compiler.update({ overlay: Object.fromEntries(tests.map((file) => [file, 'export {};\n'])) });
+        expect(compiler.check().manifest).toEqual(result.manifest);
+      } finally {
+        compiler.close();
       }
-      expect(renderSnapshot(stepped!), `examples/${name}/tactiql.operations.graphql, written a step at a time`).toBe(readFileSync(join(examples, name, 'tactiql.operations.graphql'), 'utf8'));
-      const result = compiler.check();
-      expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
-      const state = snapshotState(compiler, result.operations)!;
-      expect(state.current, `examples/${name}/tactiql.operations.graphql is stale: run tactiql codegen there`).toBe(state.text);
-      expect(result.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1320')).toEqual([]);
-      const tests = compiler.sourceFiles().filter((file) => compiler.testOnly(file));
-      compiler.update({ overlay: Object.fromEntries(tests.map((file) => [file, 'export {};\n'])) });
-      expect(compiler.check().manifest).toEqual(result.manifest);
-    } finally {
-      compiler.close();
-    }
-    // A cold check of the example and one without its test modules: up to 9.0 s user + sys CPU alone for next, 3.4 for todos (Dec 21).
-  }, compileLimit(10));
+      // A cold check of the example and one without its test modules: up to 9.0 s user + sys CPU alone for next, 3.4 for todos (Dec 21).
+    },
+    compileLimit(10),
+  );
 });
 
 describe('the bound of a list, in the snapshot and in tactiql diff', () => {
   const header = '# ListQuery · query · src/List.tsx › List · id 000000000000';
   /** A one-operation snapshot of todos with comments under them, written as the file is. */
-  const file = (todos: string, comments: string, todosNote: string, commentsNote: string, product: string) => parseSnapshot([
-    header,
-    'query ListQuery {',
-    `  ${todos} {  # list · ${todosNote}`,
-    `    ${comments} {  # list · ${commentsNote} · per item of ${todos}${product}`,
-    `      body  # per item of ${todos} › ${comments}${product}`,
-    '    }',
-    `    id  # per item of ${todos} · key`,
-    '  }',
-    '}',
-    '',
-  ].join('\n'));
-  const headlines = (before: Snapshot, after: Snapshot) => formatDiff(diffSnapshots(before, after), BASE).split('\n').filter((line) => line.startsWith('  ~ '));
+  const file = (todos: string, comments: string, todosNote: string, commentsNote: string, product: string) =>
+    parseSnapshot(
+      [
+        header,
+        'query ListQuery {',
+        `  ${todos} {  # list · ${todosNote}`,
+        `    ${comments} {  # list · ${commentsNote} · per item of ${todos}${product}`,
+        `      body  # per item of ${todos} › ${comments}${product}`,
+        '    }',
+        `    id  # per item of ${todos} · key`,
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+    );
+  const headlines = (before: Snapshot, after: Snapshot) =>
+    formatDiff(diffSnapshots(before, after), BASE)
+      .split('\n')
+      .filter((line) => line.startsWith('  ~ '));
 
   it('says a changed limit as a change of cost: up to, and at most for the lists under it', () => {
     const fifty = file('todos(limit: 50)', 'comments(first: 5)', 'up to 50', 'up to 5', ' · at most 250');
     const more = file('todos(limit: 500)', 'comments(first: 5)', 'up to 500', 'up to 5', ' · at most 2500');
-    expect(headlines(fifty, more)).toEqual(['  ~ todos(limit: 50) → todos(limit: 500)   up to 50 → 500 · at most 250 → 2500']);
-    expect(headlines(fifty, file('todos', 'comments(first: 5)', 'unbounded', 'up to 5', ''))).toEqual(['  ~ todos(limit: 50) → todos   up to 50 → unbounded']);
-    expect(headlines(fifty, file('todos(limit: $limit)', 'comments(first: 5)', 'up to $limit', 'up to 5', ''))).toEqual(['  ~ todos(limit: 50) → todos(limit: $limit)   up to 50 → up to $limit']);
+    expect(headlines(fifty, more)).toEqual([
+      '  ~ todos(limit: 50) → todos(limit: 500)   up to 50 → 500 · at most 250 → 2500',
+    ]);
+    expect(headlines(fifty, file('todos', 'comments(first: 5)', 'unbounded', 'up to 5', ''))).toEqual([
+      '  ~ todos(limit: 50) → todos   up to 50 → unbounded',
+    ]);
+    expect(headlines(fifty, file('todos(limit: $limit)', 'comments(first: 5)', 'up to $limit', 'up to 5', ''))).toEqual(
+      ['  ~ todos(limit: 50) → todos(limit: $limit)   up to 50 → up to $limit'],
+    );
     // The guide says it in these words.
     const guide = readFileSync(join(here, '..', '..', '..', 'docs', 'guide', 'costs.md'), 'utf8').replace(/\s+/g, ' ');
     expect(guide).toContain(`\`${headlines(fifty, more)[0]!.slice(2).replace(/\s+/g, ' ')}\``);
@@ -1108,7 +1373,9 @@ describe('the bound of a list, in the snapshot and in tactiql diff', () => {
   it("shows the guide's lines of the todos example's snapshot as they are there", () => {
     const guide = readFileSync(join(here, '..', '..', '..', 'docs', 'guide', 'costs.md'), 'utf8');
     const block = /From the todos example's snapshot:\n\n```text\n([\s\S]*?)```/.exec(guide)![1]!.trimEnd().split('\n');
-    const lines = readFileSync(join(here, '..', '..', '..', 'examples', 'todos', 'tactiql.operations.graphql'), 'utf8').split('\n').map((line) => line.trim());
+    const lines = readFileSync(join(here, '..', '..', '..', 'examples', 'todos', 'tactiql.operations.graphql'), 'utf8')
+      .split('\n')
+      .map((line) => line.trim());
     expect(block.length).toBeGreaterThan(2);
     for (const line of block) expect(lines, line).toContain(line);
     expect(block.join('\n')).toMatch(/unbounded[\s\S]*up to \$limit/);
@@ -1128,7 +1395,13 @@ describe('the words of a null link on Graphcache', () => {
     const root = realpathSync(mkdtempSync(join(scratch, 'null-links-')));
     roots.push(root);
     cpSync(join(here, 'fixtures', 'null-links'), root, { recursive: true });
-    const config = resolveConfig({ root, schema: 'schema.graphql', mutationResults: 'shared', backend: 'typescript', graphcache: true });
+    const config = resolveConfig({
+      root,
+      schema: 'schema.graphql',
+      mutationResults: 'shared',
+      backend: 'typescript',
+      graphcache: true,
+    });
     writeSchemaModule(config);
     const compiler = await Compiler.create(config);
     try {
@@ -1138,15 +1411,19 @@ describe('the words of a null link on Graphcache', () => {
     }
   };
 
-  it('change the file once and cost nothing tactiql diff tells', async () => {
-    const text = await compiled();
-    expect(await compiled()).toBe(text);
-    const previous = text.replace(/when it shows no (\w+) (?:at|in) [^:]+:/g, 'when it holds no $1:');
-    // Each of the eight queries, after the two calls that ask for a null place (`add`, and `cancelSaying`; `cancel` removes the order).
-    expect(text.split('\n').filter((line, at) => line !== previous.split('\n')[at])).toHaveLength(16);
-    expect(diffSnapshots(parseSnapshot(previous), parseSnapshot(text)).operations).toEqual([]);
-    expect(diffSnapshots(parseSnapshot(text), parseSnapshot(text)).operations).toEqual([]);
-  }, compileLimit(5));
+  it(
+    'change the file once and cost nothing tactiql diff tells',
+    async () => {
+      const text = await compiled();
+      expect(await compiled()).toBe(text);
+      const previous = text.replace(/when it shows no (\w+) (?:at|in) [^:]+:/g, 'when it holds no $1:');
+      // Each of the eight queries, after the two calls that ask for a null place (`add`, and `cancelSaying`; `cancel` removes the order).
+      expect(text.split('\n').filter((line, at) => line !== previous.split('\n')[at])).toHaveLength(16);
+      expect(diffSnapshots(parseSnapshot(previous), parseSnapshot(text)).operations).toEqual([]);
+      expect(diffSnapshots(parseSnapshot(text), parseSnapshot(text)).operations).toEqual([]);
+    },
+    compileLimit(5),
+  );
 });
 
 // A call that removes an object (`remove`): the object belongs in no list or link, so an empty one
@@ -1157,25 +1434,42 @@ describe('a call that removes an object, on Graphcache', () => {
     if (root) rmSync(root, { recursive: true, force: true });
   });
 
-  it("lists the removed object's ask, not an empty list of its type", async () => {
-    mkdirSync(scratch, { recursive: true });
-    root = realpathSync(mkdtempSync(join(scratch, 'removes-')));
-    cpSync(join(here, 'fixtures', 'patch-print'), root, { recursive: true });
-    const config = resolveConfig({ root, schema: 'schema.graphql', mutationResults: 'shared', backend: 'typescript', graphcache: true });
-    writeSchemaModule(config);
-    const compiler = await Compiler.create(config);
-    try {
-      const text = renderSnapshot(snapshotOf(compiler, compiler.check().operations));
-      const after = (call: string) => {
-        const block = text.slice(text.indexOf(`# calls_${call}_`));
-        return block.slice(0, block.indexOf('\n\n')).split('\n').find((line) => line.startsWith('# after this mutation: TicketsQuery:'));
-      };
-      // deleteTicket with `remove`: the removed ticket's own ask alone.
-      expect(after('besideRemove')).toBe('# after this mutation: TicketsQuery: asked again: when it holds the ticket the call removes: Ticket removed');
-      // A call that returns a ticket it does not remove: the empty list is asked.
-      expect(after('besideOptimistic')).toBe('# after this mutation: TicketsQuery: asked again: when it holds no Ticket: list of Ticket');
-    } finally {
-      compiler.close();
-    }
-  }, compileLimit(3));
+  it(
+    "lists the removed object's ask, not an empty list of its type",
+    async () => {
+      mkdirSync(scratch, { recursive: true });
+      root = realpathSync(mkdtempSync(join(scratch, 'removes-')));
+      cpSync(join(here, 'fixtures', 'patch-print'), root, { recursive: true });
+      const config = resolveConfig({
+        root,
+        schema: 'schema.graphql',
+        mutationResults: 'shared',
+        backend: 'typescript',
+        graphcache: true,
+      });
+      writeSchemaModule(config);
+      const compiler = await Compiler.create(config);
+      try {
+        const text = renderSnapshot(snapshotOf(compiler, compiler.check().operations));
+        const after = (call: string) => {
+          const block = text.slice(text.indexOf(`# calls_${call}_`));
+          return block
+            .slice(0, block.indexOf('\n\n'))
+            .split('\n')
+            .find((line) => line.startsWith('# after this mutation: TicketsQuery:'));
+        };
+        // deleteTicket with `remove`: the removed ticket's own ask alone.
+        expect(after('besideRemove')).toBe(
+          '# after this mutation: TicketsQuery: asked again: when it holds the ticket the call removes: Ticket removed',
+        );
+        // A call that returns a ticket it does not remove: the empty list is asked.
+        expect(after('besideOptimistic')).toBe(
+          '# after this mutation: TicketsQuery: asked again: when it holds no Ticket: list of Ticket',
+        );
+      } finally {
+        compiler.close();
+      }
+    },
+    compileLimit(3),
+  );
 });

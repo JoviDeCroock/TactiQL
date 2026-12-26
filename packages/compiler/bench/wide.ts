@@ -22,9 +22,17 @@ const generated = positionals[0] === undefined;
 const root = generated ? mkdtempSync(join(tmpdir(), 'tactiql-wide-')) : resolve(positionals[0]!);
 try {
   if (generated) generate(root, Number(values.features));
-  const configured = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config.js', 'tactiql.config.mjs', 'tactiql.config.json'].some((name) => existsSync(join(root, name)));
+  const configured = [
+    'tactiql.config.ts',
+    'tactiql.config.mts',
+    'tactiql.config.js',
+    'tactiql.config.mjs',
+    'tactiql.config.json',
+  ].some((name) => existsSync(join(root, name)));
   const backend = values.backend as BackendName | undefined;
-  const session = new BuildSession(configured ? {} : { config: { root, schema: 'schema.graphql', ...(backend ? { backend } : {}) } });
+  const session = new BuildSession(
+    configured ? {} : { config: { root, schema: 'schema.graphql', ...(backend ? { backend } : {}) } },
+  );
   await session.start(root, { serve: true, production: false });
   try {
     const compiler = session.compiler!;
@@ -37,10 +45,13 @@ try {
       if (!result) continue;
       modules++;
       if (result.depends.anything) anything.push(relative(root, file));
-      else if (result.operations.some((operation) => compiler.readsSharedFields(operation))) shared.push(relative(root, file));
+      else if (result.operations.some((operation) => compiler.readsSharedFields(operation)))
+        shared.push(relative(root, file));
       if (result.depends.names.length) named++;
     }
-    console.log(`${generated ? `the bench app (${values.features} features)` : relative(process.cwd(), root) || '.'}: ${modules} modules, ${anything.length} depend on anything, ${shared.length} on the shared fields of a type, ${named} looked up members by name`);
+    console.log(
+      `${generated ? `the bench app (${values.features} features)` : relative(process.cwd(), root) || '.'}: ${modules} modules, ${anything.length} depend on anything, ${shared.length} on the shared fields of a type, ${named} looked up members by name`,
+    );
     for (const file of anything) console.log(`  anything: ${file}`);
   } finally {
     session.close();

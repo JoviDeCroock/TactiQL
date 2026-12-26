@@ -11,7 +11,17 @@ import { holdFailures } from '../../src/bindings.ts';
 import type { OperationArtifact, Pages, PreviousPages } from '../../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../../src/pages.ts';
 import { forwardView, unmirrored } from '../mirror.ts';
-import { artifact, type Bindings, createServer, feedQuery, listQuery, mirror, type Todo, todosQuery, type View } from '../scenarios.ts';
+import {
+  artifact,
+  type Bindings,
+  createServer,
+  feedQuery,
+  listQuery,
+  mirror,
+  type Todo,
+  todosQuery,
+  type View,
+} from '../scenarios.ts';
 import { feedLifecycle } from './feed-lifecycle.ts';
 import { feeds } from './feeds.ts';
 import { firstLoads } from './first-loads.ts';
@@ -25,7 +35,10 @@ import { queries } from './queries.ts';
 const FEED_TEST = /\b(?:Feed|PolicyFeed|List|PricedList|startPages)\b/;
 
 /** `startQuery().todos({ limit })` reading `text` and `price({ currency: 'EUR' })`: a query a warm cache has only in part. */
-const pricesQuery = artifact('PricesQuery', 'query PricesQuery($limit: Int) { todos(limit: $limit) { __typename id text price(currency: "EUR") } }');
+const pricesQuery = artifact(
+  'PricesQuery',
+  'query PricesQuery($limit: Int) { todos(limit: $limit) { __typename id text price(currency: "EUR") } }',
+);
 
 interface Connection {
   edges: { cursor: string; node: Todo }[];
@@ -55,26 +68,49 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'pr
 /** The components, what they handed out and the helpers the parts share, with the hook that unmounts the view after each test. */
 function createScenariosSuite(view: View, bindings: Bindings, through: 'calls' | 'previous' = 'calls') {
   const { h, Suspense, Boundary } = view;
-  const it = (through === 'calls'
-    ? vitestIt
-    : (name: string, fn: () => unknown, timeout?: number) => {
-        if (FEED_TEST.test(String(fn))) vitestIt(`${name} (a { previous } feed)`, fn as () => Promise<void>, timeout);
-      }) as typeof vitestIt;
-  const describe = (through === 'calls'
-    ? vitestDescribe
-    : (name: string, fn: () => void) => {
-        if (FEED_TEST.test(String(fn))) vitestDescribe(name, fn);
-      }) as typeof vitestDescribe;
-  const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object, options?: object) => { todos: Todo[] };
+  const it = (
+    through === 'calls'
+      ? vitestIt
+      : (name: string, fn: () => unknown, timeout?: number) => {
+          if (FEED_TEST.test(String(fn))) vitestIt(`${name} (a { previous } feed)`, fn as () => Promise<void>, timeout);
+        }
+  ) as typeof vitestIt;
+  const describe = (
+    through === 'calls'
+      ? vitestDescribe
+      : (name: string, fn: () => void) => {
+          if (FEED_TEST.test(String(fn))) vitestDescribe(name, fn);
+        }
+  ) as typeof vitestDescribe;
+  const startQuery = bindings.startQuery as (
+    artifact: OperationArtifact,
+    variables?: object,
+    options?: object,
+  ) => { todos: Todo[] };
   const call = bindings.startPages as <T>(...args: unknown[]) => Pages<T>;
   /** `startPages(artifact, variables, page, next, options)`, or the same feed as a `{ previous }` one over the mirrored list. */
-  const startPages = <T>(artifact: OperationArtifact, variables: PageVariables, page: PageCallback, next: NextCallback, options?: object): Pages<T> => {
+  const startPages = <T>(
+    artifact: OperationArtifact,
+    variables: PageVariables,
+    page: PageCallback,
+    next: NextCallback,
+    options?: object,
+  ): Pages<T> => {
     if (through === 'calls') return call<T>(artifact, variables, page, next, options);
-    return forwardView(call(mirror(artifact), variables, page, { previous: next }, options) as unknown as PreviousPages<T>);
+    return forwardView(
+      call(mirror(artifact), variables, page, { previous: next }, options) as unknown as PreviousPages<T>,
+    );
   };
-  const errorsOf = (target: unknown) => (bindings.errorsOf as (target: unknown) => readonly { message: string; path?: readonly (string | number)[] }[])(unmirrored(target));
+  const errorsOf = (target: unknown) =>
+    (bindings.errorsOf as (target: unknown) => readonly { message: string; path?: readonly (string | number)[] }[])(
+      unmirrored(target),
+    );
   const isStale = (target: unknown) => (bindings.isStale as (target: unknown) => boolean)(unmirrored(target));
-  const startMutation = bindings.startMutation as () => (artifact: OperationArtifact, field: string, variables: object) => Promise<unknown>;
+  const startMutation = bindings.startMutation as () => (
+    artifact: OperationArtifact,
+    field: string,
+    variables: object,
+  ) => Promise<unknown>;
   const refetch: Bindings['refetch'] = (target, options) => bindings.refetch(unmirrored(target), options);
   /** The schema field the connection feed reads: the mirrored list's for a `{ previous }` feed (an app's Graphcache updater names it). */
   const pagesField = through === 'previous' ? 'todoHistory' : 'todoPages';
@@ -97,7 +133,11 @@ function createScenariosSuite(view: View, bindings: Bindings, through: 'calls' |
   const seen: { query?: unknown; feed?: Pages<unknown>; renders: string[][] } = { renders: [] };
 
   function Todos(props: { limit: number; policy?: string; partial?: boolean }) {
-    const query = startQuery(todosQuery, { limit: props.limit }, props.policy || props.partial ? { requestPolicy: props.policy, partial: props.partial } : undefined);
+    const query = startQuery(
+      todosQuery,
+      { limit: props.limit },
+      props.policy || props.partial ? { requestPolicy: props.policy, partial: props.partial } : undefined,
+    );
     seen.query = query;
     return h('p', null, query.todos.map((todo) => todo.text).join(','));
   }
@@ -107,13 +147,17 @@ function createScenariosSuite(view: View, bindings: Bindings, through: 'calls' |
       feedQuery,
       (after = null) => [{ first: 2, after, prefix: props.prefix }, after],
       (query, _after) => (query as { todoPages: Connection }).todoPages,
-      (page) => (page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : undefined,
+      (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : undefined),
       props.partial ? { partial: true } : undefined,
     );
     seen.feed = feed as Pages<unknown>;
     const ids = feed.pages.flatMap((page) => page.edges).map((edge) => edge.node.text);
     seen.renders.push(ids);
-    return h('p', null, `${ids.join(',')}${feed.hasMore ? ' +' : ''}${feed.loading ? ' …' : ''}${feed.error ? ' !' : ''}`);
+    return h(
+      'p',
+      null,
+      `${ids.join(',')}${feed.hasMore ? ' +' : ''}${feed.loading ? ' …' : ''}${feed.error ? ' !' : ''}`,
+    );
   }
 
   function PolicyFeed(props: { policy: string }) {
@@ -121,7 +165,7 @@ function createScenariosSuite(view: View, bindings: Bindings, through: 'calls' |
       feedQuery,
       (after = null) => [{ first: 2, after }, after],
       (query) => (query as { todoPages: Connection }).todoPages,
-      (page) => (page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : undefined,
+      (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : undefined),
       { requestPolicy: props.policy },
     );
     const ids = feed.pages.flatMap((page) => page.edges).map((edge) => edge.node.text);
@@ -154,7 +198,11 @@ function createScenariosSuite(view: View, bindings: Bindings, through: 'calls' |
   };
 
   function Prices(props: { limit: number; partial?: boolean; policy?: string }) {
-    const query = startQuery(pricesQuery, { limit: props.limit }, props.partial || props.policy ? { partial: props.partial, requestPolicy: props.policy } : undefined) as unknown as { todos: (Todo & { price: string | null })[] };
+    const query = startQuery(
+      pricesQuery,
+      { limit: props.limit },
+      props.partial || props.policy ? { partial: props.partial, requestPolicy: props.policy } : undefined,
+    ) as unknown as { todos: (Todo & { price: string | null })[] };
     seen.query = query;
     const text = query.todos.map((todo) => `${todo.text}=${todo.price ?? '-'}`).join(',');
     seen.renders.push([text]);
@@ -162,10 +210,37 @@ function createScenariosSuite(view: View, bindings: Bindings, through: 'calls' |
   }
   const boundary = (key: string, child: unknown) => h(Suspense, { key, fallback: h(Fallback, null) }, child);
   return {
-    view, bindings, through, h, Suspense, Boundary, it, describe, startQuery, startPages, errorsOf, isStale,
-    startMutation, refetch, pagesField, firstText, app, seen, Todos, Feed, PolicyFeed, List, start, Prices, boundary,
-    get fallbacks() { return fallbacks; },
-    set fallbacks(value) { fallbacks = value; },
+    view,
+    bindings,
+    through,
+    h,
+    Suspense,
+    Boundary,
+    it,
+    describe,
+    startQuery,
+    startPages,
+    errorsOf,
+    isStale,
+    startMutation,
+    refetch,
+    pagesField,
+    firstText,
+    app,
+    seen,
+    Todos,
+    Feed,
+    PolicyFeed,
+    List,
+    start,
+    Prices,
+    boundary,
+    get fallbacks() {
+      return fallbacks;
+    },
+    set fallbacks(value) {
+      fallbacks = value;
+    },
   };
 }
 

@@ -27,7 +27,12 @@ const RUNNER = /\b(npx|npm exec|bunx|pnpm dlx|yarn dlx)((?:\s+-[\w-]*)*)\s+(tact
 function found(text: string): { command: string; index: number }[] {
   return [...text.matchAll(RUNNER)].flatMap((match) => {
     const [command, runner, flags] = match as unknown as [string, string, string];
-    const refuses = runner === 'bunx' ? /--no-install\b/.test(flags) : runner === 'npx' || runner === 'npm exec' ? /\s--no\s+--$/.test(flags) : false;
+    const refuses =
+      runner === 'bunx'
+        ? /--no-install\b/.test(flags)
+        : runner === 'npx' || runner === 'npm exec'
+          ? /\s--no\s+--$/.test(flags)
+          : false;
     const warning = /plain\W{0,2}$/.test(text.slice(Math.max(0, match.index! - 8), match.index));
     return refuses || warning ? [] : [{ command, index: match.index! }];
   });
@@ -48,10 +53,20 @@ const DOCS = [
   ...files('packages/cli/topics', /\.md$/),
   ...readdirSync(join(repo, 'packages')).map((name) => `packages/${name}/README.md`),
   ...readdirSync(join(repo, 'examples')).map((name) => `examples/${name}/README.md`),
-].filter((file) => { try { return statSync(join(repo, file)).isFile(); } catch { return false; } });
+].filter((file) => {
+  try {
+    return statSync(join(repo, file)).isFile();
+  } catch {
+    return false;
+  }
+});
 
 // The installer and CLI also print commands, including the diagnostics' help and recipes.
-const OUTPUT = ['scripts/install.mjs', ...files('packages/cli/src', /\.ts$/), 'packages/compiler/src/diagnostics/diagnostics.ts'];
+const OUTPUT = [
+  'scripts/install.mjs',
+  ...files('packages/cli/src', /\.ts$/),
+  'packages/compiler/src/diagnostics/diagnostics.ts',
+];
 
 describe('commands that run tactiql or tsc', () => {
   it('in the docs, skills, agents guide and READMEs never download a package', () => {
@@ -59,7 +74,7 @@ describe('commands that run tactiql or tsc', () => {
     expect(DOCS.flatMap(downloads)).toEqual([]);
   });
 
-  it("in what the installer and CLI print never download a package", () => {
+  it('in what the installer and CLI print never download a package', () => {
     expect(OUTPUT.flatMap(downloads)).toEqual([]);
   });
 
@@ -70,7 +85,9 @@ describe('commands that run tactiql or tsc', () => {
     expect(sample('npm exec tactiql')).toEqual(['npm exec tactiql']);
     expect(sample('pnpm dlx tactiql init')).toEqual(['pnpm dlx tactiql']);
     expect(sample('bunx tsc -p .')).toEqual(['bunx tsc']);
-    expect(sample('npx --no -- tactiql check && npm exec --no -- tsc && bunx --no-install tactiql && pnpm exec tactiql')).toEqual([]);
+    expect(
+      sample('npx --no -- tactiql check && npm exec --no -- tsc && bunx --no-install tactiql && pnpm exec tactiql'),
+    ).toEqual([]);
     expect(sample('Never plain `npx tactiql`: it downloads')).toEqual([]);
   });
 });

@@ -18,7 +18,12 @@ export function results(suite: CacheSuite): void {
     const server = createServer();
     // Every refetch, the feed's pages included, takes longer than the patch may.
     server.delay = (request) => (request.operation.endsWith('Query') && request.after > 0 ? 250 : 5);
-    const client = start(server.client(), h(Todos, { key: 'todos' }), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
+    const client = start(
+      server.client(),
+      h(Todos, { key: 'todos' }),
+      h(Feed, { key: 'feed' }),
+      h(Mutator, { key: 'mutator' }),
+    );
     await until(() => expect(text()).toBe(`${ALL}feed t1:o t2:o`));
     await seen.mutate(setDone, 'setDone', { id: 't1', done: true });
     // The result is in; the cache's refetches are not.
@@ -31,7 +36,12 @@ export function results(suite: CacheSuite): void {
   for (const exchange of ['document cache', 'Graphcache'] as const) {
     it(`patches the screen with the result and requests nothing else with refetch: false (${exchange})`, async () => {
       const server = createServer();
-      start(server.client(exchange === 'Graphcache' ? graphcache() : cacheExchange), h(Todos, { key: 'todos' }), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
+      start(
+        server.client(exchange === 'Graphcache' ? graphcache() : cacheExchange),
+        h(Todos, { key: 'todos' }),
+        h(Feed, { key: 'feed' }),
+        h(Mutator, { key: 'mutator' }),
+      );
       await until(() => expect(text()).toBe(`${ALL}feed t1:o t2:o`));
       await seen.mutate(setDone, 'setDone', { id: 't2', done: true }, { refetch: false });
       await until(() => expect(text()).toBe('t1:o t2:x t3:o t4:o t5:ofeed t1:o t2:x'));
@@ -69,7 +79,12 @@ export function results(suite: CacheSuite): void {
     server.hold = (request) => (request.operation === 'SaveMutation' ? held.promise : undefined);
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
-    const done = seen.mutate(saveTodo, 'saveTodo', { id: 't1', done: true, other: 'none' }, { optimistic: { todo: { id: 't1', done: true } } });
+    const done = seen.mutate(
+      saveTodo,
+      'saveTodo',
+      { id: 't1', done: true, other: 'none' },
+      { optimistic: { todo: { id: 't1', done: true } } },
+    );
     await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
     held.release();
     expect(await done).toEqual({ __typename: 'SavePayload', todo: null });
@@ -84,7 +99,12 @@ export function results(suite: CacheSuite): void {
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe('t1:o t2:x t3:o t4:o t5:o'));
     server.todos[1]!.done = false;
-    await seen.mutate(saveTodo, 'saveTodo', { id: 't1', done: true, other: 't2' }, { optimistic: { todo: { id: 't1', done: true } } });
+    await seen.mutate(
+      saveTodo,
+      'saveTodo',
+      { id: 't1', done: true, other: 't2' },
+      { optimistic: { todo: { id: 't1', done: true } } },
+    );
     await until(() => expect(text()).toBe(ALL));
     await until(() => expect(plain(client)).toBe(true));
   });
@@ -93,12 +113,27 @@ export function results(suite: CacheSuite): void {
     const server = createServer();
     const wrapper = gate();
     const edit = gate();
-    server.hold = (request) => (request.operation === 'SaveMutation' ? wrapper.promise : request.operation === 'SetDoneOptimistic' ? edit.promise : undefined);
+    server.hold = (request) =>
+      request.operation === 'SaveMutation'
+        ? wrapper.promise
+        : request.operation === 'SetDoneOptimistic'
+          ? edit.promise
+          : undefined;
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
     server.locked.add('t1');
-    const saved = seen.mutate(saveTodo, 'saveTodo', { id: 't1', done: true, other: 'none' }, { optimistic: { todo: { id: 't1', done: true } } });
-    const edited = seen.mutate(setDoneOptimistic, 'setDone', { id: 't1', done: true }, { optimistic: { id: 't1', done: true } });
+    const saved = seen.mutate(
+      saveTodo,
+      'saveTodo',
+      { id: 't1', done: true, other: 'none' },
+      { optimistic: { todo: { id: 't1', done: true } } },
+    );
+    const edited = seen.mutate(
+      setDoneOptimistic,
+      'setDone',
+      { id: 't1', done: true },
+      { optimistic: { id: 't1', done: true } },
+    );
     await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
     wrapper.release();
     await saved;
@@ -120,7 +155,10 @@ export function results(suite: CacheSuite): void {
   // second frame is the first one again (no other content reaches the screen). This `2` turns
   // red once @urql/preact renders a cached first load once.
   const rendersOfFirstLoad = view.frames ? 2 : 1; // `frames`: Preact's view only
-  for (const [label, exchange] of [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const) {
+  for (const [label, exchange] of [
+    ['document cache', () => cacheExchange],
+    ['Graphcache', () => graphcache()],
+  ] as const) {
     it(`a first load renders its data once per answer (${label})`, async () => {
       const server = createServer();
       start(server.client(exchange()), h(Todos, { key: 'todos' }));
@@ -136,12 +174,22 @@ export function results(suite: CacheSuite): void {
     const held = gate();
     // The refetch is held too: while it is on its way the patch stays, whatever the machine's load.
     const refetched = gate();
-    server.hold = (request) => (request.operation === 'ArchiveMutation' ? held.promise : request.operation === 'TodosQuery' && request.after >= 1 ? refetched.promise : undefined);
+    server.hold = (request) =>
+      request.operation === 'ArchiveMutation'
+        ? held.promise
+        : request.operation === 'TodosQuery' && request.after >= 1
+          ? refetched.promise
+          : undefined;
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
     // What renders from the mutation on (the first load may render more than once under load).
     const from = seen.texts.length;
-    const done = seen.mutate(archive, 'archive', { id: 't4' }, { optimistic: { __typename: 'Todo', id: 't4', done: true } });
+    const done = seen.mutate(
+      archive,
+      'archive',
+      { id: 't4' },
+      { optimistic: { __typename: 'Todo', id: 't4', done: true } },
+    );
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:x t5:o'));
     held.release();
     expect(await done).toBe(true);
@@ -159,7 +207,9 @@ export function results(suite: CacheSuite): void {
     server.fail = (request) => request.operation === 'ArchiveMutation';
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
-    await expect(seen.mutate(archive, 'archive', { id: 't4' }, { optimistic: { __typename: 'Todo', id: 't4', done: true } })).rejects.toThrow(/down/);
+    await expect(
+      seen.mutate(archive, 'archive', { id: 't4' }, { optimistic: { __typename: 'Todo', id: 't4', done: true } }),
+    ).rejects.toThrow(/down/);
     await until(() => expect(text()).toBe(ALL));
     expect(plain(client)).toBe(true);
   });
@@ -186,7 +236,12 @@ export function results(suite: CacheSuite): void {
     view.render(app(client, [h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' })]));
     await until(() => expect(text()).toBe(ALL));
     // A scalar result: urql's document cache keeps the cached FirstQuery as it was.
-    await seen.mutate(archive, 'archive', { id: 't1' }, { optimistic: { __typename: 'Todo', id: 't1', done: true }, refetch: false });
+    await seen.mutate(
+      archive,
+      'archive',
+      { id: 't1' },
+      { optimistic: { __typename: 'Todo', id: 't1', done: true }, refetch: false },
+    );
     await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
     view.render(app(client, [h(Todos, { key: 'todos' }), h(First, { key: 'first' }), h(Mutator, { key: 'mutator' })]));
     await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:ofirst t1:x t2:o'));
@@ -195,5 +250,4 @@ export function results(suite: CacheSuite): void {
     expect(after(server, 'FirstQuery', 1)).toHaveLength(1);
     expect(after(server, 'TodosQuery', 1)).toEqual([]);
   });
-
 }

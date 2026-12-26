@@ -1,6 +1,16 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { channel } from 'node:diagnostics_channel';
-import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { setPriority, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,7 +22,18 @@ import { BuildSession, Compiler, resolveConfig, type BackendName } from '../src/
 import { CheckerEnded } from '../src/checker/checker-failure.ts';
 import { runtimeStub } from './projectRuntime.ts';
 import {
-  DEFAULT_LIMITS, IDLE, Watchdog, isLate, limitsOf, liveWatchdogs, parseCpuTime, parseReading, startWatchdog, watchTick, type WatchAction, type WatchLimits,
+  DEFAULT_LIMITS,
+  IDLE,
+  Watchdog,
+  isLate,
+  limitsOf,
+  liveWatchdogs,
+  parseCpuTime,
+  parseReading,
+  startWatchdog,
+  watchTick,
+  type WatchAction,
+  type WatchLimits,
   type WatchState,
 } from '../src/checker/checker-watchdog.ts';
 
@@ -32,7 +53,10 @@ const small: WatchLimits = { idleTicks: 3, idleCpu: 0.05, ceiling: 20, warnTicks
  * Runs ticks through `watchTick` for one request: each tick's CPU seconds (NaN: unreadable), whether the checker is seen
  * runnable then, and whether the tick came late.
  */
-function run(ticks: readonly { cpu: number; runnable?: boolean; late?: boolean }[], limits: WatchLimits = small): WatchAction[] {
+function run(
+  ticks: readonly { cpu: number; runnable?: boolean; late?: boolean }[],
+  limits: WatchLimits = small,
+): WatchAction[] {
   let state: WatchState = IDLE;
   return ticks.map(({ cpu, runnable = false, late = false }) => {
     const out = watchTick(state, 1, late, () => (Number.isNaN(cpu) ? undefined : { cpu, runnable }), limits);
@@ -51,7 +75,7 @@ describe('the watchdog of the checker, tick by tick', () => {
     expect(actions[4]).toEqual({ kind: 'end', reason: 'idle', ticks: 5, cpu: 0 });
   });
 
-  it('does not end a checker that works on a request, however many ticks it takes, until it used the ceiling\'s CPU on it', () => {
+  it("does not end a checker that works on a request, however many ticks it takes, until it used the ceiling's CPU on it", () => {
     // A tenth of a CPU second a tick (a loaded machine): 100 ticks are 10 s of CPU, under the ceiling of 20.
     expect(ends(run(Array.from({ length: 100 }, (_, tick) => ({ cpu: tick * 0.1 }))))).toBe(0);
     // One a tick (a loop): first read at tick 2, so 20 s of CPU at tick 22.
@@ -92,7 +116,10 @@ describe('the watchdog of the checker, tick by tick', () => {
   });
 
   it('says once that a request is slow, and whether the checker is working on it', () => {
-    const actions = run(Array.from({ length: 12 }, (_, tick) => ({ cpu: tick })), { ...small, warnTicks: 4 });
+    const actions = run(
+      Array.from({ length: 12 }, (_, tick) => ({ cpu: tick })),
+      { ...small, warnTicks: 4 },
+    );
     expect(actions.filter((action) => action.kind === 'warn')).toEqual([{ kind: 'warn', ticks: 4, busy: true }]);
   });
 
@@ -116,7 +143,8 @@ describe('the watchdog of the checker, tick by tick', () => {
   it('reads the CPU time and the state ps prints: runnable only for R', () => {
     expect(parseReading('  0:01.25 R+\n')).toEqual({ cpu: 1.25, runnable: true });
     expect(parseReading('00:00:03 R')).toEqual({ cpu: 3, runnable: true });
-    for (const state of ['S', 'Ss', 'I', 'U', 'D', 'T', 'Z']) expect(parseReading(`1:02:03 ${state}`), state).toEqual({ cpu: 3723, runnable: false });
+    for (const state of ['S', 'Ss', 'I', 'U', 'D', 'T', 'Z'])
+      expect(parseReading(`1:02:03 ${state}`), state).toEqual({ cpu: 3723, runnable: false });
     expect(parseReading('0:01.25')).toBeUndefined();
     expect(parseReading('')).toBeUndefined();
   });
@@ -154,17 +182,22 @@ describe('the watchdog over a stand-in checker', () => {
   const watchdogs: Watchdog[] = [];
   afterEach(async () => {
     for (const watchdog of watchdogs.splice(0)) await watchdog.close();
-    for (const child of started.splice(0)) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    for (const child of started.splice(0))
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
   });
 
   /** A child that says `ready` once it runs `code`. */
-  const stand = (code: string) => new Promise<ChildProcess>((resolve, reject) => {
-    const child = spawn(process.execPath, ['-e', `process.stdout.write('ready\\n'); ${code}`], { stdio: ['ignore', 'pipe', 'ignore'] });
-    started.push(child);
-    child.once('error', reject);
-    child.stdout!.once('data', () => resolve(child));
-  });
-  const cpuOf = (pid: number) => parseCpuTime(execFileSync('ps', ['-o', 'time=', '-p', String(pid)], { encoding: 'utf8' }))!;
+  const stand = (code: string) =>
+    new Promise<ChildProcess>((resolve, reject) => {
+      const child = spawn(process.execPath, ['-e', `process.stdout.write('ready\\n'); ${code}`], {
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      started.push(child);
+      child.once('error', reject);
+      child.stdout!.once('data', () => resolve(child));
+    });
+  const cpuOf = (pid: number) =>
+    parseCpuTime(execFileSync('ps', ['-o', 'time=', '-p', String(pid)], { encoding: 'utf8' }))!;
   const watch = (pid: number, limits: WatchLimits, more: { manualCpu?: boolean; fd?: number } = {}) => {
     const watchdog = new Watchdog(pid, { limits, manual: true, ...more });
     watchdogs.push(watchdog);
@@ -176,7 +209,10 @@ describe('the watchdog over a stand-in checker', () => {
     watchdog.tick(cpu, afterMs);
     while (watchdog.taken() === before) await new Promise((resolve) => setTimeout(resolve, 2));
   };
-  const exited = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise((resolve) => child.once('exit', resolve));
+  const exited = (child: ChildProcess) =>
+    child.exitCode !== null || child.signalCode !== null
+      ? Promise.resolve()
+      : new Promise((resolve) => child.once('exit', resolve));
 
   it('kills a checker that stops answering without using CPU, and says so', { timeout: compileLimit(2) }, async () => {
     const child = await stand('setInterval(() => {}, 1000);');
@@ -187,115 +223,151 @@ describe('the watchdog over a stand-in checker', () => {
       expect(watchdog.ended(), `tick ${count}`).toBeUndefined();
     }
     await tick(watchdog);
-    expect(watchdog.ended()).toMatch(/^tactiql ended it: no answer for 5 s while it used no CPU, so it hung; TACTIQL_CHECKER_TIMEOUT=<seconds>/);
+    expect(watchdog.ended()).toMatch(
+      /^tactiql ended it: no answer for 5 s while it used no CPU, so it hung; TACTIQL_CHECKER_TIMEOUT=<seconds>/,
+    );
     await exited(child);
     expect(child.signalCode).toBe('SIGKILL');
   });
 
-  it('lets a checker that works on a request go on until it used the ceiling\'s CPU on it, and then kills it', { timeout: compileLimit(3) }, async () => {
-    const child = await stand('for (;;) {}');
-    // A ceiling of three CPU seconds, counted from the settle tick (the second).
-    const watchdog = watch(child.pid!, { ...small, ceiling: 3 });
-    watchdog.begin();
-    // Each tick once the checker has used a fifth of a CPU second more (more than the idle limit): counted, not timed.
-    // The end comes within 2 + 15 ticks.
-    for (let count = 1; !watchdog.ended(); count++) {
-      expect(count, 'ticks').toBeLessThanOrEqual(18);
-      const cpu = cpuOf(child.pid!);
-      while (cpuOf(child.pid!) - cpu < 0.2) await new Promise((resolve) => setTimeout(resolve, 10));
-      await tick(watchdog);
-    }
-    expect(watchdog.ended()).toMatch(/^tactiql ended it: no answer for \d+ s, in which it used [34] s of CPU; TACTIQL_CHECKER_TIMEOUT=<seconds> gives it longer/);
-    await exited(child);
-    expect(child.signalCode).toBe('SIGKILL');
-  });
-
-  it('tells a checker that spins at low priority from one that sleeps, given the same CPU time: it ends only the one that sleeps', { timeout: compileLimit(2) }, async () => {
-    // The CPU seconds stand still for both (manualCpu), as for a checker that gets no core; the state is what ps reads.
-    const spinning = await stand('for (;;) {}');
-    setPriority(spinning.pid!, 19);
-    const sleeping = await stand('setInterval(() => {}, 1000);');
-    const starved = watch(spinning.pid!, small, { manualCpu: true });
-    const waiting = watch(sleeping.pid!, small, { manualCpu: true });
-    starved.begin();
-    waiting.begin();
-    for (let count = 1; count < 20; count++) {
-      await tick(starved, 1);
-      expect(starved.ended(), `tick ${count}`).toBeUndefined();
-    }
-    for (let count = 1; count <= 5; count++) await tick(waiting, 1);
-    expect(waiting.ended()).toMatch(/^tactiql ended it: no answer for 5 s while it used no CPU, so it hung/);
-    await exited(sleeping);
-    expect(spinning.exitCode).toBeNull();
-    expect(spinning.signalCode).toBeNull();
-  });
-
-  it('where the CPU time cannot be read, ends the checker only at the ceiling', { timeout: compileLimit(2) }, async () => {
-    const child = await stand('setInterval(() => {}, 1000);');
-    const watchdog = watch(child.pid!, small, { manualCpu: true });
-    watchdog.begin();
-    // A night asleep at tick 10 is one tick: the end is still at tick 20.
-    for (let count = 1; count < 20; count++) await tick(watchdog, Number.NaN, count === 10 ? NIGHT : undefined);
-    expect(watchdog.ended()).toBeUndefined();
-    await tick(watchdog, Number.NaN);
-    expect(watchdog.ended()).toBe('tactiql ended it: no answer for 20 s; TACTIQL_CHECKER_TIMEOUT=<seconds> gives it longer, 0 turns it off');
-    await exited(child);
-  });
-
-  it('does not end a checker suspended with the machine when it wakes: the jump of the clock starts the idle window again', { timeout: compileLimit(2) }, async () => {
-    const child = await stand('setInterval(() => {}, 1000);');
-    const watchdog = watch(child.pid!, small, { manualCpu: true });
-    watchdog.begin();
-    // The machine asleep for a night at tick 4: no tick comes meanwhile, and the first one after finds the clock 8 h on.
-    for (const after of [undefined, undefined, undefined, NIGHT, undefined, undefined]) {
-      expect(watchdog.ended()).toBeUndefined();
-      await tick(watchdog, 1, after);
-      expect(watchdog.ended()).toBeUndefined();
-    }
-    await tick(watchdog, 1);
-    expect(watchdog.ended()).toMatch(/no answer for 7 s while it used no CPU/);
-  });
-
-  it('kills nothing while no request is pending, nor a process it did not start', { timeout: compileLimit(2) }, async () => {
-    const child = await stand('setInterval(() => {}, 1000);');
-    const watchdog = watch(child.pid!, small, { manualCpu: true });
-    for (let count = 0; count < 25; count++) await tick(watchdog, 1);
-    expect(watchdog.ended()).toBeUndefined();
-    // A process that is not this one's child (its pid could have been reused): a grandchild.
-    const shell = spawn('sh', ['-c', 'sleep 60 & echo $!; wait'], { stdio: ['ignore', 'pipe', 'ignore'] });
-    started.push(shell);
-    const grandchild = Number(await new Promise<string>((resolve) => shell.stdout!.once('data', (data) => resolve(String(data)))));
-    try {
-      const other = watch(grandchild, small, { manualCpu: true });
-      other.begin();
-      for (let count = 0; count < 25; count++) await tick(other, 1);
-      expect(other.ended()).toBeUndefined();
-      expect(() => process.kill(grandchild, 0)).not.toThrow();
-    } finally {
-      try { process.kill(grandchild, 'SIGKILL'); } catch {}
-    }
-  });
-
-  it('writes one line about a slow request, with the place it was asking about', { timeout: compileLimit(2) }, async () => {
-    dir = mkdtempSync(join(tmpdir(), 'tactiql-watchdog-'));
-    const module = join(dir, 'Page.tsx');
-    const text = 'export function Page() {\n  return (\n    // the read\n    /* of a name */ viewer.name);\n}\n';
-    writeFileSync(module, text);
-    const log = join(dir, 'stderr.txt');
-    const fd = openSync(log, 'w');
-    try {
-      const child = await stand('setInterval(() => {}, 1000);');
-      const watchdog = watch(child.pid!, { ...small, warnTicks: 3, idleTicks: 50 }, { manualCpu: true, fd });
-      // The node's pos is before its trivia: the place is where the node starts.
-      watchdog.at(module, text.indexOf('return (') + 'return ('.length);
+  it(
+    "lets a checker that works on a request go on until it used the ceiling's CPU on it, and then kills it",
+    { timeout: compileLimit(3) },
+    async () => {
+      const child = await stand('for (;;) {}');
+      // A ceiling of three CPU seconds, counted from the settle tick (the second).
+      const watchdog = watch(child.pid!, { ...small, ceiling: 3 });
       watchdog.begin();
-      for (let count = 0; count < 8; count++) await tick(watchdog, 1);
-    } finally {
-      closeSync(fd);
-    }
-    expect(readFileSync(log, 'utf8')).toBe(`tactiql: one request to the TypeScript checker has taken 3 s while analysing ${module}:4:21; the checker uses no CPU. ` +
-      'It is ended after 20 s of CPU on it (TACTIQL_CHECKER_TIMEOUT=<seconds> sets that, 0 never ends it).\n');
-  });
+      // Each tick once the checker has used a fifth of a CPU second more (more than the idle limit): counted, not timed.
+      // The end comes within 2 + 15 ticks.
+      for (let count = 1; !watchdog.ended(); count++) {
+        expect(count, 'ticks').toBeLessThanOrEqual(18);
+        const cpu = cpuOf(child.pid!);
+        while (cpuOf(child.pid!) - cpu < 0.2) await new Promise((resolve) => setTimeout(resolve, 10));
+        await tick(watchdog);
+      }
+      expect(watchdog.ended()).toMatch(
+        /^tactiql ended it: no answer for \d+ s, in which it used [34] s of CPU; TACTIQL_CHECKER_TIMEOUT=<seconds> gives it longer/,
+      );
+      await exited(child);
+      expect(child.signalCode).toBe('SIGKILL');
+    },
+  );
+
+  it(
+    'tells a checker that spins at low priority from one that sleeps, given the same CPU time: it ends only the one that sleeps',
+    { timeout: compileLimit(2) },
+    async () => {
+      // The CPU seconds stand still for both (manualCpu), as for a checker that gets no core; the state is what ps reads.
+      const spinning = await stand('for (;;) {}');
+      setPriority(spinning.pid!, 19);
+      const sleeping = await stand('setInterval(() => {}, 1000);');
+      const starved = watch(spinning.pid!, small, { manualCpu: true });
+      const waiting = watch(sleeping.pid!, small, { manualCpu: true });
+      starved.begin();
+      waiting.begin();
+      for (let count = 1; count < 20; count++) {
+        await tick(starved, 1);
+        expect(starved.ended(), `tick ${count}`).toBeUndefined();
+      }
+      for (let count = 1; count <= 5; count++) await tick(waiting, 1);
+      expect(waiting.ended()).toMatch(/^tactiql ended it: no answer for 5 s while it used no CPU, so it hung/);
+      await exited(sleeping);
+      expect(spinning.exitCode).toBeNull();
+      expect(spinning.signalCode).toBeNull();
+    },
+  );
+
+  it(
+    'where the CPU time cannot be read, ends the checker only at the ceiling',
+    { timeout: compileLimit(2) },
+    async () => {
+      const child = await stand('setInterval(() => {}, 1000);');
+      const watchdog = watch(child.pid!, small, { manualCpu: true });
+      watchdog.begin();
+      // A night asleep at tick 10 is one tick: the end is still at tick 20.
+      for (let count = 1; count < 20; count++) await tick(watchdog, Number.NaN, count === 10 ? NIGHT : undefined);
+      expect(watchdog.ended()).toBeUndefined();
+      await tick(watchdog, Number.NaN);
+      expect(watchdog.ended()).toBe(
+        'tactiql ended it: no answer for 20 s; TACTIQL_CHECKER_TIMEOUT=<seconds> gives it longer, 0 turns it off',
+      );
+      await exited(child);
+    },
+  );
+
+  it(
+    'does not end a checker suspended with the machine when it wakes: the jump of the clock starts the idle window again',
+    { timeout: compileLimit(2) },
+    async () => {
+      const child = await stand('setInterval(() => {}, 1000);');
+      const watchdog = watch(child.pid!, small, { manualCpu: true });
+      watchdog.begin();
+      // The machine asleep for a night at tick 4: no tick comes meanwhile, and the first one after finds the clock 8 h on.
+      for (const after of [undefined, undefined, undefined, NIGHT, undefined, undefined]) {
+        expect(watchdog.ended()).toBeUndefined();
+        await tick(watchdog, 1, after);
+        expect(watchdog.ended()).toBeUndefined();
+      }
+      await tick(watchdog, 1);
+      expect(watchdog.ended()).toMatch(/no answer for 7 s while it used no CPU/);
+    },
+  );
+
+  it(
+    'kills nothing while no request is pending, nor a process it did not start',
+    { timeout: compileLimit(2) },
+    async () => {
+      const child = await stand('setInterval(() => {}, 1000);');
+      const watchdog = watch(child.pid!, small, { manualCpu: true });
+      for (let count = 0; count < 25; count++) await tick(watchdog, 1);
+      expect(watchdog.ended()).toBeUndefined();
+      // A process that is not this one's child (its pid could have been reused): a grandchild.
+      const shell = spawn('sh', ['-c', 'sleep 60 & echo $!; wait'], { stdio: ['ignore', 'pipe', 'ignore'] });
+      started.push(shell);
+      const grandchild = Number(
+        await new Promise<string>((resolve) => shell.stdout!.once('data', (data) => resolve(String(data)))),
+      );
+      try {
+        const other = watch(grandchild, small, { manualCpu: true });
+        other.begin();
+        for (let count = 0; count < 25; count++) await tick(other, 1);
+        expect(other.ended()).toBeUndefined();
+        expect(() => process.kill(grandchild, 0)).not.toThrow();
+      } finally {
+        try {
+          process.kill(grandchild, 'SIGKILL');
+        } catch {}
+      }
+    },
+  );
+
+  it(
+    'writes one line about a slow request, with the place it was asking about',
+    { timeout: compileLimit(2) },
+    async () => {
+      dir = mkdtempSync(join(tmpdir(), 'tactiql-watchdog-'));
+      const module = join(dir, 'Page.tsx');
+      const text = 'export function Page() {\n  return (\n    // the read\n    /* of a name */ viewer.name);\n}\n';
+      writeFileSync(module, text);
+      const log = join(dir, 'stderr.txt');
+      const fd = openSync(log, 'w');
+      try {
+        const child = await stand('setInterval(() => {}, 1000);');
+        const watchdog = watch(child.pid!, { ...small, warnTicks: 3, idleTicks: 50 }, { manualCpu: true, fd });
+        // The node's pos is before its trivia: the place is where the node starts.
+        watchdog.at(module, text.indexOf('return (') + 'return ('.length);
+        watchdog.begin();
+        for (let count = 0; count < 8; count++) await tick(watchdog, 1);
+      } finally {
+        closeSync(fd);
+      }
+      expect(readFileSync(log, 'utf8')).toBe(
+        `tactiql: one request to the TypeScript checker has taken 3 s while analysing ${module}:4:21; the checker uses no CPU. ` +
+          'It is ended after 20 s of CPU on it (TACTIQL_CHECKER_TIMEOUT=<seconds> sets that, 0 never ends it).\n',
+      );
+    },
+  );
 
   it('keeps no thread once closed', { timeout: compileLimit(2) }, async () => {
     const before = liveWatchdogs();
@@ -316,32 +388,47 @@ describe('the watchdog over a stand-in checker', () => {
       `while (!watchdog.taken()) await new Promise(resolve => setTimeout(resolve, 10));`,
       `await watchdog.close();`,
     ].join('\n');
-    const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: compileLimit(1) });
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      encoding: 'utf8',
+      timeout: compileLimit(1),
+    });
     expect(result.status, result.stderr).toBe(0);
   });
 
-  it('lets a worker that fails go: says so once, tells its compiler, releases its count, and its close still settles', { timeout: compileLimit(2) }, async () => {
-    const before = liveWatchdogs();
-    const said: string[] = [];
-    let lost = 0;
-    // (Its source replaced, the worker never looks at the pid.)
-    const watchdog = startWatchdog(process.pid, { limits: small, source: 'throw new Error("refused")' }, () => lost++, (error) => said.push((error as Error).message));
-    expect(watchdog).toBeDefined();
-    await vi.waitFor(() => expect(lost).toBe(1), { timeout: compileLimit(1) });
-    expect(said).toEqual(['refused']);
-    expect(liveWatchdogs()).toBe(before);
-    expect(watchdog!.ended()).toBeUndefined();
-    await watchdog!.close();
-    expect(liveWatchdogs()).toBe(before);
-  });
+  it(
+    'lets a worker that fails go: says so once, tells its compiler, releases its count, and its close still settles',
+    { timeout: compileLimit(2) },
+    async () => {
+      const before = liveWatchdogs();
+      const said: string[] = [];
+      let lost = 0;
+      // (Its source replaced, the worker never looks at the pid.)
+      const watchdog = startWatchdog(
+        process.pid,
+        { limits: small, source: 'throw new Error("refused")' },
+        () => lost++,
+        (error) => said.push((error as Error).message),
+      );
+      expect(watchdog).toBeDefined();
+      await vi.waitFor(() => expect(lost).toBe(1), { timeout: compileLimit(1) });
+      expect(said).toEqual(['refused']);
+      expect(liveWatchdogs()).toBe(before);
+      expect(watchdog!.ended()).toBeUndefined();
+      await watchdog!.close();
+      expect(liveWatchdogs()).toBe(before);
+    },
+  );
 });
 
 // The fixture app, as checkerFailure.test.ts compiles it.
 const app = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 
-type Transport = Record<'requestSync' | 'requestBinarySync', (...args: unknown[]) => unknown> & { child?: { pid?: number } };
-const transportOf = (compiler: Compiler) => (compiler as unknown as { api: { client: { transport: Transport } } }).api.client.transport;
-const watchdogOf = (compiler: Compiler) => (compiler as unknown as { watchdog: Watchdog | undefined });
+type Transport = Record<'requestSync' | 'requestBinarySync', (...args: unknown[]) => unknown> & {
+  child?: { pid?: number };
+};
+const transportOf = (compiler: Compiler) =>
+  (compiler as unknown as { api: { client: { transport: Transport } } }).api.client.transport;
+const watchdogOf = (compiler: Compiler) => compiler as unknown as { watchdog: Watchdog | undefined };
 
 describe.each<BackendName>(['typescript', 'tsrs'])('the watchdog of a compiler on %s', (backend) => {
   const create = () => Compiler.create(resolveConfig({ root: app, schema: 'schema.graphql', backend }));
@@ -351,81 +438,95 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the watchdog of a compiler o
     else process.env.TACTIQL_CHECKER_TIMEOUT = timeout;
   });
 
-  it('ends a checker that stops answering in a module\'s analysis, says where it was, and stops the compile with why', async () => {
-    const compiler = await create();
-    const pid = transportOf(compiler).child!.pid!;
-    dir = mkdtempSync(join(tmpdir(), 'tactiql-watchdog-'));
-    const log = join(dir, 'stderr.txt');
-    const fd = openSync(log, 'w');
-    try {
-      const file = compiler.sourceFiles().find((each) => each.endsWith('TodoList.tsx'))!;
-      // Start the short watchdog only for the request we stop. A slow earlier
-      // request can otherwise write a second warning before the simulated hang.
-      const slot = watchdogOf(compiler);
-      await slot.watchdog!.close();
-      slot.watchdog = undefined;
-      // Past the transform's first requests, into the module's analysis, the checker stops: it answers nothing and uses no CPU.
-      let armed = 20;
-      const transport = transportOf(compiler);
-      for (const name of ['requestSync', 'requestBinarySync'] as const) {
-        const send = transport[name]!.bind(transport);
-        transport[name] = (...args: unknown[]) => {
-          if (--armed === 0) {
-            slot.watchdog = new Watchdog(pid, {
-              limits: { idleTicks: 5, idleCpu: 0.05, ceiling: 100_000, warnTicks: 3, settleTicks: 2 },
-              tickMs: 20, lateMs: 2000, fd,
-            });
-            process.kill(pid, 'SIGSTOP');
-          }
-          return send(...args);
-        };
-      }
-      let thrown: unknown;
+  it(
+    "ends a checker that stops answering in a module's analysis, says where it was, and stops the compile with why",
+    async () => {
+      const compiler = await create();
+      const pid = transportOf(compiler).child!.pid!;
+      dir = mkdtempSync(join(tmpdir(), 'tactiql-watchdog-'));
+      const log = join(dir, 'stderr.txt');
+      const fd = openSync(log, 'w');
       try {
-        compiler.transform(file);
-      } catch (error) {
-        thrown = error;
+        const file = compiler.sourceFiles().find((each) => each.endsWith('TodoList.tsx'))!;
+        // Start the short watchdog only for the request we stop. A slow earlier
+        // request can otherwise write a second warning before the simulated hang.
+        const slot = watchdogOf(compiler);
+        await slot.watchdog!.close();
+        slot.watchdog = undefined;
+        // Past the transform's first requests, into the module's analysis, the checker stops: it answers nothing and uses no CPU.
+        let armed = 20;
+        const transport = transportOf(compiler);
+        for (const name of ['requestSync', 'requestBinarySync'] as const) {
+          const send = transport[name]!.bind(transport);
+          transport[name] = (...args: unknown[]) => {
+            if (--armed === 0) {
+              slot.watchdog = new Watchdog(pid, {
+                limits: { idleTicks: 5, idleCpu: 0.05, ceiling: 100_000, warnTicks: 3, settleTicks: 2 },
+                tickMs: 20,
+                lateMs: 2000,
+                fd,
+              });
+              process.kill(pid, 'SIGSTOP');
+            }
+            return send(...args);
+          };
+        }
+        let thrown: unknown;
+        try {
+          compiler.transform(file);
+        } catch (error) {
+          thrown = error;
+        }
+        expect(thrown).toBeInstanceOf(CheckerEnded);
+        expect((thrown as Error).message).toMatch(
+          /^tactiql: the TypeScript checker process ended \(tactiql ended it: no answer for \d+ s while it used no CPU, so it hung; TACTIQL_CHECKER_TIMEOUT=<seconds> sets the limit, 0 turns it off\)/,
+        );
+        expect(armed).toBeLessThanOrEqual(0);
+        const line = readFileSync(log, 'utf8');
+        expect(line).toContain(`tactiql: one request to the TypeScript checker has taken 3 s while analysing ${file}:`);
+        expect(line).toMatch(/:\d+:\d+; the checker uses no CPU\. It is ended after 100000 s/);
+        expect(line.split('\n')).toHaveLength(2);
+      } finally {
+        closeSync(fd);
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {}
+        const watchdog = watchdogOf(compiler).watchdog;
+        compiler.close();
+        await watchdog?.close();
       }
-      expect(thrown).toBeInstanceOf(CheckerEnded);
-      expect((thrown as Error).message).toMatch(/^tactiql: the TypeScript checker process ended \(tactiql ended it: no answer for \d+ s while it used no CPU, so it hung; TACTIQL_CHECKER_TIMEOUT=<seconds> sets the limit, 0 turns it off\)/);
-      expect(armed).toBeLessThanOrEqual(0);
-      const line = readFileSync(log, 'utf8');
-      expect(line).toContain(`tactiql: one request to the TypeScript checker has taken 3 s while analysing ${file}:`);
-      expect(line).toMatch(/:\d+:\d+; the checker uses no CPU\. It is ended after 100000 s/);
-      expect(line.split('\n')).toHaveLength(2);
-    } finally {
-      closeSync(fd);
-      try { process.kill(pid, 'SIGKILL'); } catch {}
-      const watchdog = watchdogOf(compiler).watchdog;
-      compiler.close();
-      await watchdog?.close();
-    }
-  }, compileLimit(5));
+    },
+    compileLimit(5),
+  );
 
-  it('keeps one watchdog thread per compiler and none once it is closed, and none under TACTIQL_CHECKER_TIMEOUT=0', async () => {
-    const before = liveWatchdogs();
-    const first = await create();
-    const second = await create();
-    const watchdogs = [watchdogOf(first).watchdog, watchdogOf(second).watchdog];
-    try {
-      expect(liveWatchdogs()).toBe(before + 2);
-    } finally {
-      first.close();
-      second.close();
-    }
-    expect(watchdogOf(first).watchdog).toBeUndefined();
-    // (Its thread is gone once its close settles.)
-    await Promise.all(watchdogs.map((watchdog) => watchdog!.close()));
-    expect(liveWatchdogs()).toBe(before);
-    process.env.TACTIQL_CHECKER_TIMEOUT = '0';
-    const off = await create();
-    try {
-      expect(watchdogOf(off).watchdog).toBeUndefined();
+  it(
+    'keeps one watchdog thread per compiler and none once it is closed, and none under TACTIQL_CHECKER_TIMEOUT=0',
+    async () => {
+      const before = liveWatchdogs();
+      const first = await create();
+      const second = await create();
+      const watchdogs = [watchdogOf(first).watchdog, watchdogOf(second).watchdog];
+      try {
+        expect(liveWatchdogs()).toBe(before + 2);
+      } finally {
+        first.close();
+        second.close();
+      }
+      expect(watchdogOf(first).watchdog).toBeUndefined();
+      // (Its thread is gone once its close settles.)
+      await Promise.all(watchdogs.map((watchdog) => watchdog!.close()));
       expect(liveWatchdogs()).toBe(before);
-    } finally {
-      off.close();
-    }
-  }, compileLimit(8));
+      process.env.TACTIQL_CHECKER_TIMEOUT = '0';
+      const off = await create();
+      try {
+        expect(watchdogOf(off).watchdog).toBeUndefined();
+        expect(liveWatchdogs()).toBe(before);
+      } finally {
+        off.close();
+      }
+    },
+    compileLimit(8),
+  );
 
   it('gives Node a turn to collect exited checkers between consecutive builds', async () => {
     const config = resolveConfig({ root: app, schema: 'schema.graphql', tsconfig: 'tsconfig.failure.json', backend });
@@ -439,7 +540,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the watchdog of a compiler o
       compiler.close();
       // The OS may take longer to deliver an exit. Count opportunities to deliver
       // the events, independently of how quickly each checker and worker stops.
-      setImmediate(() => { turns++; });
+      setImmediate(() => {
+        turns++;
+      });
     }
     const between = turns;
     await Promise.all(exited);
@@ -448,67 +551,101 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the watchdog of a compiler o
     expect(between).toBe(3);
   });
 
-  it('ends the rejected checker and its watchdog when a config edit fails after startup', async () => {
-    const config = resolveConfig({ root: app, schema: 'schema.graphql', tsconfig: 'tsconfig.failure.json', backend });
-    const compiler = await Compiler.create(config, undefined, { writes: false });
-    const before = liveWatchdogs();
-    // A restart that throws hands no compiler to the host. Observe the process
-    // Node starts during that synchronous call, while the first checker stays up.
-    const children: ChildProcess[] = [];
-    const observe = (event: unknown) => { children.push((event as { process: ChildProcess }).process); };
-    const started = channel('child_process');
-    try {
-      started.subscribe(observe);
+  it(
+    'ends the rejected checker and its watchdog when a config edit fails after startup',
+    async () => {
+      const config = resolveConfig({ root: app, schema: 'schema.graphql', tsconfig: 'tsconfig.failure.json', backend });
+      const compiler = await Compiler.create(config, undefined, { writes: false });
+      const before = liveWatchdogs();
+      // A restart that throws hands no compiler to the host. Observe the process
+      // Node starts during that synchronous call, while the first checker stays up.
+      const children: ChildProcess[] = [];
+      const observe = (event: unknown) => {
+        children.push((event as { process: ChildProcess }).process);
+      };
+      const started = channel('child_process');
       try {
-        expect(() => compiler.restart({ ...config, runtime: './TodoList' })).toThrow('does not export');
+        started.subscribe(observe);
+        try {
+          expect(() => compiler.restart({ ...config, runtime: './TodoList' })).toThrow('does not export');
+        } finally {
+          started.unsubscribe(observe);
+        }
+        expect(children).toHaveLength(1);
+        const child = children[0]!;
+        await vi.waitFor(
+          () => {
+            expect(child.exitCode ?? child.signalCode).not.toBeNull();
+            expect(liveWatchdogs()).toBe(before);
+          },
+          { timeout: compileLimit(1) },
+        );
+        const file = join(app, 'src', 'TodoList.tsx');
+        expect(compiler.transform(file)?.operations[0]?.document).toContain('done');
       } finally {
-        started.unsubscribe(observe);
+        const watchdog = watchdogOf(compiler).watchdog;
+        compiler.close();
+        await watchdog?.close();
       }
-      expect(children).toHaveLength(1);
-      const child = children[0]!;
-      await vi.waitFor(() => {
-        expect(child.exitCode ?? child.signalCode).not.toBeNull();
-        expect(liveWatchdogs()).toBe(before);
-      }, { timeout: compileLimit(1) });
-      const file = join(app, 'src', 'TodoList.tsx');
-      expect(compiler.transform(file)?.operations[0]?.document).toContain('done');
-    } finally {
-      const watchdog = watchdogOf(compiler).watchdog;
-      compiler.close();
-      await watchdog?.close();
-    }
-  }, compileLimit(3));
+    },
+    compileLimit(3),
+  );
 
-  it('compiles without its watchdog where a worker thread cannot be started, and says so only under TACTIQL_DEBUG', async () => {
-    // Node's permission model without --allow-worker: `new Worker` throws there, in a process of its own.
-    const index = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'index.ts')).href;
-    const script = [
-      `const { Compiler, resolveConfig } = await import(${JSON.stringify(index)});`,
-      `const compiler = await Compiler.create(resolveConfig({ root: ${JSON.stringify(app)}, schema: 'schema.graphql', backend: ${JSON.stringify(backend)} }));`,
-      `const file = compiler.sourceFiles().find((each) => each.endsWith('TodoList.tsx'));`,
-      `process.stdout.write(compiler.transform(file).code.includes('todos') ? 'compiled' : 'not compiled');`,
-      `compiler.close();`,
-    ].join('\n');
-    const compile = (debug: string | undefined) => {
-      const env: NodeJS.ProcessEnv = { ...process.env, TACTIQL_DEBUG: debug };
-      delete env.TACTIQL_CHECKER_TIMEOUT;
-      if (debug === undefined) delete env.TACTIQL_DEBUG;
-      const flags = ['--permission', '--allow-fs-read=*', '--allow-fs-write=*', '--allow-child-process', '--no-warnings'];
-      const out = spawnSync(process.execPath, [...flags, '--input-type=module', '-e', script], { encoding: 'utf8', env });
-      return { status: out.status, stdout: out.stdout, said: out.stderr.split('\n').filter((line) => line.startsWith('tactiql:')) };
-    };
-    expect(compile('1')).toEqual({
-      status: 0,
-      stdout: 'compiled',
-      said: ['tactiql: the TypeScript checker runs without its watchdog, so a request that hangs is not ended: its worker thread did not run: Access to this API has been restricted. Use --allow-worker to manage permissions.'],
-    });
-    expect(compile(undefined)).toEqual({ status: 0, stdout: 'compiled', said: [] });
-  }, compileLimit(4));
+  it(
+    'compiles without its watchdog where a worker thread cannot be started, and says so only under TACTIQL_DEBUG',
+    async () => {
+      // Node's permission model without --allow-worker: `new Worker` throws there, in a process of its own.
+      const index = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'index.ts')).href;
+      const script = [
+        `const { Compiler, resolveConfig } = await import(${JSON.stringify(index)});`,
+        `const compiler = await Compiler.create(resolveConfig({ root: ${JSON.stringify(app)}, schema: 'schema.graphql', backend: ${JSON.stringify(backend)} }));`,
+        `const file = compiler.sourceFiles().find((each) => each.endsWith('TodoList.tsx'));`,
+        `process.stdout.write(compiler.transform(file).code.includes('todos') ? 'compiled' : 'not compiled');`,
+        `compiler.close();`,
+      ].join('\n');
+      const compile = (debug: string | undefined) => {
+        const env: NodeJS.ProcessEnv = { ...process.env, TACTIQL_DEBUG: debug };
+        delete env.TACTIQL_CHECKER_TIMEOUT;
+        if (debug === undefined) delete env.TACTIQL_DEBUG;
+        const flags = [
+          '--permission',
+          '--allow-fs-read=*',
+          '--allow-fs-write=*',
+          '--allow-child-process',
+          '--no-warnings',
+        ];
+        const out = spawnSync(process.execPath, [...flags, '--input-type=module', '-e', script], {
+          encoding: 'utf8',
+          env,
+        });
+        return {
+          status: out.status,
+          stdout: out.stdout,
+          said: out.stderr.split('\n').filter((line) => line.startsWith('tactiql:')),
+        };
+      };
+      expect(compile('1')).toEqual({
+        status: 0,
+        stdout: 'compiled',
+        said: [
+          'tactiql: the TypeScript checker runs without its watchdog, so a request that hangs is not ended: its worker thread did not run: Access to this API has been restricted. Use --allow-worker to manage permissions.',
+        ],
+      });
+      expect(compile(undefined)).toEqual({ status: 0, stdout: 'compiled', said: [] });
+    },
+    compileLimit(4),
+  );
 
-  it('says a TACTIQL_CHECKER_TIMEOUT that is not a number of seconds before it starts the checker', async () => {
-    process.env.TACTIQL_CHECKER_TIMEOUT = '10m';
-    await expect(create()).rejects.toThrow('tactiql: TACTIQL_CHECKER_TIMEOUT must be a number of seconds (0 turns the watchdog of the checker off), not "10m".');
-  }, compileLimit(2));
+  it(
+    'says a TACTIQL_CHECKER_TIMEOUT that is not a number of seconds before it starts the checker',
+    async () => {
+      process.env.TACTIQL_CHECKER_TIMEOUT = '10m';
+      await expect(create()).rejects.toThrow(
+        'tactiql: TACTIQL_CHECKER_TIMEOUT must be a number of seconds (0 turns the watchdog of the checker off), not "10m".',
+      );
+    },
+    compileLimit(2),
+  );
 });
 
 // One checker: what keeps a closed compiler is the compiler's own (its watchdog's worker, a frame of reads), the same on
@@ -536,7 +673,10 @@ describe('a closed compiler', () => {
     mkdirSync(join(dir, 'src'));
     copyFileSync(runtimeStub, join(dir, 'src', 'runtime.d.ts'));
     for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(app, name), join(dir, name));
-    writeFileSync(join(dir, 'src', 'list.ts'), "import { startQuery } from './graphql';\nexport function List() { return startQuery().todos({ limit: 1 }).map((todo) => todo.text); }\n");
+    writeFileSync(
+      join(dir, 'src', 'list.ts'),
+      "import { startQuery } from './graphql';\nexport function List() { return startQuery().todos({ limit: 1 }).map((todo) => todo.text); }\n",
+    );
     return dir;
   }
   function forcedGc(): () => void {
@@ -546,7 +686,9 @@ describe('a closed compiler', () => {
   /** Sessions as a dev server's plugin holds them, each with its snapshot written once. */
   const sessions: BuildSession[] = [];
   async function startSession(root: string): Promise<void> {
-    const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend: 'typescript', snapshot: true } });
+    const session = new BuildSession({
+      config: { root, schema: 'schema.graphql', backend: 'typescript', snapshot: true },
+    });
     await session.start(root, { serve: true, production: false });
     session.writeSnapshot(); // (The second session finds the file as it would write it: it writes nothing, its tracker is made all the same.)
     sessions.push(session);
@@ -557,67 +699,79 @@ describe('a closed compiler', () => {
     refs.length = 0;
   });
 
-  it('a failed start leaves no previous or partially opened compiler for the next build', { timeout: compileLimit(3) }, async () => {
-    const root = project();
-    const schema = join(root, 'schema.graphql');
-    const good = readFileSync(schema);
-    const session = new BuildSession({ config: { schema: 'schema.graphql', backend: 'typescript' } });
-    const mode = { serve: false, production: true };
-    try {
-      await session.start(root, mode);
-      const previous = session.compiler!.checkerProcess()!;
-      writeFileSync(schema, 'type Query {');
-      await expect(session.start(root, mode)).rejects.toThrow('Syntax Error');
-      expect(session.compiler).toBeUndefined();
-      expect(session.failed).toBe(true);
-      await previous.exited;
-      writeFileSync(schema, good);
-
-      // The checker is running already when the host enumerates what to watch.
-      let opened: Compiler | undefined;
-      const files = vi.spyOn(Compiler.prototype, 'missingPackages').mockImplementationOnce(function (this: Compiler) {
-        opened = this;
-        throw new Error('listing watched files failed');
-      });
+  it(
+    'a failed start leaves no previous or partially opened compiler for the next build',
+    { timeout: compileLimit(3) },
+    async () => {
+      const root = project();
+      const schema = join(root, 'schema.graphql');
+      const good = readFileSync(schema);
+      const session = new BuildSession({ config: { schema: 'schema.graphql', backend: 'typescript' } });
+      const mode = { serve: false, production: true };
       try {
-        await expect(session.start(root, mode)).rejects.toThrow('listing watched files failed');
+        await session.start(root, mode);
+        const previous = session.compiler!.checkerProcess()!;
+        writeFileSync(schema, 'type Query {');
+        await expect(session.start(root, mode)).rejects.toThrow('Syntax Error');
         expect(session.compiler).toBeUndefined();
-        await opened!.checkerProcess()!.exited;
+        expect(session.failed).toBe(true);
+        await previous.exited;
+        writeFileSync(schema, good);
+
+        // The checker is running already when the host enumerates what to watch.
+        let opened: Compiler | undefined;
+        const files = vi.spyOn(Compiler.prototype, 'missingPackages').mockImplementationOnce(function (this: Compiler) {
+          opened = this;
+          throw new Error('listing watched files failed');
+        });
+        try {
+          await expect(session.start(root, mode)).rejects.toThrow('listing watched files failed');
+          expect(session.compiler).toBeUndefined();
+          await opened!.checkerProcess()!.exited;
+        } finally {
+          files.mockRestore();
+        }
+
+        await session.start(root, mode);
+        expect(session.failed).toBe(false);
+        expect(session.compiler!.check().operations[0]?.document).toContain('text');
       } finally {
-        files.mockRestore();
+        session.close();
       }
+    },
+  );
 
-      await session.start(root, mode);
-      expect(session.failed).toBe(false);
-      expect(session.compiler!.check().operations[0]?.document).toContain('text');
-    } finally {
-      session.close();
-    }
-  });
-
-  it('is let go at once: after close(), before the event loop runs, nothing it handed out holds it', { timeout: compileLimit(3) }, async () => {
-    // Was: the watchdog's worker, whose thread ends only when the event loop runs, held its 'error' listener, which held
-    // the compiler; and a frame of reads shared by every compiler of the process held the first one's checker client,
-    // which holds the compiler, for good. A host that closes compilers without turning the loop (a test, a CLI loop)
-    // kept every one with its snapshot: 55 MB a step of the edit matrix, until the heap ran out.
-    const gc = forcedGc();
-    for (let n = 0; n < 3; n++) await open(project());
-    // (A WeakRef keeps what it was made with until the job that made it ends: the loop runs once before the closes.)
-    await new Promise((resolve) => setImmediate(resolve));
-    closeEach();
-    gc();
-    expect(refs.filter((ref) => ref.deref()).length).toBe(0);
-  });
-  it('of a build session is let go with it, though the host still holds the closed session', { timeout: compileLimit(3) }, async () => {
-    // Was: the session's snapshot tracker held the compiler it was made with, and close() left it there. A host keeps a
-    // closed session (Next's session host had a listener for the process's end on each one, a replaced one too).
-    const gc = forcedGc();
-    for (let n = 0; n < 2; n++) await startSession(project());
-    expect(existsSync(join(project(), 'tactiql.operations.graphql'))).toBe(true);
-    await new Promise((resolve) => setImmediate(resolve));
-    for (const session of sessions) session.close({ manifest: false });
-    gc();
-    expect(sessions.length).toBe(2);
-    expect(refs.filter((ref) => ref.deref()).length).toBe(0);
-  });
+  it(
+    'is let go at once: after close(), before the event loop runs, nothing it handed out holds it',
+    { timeout: compileLimit(3) },
+    async () => {
+      // Was: the watchdog's worker, whose thread ends only when the event loop runs, held its 'error' listener, which held
+      // the compiler; and a frame of reads shared by every compiler of the process held the first one's checker client,
+      // which holds the compiler, for good. A host that closes compilers without turning the loop (a test, a CLI loop)
+      // kept every one with its snapshot: 55 MB a step of the edit matrix, until the heap ran out.
+      const gc = forcedGc();
+      for (let n = 0; n < 3; n++) await open(project());
+      // (A WeakRef keeps what it was made with until the job that made it ends: the loop runs once before the closes.)
+      await new Promise((resolve) => setImmediate(resolve));
+      closeEach();
+      gc();
+      expect(refs.filter((ref) => ref.deref()).length).toBe(0);
+    },
+  );
+  it(
+    'of a build session is let go with it, though the host still holds the closed session',
+    { timeout: compileLimit(3) },
+    async () => {
+      // Was: the session's snapshot tracker held the compiler it was made with, and close() left it there. A host keeps a
+      // closed session (Next's session host had a listener for the process's end on each one, a replaced one too).
+      const gc = forcedGc();
+      for (let n = 0; n < 2; n++) await startSession(project());
+      expect(existsSync(join(project(), 'tactiql.operations.graphql'))).toBe(true);
+      await new Promise((resolve) => setImmediate(resolve));
+      for (const session of sessions) session.close({ manifest: false });
+      gc();
+      expect(sessions.length).toBe(2);
+      expect(refs.filter((ref) => ref.deref()).length).toBe(0);
+    },
+  );
 });

@@ -84,20 +84,32 @@ export function definitions(suite: Suite): void {
       const module = await import(`data:text/javascript,${encodeURIComponent(source)}`);
       expect(module.todo.variables('a')).toEqual([{ id: 'a' }, 'a']);
       // The argument resolved, defaults applied, as the read takes it.
-      expect(module.todos.variables(undefined)).toEqual([{ status: null, offset: 0 }, { status: null, page: 0 }]);
-      expect(module.todos.variables({ status: 'OPEN', page: 2 })).toEqual([{ status: 'OPEN', offset: 20 }, { status: 'OPEN', page: 2 }]);
+      expect(module.todos.variables(undefined)).toEqual([
+        { status: null, offset: 0 },
+        { status: null, page: 0 },
+      ]);
+      expect(module.todos.variables({ status: 'OPEN', page: 2 })).toEqual([
+        { status: 'OPEN', offset: 20 },
+        { status: 'OPEN', page: 2 },
+      ]);
       expect(module.viewer.variables(undefined)).toEqual([{}, undefined]);
       expect([module.todo.arity, module.todos.arity, module.viewer.arity]).toEqual([1, 1, 0]);
     });
 
-    it('evaluates a definition\'s defaults once per run, and hands an ad-hoc read the values its call captured', async () => {
+    it("evaluates a definition's defaults once per run, and hands an ad-hoc read the values its call captured", async () => {
       const { code, diagnostics } = compiler.transform(file('definitions/evaluated.ts'))!;
       expect(diagnostics).toEqual([]);
       expect(code).toContain('read: (query, { limit }) =>');
-      expect(code).toContain('api.query($tactiql_evaluated_startQuery, () => [{ limit: limit }, { limit }], (query, { limit }) =>');
+      expect(code).toContain(
+        'api.query($tactiql_evaluated_startQuery, () => [{ limit: limit }, { limit }], (query, { limit }) =>',
+      );
       const sent: unknown[] = [];
       (globalThis as { tactiqlConnect?: unknown }).tactiqlConnect = () => ({
-        query: (_artifact: unknown, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) => {
+        query: (
+          _artifact: unknown,
+          variables: () => [Record<string, unknown>, unknown],
+          read: (data: unknown, captured: unknown) => unknown,
+        ) => {
           const [values, captured] = variables();
           sent.push(values);
           // Answered later, after the code around the call changed what it captured.
@@ -106,12 +118,18 @@ export function definitions(suite: Suite): void {
       });
       const source = stripTypeScriptTypes(
         // connect comes from the framework-free core in compiled code.
-        code!.replace('import { connect } from "@tactiql/runtime";', 'const connect = (client) => globalThis.tactiqlConnect(client);'),
+        code!.replace(
+          'import { connect } from "@tactiql/runtime";',
+          'const connect = (client) => globalThis.tactiqlConnect(client);',
+        ),
         { mode: 'strip' },
       );
       const module = await import(`data:text/javascript,${encodeURIComponent(source)}`);
       const [first, second, calls] = module.launch(undefined) as [() => unknown, () => unknown, number];
-      expect([first(), second()]).toEqual([{ count: 1, limit: 1 }, { count: 2, limit: 2 }]);
+      expect([first(), second()]).toEqual([
+        { count: 1, limit: 1 },
+        { count: 2, limit: 2 },
+      ]);
       expect(sent).toEqual([{ limit: 1 }, { limit: 2 }]);
       // The default runs once, for the variables; the read gets the value they were computed from.
       const [variables, param] = module.counted.variables(undefined);
@@ -120,10 +138,18 @@ export function definitions(suite: Suite): void {
       expect(module.launch(undefined)[2]).toBe(calls + 1);
 
       // An object it captures: the properties the callback reads, copied at the call.
-      expect(code).toContain('() => [{ limit: settings.limit }, { settings: settings == null ? settings : { limit: settings.limit, nested: (settings.nested == null ? settings.nested : { size: settings.nested.size }) } }]');
+      expect(code).toContain(
+        '() => [{ limit: settings.limit }, { settings: settings == null ? settings : { limit: settings.limit, nested: (settings.nested == null ? settings.nested : { size: settings.nested.size }) } }]',
+      );
       sent.length = 0;
-      const [one, two] = module.launchObject(undefined, { limit: 1, nested: { size: 3 } }) as [() => unknown, () => unknown];
-      expect([one(), two()]).toEqual([{ count: 1, limit: 1, size: 3 }, { count: 2, limit: 2, size: 4 }]);
+      const [one, two] = module.launchObject(undefined, { limit: 1, nested: { size: 3 } }) as [
+        () => unknown,
+        () => unknown,
+      ];
+      expect([one(), two()]).toEqual([
+        { count: 1, limit: 1, size: 3 },
+        { count: 2, limit: 2, size: 4 },
+      ]);
       expect(sent).toEqual([{ limit: 1 }, { limit: 2 }]);
     });
 
@@ -147,7 +173,11 @@ export function definitions(suite: Suite): void {
     it('puts reads of tuple slots and conditional roots under their own root, and follows objects a definition makes around its data', () => {
       const { diagnostics } = compiler.transform(file('definitions/returned.ts'))!;
       expect(diagnostics).toEqual([]);
-      const documents = ['definitions_returned_pairQuery', 'definitions_returned_eitherQuery', 'definitions_returned_rowsQuery'].map((name) => operation(name).document.replace(/\s+/g, ' ').trim());
+      const documents = [
+        'definitions_returned_pairQuery',
+        'definitions_returned_eitherQuery',
+        'definitions_returned_rowsQuery',
+      ].map((name) => operation(name).document.replace(/\s+/g, ' ').trim());
       expect(documents).toMatchInlineSnapshot(`
         [
           "query definitions_returned_pairQuery { todos_e398fa63: todos(limit: 1) { __typename ... on Todo { __typename text } } viewer { __typename ... on User { __typename name } } }",
@@ -221,7 +251,11 @@ export function definitions(suite: Suite): void {
         ['queries_todoQuery', 'todo_ddac779b.text'],
       ]);
       const owner = compiler.analyze(file('definitions/TodoPage.tsx'))!;
-      expect(owner.ownerOf(owner.fragments.get('TodoPage_todo')!)).toEqual({ function: 'TodoPage', readsFrom: 'todo', definition: true });
+      expect(owner.ownerOf(owner.fragments.get('TodoPage_todo')!)).toEqual({
+        function: 'TodoPage',
+        readsFrom: 'todo',
+        definition: true,
+      });
     });
 
     it('accepts what startQuery(definition) returned in refetch(), also through a hook', () => {
@@ -249,21 +283,38 @@ export function definitions(suite: Suite): void {
     });
 
     it('reports a parameter of another module typed any where the data is passed, with the annotation related, and a cast back from unknown as such', () => {
-      const caller = compiler.transform(file('definitions/anyOtherModule.tsx'))!.diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
-      expect(caller.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:23 TACTIQL1160']);
+      const caller = compiler
+        .transform(file('definitions/anyOtherModule.tsx'))!
+        .diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+      expect(caller.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+        '8:23 TACTIQL1160',
+      ]);
       expect(caller[0]!.message).toContain('passed to "todo" of describeAny, which is typed any');
-      expect(caller[0]!.related?.map((related) => `${related.file.split('/src/')[1]}:${related.line}:${related.column} ${related.message}`))
-        .toEqual(['definitions/anyHelpers.ts:4:35 "todo" typed any, which to type as Todo']);
+      expect(
+        caller[0]!.related?.map(
+          (related) => `${related.file.split('/src/')[1]}:${related.line}:${related.column} ${related.message}`,
+        ),
+      ).toEqual(['definitions/anyHelpers.ts:4:35 "todo" typed any, which to type as Todo']);
       const helpers = compiler.transform(file('definitions/anyHelpers.ts'))!.diagnostics;
-      expect(helpers.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['10:10 TACTIQL1215', '19:25 TACTIQL1215']);
-      expect(helpers[0]!.message).toContain('"todo" is typed unknown where it is declared, and cast to Todo here: that tells the type checker what it is, but fetches nothing');
+      expect(helpers.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+        '10:10 TACTIQL1215',
+        '19:25 TACTIQL1215',
+      ]);
+      expect(helpers[0]!.message).toContain(
+        '"todo" is typed unknown where it is declared, and cast to Todo here: that tells the type checker what it is, but fetches nothing',
+      );
       expect(helpers[1]!.message).toContain('narrowed back to its type here');
       expect(helpers[1]!.message).toContain('Type "todo" as Todo (or with the fields read here, Pick<Todo, ...>)');
     });
 
     it('reports a helper given a definition result that may not be an object, away from its call', () => {
       const { diagnostics } = compiler.transform(file('definitions/scalarErrors.tsx'))!;
-      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.slice(0, 40)}`)).toEqual([
+      expect(
+        diagnostics.map(
+          (diagnostic) =>
+            `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.slice(0, 40)}`,
+        ),
+      ).toEqual([
         '11:36 TACTIQL1066 refetch() takes what startQuery() or sta',
         '18:36 TACTIQL1161 refetch() finds what it asks about by th',
         '18:66 TACTIQL1161 isStale() finds what it asks about by th',
@@ -273,7 +324,11 @@ export function definitions(suite: Suite): void {
 
     it('reports schema data typed any (an annotation, a cast, a parameter that gets it), and not a library function typed any', () => {
       const { diagnostics } = compiler.transform(file('definitions/anyErrors.tsx'))!;
-      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code}`).sort()).toEqual([
+      expect(
+        diagnostics
+          .map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code}`)
+          .sort(),
+      ).toEqual([
         '10:15 error TACTIQL1160',
         '16:27 error TACTIQL1160',
         '20:18 error TACTIQL1160',
@@ -295,13 +350,22 @@ export function definitions(suite: Suite): void {
       // Removing the annotation or the cast is the fix.
       const fixed = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.fix!.edits[0]!;
       expect(fixed(5)).toMatchObject({ text: '' });
-      expect(compiler.analyze(file('definitions/anyErrors.tsx'))!.sourceText.slice(fixed(5).start, fixed(5).end)).toBe(': any');
-      expect(compiler.analyze(file('definitions/anyErrors.tsx'))!.sourceText.slice(fixed(20).start, fixed(20).end)).toBe(' as any');
+      expect(compiler.analyze(file('definitions/anyErrors.tsx'))!.sourceText.slice(fixed(5).start, fixed(5).end)).toBe(
+        ': any',
+      );
+      expect(
+        compiler.analyze(file('definitions/anyErrors.tsx'))!.sourceText.slice(fixed(20).start, fixed(20).end),
+      ).toBe(' as any');
     });
 
     it('reports a signal read in a definition, as an argument or a guard: signals are state, and a definition runs outside components', () => {
       const { diagnostics } = compiler.transform(file('definitions/signalReads.ts'))!;
-      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.slice(1, diagnostic.message.indexOf('" must'))}`)).toEqual([
+      expect(
+        diagnostics.map(
+          (diagnostic) =>
+            `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.slice(1, diagnostic.message.indexOf('" must'))}`,
+        ),
+      ).toEqual([
         '10:68 TACTIQL1092 limit.value',
         '11:67 TACTIQL1092 doubled.peek()',
         '13:87 TACTIQL1092 limit.value * page',
@@ -311,12 +375,17 @@ export function definitions(suite: Suite): void {
       expect(diagnostics[1]!.message).toContain('pass the value as the argument, (query, { doubled }) => ...');
       expect(diagnostics[2]!.message).toContain('and "limit.value" is neither');
       expect(diagnostics[2]!.message).toContain('(query, { limit }) => ...');
-      expect(diagnostics.every((diagnostic) => diagnostic.help?.startsWith('Make the value the argument, and pass it where the definition runs'))).toBe(true);
+      expect(
+        diagnostics.every((diagnostic) =>
+          diagnostic.help?.startsWith('Make the value the argument, and pass it where the definition runs'),
+        ),
+      ).toBe(true);
     });
 
     it('reports what a definition, api.query() and api.watch() cannot compile', () => {
       const { diagnostics } = compiler.transform(file('definitions/definitionErrors.tsx'))!;
-      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort()).toMatchInlineSnapshot(`
+      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort())
+        .toMatchInlineSnapshot(`
         [
           "10:112 TACTIQL1092",
           "10:63 TACTIQL1093",
@@ -338,16 +407,28 @@ export function definitions(suite: Suite): void {
         ]
       `);
       const message = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!.message;
-      expect(message('TACTIQL1092')).toMatchInlineSnapshot(`""status" must be known when the definition "fromLet" runs, from an argument and module constants alone, and "status" is neither. A definition runs outside components, so state, signals and stores are not there to read: pass the value as the argument, (query, { status }) => ..., and give it where the definition is run: startQuery(definition, { status }), api.preload(definition, { status }). Of calls, only the language's conversions of primitives (Number(x), text.trim())."`);
-      expect(message('TACTIQL1095')).toMatchInlineSnapshot(`"api.fetch() runs a definition, and the compiler cannot tell which one "def" is, so what is read from its result would not be fetched. Pass a definition by its name, as it is declared or imported: export const todo = defineQuery(...), then api.fetch(todo, id)."`);
+      expect(message('TACTIQL1092')).toMatchInlineSnapshot(
+        `""status" must be known when the definition "fromLet" runs, from an argument and module constants alone, and "status" is neither. A definition runs outside components, so state, signals and stores are not there to read: pass the value as the argument, (query, { status }) => ..., and give it where the definition is run: startQuery(definition, { status }), api.preload(definition, { status }). Of calls, only the language's conversions of primitives (Number(x), text.trim())."`,
+      );
+      expect(message('TACTIQL1095')).toMatchInlineSnapshot(
+        `"api.fetch() runs a definition, and the compiler cannot tell which one "def" is, so what is read from its result would not be fetched. Pass a definition by its name, as it is declared or imported: export const todo = defineQuery(...), then api.fetch(todo, id)."`,
+      );
       // A method taken off connect(client): reported where it is taken; reads of what it returns stay quiet.
-      expect(message('TACTIQL1120')).toMatchInlineSnapshot(`"Call watch() on what connect(client) returned, api.watch(...), instead of taking it off the object: the compiler finds what api.watch() runs at that call, and what is read from its result would not be fetched otherwise."`);
+      expect(message('TACTIQL1120')).toMatchInlineSnapshot(
+        `"Call watch() on what connect(client) returned, api.watch(...), instead of taking it off the object: the compiler finds what api.watch() runs at that call, and what is read from its result would not be fetched otherwise."`,
+      );
       // The same query defined twice: project-wide, so in check().
       // (Those of node(id) definitions: the test after this one.)
-      const duplicates = checkProject().diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1094' &&
-        // Each pair there is compared on purpose (see below).
-        diagnostic.file !== file('definitions/nodeDefinitions.tsx') && diagnostic.file !== file('definitions/guardedObjects.tsx'));
-      expect(duplicates.map((diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line} ${diagnostic.message}`)).toMatchInlineSnapshot(`
+      const duplicates = checkProject().diagnostics.filter(
+        (diagnostic) =>
+          diagnostic.code === 'TACTIQL1094' &&
+          // Each pair there is compared on purpose (see below).
+          diagnostic.file !== file('definitions/nodeDefinitions.tsx') &&
+          diagnostic.file !== file('definitions/guardedObjects.tsx'),
+      );
+      expect(
+        duplicates.map((diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line} ${diagnostic.message}`),
+      ).toMatchInlineSnapshot(`
         [
           "definitions/queries.ts:6 The definition "todo" asks the server for the same root fields, with the same arguments computed the same way from its argument, as "sameTodo": one query written twice, two requests and two cache entries. Keep "sameTodo": run it where "todo" runs (startQuery(sameTodo, arg), api.preload(sameTodo, arg)), compute what "todo" returns from its result there, and delete "todo".",
         ]
@@ -357,7 +438,9 @@ export function definitions(suite: Suite): void {
     it('reads `viewer && { ... }` in a definition as the object, like `viewer ? { ... } : null` (no TACTIQL1016)', () => {
       const { diagnostics, operations } = compiler.transform(file('definitions/guardedObjects.tsx'))!;
       expect(diagnostics).toEqual([]);
-      const [and, ternary, flag, flagTernary, moduleFlag] = operations.map((operation) => operation.document.replace(operation.name, 'Q'));
+      const [and, ternary, flag, flagTernary, moduleFlag] = operations.map((operation) =>
+        operation.document.replace(operation.name, 'Q'),
+      );
       expect(and).toBe(ternary);
       expect(and).toContain('avatar_8958ccf1: avatar(size: $size)');
       // With a flag first (`arg.on && viewer && { ... }`, review F15): the same as the ternary, and as without the flag.
@@ -366,41 +449,68 @@ export function definitions(suite: Suite): void {
     });
 
     it('takes two definitions of node(id) whose readers read different things, or of different types, as two queries (TACTIQL1094)', () => {
-      const found = checkProject().diagnostics.filter((diagnostic) => diagnostic.file === file('definitions/nodeDefinitions.tsx'));
+      const found = checkProject().diagnostics.filter(
+        (diagnostic) => diagnostic.file === file('definitions/nodeDefinitions.tsx'),
+      );
       // todoNode and userNode: a card of each type; userOnly: narrowed in the definition. sameNode reads what todoNode's readers read.
-      expect(found.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.split(' asks')[0]}`)).toEqual([
-        '24 TACTIQL1094 The definition "sameNode"',
-      ]);
+      expect(
+        found.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.split(' asks')[0]}`),
+      ).toEqual(['24 TACTIQL1094 The definition "sameNode"']);
       expect(found[0]!.message).toContain('as "todoNode"');
     });
 
-    it('says, where a reader of a definition passes its own value on as a field argument, to make it part of the definition\'s argument', () => {
-      const found = checkProject().diagnostics.filter((diagnostic) => diagnostic.file === file('definitions/readerArguments.tsx'));
-      expect(found.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['12:34 TACTIQL1012']);
-      expect(found[0]!.message).toBe('"first" of readerArguments_Comments_todo is a field argument, so its value must be known when the query starts, but "first" is not: ' +
-        'this data comes from the definition "todoQuery", whose query starts with its argument and nothing else, not with this component\'s props or state. ' +
-        'Make "first" part of the argument ((query, { ..., first }) => ...), read the field with it in the definition, and pass it where the definition runs: ' +
-        'startQuery(todoQuery, { ..., first: first }).');
+    it("says, where a reader of a definition passes its own value on as a field argument, to make it part of the definition's argument", () => {
+      const found = checkProject().diagnostics.filter(
+        (diagnostic) => diagnostic.file === file('definitions/readerArguments.tsx'),
+      );
+      expect(found.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+        '12:34 TACTIQL1012',
+      ]);
+      expect(found[0]!.message).toBe(
+        '"first" of readerArguments_Comments_todo is a field argument, so its value must be known when the query starts, but "first" is not: ' +
+          'this data comes from the definition "todoQuery", whose query starts with its argument and nothing else, not with this component\'s props or state. ' +
+          'Make "first" part of the argument ((query, { ..., first }) => ...), read the field with it in the definition, and pass it where the definition runs: ' +
+          'startQuery(todoQuery, { ..., first: first }).',
+      );
     });
 
-    it('takes an object whose type is the field\'s arguments as those arguments, one variable per member, and shows the call to write otherwise', () => {
-      const { code, diagnostics, operations } = compiler.transform(file('definitions/argumentObjects.tsx'), undefined, { verify: true })!;
+    it("takes an object whose type is the field's arguments as those arguments, one variable per member, and shows the call to write otherwise", () => {
+      const { code, diagnostics, operations } = compiler.transform(file('definitions/argumentObjects.tsx'), undefined, {
+        verify: true,
+      })!;
       expect(diagnostics).toEqual([]);
-      const document = (part: string) => operations.find((operation) => operation.name.includes(part))!.document.split('\n')[0];
+      const document = (part: string) =>
+        operations.find((operation) => operation.name.includes(part))!.document.split('\n')[0];
       expect(document('byId')).toBe('query definitions_argumentObjects_byIdQuery($id: ID!) {');
       expect(document('page')).toBe('query definitions_argumentObjects_pageQuery($first: Int!, $after: String) {');
-      expect(document('someTodos')).toBe('query definitions_argumentObjects_someTodosQuery($limit: Int, $status: Status) {');
+      expect(document('someTodos')).toBe(
+        'query definitions_argumentObjects_someTodosQuery($limit: Int, $status: Status) {',
+      );
       // Each variable is read from the member where the query starts, and the check compares each member at the read.
-      expect(code).toContain('variables: ($tactiql_param: { id: string }) => [{ id: $tactiql_param.id }, $tactiql_param]');
-      expect(code).toContain('startQuery($tactiql_definitions_argumentObjects_RowsQuery, { limit: filter.limit, offset: filter.offset })');
+      expect(code).toContain(
+        'variables: ($tactiql_param: { id: string }) => [{ id: $tactiql_param.id }, $tactiql_param]',
+      );
+      expect(code).toContain(
+        'startQuery($tactiql_definitions_argumentObjects_RowsQuery, { limit: filter.limit, offset: filter.offset })',
+      );
       expect(code).toContain('["limit","limit","offset","offset"], filter)');
       // In a fragment, a member of a parameter is a fragment argument, bound where the caller passes the object.
-      expect(operations.find((operation) => operation.name.includes('ListQuery'))!.document).toContain('comments_656db218: comments(first: 1)');
+      expect(operations.find((operation) => operation.name.includes('ListQuery'))!.document).toContain(
+        'comments_656db218: comments(first: 1)',
+      );
       const errors = compiler.transform(file('definitions/argumentObjectErrors.ts'))!.diagnostics;
-      expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['4 TACTIQL1003', '5 TACTIQL1003', '6 TACTIQL1003']);
-      expect(errors[0]!.message).toBe('Arguments of "todo" must be an object literal, or a value whose type has only the arguments of "todo" as properties (id: ID!), ' +
-        'the required ones not optional, so the compiler can see each argument. "args" is { id: string; locale: string; }. Write them out: query.todo({ id: args.id }).');
-      expect(errors[1]!.message).toContain('"args" is { id?: string | undefined; }. Write them out: query.todo({ id: args.id }).');
+      expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual([
+        '4 TACTIQL1003',
+        '5 TACTIQL1003',
+        '6 TACTIQL1003',
+      ]);
+      expect(errors[0]!.message).toBe(
+        'Arguments of "todo" must be an object literal, or a value whose type has only the arguments of "todo" as properties (id: ID!), ' +
+          'the required ones not optional, so the compiler can see each argument. "args" is { id: string; locale: string; }. Write them out: query.todo({ id: args.id }).',
+      );
+      expect(errors[1]!.message).toContain(
+        '"args" is { id?: string | undefined; }. Write them out: query.todo({ id: args.id }).',
+      );
       expect(errors[2]!.message).toContain('"args" is Record<string, string>.');
     });
 
@@ -446,7 +556,9 @@ export function definitions(suite: Suite): void {
           '11:68 TACTIQL1093',
           '11:83 TACTIQL1093',
         ]);
-        expect(diagnostics[1]!.message).toContain('load() cannot run inside the function of api.query(): it runs api.fetch(), which starts another operation');
+        expect(diagnostics[1]!.message).toContain(
+          'load() cannot run inside the function of api.query(): it runs api.fetch(), which starts another operation',
+        );
       } finally {
         own.close();
       }
@@ -457,28 +569,54 @@ export function definitions(suite: Suite): void {
       const head = "import { defineQuery, startQuery, type Todo } from '../graphql';\n";
       const sources: Record<string, string> = {
         // The same text, two module constants of other values.
-        'twins/a.ts': head + 'const size = Math.max(1);\nexport const a = defineQuery((query) => query.todos({ limit: size }).length);\n',
-        'twins/b.ts': head + 'const size = Math.max(2);\nexport const b = defineQuery((query) => query.todos({ limit: size }).length);\n',
+        'twins/a.ts':
+          head +
+          'const size = Math.max(1);\nexport const a = defineQuery((query) => query.todos({ limit: size }).length);\n',
+        'twins/b.ts':
+          head +
+          'const size = Math.max(2);\nexport const b = defineQuery((query) => query.todos({ limit: size }).length);\n',
         // Readers that spread one fragment with other arguments: one operation cannot hold both.
-        'twins/readers.ts': head + 'function count(todo: Todo, first: number) {\n  return todo.comments({ first }).length;\n}\n' +
+        'twins/readers.ts':
+          head +
+          'function count(todo: Todo, first: number) {\n  return todo.comments({ first }).length;\n}\n' +
           'export const c = defineQuery((query) => query.todos());\nexport const d = defineQuery((query) => query.todos());\n' +
           'export const readC = () => count(startQuery(c)[0]!, 1);\nexport const readD = () => count(startQuery(d)[0]!, 3);\n',
         // One constant, read alike, and readers that agree: the same query.
-        'twins/same.ts': head + 'const size = 2;\nexport const e = defineQuery((query) => query.todos({ limit: size }).length);\n' +
+        'twins/same.ts':
+          head +
+          'const size = 2;\nexport const e = defineQuery((query) => query.todos({ limit: size }).length);\n' +
           'export const f = defineQuery((query) => query.todos({ limit: size }).length);\n',
         // One name in two files of one name (feature folders): each is named by its path from the project's root.
-        'twins/inbox/load.ts': head.replace("'../", "'../../") + 'export const open = defineQuery((query) => query.todos({ limit: 3 }).map((todo) => todo.id));\n',
-        'twins/archive/load.ts': head.replace("'../", "'../../") + 'export const open = defineQuery((query) => query.todos({ limit: 3 }).map((todo) => todo.id));\n',
+        'twins/inbox/load.ts':
+          head.replace("'../", "'../../") +
+          'export const open = defineQuery((query) => query.todos({ limit: 3 }).map((todo) => todo.id));\n',
+        'twins/archive/load.ts':
+          head.replace("'../", "'../../") +
+          'export const open = defineQuery((query) => query.todos({ limit: 3 }).map((todo) => todo.id));\n',
       };
       const paths = Object.keys(sources).map((name) => file(name));
       try {
-        own.update({ created: paths, overlay: Object.fromEntries(Object.entries(sources).map(([name, text]) => [file(name), text])) });
-        const reported = own.check(paths).diagnostics
-          .filter((diagnostic) => diagnostic.code === 'TACTIQL1094' && diagnostic.file.includes('/twins/'))
-          .map((diagnostic) => `${diagnostic.file.split('/twins/')[1]}:${diagnostic.line} ${diagnostic.message.slice(0, diagnostic.message.indexOf(' asks'))}`);
-        expect(reported).toEqual(['inbox/load.ts:2 The definition "open" of src/twins/inbox/load.ts', 'same.ts:4 The definition "f"']);
-        const named = own.check(paths).diagnostics.find((diagnostic) => diagnostic.file.endsWith('/twins/inbox/load.ts'))!.message;
-        expect(named).toContain('Keep "open" of src/twins/archive/load.ts: run it where "open" of src/twins/inbox/load.ts runs');
+        own.update({
+          created: paths,
+          overlay: Object.fromEntries(Object.entries(sources).map(([name, text]) => [file(name), text])),
+        });
+        const reported = own
+          .check(paths)
+          .diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1094' && diagnostic.file.includes('/twins/'))
+          .map(
+            (diagnostic) =>
+              `${diagnostic.file.split('/twins/')[1]}:${diagnostic.line} ${diagnostic.message.slice(0, diagnostic.message.indexOf(' asks'))}`,
+          );
+        expect(reported).toEqual([
+          'inbox/load.ts:2 The definition "open" of src/twins/inbox/load.ts',
+          'same.ts:4 The definition "f"',
+        ]);
+        const named = own
+          .check(paths)
+          .diagnostics.find((diagnostic) => diagnostic.file.endsWith('/twins/inbox/load.ts'))!.message;
+        expect(named).toContain(
+          'Keep "open" of src/twins/archive/load.ts: run it where "open" of src/twins/inbox/load.ts runs',
+        );
       } finally {
         own.close();
       }
@@ -488,7 +626,11 @@ export function definitions(suite: Suite): void {
       const { diagnostics } = compiler.transform(file('definitions/serialize.ts'))!;
       // Logging data that is read anyway (read.map) stays quiet. Response.json() and JSON.stringify() read every field the
       // object has, whatever else reads it: TACTIQL1351 (QA13 #10), where they were TACTIQL1096 warnings.
-      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code}`).sort()).toMatchInlineSnapshot(`
+      expect(
+        diagnostics
+          .map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code}`)
+          .sort(),
+      ).toMatchInlineSnapshot(`
         [
           "11:24 error TACTIQL1351",
           "15:25 error TACTIQL1351",
@@ -496,29 +638,41 @@ export function definitions(suite: Suite): void {
           "7:15 warning TACTIQL1096",
         ]
       `);
-      expect(diagnostics.find((diagnostic) => diagnostic.line === 11)!.message).toContain('Name the fields: Response.json({ todo: { <field>: one.<field> } }).');
+      expect(diagnostics.find((diagnostic) => diagnostic.line === 11)!.message).toContain(
+        'Name the fields: Response.json({ todo: { <field>: one.<field> } }).',
+      );
       // A definition's data: other readers decide what is sent, so the message does not claim only keys are.
-      expect(diagnostics.find((diagnostic) => diagnostic.line === 19)!.message).toMatchInlineSnapshot(`"Nothing here reads a field of "await connect(client).fetch(todo, 'z')", and code that serializes or copies it (console.log) reads none the compiler can see: what is sent depends on what the other readers of the definition "todo" read (only its key fields when none reads one). Send the fields you mean, { <field>: (await connect(client).fetch(todo, 'z')).<field> }, or pass it where it is typed with the fields it needs. Write each field you mean in place of <field>: the compiler cannot see which they are."`);
-      expect(diagnostics.find((diagnostic) => diagnostic.line === 7)!.message).toMatchInlineSnapshot(`"Nothing is read from "all", so only its key fields are fetched: code that serializes or copies it (console.log) reads no field the compiler can see. Send the fields you mean, all.map((item) => ({ <field>: item.<field> })), or pass it where it is typed with the fields it needs. Write each field you mean in place of <field>: the compiler cannot see which they are."`);
+      expect(diagnostics.find((diagnostic) => diagnostic.line === 19)!.message).toMatchInlineSnapshot(
+        `"Nothing here reads a field of "await connect(client).fetch(todo, 'z')", and code that serializes or copies it (console.log) reads none the compiler can see: what is sent depends on what the other readers of the definition "todo" read (only its key fields when none reads one). Send the fields you mean, { <field>: (await connect(client).fetch(todo, 'z')).<field> }, or pass it where it is typed with the fields it needs. Write each field you mean in place of <field>: the compiler cannot see which they are."`,
+      );
+      expect(diagnostics.find((diagnostic) => diagnostic.line === 7)!.message).toMatchInlineSnapshot(
+        `"Nothing is read from "all", so only its key fields are fetched: code that serializes or copies it (console.log) reads no field the compiler can see. Send the fields you mean, all.map((item) => ({ <field>: item.<field> })), or pass it where it is typed with the fields it needs. Write each field you mean in place of <field>: the compiler cannot see which they are."`,
+      );
     });
 
     it('sends the same document for every runner, and a reader that reads nothing new changes nothing', async () => {
       const own = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
       try {
-        const todoQuery = () => own.check([file('definitions/queries.ts')]).operations.find((candidate) => candidate.name === 'queries_todoQuery')!;
+        const todoQuery = () =>
+          own
+            .check([file('definitions/queries.ts')])
+            .operations.find((candidate) => candidate.name === 'queries_todoQuery')!;
         const before = todoQuery();
         const extra = file('definitions/extraReader.ts');
         own.update({
           created: [extra],
           overlay: {
-            [extra]: "import { connect, type Client } from '../graphql';\nimport { todo } from './queries';\n" +
+            [extra]:
+              "import { connect, type Client } from '../graphql';\nimport { todo } from './queries';\n" +
               "export async function title(client: Client) {\n  const api = connect(client);\n  await api.preload(todo, 'b');\n  return (await api.fetch(todo, 'b'))?.text;\n}\n",
           },
         });
         const after = todoQuery();
         expect(after.id).toBe(before.id);
         expect(after.document).toBe(before.document);
-        own.update({ overlay: { [extra]: own.analyze(extra)!.sourceText.replace('?.text', "?.comments({ first: 2 }).length") } });
+        own.update({
+          overlay: { [extra]: own.analyze(extra)!.sourceText.replace('?.text', '?.comments({ first: 2 }).length') },
+        });
         const more = todoQuery();
         expect(more.id).not.toBe(before.id);
         expect(more.document).toContain('comments(first: 2)');

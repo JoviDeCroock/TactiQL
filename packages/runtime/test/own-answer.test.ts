@@ -14,7 +14,10 @@ import { connect as connectSignals, refetch } from '../src/signals.ts';
 import { createServer, schemaGraphcache, until } from './scenarios.ts';
 import { texts, todos } from './session.ts';
 
-const caches = [['document cache', true], ['Graphcache', 'graphcache']] as const;
+const caches = [
+  ['document cache', true],
+  ['Graphcache', 'graphcache'],
+] as const;
 
 /**
  * A component that reads the request `todos(2)` with the policy its client has: it keeps its
@@ -47,19 +50,22 @@ describe.each(caches)('%s', (_name, cache) => {
     return { server, client, api, component, released: () => release };
   };
 
-  it.each(['network-only', 'cache-and-network'] as const)('api.fetch(%s) resolves with the network\'s answer when a reader of the request subscribes again meanwhile', async (requestPolicy) => {
-    const { api, component, released } = await setup();
-    const fetched = api.fetch(todos, 2, { requestPolicy });
-    await until(() => expect(released()).toBeDefined());
-    component.render();
-    let early: unknown;
-    void fetched.then((data) => (early ??= texts(data)));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(early).toBeUndefined();
-    released()();
-    expect(texts(await fetched)).toBe('t1x t2x');
-    component.stop();
-  });
+  it.each(['network-only', 'cache-and-network'] as const)(
+    "api.fetch(%s) resolves with the network's answer when a reader of the request subscribes again meanwhile",
+    async (requestPolicy) => {
+      const { api, component, released } = await setup();
+      const fetched = api.fetch(todos, 2, { requestPolicy });
+      await until(() => expect(released()).toBeDefined());
+      component.render();
+      let early: unknown;
+      void fetched.then((data) => (early ??= texts(data)));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(early).toBeUndefined();
+      released()();
+      expect(texts(await fetched)).toBe('t1x t2x');
+      component.stop();
+    },
+  );
 
   it('connect(client) with signals: api.fetch() the same', async () => {
     const { client, component, released } = await setup();
@@ -72,7 +78,7 @@ describe.each(caches)('%s', (_name, cache) => {
     component.stop();
   });
 
-  it('a live query\'s refetch() settles with the network\'s answer, not the cache\'s', async () => {
+  it("a live query's refetch() settles with the network's answer, not the cache's", async () => {
     const { client, component, released } = await setup();
     const api = connectSignals(client);
     const list = api.live(todos, 2);

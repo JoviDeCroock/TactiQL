@@ -20,8 +20,14 @@ const LONG_FUNCTIONS: Readonly<Record<string, number>> = {
   'runtime/src/signals/live.ts live': 600,
 };
 
-const sources = readdirSync(packages).filter((name) => existsSync(join(packages, name, 'src'))).flatMap((name) =>
-  (readdirSync(join(packages, name, 'src'), { recursive: true }) as string[]).filter((file) => /\.tsx?$/.test(file)).map((file) => `${name}/src/${file}`)).sort();
+const sources = readdirSync(packages)
+  .filter((name) => existsSync(join(packages, name, 'src')))
+  .flatMap((name) =>
+    (readdirSync(join(packages, name, 'src'), { recursive: true }) as string[])
+      .filter((file) => /\.tsx?$/.test(file))
+      .map((file) => `${name}/src/${file}`),
+  )
+  .sort();
 const linesOf = (file: string) => readFileSync(join(packages, file), 'utf8').replace(/\n$/, '').split('\n');
 
 /**
@@ -31,11 +37,24 @@ const linesOf = (file: string) => readFileSync(join(packages, file), 'utf8').rep
 function functionsOf(lines: readonly string[]): { name: string; length: number }[] {
   const out: { name: string; length: number }[] = [];
   lines.forEach((line, start) => {
-    const [, indent, ...names] = /^( *)(?:(?:export )?(?:default )?(?:async )?function\*? ?([\w$]+)|(?:export )?const ([\w$]+)(?::[^=]*)? = (?:async )?(?:<.*>)?\(.*(?:=>|\()|(?:(?:private|protected|public|static|override|async|get|set) )*\*?([\w$]+)(?:<.*>)?\()/.exec(line) ?? [];
+    const [, indent, ...names] =
+      /^( *)(?:(?:export )?(?:default )?(?:async )?function\*? ?([\w$]+)|(?:export )?const ([\w$]+)(?::[^=]*)? = (?:async )?(?:<.*>)?\(.*(?:=>|\()|(?:(?:private|protected|public|static|override|async|get|set) )*\*?([\w$]+)(?:<.*>)?\()/.exec(
+        line,
+      ) ?? [];
     const name = names.find(Boolean);
-    if (indent === undefined || !name || /^(if|for|while|switch|catch|return|function)$/.test(name) || /[;,]$/.test(line)) return;
+    if (
+      indent === undefined ||
+      !name ||
+      /^(if|for|while|switch|catch|return|function)$/.test(name) ||
+      /[;,]$/.test(line)
+    )
+      return;
     // Its body opens at the end of that line, or of the one that closes a parameter list over several lines.
-    const opens = line.endsWith('{') ? start : line.endsWith('(') ? lines.findIndex((each, index) => index > start && each.startsWith(`${indent})`)) : -1;
+    const opens = line.endsWith('{')
+      ? start
+      : line.endsWith('(')
+        ? lines.findIndex((each, index) => index > start && each.startsWith(`${indent})`))
+        : -1;
     if (opens < 0 || !lines[opens]!.endsWith('{')) return;
     const end = lines.findIndex((each, index) => index > opens && each.startsWith(`${indent}}`));
     if (end > 0) out.push({ name, length: end - start + 1 });
@@ -45,20 +64,56 @@ function functionsOf(lines: readonly string[]): { name: string; length: number }
 
 describe('the length of files and functions', () => {
   it('no file is over the limit but the listed ones, within what each may have', () => {
-    const long = Object.fromEntries(sources.map((file) => [file, linesOf(file).length] as const).filter(([, length]) => length > FILE));
-    expect(Object.entries(long).filter(([file, length]) => length > (LONG_FILES[file] ?? FILE)), `split it by subject: a file has at most ${FILE} lines`).toEqual([]);
-    expect(Object.keys(LONG_FILES).filter((file) => !long[file]), 'within the limit now: take its row out').toEqual([]);
+    const long = Object.fromEntries(
+      sources.map((file) => [file, linesOf(file).length] as const).filter(([, length]) => length > FILE),
+    );
+    expect(
+      Object.entries(long).filter(([file, length]) => length > (LONG_FILES[file] ?? FILE)),
+      `split it by subject: a file has at most ${FILE} lines`,
+    ).toEqual([]);
+    expect(
+      Object.keys(LONG_FILES).filter((file) => !long[file]),
+      'within the limit now: take its row out',
+    ).toEqual([]);
   });
 
   it('no function is over the limit but the listed ones, within what each may have', () => {
     const long: Record<string, number> = {};
-    for (const file of sources) for (const { name, length } of functionsOf(linesOf(file))) if (length > FUNCTION) long[`${file} ${name}`] = Math.max(length, long[`${file} ${name}`] ?? 0);
-    expect(Object.entries(long).filter(([name, length]) => length > (LONG_FUNCTIONS[name] ?? FUNCTION)), `take parts of it out under names of their own: a function has at most ${FUNCTION} lines`).toEqual([]);
-    expect(Object.keys(LONG_FUNCTIONS).filter((name) => !long[name]), 'within the limit now: take its row out').toEqual([]);
+    for (const file of sources)
+      for (const { name, length } of functionsOf(linesOf(file)))
+        if (length > FUNCTION) long[`${file} ${name}`] = Math.max(length, long[`${file} ${name}`] ?? 0);
+    expect(
+      Object.entries(long).filter(([name, length]) => length > (LONG_FUNCTIONS[name] ?? FUNCTION)),
+      `take parts of it out under names of their own: a function has at most ${FUNCTION} lines`,
+    ).toEqual([]);
+    expect(
+      Object.keys(LONG_FUNCTIONS).filter((name) => !long[name]),
+      'within the limit now: take its row out',
+    ).toEqual([]);
   });
 
   it('counts a method, a function and an arrow function, nested ones too', () => {
-    const lines = ['export class A {', '  private read(', '    a: string,', '  ): void {', '    const inner = (b: string) => {', '      b;', '    };', '    if (a) {', '    }', '  }', '}', 'const c = (d: string) =>', '  d;', 'function b() {', '}'];
-    expect(functionsOf(lines)).toEqual([{ name: 'read', length: 9 }, { name: 'inner', length: 3 }, { name: 'b', length: 2 }]);
+    const lines = [
+      'export class A {',
+      '  private read(',
+      '    a: string,',
+      '  ): void {',
+      '    const inner = (b: string) => {',
+      '      b;',
+      '    };',
+      '    if (a) {',
+      '    }',
+      '  }',
+      '}',
+      'const c = (d: string) =>',
+      '  d;',
+      'function b() {',
+      '}',
+    ];
+    expect(functionsOf(lines)).toEqual([
+      { name: 'read', length: 9 },
+      { name: 'inner', length: 3 },
+      { name: 'b', length: 2 },
+    ]);
   });
 });

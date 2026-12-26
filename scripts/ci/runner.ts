@@ -15,7 +15,8 @@ const WHOLE = /^next build (and next start|with Cache Components) /;
 /** Suites whose tests share a server the first one to run starts, and leave it as they found it: they run in halves. */
 const HALVES = /^on one server$/;
 
-const testsOf = (suite: RunnerTestSuite): RunnerTask[] => suite.tasks.flatMap((task) => (task.type === 'suite' ? testsOf(task) : [task]));
+const testsOf = (suite: RunnerTestSuite): RunnerTask[] =>
+  suite.tasks.flatMap((task) => (task.type === 'suite' ? testsOf(task) : [task]));
 
 /**
  * The smallest things that can run apart, each a list of tasks: a test, a whole suite whose tests share
@@ -36,7 +37,8 @@ function piecesOf(suite: RunnerTestSuite): RunnerTask[][] {
 
 function nameOf(task: RunnerTask, file: RunnerTestFile): string {
   const names = [task.name];
-  for (let suite = task.suite; suite && suite !== (file as RunnerTestSuite); suite = suite.suite) names.unshift(suite.name);
+  for (let suite = task.suite; suite && suite !== (file as RunnerTestSuite); suite = suite.suite)
+    names.unshift(suite.name);
   return names.join(' > ');
 }
 

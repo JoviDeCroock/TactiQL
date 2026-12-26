@@ -17,7 +17,11 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 
 const { h, render } = await import('preact');
@@ -90,62 +94,116 @@ const faces = (root: Element) => [...root.querySelectorAll('i, b')].map((element
 
 afterAll(() => cleanUp());
 
-describe.each<BackendName>(['typescript', 'tsrs'])('sites with keys of their own in Preact with signals (%s)', (backend) => {
-  let compiled: Project;
-  beforeAll(async () => {
-    compiled = await project('keys', backend, FILES);
-  }, compileLimit(10));
-  afterAll(() => compiled?.close());
+describe.each<BackendName>(['typescript', 'tsrs'])(
+  'sites with keys of their own in Preact with signals (%s)',
+  (backend) => {
+    let compiled: Project;
+    beforeAll(async () => {
+      compiled = await project('keys', backend, FILES);
+    }, compileLimit(10));
+    afterAll(() => compiled?.close());
 
-  it('compiles without a diagnostic, the later sites under keys of their own', () => {
-    expect(compiled.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
-    const code = compiled.compiler.transform(`${compiled.root}/src/faces.tsx`, undefined, { verify: false })!.code!;
-    expect(code.match(/\$tactiql=\{\{"avatar_8958ccf1":"avatar_[0-9a-f]{8}"\}\}/g)).toHaveLength(3);
-  });
-
-  // The types are the sources' and the generated schema module's, the same on either backend: checked once.
-  it.runIf(backend === 'typescript')('leaves $tactiql out of the types: props, satisfies, declarations', () => {
-    const dist = join(import.meta.dirname, '..', 'dist');
-    writeFileSync(join(compiled.root, 'tsconfig.check.json'), JSON.stringify({
-      extends: './tsconfig.json',
-      compilerOptions: { paths: { '@tactiql/runtime': [join(dist, 'index.d.ts')], '@tactiql/runtime/*': [join(dist, '*.d.ts')] } },
-    }));
-    const tsc = join(import.meta.dirname, '..', '..', '..', 'node_modules', '.bin', 'tsc');
-    const checked = spawnSync(tsc, ['--noEmit', '-p', join(compiled.root, 'tsconfig.check.json')], { encoding: 'utf8' });
-    expect(checked.stdout + checked.stderr).toBe('');
-    expect(checked.status).toBe(0);
-    const declarations = join(compiled.root, 'declarations');
-    const emitted = spawnSync(tsc, ['-p', join(compiled.root, 'tsconfig.check.json'), '--noEmit', 'false', '--declaration', '--emitDeclarationOnly', '--rootDir', join(compiled.root, 'src'), '--outDir', declarations], { encoding: 'utf8' });
-    expect(emitted.stdout + emitted.stderr).toBe('');
-    const faces = readFileSync(join(declarations, 'faces.d.ts'), 'utf8');
-    expect(faces).toContain('export declare function Face({ user, size }: {');
-    expect(faces).not.toContain('tactiql');
-  });
-
-  it('a test renders the component alone, the dev check on', async () => {
-    // A field function gets the arguments from the development check, which a production build leaves out.
-    const development = await compiled.build({ verify: true }).load<{ run(): string; plain(): string }>('faces.test.tsx');
-    expect(development.run()).toBe('<i>5:own-5</i>');
-    expect(development.plain()).toBe('<i>5:pic</i>');
-    const production = await compiled.build({ verify: false }).load<{ plain(): string }>('faces.test.tsx');
-    expect(production.plain()).toBe('<i>5:pic</i>');
-  });
-
-  describe.each([['development', true], ['production', false]] as const)('as a %s build', (_mode, verify) => {
-    it('shows each size a site asks for, from startQuery() and from a live query', async () => {
-      const build = compiled.build({ verify });
-      const module = await build.load<Record<string, unknown>>('faces.tsx');
-      const { client } = await build.load<{ client: unknown }>('client.ts');
-      const root = window.document.createElement('div') as unknown as Element;
-      const tree = h(Provider as never, { value: client }, h(Suspense, { fallback: h('p', null, 'loading') },
-        h('div', null, h(module.Header as never, null), h(module.Mixed as never, null), h(module.Live as never, null))));
-      await act(() => render(tree, root as never));
-      await until(() => expect(faces(root)).toEqual(['96:avatar-96', '24:avatar-24', '24:avatar-24', '48:avatar-48', '10:avatar-10', '20:avatar-20']), 10_000);
-      // The live query follows its argument: the new todo's author, both sizes.
-      const queries = await build.load<{ selected: { value: string } }>('queries.ts');
-      await act(() => void (queries.selected.value = '1'));
-      await until(() => expect(faces(root).slice(4)).toEqual(['10:avatar-10', '20:avatar-20']), 10_000);
-      await act(() => render(null, root as never));
+    it('compiles without a diagnostic, the later sites under keys of their own', () => {
+      expect(compiled.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
+      const code = compiled.compiler.transform(`${compiled.root}/src/faces.tsx`, undefined, { verify: false })!.code!;
+      expect(code.match(/\$tactiql=\{\{"avatar_8958ccf1":"avatar_[0-9a-f]{8}"\}\}/g)).toHaveLength(3);
     });
-  });
-});
+
+    // The types are the sources' and the generated schema module's, the same on either backend: checked once.
+    it.runIf(backend === 'typescript')('leaves $tactiql out of the types: props, satisfies, declarations', () => {
+      const dist = join(import.meta.dirname, '..', 'dist');
+      writeFileSync(
+        join(compiled.root, 'tsconfig.check.json'),
+        JSON.stringify({
+          extends: './tsconfig.json',
+          compilerOptions: {
+            paths: { '@tactiql/runtime': [join(dist, 'index.d.ts')], '@tactiql/runtime/*': [join(dist, '*.d.ts')] },
+          },
+        }),
+      );
+      const tsc = join(import.meta.dirname, '..', '..', '..', 'node_modules', '.bin', 'tsc');
+      const checked = spawnSync(tsc, ['--noEmit', '-p', join(compiled.root, 'tsconfig.check.json')], {
+        encoding: 'utf8',
+      });
+      expect(checked.stdout + checked.stderr).toBe('');
+      expect(checked.status).toBe(0);
+      const declarations = join(compiled.root, 'declarations');
+      const emitted = spawnSync(
+        tsc,
+        [
+          '-p',
+          join(compiled.root, 'tsconfig.check.json'),
+          '--noEmit',
+          'false',
+          '--declaration',
+          '--emitDeclarationOnly',
+          '--rootDir',
+          join(compiled.root, 'src'),
+          '--outDir',
+          declarations,
+        ],
+        { encoding: 'utf8' },
+      );
+      expect(emitted.stdout + emitted.stderr).toBe('');
+      const faces = readFileSync(join(declarations, 'faces.d.ts'), 'utf8');
+      expect(faces).toContain('export declare function Face({ user, size }: {');
+      expect(faces).not.toContain('tactiql');
+    });
+
+    it('a test renders the component alone, the dev check on', async () => {
+      // A field function gets the arguments from the development check, which a production build leaves out.
+      const development = await compiled
+        .build({ verify: true })
+        .load<{ run(): string; plain(): string }>('faces.test.tsx');
+      expect(development.run()).toBe('<i>5:own-5</i>');
+      expect(development.plain()).toBe('<i>5:pic</i>');
+      const production = await compiled.build({ verify: false }).load<{ plain(): string }>('faces.test.tsx');
+      expect(production.plain()).toBe('<i>5:pic</i>');
+    });
+
+    describe.each([
+      ['development', true],
+      ['production', false],
+    ] as const)('as a %s build', (_mode, verify) => {
+      it('shows each size a site asks for, from startQuery() and from a live query', async () => {
+        const build = compiled.build({ verify });
+        const module = await build.load<Record<string, unknown>>('faces.tsx');
+        const { client } = await build.load<{ client: unknown }>('client.ts');
+        const root = window.document.createElement('div') as unknown as Element;
+        const tree = h(
+          Provider as never,
+          { value: client },
+          h(
+            Suspense,
+            { fallback: h('p', null, 'loading') },
+            h(
+              'div',
+              null,
+              h(module.Header as never, null),
+              h(module.Mixed as never, null),
+              h(module.Live as never, null),
+            ),
+          ),
+        );
+        await act(() => render(tree, root as never));
+        await until(
+          () =>
+            expect(faces(root)).toEqual([
+              '96:avatar-96',
+              '24:avatar-24',
+              '24:avatar-24',
+              '48:avatar-48',
+              '10:avatar-10',
+              '20:avatar-20',
+            ]),
+          10_000,
+        );
+        // The live query follows its argument: the new todo's author, both sizes.
+        const queries = await build.load<{ selected: { value: string } }>('queries.ts');
+        await act(() => void (queries.selected.value = '1'));
+        await until(() => expect(faces(root).slice(4)).toEqual(['10:avatar-10', '20:avatar-20']), 10_000);
+        await act(() => render(null, root as never));
+      });
+    });
+  },
+);

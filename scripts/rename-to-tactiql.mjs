@@ -39,7 +39,11 @@ const tryGit = (...args) => {
 };
 
 const swap = (text) =>
-  text.replace(/NOGQL/g, 'TACTIQL').replace(/NoGQL/g, 'TactiQL').replace(/Nogql/g, 'Tactiql').replace(/nogql/g, 'tactiql');
+  text
+    .replace(/NOGQL/g, 'TACTIQL')
+    .replace(/NoGQL/g, 'TactiQL')
+    .replace(/Nogql/g, 'Tactiql')
+    .replace(/nogql/g, 'tactiql');
 
 /** Renames text, keeping links to the GitHub repository as the rename commit has them. */
 export function rename(text) {
@@ -54,7 +58,9 @@ function renameTree() {
   const root = git('rev-parse', '--show-toplevel');
   process.chdir(root);
   const self = relative(root, fileURLToPath(import.meta.url));
-  const files = git('ls-files', '-z').split('\0').filter((file) => file && file !== self);
+  const files = git('ls-files', '-z')
+    .split('\0')
+    .filter((file) => file && file !== self);
   let changed = 0;
   for (const file of files) {
     let text;
@@ -103,7 +109,9 @@ function replay(upstream) {
   }
   const parent = git('rev-parse', `${renameCommit}^`);
   if (tryGit('merge-base', '--is-ancestor', parent, 'HEAD') === undefined) {
-    console.error(`${branch} is not based on the rename's parent yet. Run first:\n\n  git rebase ${parent.slice(0, 12)}\n\nthen run this again.`);
+    console.error(
+      `${branch} is not based on the rename's parent yet. Run first:\n\n  git rebase ${parent.slice(0, 12)}\n\nthen run this again.`,
+    );
     process.exit(1);
   }
   const commits = git('rev-list', '--reverse', '--no-merges', `${parent}..HEAD`).split('\n').filter(Boolean);
@@ -111,13 +119,19 @@ function replay(upstream) {
   git('update-ref', `refs/rename-backup/${branch}`, head);
   const dir = mkdtempSync(join(tmpdir(), 'rename-to-tactiql-'));
   if (commits.length) git('format-patch', '--binary', '--no-signature', '-o', dir, `${parent}..HEAD`);
-  const patches = readdirSync(dir).filter((file) => file.endsWith('.patch')).sort();
+  const patches = readdirSync(dir)
+    .filter((file) => file.endsWith('.patch'))
+    .sort();
   for (const patch of patches) writeFileSync(join(dir, patch), rename(readFileSync(join(dir, patch), 'utf8')));
   git('checkout', '-q', '-B', branch, renameCommit);
-  console.log(`Replaying ${patches.length} commits of ${branch} on the rename (old head kept as refs/rename-backup/${branch}).`);
+  console.log(
+    `Replaying ${patches.length} commits of ${branch} on the rename (old head kept as refs/rename-backup/${branch}).`,
+  );
   if (patches.length) {
     try {
-      execFileSync('git', ['am', '-q', '--keep-cr', ...patches.map((patch) => join(dir, patch))], { stdio: ['ignore', 'inherit', 'inherit'] });
+      execFileSync('git', ['am', '-q', '--keep-cr', ...patches.map((patch) => join(dir, patch))], {
+        stdio: ['ignore', 'inherit', 'inherit'],
+      });
     } catch {
       console.error(
         '\nA patch did not apply. Resolve it (git am --show-current-patch=diff), git add, then git am --continue;' +

@@ -15,9 +15,13 @@ export default class QuickSequencer extends BaseSequencer {
     const files = specifications.map((specification) => fileOf(specification.moduleId));
     const { run, left } = quickOf(files, SECONDS * Number(this.ctx.config.maxWorkers), edited);
     if (left.length) {
-      this.ctx.logger.log(`\nNot run here, too slow to fit in ${SECONDS} seconds with the others (${left.length} of ${files.length} files):`);
+      this.ctx.logger.log(
+        `\nNot run here, too slow to fit in ${SECONDS} seconds with the others (${left.length} of ${files.length} files):`,
+      );
       for (const file of left) this.ctx.logger.log(`  ${file} (${Math.round(timings[file]?.seconds ?? 0)} s)`);
-      this.ctx.logger.log('A pull request runs every test, and so does `pnpm test:ci` for a commit without one. Here: `pnpm test:changed --all`.');
+      this.ctx.logger.log(
+        'A pull request runs every test, and so does `pnpm test:ci` for a commit without one. Here: `pnpm test:changed --all`.',
+      );
     }
     const order = new Map(run.map((file, index) => [file, index]));
     const at = (specification: TestSpecification) => order.get(fileOf(specification.moduleId)) ?? -1;

@@ -20,8 +20,11 @@ export default class PlannedSequencer extends BaseSequencer {
     const mine = planOf(files, count, Number(this.ctx.config.maxWorkers))[index - 1];
     if (!mine) throw new Error(`There is no shard ${process.env.TACTIQL_SHARD}`);
     const parts = Object.fromEntries([...mine].flatMap(([file, part]) => (part ? [[file, part]] : [])));
-    for (const project of new Set(specifications.map((specification) => specification.project))) project.provide('parts', parts);
+    for (const project of new Set(specifications.map((specification) => specification.project)))
+      project.provide('parts', parts);
     const seconds = (specification: TestSpecification) => timings[fileOf(specification.moduleId)]?.seconds ?? 0;
-    return specifications.filter((specification) => mine.has(fileOf(specification.moduleId))).sort((a, b) => seconds(b) - seconds(a));
+    return specifications
+      .filter((specification) => mine.has(fileOf(specification.moduleId)))
+      .sort((a, b) => seconds(b) - seconds(a));
   }
 }

@@ -19,7 +19,8 @@ import { runtimeStub } from './projectRuntime.ts';
 const realpaths = vi.hoisted(() => ({ count: 0 }));
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>();
-  const counted = <T extends (...args: never[]) => unknown>(real: T) => ((...args: Parameters<T>) => (realpaths.count++, real(...args))) as T;
+  const counted = <T extends (...args: never[]) => unknown>(real: T) =>
+    ((...args: Parameters<T>) => (realpaths.count++, real(...args))) as T;
   const realpathSync = Object.assign(counted(fs.realpathSync), { native: counted(fs.realpathSync.native) });
   return { ...fs, realpathSync, default: { ...fs, realpathSync } };
 });
@@ -35,7 +36,10 @@ const FILES: Record<string, string> = {
 
 /** Calls of the computations every module's own diagnostics make, once per module (`ownDiagnostics`). */
 function countComputations(compiler: Compiler): () => number {
-  const methods = compiler as unknown as Record<'parseDiagnostics' | 'casingDiagnostics', (...args: unknown[]) => unknown>;
+  const methods = compiler as unknown as Record<
+    'parseDiagnostics' | 'casingDiagnostics',
+    (...args: unknown[]) => unknown
+  >;
   const spies = (['parseDiagnostics', 'casingDiagnostics'] as const).map((name) => vi.spyOn(methods, name));
   return () => spies.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
 }
@@ -47,11 +51,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a check of a checked snapsho
   let computations: () => number;
   let requests: Map<string, number>;
   /** What computations, real paths and checker requests `run` adds. */
-  const cost = <T,>(run: () => T) => {
+  const cost = <T>(run: () => T) => {
     const before = [computations(), realpaths.count, [...requests.values()].reduce((sum, count) => sum + count, 0)];
     const result = run();
     const after = [computations(), realpaths.count, [...requests.values()].reduce((sum, count) => sum + count, 0)];
-    return { result, added: { computations: after[0]! - before[0]!, realpaths: after[1]! - before[1]!, requests: after[2]! - before[2]! } };
+    return {
+      result,
+      added: {
+        computations: after[0]! - before[0]!,
+        realpaths: after[1]! - before[1]!,
+        requests: after[2]! - before[2]!,
+      },
+    };
   };
 
   beforeAll(async () => {
@@ -89,7 +100,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a check of a checked snapsho
     expect(cost(() => compiler.check([list])).result).toEqual(some.result);
   });
 
-  it('makes a frame that asks again owe what the first ask owed: the module\'s output and its links', () => {
+  it("makes a frame that asks again owe what the first ask owed: the module's output and its links", () => {
     const list = join(root, 'src', 'List.tsx');
     /** What a frame asking for a check of List.tsx enters. */
     const asks = (files?: readonly string[]) => {
@@ -107,9 +118,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a check of a checked snapsho
 
   it('computes again after an update, which binds another snapshot', () => {
     compiler.check();
-    compiler.update({ overlay: { [join(root, 'src', 'format.ts')]: `export const format = (text: string) => text;\n` } });
+    compiler.update({
+      overlay: { [join(root, 'src', 'format.ts')]: `export const format = (text: string) => text;\n` },
+    });
     const after = cost(() => compiler.check());
     expect(after.added.computations).toBeGreaterThan(0);
-    expect(after.result.operations.map((operation) => operation.name).sort()).toEqual(['ListQuery', 'Viewer_nameQuery']);
+    expect(after.result.operations.map((operation) => operation.name).sort()).toEqual([
+      'ListQuery',
+      'Viewer_nameQuery',
+    ]);
   });
 });

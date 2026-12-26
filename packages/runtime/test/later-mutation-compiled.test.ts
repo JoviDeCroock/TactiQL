@@ -19,7 +19,11 @@ import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -89,7 +93,6 @@ export function Todos() {
 }
 `;
 
-
 /** Holds a response (by request number, from 0) until released: it comes after later ones. */
 function heldResponses(server: ReturnType<typeof createDeferServer>) {
   let count = 0;
@@ -106,7 +109,11 @@ function heldResponses(server: ReturnType<typeof createDeferServer>) {
     if (held.has(number)) await hold(number).promise;
     return response;
   }) as typeof globalThis.fetch;
-  return { fetch, holdResponse: (request: number) => void held.add(request), release: (request: number) => hold(request).release(undefined) };
+  return {
+    fetch,
+    holdResponse: (request: number) => void held.add(request),
+    release: (request: number) => hold(request).release(undefined),
+  };
 }
 
 const CACHES = ['document cache', 'Graphcache'] as const;
@@ -125,7 +132,12 @@ describe.each<Framework>(['react', 'preact'])('a mutation while a response in pa
     const real = server.fetch;
     if (fetch) server.fetch = fetch as typeof server.fetch;
     try {
-      return server.client(composeExchanges([cache === 'Graphcache' ? graphcache(built!.exports.graphcache ?? {}) : documentCache, afterCacheExchange()]));
+      return server.client(
+        composeExchanges([
+          cache === 'Graphcache' ? graphcache(built!.exports.graphcache ?? {}) : documentCache,
+          afterCacheExchange(),
+        ]),
+      );
     } finally {
       server.fetch = real;
     }
@@ -133,14 +145,24 @@ describe.each<Framework>(['react', 'preact'])('a mutation while a response in pa
   const mount = async (client: Client, component: string, props: Record<string, unknown> = {}) => {
     const view = await viewOf(framework, window as never);
     const { Provider, QueryBoundary } = view.bindings;
-    const tree = () => view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading page', fallback: (error: Error) => `page failed: ${error.message}` }, view.h(built!.exports[component], props)));
+    const tree = () =>
+      view.h(
+        Provider,
+        { value: client },
+        view.h(
+          QueryBoundary,
+          { pending: 'loading page', fallback: (error: Error) => `page failed: ${error.message}` },
+          view.h(built!.exports[component], props),
+        ),
+      );
     view.render(tree());
     return { ...view, again: () => view.render(tree()) };
   };
 
   beforeAll(project);
 
-  describe.each(CACHES)('%s', (cache) => {    it('refetch() after a mutation that settled while the first load is in parts: sends a request and resolves', async () => {
+  describe.each(CACHES)('%s', (cache) => {
+    it('refetch() after a mutation that settled while the first load is in parts: sends a request and resolves', async () => {
       const { exports } = await project();
       const server = createDeferServer();
       const comments = gate();
@@ -154,13 +176,20 @@ describe.each<Framework>(['react', 'preact'])('a mutation while a response in pa
         await tasks();
         const before = server.requests.length;
         let settled = 'waiting';
-        void exports.handles.refetch().then(() => (settled = 'resolved'), (error: Error) => (settled = `rejected: ${error.message}`));
+        void exports.handles.refetch().then(
+          () => (settled = 'resolved'),
+          (error: Error) => (settled = `rejected: ${error.message}`),
+        );
         await tasks(10);
         const sentByRefetch = server.requests.length - before;
         comments.release();
         // A refetch that never settles shows as 'waiting' with the log, not as the test's timeout; one that settles
         // late on a busy machine still counts: lookUntil gives up after 1.5 s and 150 looks.
-        await lookUntil(() => settled, (now) => now !== 'waiting', { timeout: 1_500, every: 10 });
+        await lookUntil(
+          () => settled,
+          (now) => now !== 'waiting',
+          { timeout: 1_500, every: 10 },
+        );
         const lines = log.lines.join(' | ');
         expect([settled, sentByRefetch], `${lines}; screen ${view.text()}`).toEqual(['resolved', 1]);
         await until(() => expect(view.text()).toBe('renamed;hello'));
@@ -170,7 +199,7 @@ describe.each<Framework>(['react', 'preact'])('a mutation while a response in pa
       }
     });
 
-    it('a mutation between the parts: its text shows and stays, the page ends on the server\'s text and the part', async () => {
+    it("a mutation between the parts: its text shows and stays, the page ends on the server's text and the part", async () => {
       const { exports } = await project();
       const server = createDeferServer();
       const comments = gate();
@@ -192,7 +221,10 @@ describe.each<Framework>(['react', 'preact'])('a mutation while a response in pa
         clearInterval(watching);
         shown.add(view.text());
         const lines = `${log.lines.join(' | ')}; server saw ${server.requests.map((request) => request.operation).join(',')}`;
-        expect([...shown].filter((text) => !text.startsWith('renamed;')), lines).toEqual([]);
+        expect(
+          [...shown].filter((text) => !text.startsWith('renamed;')),
+          lines,
+        ).toEqual([]);
         expect(view.text(), lines).toBe('renamed;hello');
       } finally {
         log.stop();
@@ -203,7 +235,7 @@ describe.each<Framework>(['react', 'preact'])('a mutation while a response in pa
     // Graphcache writes the first load's older answer (urql merges each part into the whole data,
     // text "first" too) over the edit as its last part lands: the page is asked again, and its
     // parts come with that request. The document cache keeps the edit over that answer itself.
-    it(`an edit with refetch: false between the parts ${cache === 'Graphcache' ? 'asks the page again once, and the first load\'s older text never replaces it' : 'sends no request, and the first load\'s older text never replaces it'}`, async () => {
+    it(`an edit with refetch: false between the parts ${cache === 'Graphcache' ? "asks the page again once, and the first load's older text never replaces it" : "sends no request, and the first load's older text never replaces it"}`, async () => {
       const { exports } = await project();
       const server = createDeferServer();
       const comments = gate();
@@ -220,7 +252,14 @@ describe.each<Framework>(['react', 'preact'])('a mutation while a response in pa
         comments.release();
         await until(() => expect(view.text(), lines()).toBe('renamed;hello'));
         await tasks(30);
-        expect([sent(), view.text()], lines()).toEqual([['App_TodoPageQuery', 'App_renameQuiet_renameTodoMutation', ...(cache === 'Graphcache' ? ['App_TodoPageQuery'] : [])], 'renamed;hello']);
+        expect([sent(), view.text()], lines()).toEqual([
+          [
+            'App_TodoPageQuery',
+            'App_renameQuiet_renameTodoMutation',
+            ...(cache === 'Graphcache' ? ['App_TodoPageQuery'] : []),
+          ],
+          'renamed;hello',
+        ]);
       } finally {
         log.stop();
         view.unmount();
@@ -253,7 +292,10 @@ describe.each<Framework>(['react', 'preact'])('a mutation while a response in pa
         const soon = view.text();
         await new Promise((resolve) => setTimeout(resolve, 300));
         const settled = view.text();
-        const lines = `${log.lines.join(' | ')}; server saw ${operations}, then ${server.requests.slice(operations.split(',').length).map((request) => request.operation).join(',')}`;
+        const lines = `${log.lines.join(' | ')}; server saw ${operations}, then ${server.requests
+          .slice(operations.split(',').length)
+          .map((request) => request.operation)
+          .join(',')}`;
         expect([soon, settled], lines).toEqual(['renamed;hello', 'renamed;hello']);
         // Left and mounted again: what the cache kept is the newer answer, shown without a request.
         const before = server.requests.length;
@@ -262,54 +304,63 @@ describe.each<Framework>(['react', 'preact'])('a mutation while a response in pa
         await tasks(2);
         view.again();
         await new Promise((resolve) => setTimeout(resolve, 1500));
-        expect([view.text(), server.requests.length - before], `${log.lines.join(' | ')}`).toEqual(['renamed;hello', 0]);
+        expect([view.text(), server.requests.length - before], `${log.lines.join(' | ')}`).toEqual([
+          'renamed;hello',
+          0,
+        ]);
       } finally {
         log.stop();
         view.unmount();
       }
     });
 
-    it.each(['PlainPage', 'TodoPage'])('the request log against the server (%s): each request the server saw has a line, and each line of log.sent is a request (QA11 14)', async (component) => {
-      const { exports } = await project();
-      const server = createDeferServer();
-      const responses = heldResponses(server);
-      const client = clientOf(server, cache, responses.fetch);
-      const log = requestLog(client);
-      const view = await mount(client, component, { id: 't1' });
-      const seen: string[] = [];
-      const check = (step: string) => {
-        const sent = log.sent.length;
-        if (sent !== server.requests.length) seen.push(`${step}: log.sent has ${sent}, the server saw ${server.requests.length} (${server.requests.map((request) => request.operation.replace(/^App_/, '')).join(',')}); lines: ${log.lines.join(' | ')}`);
-      };
-      try {
-        await until(() => expect(view.text()).toBe('first;hello'));
-        await settle();
-        await tasks(10);
-        check('after the first load');
-        await exports.handles.refetch();
-        await tasks(10);
-        check('after a refetch');
-        await exports.handles.rename('renamed');
-        await until(() => expect(view.text()).toBe('renamed;hello'));
-        await tasks(20);
-        check('after a mutation');
-        // A refetch whose response is late, a mutation, then the late response.
-        const late = server.requests.length;
-        responses.holdResponse(late);
-        const refetched = exports.handles.refetch().catch(() => {});
-        await until(() => expect(server.requests).toHaveLength(late + 1));
-        await exports.handles.rename('again');
-        await until(() => expect(view.text()).toBe('again;hello'));
-        await tasks(20);
-        responses.release(late);
-        await Promise.race([refetched, new Promise((resolve) => setTimeout(resolve, 500))]);
-        await tasks(20);
-        check('after a refetch answered after a mutation');
-        expect(seen.join('\n')).toBe('');
-      } finally {
-        log.stop();
-        view.unmount();
-      }
-    });
+    it.each(['PlainPage', 'TodoPage'])(
+      'the request log against the server (%s): each request the server saw has a line, and each line of log.sent is a request (QA11 14)',
+      async (component) => {
+        const { exports } = await project();
+        const server = createDeferServer();
+        const responses = heldResponses(server);
+        const client = clientOf(server, cache, responses.fetch);
+        const log = requestLog(client);
+        const view = await mount(client, component, { id: 't1' });
+        const seen: string[] = [];
+        const check = (step: string) => {
+          const sent = log.sent.length;
+          if (sent !== server.requests.length)
+            seen.push(
+              `${step}: log.sent has ${sent}, the server saw ${server.requests.length} (${server.requests.map((request) => request.operation.replace(/^App_/, '')).join(',')}); lines: ${log.lines.join(' | ')}`,
+            );
+        };
+        try {
+          await until(() => expect(view.text()).toBe('first;hello'));
+          await settle();
+          await tasks(10);
+          check('after the first load');
+          await exports.handles.refetch();
+          await tasks(10);
+          check('after a refetch');
+          await exports.handles.rename('renamed');
+          await until(() => expect(view.text()).toBe('renamed;hello'));
+          await tasks(20);
+          check('after a mutation');
+          // A refetch whose response is late, a mutation, then the late response.
+          const late = server.requests.length;
+          responses.holdResponse(late);
+          const refetched = exports.handles.refetch().catch(() => {});
+          await until(() => expect(server.requests).toHaveLength(late + 1));
+          await exports.handles.rename('again');
+          await until(() => expect(view.text()).toBe('again;hello'));
+          await tasks(20);
+          responses.release(late);
+          await Promise.race([refetched, new Promise((resolve) => setTimeout(resolve, 500))]);
+          await tasks(20);
+          check('after a refetch answered after a mutation');
+          expect(seen.join('\n')).toBe('');
+        } finally {
+          log.stop();
+          view.unmount();
+        }
+      },
+    );
   });
 });

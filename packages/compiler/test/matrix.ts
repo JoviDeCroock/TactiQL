@@ -26,22 +26,58 @@ interface Child {
 const avatar = (size: unknown) => `avatar-${size}`;
 
 export const CHILDREN: readonly Child[] = [
-  { name: 'plain', kind: 'number', call: 'child', code: 'function child(user: User, v: number) { return user.avatar({ size: v }); }', expected: avatar },
-  { name: 'computedOne', kind: 'number', call: 'child', code: 'function child(user: User, v: number) { return user.avatar({ size: v * 2 }); }', expected: (v) => avatar((v as number) * 2) },
   {
-    name: 'computedMany', kind: 'number', call: 'child',
-    code: 'function child(user: User, v: number, w = 3) { return user.avatar({ size: v + w }); }', expected: (v) => avatar((v as number) + 3),
+    name: 'plain',
+    kind: 'number',
+    call: 'child',
+    code: 'function child(user: User, v: number) { return user.avatar({ size: v }); }',
+    expected: avatar,
   },
-  { name: 'condition', kind: 'boolean', call: 'child', code: 'function child(user: User, v: boolean) { return v ? user.name : null; }', expected: (v) => (v ? 'user 1' : null) },
   {
-    name: 'page', kind: 'number', call: 'child',
-    code: 'function child(user: User, v: number) {\n' +
+    name: 'computedOne',
+    kind: 'number',
+    call: 'child',
+    code: 'function child(user: User, v: number) { return user.avatar({ size: v * 2 }); }',
+    expected: (v) => avatar((v as number) * 2),
+  },
+  {
+    name: 'computedMany',
+    kind: 'number',
+    call: 'child',
+    code: 'function child(user: User, v: number, w = 3) { return user.avatar({ size: v + w }); }',
+    expected: (v) => avatar((v as number) + 3),
+  },
+  {
+    name: 'condition',
+    kind: 'boolean',
+    call: 'child',
+    code: 'function child(user: User, v: boolean) { return v ? user.name : null; }',
+    expected: (v) => (v ? 'user 1' : null),
+  },
+  {
+    name: 'page',
+    kind: 'number',
+    call: 'child',
+    code:
+      'function child(user: User, v: number) {\n' +
       '  const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first: v, after }), (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null));\n' +
       "  return feed.pages.flatMap((page) => page.edges.map((edge) => edge.node.text)).join(',');\n}",
     expected: () => 'todo 11,todo 12,todo 13',
   },
-  { name: 'object', kind: 'object', call: 'child', code: 'function child(user: User, v: { size: number }) { return user.avatar(v); }', expected: (v) => avatar((v as { size: number }).size) },
-  { name: 'hook', kind: 'number', call: 'useChild', code: 'function useChild(user: User, v: number) { return user.avatar({ size: v }); }', expected: avatar },
+  {
+    name: 'object',
+    kind: 'object',
+    call: 'child',
+    code: 'function child(user: User, v: { size: number }) { return user.avatar(v); }',
+    expected: (v) => avatar((v as { size: number }).size),
+  },
+  {
+    name: 'hook',
+    kind: 'number',
+    call: 'useChild',
+    code: 'function useChild(user: User, v: number) { return user.avatar({ size: v }); }',
+    expected: avatar,
+  },
 ];
 
 interface Passed {
@@ -103,7 +139,8 @@ export interface Cell {
   compileOnly?: boolean;
 }
 
-const HEADER = "import { signal } from '@preact/signals';\nimport { defineQuery, startPages, startQuery, type Todo, type User } from '../graphql';\n\n" +
+const HEADER =
+  "import { signal } from '@preact/signals';\nimport { defineQuery, startPages, startQuery, type Todo, type User } from '../graphql';\n\n" +
   'const SIZES = { avatar: 8, on: true, object: { size: 8 } };\nconst level = signal(8);\nconst shown = signal(true);\n\n';
 
 type Root = 'operation' | 'fragment' | 'definition';
@@ -115,11 +152,15 @@ function rooted(root: Root, call: string, setup: string): string {
     case 'operation':
       return `${run}  const todo = startQuery().todo({ id: '1' });\n${setup}  return todo && todo.author && ${call};\n}\n`;
     case 'fragment':
-      return `function middle(todo: Todo, n: number, on: boolean, opts: { size: number }) {\n${setup}  return todo.author && ${call};\n}\n` +
-        `${run}  const todo = startQuery().todo({ id: '1' });\n  return todo && middle(todo, size, flag, opts);\n}\n`;
+      return (
+        `function middle(todo: Todo, n: number, on: boolean, opts: { size: number }) {\n${setup}  return todo.author && ${call};\n}\n` +
+        `${run}  const todo = startQuery().todo({ id: '1' });\n  return todo && middle(todo, size, flag, opts);\n}\n`
+      );
     case 'definition':
-      return "const one = defineQuery((query, { id }: { id: string }) => query.todo({ id }));\n" +
-        `${run}  const todo = startQuery(one, { id: '1' });\n${setup}  return todo && todo.author && ${call};\n}\n`;
+      return (
+        'const one = defineQuery((query, { id }: { id: string }) => query.todo({ id }));\n' +
+        `${run}  const todo = startQuery(one, { id: '1' });\n${setup}  return todo && todo.author && ${call};\n}\n`
+      );
   }
 }
 
@@ -135,7 +176,10 @@ export function cells(): Cell[] {
         const setup = passed.setup ? `  ${passed.setup}\n` : '';
         // What the component that starts a definition's query has (its props) is not in the definition's argument;
         // a condition on it widens, as one no query can compute does.
-        const value = root === 'definition' && passed.name.startsWith('hoist') && passed.kind !== 'boolean' ? undefined : passed.value;
+        const value =
+          root === 'definition' && passed.name.startsWith('hoist') && passed.kind !== 'boolean'
+            ? undefined
+            : passed.value;
         out.push({
           id: `${child.name} × ${passed.kind} ${passed.name} × ${root}`,
           code: `${HEADER}${child.code}\n\n${rooted(root, call, setup)}`,

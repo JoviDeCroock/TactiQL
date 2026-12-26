@@ -25,16 +25,18 @@ describe('recursive field writes', () => {
 
   it('discards the unfinished scan and its provisional callees when analysis throws', () => {
     const cycles = new FieldWriteCycles();
-    expect(() => cycles.summarize('head', {
-      ...source,
-      scan() {
-        cycles.summarize('peer', {
-          ...source,
-          scan: () => ({ ...source.scan(), pending: new Set(cycles.summarize('head', source).pending) }),
-        });
-        throw new Error('interrupted');
-      },
-    })).toThrow('interrupted');
+    expect(() =>
+      cycles.summarize('head', {
+        ...source,
+        scan() {
+          cycles.summarize('peer', {
+            ...source,
+            scan: () => ({ ...source.scan(), pending: new Set(cycles.summarize('head', source).pending) }),
+          });
+          throw new Error('interrupted');
+        },
+      }),
+    ).toThrow('interrupted');
     const retried = cycles.summarize('head', {
       ...source,
       scan() {

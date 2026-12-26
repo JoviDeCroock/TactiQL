@@ -23,11 +23,23 @@ const table = {
 };
 const viewer: CompiledDefinition = {
   arity: 0,
-  artifact: { kind: 'query', id: 'viewer', name: 'ViewerQuery', document: 'query ViewerQuery { viewer { __typename id name } }', typenames: ['User'] },
+  artifact: {
+    kind: 'query',
+    id: 'viewer',
+    name: 'ViewerQuery',
+    document: 'query ViewerQuery { viewer { __typename id name } }',
+    typenames: ['User'],
+  },
   variables: () => [{}, undefined],
   read: (data) => (data as { viewer: unknown }).viewer,
 };
-const rename = { kind: 'mutation' as const, id: 'rename', name: 'Rename', document: 'mutation Rename { rename { __typename id name } }', typenames: ['User'] };
+const rename = {
+  kind: 'mutation' as const,
+  id: 'rename',
+  name: 'Rename',
+  document: 'mutation Rename { rename { __typename id name } }',
+  typenames: ['User'],
+};
 
 describe('requestLog()', () => {
   it("marks the cache's answer given at once (before the operation reached the log) as cache", async () => {
@@ -57,7 +69,9 @@ describe('requestLog()', () => {
       await until(() => expect(log.map(lineOf)).toEqual(['query ViewerQuery (call)']));
       log.clear();
       await api.mutation(rename, 'rename', {}, { refetch: ['User'] });
-      await until(() => expect(log.sent).toEqual(['mutation rename (call)', 'query ViewerQuery (mutation: rename) after 1']));
+      await until(() =>
+        expect(log.sent).toEqual(['mutation rename (call)', 'query ViewerQuery (mutation: rename) after 1']),
+      );
       expect(log.map((entry) => entry.id)).toEqual([1, 2]);
     } finally {
       stop();
@@ -69,11 +83,28 @@ describe('requestLog()', () => {
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
     const client = mockClientOf(
-      { ...table, roots: { ...table.roots, subscription: 'Subscription' }, types: { ...table.types, Subscription: { renamed: 'User' } } },
-      { subscription: { renamed: async function* () { await held; yield { id: '1', name: 'Grace' }; } } },
+      {
+        ...table,
+        roots: { ...table.roots, subscription: 'Subscription' },
+        types: { ...table.types, Subscription: { renamed: 'User' } },
+      },
+      {
+        subscription: {
+          renamed: async function* () {
+            await held;
+            yield { id: '1', name: 'Grace' };
+          },
+        },
+      },
       { exchanges: [cacheExchange, afterCacheExchange()] },
     );
-    const renamed = { kind: 'subscription' as const, id: 'renamed', name: 'RenamedSubscription', document: 'subscription RenamedSubscription { renamed { __typename id name } }', typenames: ['User'] };
+    const renamed = {
+      kind: 'subscription' as const,
+      id: 'renamed',
+      name: 'RenamedSubscription',
+      document: 'subscription RenamedSubscription { renamed { __typename id name } }',
+      typenames: ['User'],
+    };
     const log = requestLog(client);
     const events = connect(client).subscription(renamed, 'renamed')[Symbol.asyncIterator]();
     const first = events.next();
@@ -108,18 +139,37 @@ describe('requestLog()', () => {
     const guide = readFileSync(new URL('../../../docs/guide/debugging.md', import.meta.url), 'utf8');
     const row = guide.split('\n').find((line) => line.startsWith('| `call` |'))!;
     const named = [...row.matchAll(/`api\.(\w+)`/g)].map((name) => name[1]!);
-    const client = mockClientOf({ ...table, roots: { ...table.roots, subscription: 'Subscription' }, types: { ...table.types, Subscription: { renamed: 'User' } } }, {
-      query: { viewer: () => ({ id: '1', name: 'Ada' }) },
-      subscription: { renamed: async function* () { yield { id: '1', name: 'Grace' }; } },
-    });
+    const client = mockClientOf(
+      {
+        ...table,
+        roots: { ...table.roots, subscription: 'Subscription' },
+        types: { ...table.types, Subscription: { renamed: 'User' } },
+      },
+      {
+        query: { viewer: () => ({ id: '1', name: 'Ada' }) },
+        subscription: {
+          renamed: async function* () {
+            yield { id: '1', name: 'Grace' };
+          },
+        },
+      },
+    );
     const api = connect(client);
-    const renamed = { kind: 'subscription' as const, id: 'renamed', name: 'Renamed', document: 'subscription Renamed { renamed { __typename id name } }', typenames: ['User'] };
+    const renamed = {
+      kind: 'subscription' as const,
+      id: 'renamed',
+      name: 'Renamed',
+      document: 'subscription Renamed { renamed { __typename id name } }',
+      typenames: ['User'],
+    };
     const network = { requestPolicy: 'network-only' } as const;
     const calls: Record<string, () => Promise<unknown>> = {
       fetch: () => api.fetch(viewer, network),
       query: () => api.query(viewer.artifact, viewer.variables, viewer.read, network),
       preload: () => api.preload(viewer),
-      subscription: async () => { for await (const _ of api.subscription(renamed, 'renamed')); },
+      subscription: async () => {
+        for await (const _ of api.subscription(renamed, 'renamed'));
+      },
       watch: async () => {
         const first = api.watch(viewer, () => undefined);
         await until(() => expect(log.sent.at(-1)).toBe('query ViewerQuery (call)'));
@@ -132,7 +182,10 @@ describe('requestLog()', () => {
     expect(named.toSorted()).toEqual(Object.keys(calls).toSorted());
     const log = requestLog(client);
     for (const name of named) await calls[name]!();
-    expect(log.map((entry) => entry.reason), log.lines.join('\n')).toEqual(Array(log.length).fill('call'));
+    expect(
+      log.map((entry) => entry.reason),
+      log.lines.join('\n'),
+    ).toEqual(Array(log.length).fill('call'));
     expect(log.lines).toContain('query ViewerQuery (call: preload) [cache]');
     log.clear();
     const live = connectSignals(client).live(viewer);
@@ -156,7 +209,11 @@ describe('requestLog()', () => {
     await api.fetch(viewer);
     expect(requests).toBe(2);
     expect(log.sent).toEqual(['query ViewerQuery (call)', 'query ViewerQuery (call)']);
-    expect(log.lines).toEqual(['query ViewerQuery (call)', 'query ViewerQuery (call) [cache]', 'query ViewerQuery (call)']);
+    expect(log.lines).toEqual([
+      'query ViewerQuery (call)',
+      'query ViewerQuery (call) [cache]',
+      'query ViewerQuery (call)',
+    ]);
     // A property: reading it without calling cannot pass for something else, and calling it fails.
     expect(Array.isArray(log.lines)).toBe(true);
     expect(() => (log.lines as unknown as () => string[])()).toThrow(TypeError);
@@ -173,7 +230,14 @@ describe('requestLog()', () => {
     });
     const api = connect(client);
     const names: unknown[] = [];
-    const { unsubscribe } = pipe(client.query<any>(gql`query ViewerQuery { viewer { __typename id name } }`, {}, { additionalTypenames: ['User'] }), subscribe((result) => names.push(result.data?.viewer.name)));
+    const { unsubscribe } = pipe(
+      client.query<any>(
+        gql`query ViewerQuery { viewer { __typename id name } }`,
+        {},
+        { additionalTypenames: ['User'] },
+      ),
+      subscribe((result) => names.push(result.data?.viewer.name)),
+    );
     const log = requestLog(client);
     await until(() => expect(names).toEqual(['Ada']));
     const renaming = api.mutation(rename, 'rename');
@@ -182,26 +246,45 @@ describe('requestLog()', () => {
     release();
     await renaming;
     await until(() => expect(names.at(-1)).toBe('Grace'));
-    expect(log).toEqual([expect.objectContaining({ reason: 'mutation', cause: { name: 'rename', types: ['User'], rule: 'it can hold User' }, outcome: 'network' })]);
+    expect(log).toEqual([
+      expect.objectContaining({
+        reason: 'mutation',
+        cause: { name: 'rename', types: ['User'], rule: 'it can hold User' },
+        outcome: 'network',
+      }),
+    ]);
     expect(log[0]!.after).toBeUndefined();
     unsubscribe();
     log.stop();
   });
 
-  describe.each([['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const)('%s', (_name, cache) => {
+  describe.each([
+    ['document cache', () => cacheExchange],
+    ['Graphcache', () => graphcache()],
+  ] as const)('%s', (_name, cache) => {
     it("marks a cache-and-network call's cache hit as cache, and the request it asks again as network (QA round 7, finding 7)", async () => {
       let requests = 0;
       const client = new Client({
         url: 'http://localhost/graphql',
         exchanges: [cache(), fetchExchange],
-        fetch: async () => Response.json({ data: { viewer: { __typename: 'User', id: '1', name: `answer ${++requests}` } } }),
+        fetch: async () =>
+          Response.json({ data: { viewer: { __typename: 'User', id: '1', name: `answer ${++requests}` } } }),
       });
       const api = connect(client);
       expect(await api.fetch(viewer)).toEqual({ __typename: 'User', id: '1', name: 'answer 1' });
       const log = requestLog(client);
-      expect(await api.fetch(viewer, { requestPolicy: 'cache-and-network' })).toEqual({ __typename: 'User', id: '1', name: 'answer 2' });
+      expect(await api.fetch(viewer, { requestPolicy: 'cache-and-network' })).toEqual({
+        __typename: 'User',
+        id: '1',
+        name: 'answer 2',
+      });
       expect(requests).toBe(2);
-      await until(() => expect(log.map((entry) => [entry.reason, entry.outcome])).toEqual([['call', 'cache'], ['stale', 'network']]));
+      await until(() =>
+        expect(log.map((entry) => [entry.reason, entry.outcome])).toEqual([
+          ['call', 'cache'],
+          ['stale', 'network'],
+        ]),
+      );
       expect(log[1]).toMatchObject({ cause: { name: 'cache-and-network' }, after: log[0]!.id });
       log.stop();
     });
@@ -217,9 +300,18 @@ describe('requestLog()', () => {
       const log = requestLog(client);
       await expect(api.fetch(viewer)).rejects.toThrow('neither data nor errors');
       await expect(api.mutation(rename, 'rename')).rejects.toThrow('neither data nor errors');
-      const { unsubscribe } = pipe(client.query(gql`query Mounted { viewer { __typename id } }`, {}), subscribe(() => {}));
+      const { unsubscribe } = pipe(
+        client.query(gql`query Mounted { viewer { __typename id } }`, {}),
+        subscribe(() => {}),
+      );
       await until(() => expect(log.length).toBe(3));
-      await until(() => expect(log.map((entry) => [entry.kind, entry.outcome])).toEqual([['query', 'failed'], ['mutation', 'failed'], ['query', 'failed']]));
+      await until(() =>
+        expect(log.map((entry) => [entry.kind, entry.outcome])).toEqual([
+          ['query', 'failed'],
+          ['mutation', 'failed'],
+          ['query', 'failed'],
+        ]),
+      );
       expect(requests).toBe(3);
       unsubscribe();
       log.stop();
@@ -235,7 +327,13 @@ describe("Graphcache's own re-ask of a query that a query's answer left without 
   const Q = gql`query Q { viewer { __typename id } }`;
   const viewerOfK: CompiledDefinition = {
     arity: 0,
-    artifact: { kind: 'query', id: 'K', name: 'K', document: 'query K { viewer { __typename id name } }', typenames: ['User'] },
+    artifact: {
+      kind: 'query',
+      id: 'K',
+      name: 'K',
+      document: 'query K { viewer { __typename id name } }',
+      typenames: ['User'],
+    },
     variables: () => [{}, undefined],
     read: (data) => (data as { viewer: unknown }).viewer,
   };
@@ -250,7 +348,9 @@ describe("Graphcache's own re-ask of a query that a query's answer left without 
         const count = sent.push(operationName);
         if (operationName === 'Q') return Response.json({ data: { viewer: { __typename: 'User', id: '2' } } });
         if (count > 1) await held;
-        return Response.json({ data: { viewer: { __typename: 'User', id: count > 1 ? '2' : '1', name: `k${count}` } } });
+        return Response.json({
+          data: { viewer: { __typename: 'User', id: count > 1 ? '2' : '1', name: `k${count}` } },
+        });
       },
     });
     return { client, sent };
@@ -260,9 +360,15 @@ describe("Graphcache's own re-ask of a query that a query's answer left without 
     let release!: () => void;
     const { client, sent } = setup(new Promise<void>((resolve) => (release = resolve)));
     const log = requestLog(client);
-    const reader = pipe(client.query(K, {}), subscribe(() => {}));
+    const reader = pipe(
+      client.query(K, {}),
+      subscribe(() => {}),
+    );
     await until(() => expect(log[0]?.outcome).toBe('network'));
-    const again = pipe(client.query(K, {}, { requestPolicy: 'network-only' }), subscribe(() => {}));
+    const again = pipe(
+      client.query(K, {}, { requestPolicy: 'network-only' }),
+      subscribe(() => {}),
+    );
     await until(() => expect(sent).toEqual(['K', 'K']));
     await client.query(Q, {}, { requestPolicy: 'network-only' }).toPromise();
     // The cache asked K again, and sent nothing more: K's request is on its way.
@@ -309,7 +415,12 @@ describe("Graphcache's own re-ask of a query that a query's answer left without 
     try {
       await until(() => expect(live.loading.peek()).toBe(false));
       await client.query(Q, {}, { requestPolicy: 'network-only' }).toPromise();
-      await until(() => expect({ loading: live.loading.peek(), data: live.data.peek() }).toMatchObject({ loading: false, data: { id: '2', name: 'k3' } }));
+      await until(() =>
+        expect({ loading: live.loading.peek(), data: live.data.peek() }).toMatchObject({
+          loading: false,
+          data: { id: '2', name: 'k3' },
+        }),
+      );
       expect(sent).toEqual(['K', 'Q', 'K']);
     } finally {
       for (const stop of stops) stop();
@@ -344,9 +455,12 @@ describe("Graphcache's own re-ask of a query that a query's answer left without 
     const stop = connect(client).watch(viewerOfK, (state: { loading: boolean }) => states.push(state));
     await until(() => expect(states.at(-1)?.loading).toBe(false));
     // Seen after tactiql's own look at the ask (it subscribed first): the reader leaves at once.
-    const leaving = pipe(client.operations$, subscribe((operation) => {
-      if (operation.kind === 'query' && tagOf(operation)?.reasked) stop();
-    }));
+    const leaving = pipe(
+      client.operations$,
+      subscribe((operation) => {
+        if (operation.kind === 'query' && tagOf(operation)?.reasked) stop();
+      }),
+    );
     await client.query(Q, {}, { requestPolicy: 'network-only' }).toPromise();
     await new Promise((resolve) => setTimeout(resolve, 20));
     leaving.unsubscribe();

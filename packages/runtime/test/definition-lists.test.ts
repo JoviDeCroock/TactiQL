@@ -23,7 +23,11 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -143,13 +147,23 @@ async function compile(backend: BackendName) {
   writeFileSync(join(root, 'schema.graphql'), SDL);
   writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig('react'));
   for (const [file, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', file), text);
-  const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@tactiql/runtime/react', signals: true });
+  const config = resolveConfig({
+    root,
+    schema: 'schema.graphql',
+    backend,
+    runtime: '@tactiql/runtime/react',
+    signals: true,
+  });
   const compiler = await Compiler.create(config);
   const diagnostics: Diagnostic[] = compiler.check().diagnostics;
   const code = new Map<string, string>();
   for (const file of ['graphql.ts', ...Object.keys(FILES)]) {
     const path = join(root, 'src', file);
-    code.set(file, (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8'));
+    code.set(
+      file,
+      (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
+        readFileSync(path, 'utf8'),
+    );
   }
   compiler.close();
   let copies = 0;
@@ -158,11 +172,14 @@ async function compile(backend: BackendName) {
     const out = join(root, `${view}-${++copies}`);
     mkdirSync(out, { recursive: true });
     for (const [file, text] of code) {
-      const resolved = text.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) =>
-        `${quote}${join(sources, `${entry === 'react' ? view : (entry ?? 'index')}.ts`)}${quote}`);
+      const resolved = text.replace(
+        /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
+        (_match, quote: string, entry: string | undefined) =>
+          `${quote}${join(sources, `${entry === 'react' ? view : (entry ?? 'index')}.ts`)}${quote}`,
+      );
       writeFileSync(join(out, file), (file.endsWith('.tsx') ? `/** @jsxImportSource ${view} */\n` : '') + resolved);
     }
-    return async <T,>(entry: string) => (await import(pathToFileURL(join(out, entry)).href)) as T;
+    return async <T>(entry: string) => (await import(pathToFileURL(join(out, entry)).href)) as T;
   };
   return { diagnostics, code, write };
 }
@@ -176,11 +193,17 @@ interface Message {
 /** A server of one ticket with two messages, an inbox and a board; it can hold or fail requests. */
 async function server(cache: 'document cache' | 'Graphcache') {
   const { Client, cacheExchange, fetchExchange } = await import('@urql/core');
-  const timeline: Message[] = [{ id: 'm1', body: 'hello', author: 'ann' }, { id: 'm2', body: 'hi', author: 'bob' }];
+  const timeline: Message[] = [
+    { id: 'm1', body: 'hello', author: 'ann' },
+    { id: 'm2', body: 'hi', author: 'bob' },
+  ];
   const control = { fail: false, hold: undefined as Promise<void> | undefined };
   let ids = 2;
   const rootValue = {
-    ticket: ({ id }: { id: string }) => (id === 't1' ? { id, subject: 'Printer', timeline: ({ first }: { first?: number }) => timeline.slice(0, first ?? 100) } : null),
+    ticket: ({ id }: { id: string }) =>
+      id === 't1'
+        ? { id, subject: 'Printer', timeline: ({ first }: { first?: number }) => timeline.slice(0, first ?? 100) }
+        : null,
     inbox: ({ limit }: { limit?: number }) => timeline.slice(0, limit ?? 100),
     board: ({ name }: { name: string }) => ({ name, messages: timeline }),
     reply: ({ body }: { body: string }) => {
@@ -192,11 +215,17 @@ async function server(cache: 'document cache' | 'Graphcache') {
   const fetch = async (_url: unknown, init?: { body?: unknown }) => {
     const body = JSON.parse(String(init?.body)) as { query: string; variables?: Record<string, unknown> };
     if (control.hold && /^mutation/.test(body.query.trimStart())) await control.hold;
-    if (control.fail && /^mutation/.test(body.query.trimStart())) return Response.json({ errors: [{ message: 'Refused' }] });
+    if (control.fail && /^mutation/.test(body.query.trimStart()))
+      return Response.json({ errors: [{ message: 'Refused' }] });
     return Response.json(await graphql({ schema, source: body.query, variableValues: body.variables, rootValue }));
   };
   const exchange = cache === 'Graphcache' ? graphcache({ keys: { Board: () => null } }) : cacheExchange;
-  const client = new Client({ url: 'http://localhost/graphql', exchanges: [exchange, fetchExchange], preferGetMethod: false, fetch: fetch as never });
+  const client = new Client({
+    url: 'http://localhost/graphql',
+    exchanges: [exchange, fetchExchange],
+    preferGetMethod: false,
+    fetch: fetch as never,
+  });
   const g = globalThis as unknown as { __tactiqlExchange?: unknown; __tactiqlFetch: unknown };
   g.__tactiqlExchange = cache === 'Graphcache' ? graphcache({ keys: { Board: () => null } }) : undefined;
   g.__tactiqlFetch = fetch;
@@ -220,7 +249,9 @@ interface Screen {
 }
 
 /** Renders with React or Preact, under a Provider and a Suspense boundary. */
-async function views(view: 'react' | 'preact'): Promise<(client: unknown, tree: (h: Create) => unknown) => Promise<Screen>> {
+async function views(
+  view: 'react' | 'preact',
+): Promise<(client: unknown, tree: (h: Create) => unknown) => Promise<Screen>> {
   if (view === 'react') {
     const React = await import('react');
     const { createRoot } = await import('react-dom/client');
@@ -228,11 +259,23 @@ async function views(view: 'react' | 'preact'): Promise<(client: unknown, tree: 
     return async (client, tree) => {
       const container = window.document.createElement('div') as unknown as HTMLElement;
       const root = createRoot(container);
-      await React.act(async () => root.render(React.createElement(Provider, { value: client as never },
-        React.createElement(React.Suspense, { fallback: React.createElement('p', null, 'Loading') }, tree(React.createElement as Create) as never))));
+      await React.act(async () =>
+        root.render(
+          React.createElement(
+            Provider,
+            { value: client as never },
+            React.createElement(
+              React.Suspense,
+              { fallback: React.createElement('p', null, 'Loading') },
+              tree(React.createElement as Create) as never,
+            ),
+          ),
+        ),
+      );
       return {
         text: () => container.textContent ?? '',
-        click: (selector: string) => React.act(async () => (container.querySelector(selector) as unknown as { click(): void }).click()),
+        click: (selector: string) =>
+          React.act(async () => (container.querySelector(selector) as unknown as { click(): void }).click()),
         unmount: () => React.act(async () => root.unmount()),
       };
     };
@@ -243,10 +286,20 @@ async function views(view: 'react' | 'preact'): Promise<(client: unknown, tree: 
   const { Provider } = await import('../src/preact.ts');
   return async (client, tree) => {
     const container = window.document.createElement('div');
-    await act(() => render(h(Provider as never, { value: client }, h(Suspense as never, { fallback: h('p', null, 'Loading') }, tree(h as Create) as never)), container as never));
+    await act(() =>
+      render(
+        h(
+          Provider as never,
+          { value: client },
+          h(Suspense as never, { fallback: h('p', null, 'Loading') }, tree(h as Create) as never),
+        ),
+        container as never,
+      ),
+    );
     return {
       text: () => container.textContent ?? '',
-      click: async (selector: string) => void (await act(() => (container.querySelector(selector) as unknown as { click(): void }).click())),
+      click: async (selector: string) =>
+        void (await act(() => (container.querySelector(selector) as unknown as { click(): void }).click())),
       unmount: async () => void (await act(() => render(null, container as never))),
     };
   };
@@ -254,91 +307,139 @@ async function views(view: 'react' | 'preact'): Promise<(client: unknown, tree: 
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-describe.each<BackendName>(['typescript', 'tsrs'])('inserting into a list a definition returns, compiled (%s)', (backend) => {
-  let built: Awaited<ReturnType<typeof compile>>;
-  beforeAll(async () => {
-    built = await compile(backend);
-  }, compileLimit(30));
-
-  it('checks the value against what the list\'s readers read, and says why a copy made in the code is refused', () => {
-    const errors = built.diagnostics.filter((diagnostic) => diagnostic.file.endsWith('/Errors.tsx')).sort((a, b) => a.line - b.line);
-    expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['7 TACTIQL1129', '8 TACTIQL1127']);
-    // Read by a reader of the definition's list (here the copy's filter): checked against every one.
-    expect(errors[0]!.message).toContain('The value reply() inserts into timeline has no "author", which Errors_timelineQuery (Errors.tsx:8) reads on each Message of that list');
-    expect(errors[1]!.message).toContain('no definition returns it as it is (a list made in the code, like feed.pages.flatMap(...), a filtered or sorted copy');
-    expect(errors[1]!.message).toContain('or a list a definition returns, as startQuery(), api.live() or a member of what they return hand it out (into: timeline');
-    expect(built.diagnostics.filter((diagnostic) => !diagnostic.file.endsWith('/Errors.tsx')).map((diagnostic) => `${diagnostic.file.split('/').pop()}:${diagnostic.line} ${diagnostic.code} ${diagnostic.message}`)).toEqual([]);
-    // The list as it was handed out, for the runtime to find where it shows.
-    expect(built.code.get('Lists.tsx')).toContain('into: { list: timeline, type: "Message" }');
-    expect(built.code.get('Lists.tsx')).toContain('into: { list: data.inbox, type: "Message" }');
-    expect(built.code.get('live.ts')).toContain('into: { list: conversation.data.value, type: "Message" }!');
-  });
-
-  describe.each(['react', 'preact'] as const)('on %s', (view) => {
-    let mount: Awaited<ReturnType<typeof views>>;
-    let load: <T>(entry: string) => Promise<T>;
+describe.each<BackendName>(['typescript', 'tsrs'])(
+  'inserting into a list a definition returns, compiled (%s)',
+  (backend) => {
+    let built: Awaited<ReturnType<typeof compile>>;
     beforeAll(async () => {
-      mount = await views(view);
-      load = built.write(view);
+      built = await compile(backend);
+    }, compileLimit(30));
+
+    it("checks the value against what the list's readers read, and says why a copy made in the code is refused", () => {
+      const errors = built.diagnostics
+        .filter((diagnostic) => diagnostic.file.endsWith('/Errors.tsx'))
+        .sort((a, b) => a.line - b.line);
+      expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual([
+        '7 TACTIQL1129',
+        '8 TACTIQL1127',
+      ]);
+      // Read by a reader of the definition's list (here the copy's filter): checked against every one.
+      expect(errors[0]!.message).toContain(
+        'The value reply() inserts into timeline has no "author", which Errors_timelineQuery (Errors.tsx:8) reads on each Message of that list',
+      );
+      expect(errors[1]!.message).toContain(
+        'no definition returns it as it is (a list made in the code, like feed.pages.flatMap(...), a filtered or sorted copy',
+      );
+      expect(errors[1]!.message).toContain(
+        'or a list a definition returns, as startQuery(), api.live() or a member of what they return hand it out (into: timeline',
+      );
+      expect(
+        built.diagnostics
+          .filter((diagnostic) => !diagnostic.file.endsWith('/Errors.tsx'))
+          .map(
+            (diagnostic) =>
+              `${diagnostic.file.split('/').pop()}:${diagnostic.line} ${diagnostic.code} ${diagnostic.message}`,
+          ),
+      ).toEqual([]);
+      // The list as it was handed out, for the runtime to find where it shows.
+      expect(built.code.get('Lists.tsx')).toContain('into: { list: timeline, type: "Message" }');
+      expect(built.code.get('Lists.tsx')).toContain('into: { list: data.inbox, type: "Message" }');
+      expect(built.code.get('live.ts')).toContain('into: { list: conversation.data.value, type: "Message" }!');
     });
 
-    describe.each(['document cache', 'Graphcache'] as const)('with %s', (cache) => {
-      type Lists = { Timeline: unknown; Inbox: unknown; Board: unknown };
-      const cases = [
-        ['startQuery(timelineQuery, id), read with ?. and ?? []', 'Timeline', { id: 't1' }, 'hello/annhi/bobsend', 'hello/annhi/bobnew/mesend', 'hello/annhi/bobnew!/mesend'],
-        ['data.inbox, a member of what startQuery(pageQuery, 10) returns', 'Inbox', {}, 'Printerhellohisend', 'Printernewhellohisend', 'Printerhellohinew!send'],
-        ['startQuery(boardQuery, name), behind !, of an object with no key fields', 'Board', { name: 'b' }, 'hellohisend', 'newhellohisend', 'hellohinew!send'],
-      ] as const;
-
-      it.each(cases)('%s: shows the new message while the mutation runs, then what the server answers', async (_case, component, props, before, during, after) => {
-        const lists = await load<Lists>('Lists.tsx');
-        const api = await server(cache);
-        const screen = await mount(api.client, (h) => h(lists[component] as never, props));
-        await until(() => expect(screen.text()).toBe(before));
-        const release = api.hold();
-        await screen.click('#send');
-        await until(() => expect(screen.text()).toBe(during));
-        release();
-        await until(() => expect(screen.text()).toBe(after));
-        await screen.unmount();
+    describe.each(['react', 'preact'] as const)('on %s', (view) => {
+      let mount: Awaited<ReturnType<typeof views>>;
+      let load: <T>(entry: string) => Promise<T>;
+      beforeAll(async () => {
+        mount = await views(view);
+        load = built.write(view);
       });
 
-      it.each(cases)('%s: takes the new message back when the server refuses', async (_case, component, props, before, during) => {
-        const lists = await load<Lists>('Lists.tsx');
-        const api = await server(cache);
-        const screen = await mount(api.client, (h) => h(lists[component] as never, props));
-        await until(() => expect(screen.text()).toBe(before));
-        const release = api.hold();
-        api.control.fail = true;
-        await screen.click('#send');
-        await until(() => expect(screen.text()).toBe(during));
-        release();
-        await until(() => expect(screen.text()).toBe(before));
-        await screen.unmount();
-      });
+      describe.each(['document cache', 'Graphcache'] as const)('with %s', (cache) => {
+        type Lists = { Timeline: unknown; Inbox: unknown; Board: unknown };
+        const cases = [
+          [
+            'startQuery(timelineQuery, id), read with ?. and ?? []',
+            'Timeline',
+            { id: 't1' },
+            'hello/annhi/bobsend',
+            'hello/annhi/bobnew/mesend',
+            'hello/annhi/bobnew!/mesend',
+          ],
+          [
+            'data.inbox, a member of what startQuery(pageQuery, 10) returns',
+            'Inbox',
+            {},
+            'Printerhellohisend',
+            'Printernewhellohisend',
+            'Printerhellohinew!send',
+          ],
+          [
+            'startQuery(boardQuery, name), behind !, of an object with no key fields',
+            'Board',
+            { name: 'b' },
+            'hellohisend',
+            'newhellohisend',
+            'hellohinew!send',
+          ],
+        ] as const;
 
-      it('the live form, into: conversation.data.value: shows the new message while the mutation runs, then what the server answers, or nothing of it when refused', async () => {
-        const fresh = built.write(view);
-        const api = await server(cache);
-        const live = await fresh<{ bodies(): string[]; send(body: string): Promise<unknown> }>('live.ts');
-        const seen: string[][] = [];
-        const stop = effect(() => void seen.push(live.bodies()));
-        await until(() => expect(seen.at(-1)).toEqual(['hello/ann', 'hi/bob']));
-        let release = api.hold();
-        const sent = live.send('new');
-        await until(() => expect(seen.at(-1)).toEqual(['hello/ann', 'hi/bob', 'new/me']));
-        release();
-        await sent;
-        await until(() => expect(seen.at(-1)).toEqual(['hello/ann', 'hi/bob', 'new!/me']));
-        release = api.hold();
-        api.control.fail = true;
-        const refused = live.send('again').catch(() => {});
-        await until(() => expect(seen.at(-1)).toEqual(['hello/ann', 'hi/bob', 'new!/me', 'again/me']));
-        release();
-        await refused;
-        await until(() => expect(seen.at(-1)).toEqual(['hello/ann', 'hi/bob', 'new!/me']));
-        stop();
+        it.each(cases)(
+          '%s: shows the new message while the mutation runs, then what the server answers',
+          async (_case, component, props, before, during, after) => {
+            const lists = await load<Lists>('Lists.tsx');
+            const api = await server(cache);
+            const screen = await mount(api.client, (h) => h(lists[component] as never, props));
+            await until(() => expect(screen.text()).toBe(before));
+            const release = api.hold();
+            await screen.click('#send');
+            await until(() => expect(screen.text()).toBe(during));
+            release();
+            await until(() => expect(screen.text()).toBe(after));
+            await screen.unmount();
+          },
+        );
+
+        it.each(cases)(
+          '%s: takes the new message back when the server refuses',
+          async (_case, component, props, before, during) => {
+            const lists = await load<Lists>('Lists.tsx');
+            const api = await server(cache);
+            const screen = await mount(api.client, (h) => h(lists[component] as never, props));
+            await until(() => expect(screen.text()).toBe(before));
+            const release = api.hold();
+            api.control.fail = true;
+            await screen.click('#send');
+            await until(() => expect(screen.text()).toBe(during));
+            release();
+            await until(() => expect(screen.text()).toBe(before));
+            await screen.unmount();
+          },
+        );
+
+        it('the live form, into: conversation.data.value: shows the new message while the mutation runs, then what the server answers, or nothing of it when refused', async () => {
+          const fresh = built.write(view);
+          const api = await server(cache);
+          const live = await fresh<{ bodies(): string[]; send(body: string): Promise<unknown> }>('live.ts');
+          const seen: string[][] = [];
+          const stop = effect(() => void seen.push(live.bodies()));
+          await until(() => expect(seen.at(-1)).toEqual(['hello/ann', 'hi/bob']));
+          let release = api.hold();
+          const sent = live.send('new');
+          await until(() => expect(seen.at(-1)).toEqual(['hello/ann', 'hi/bob', 'new/me']));
+          release();
+          await sent;
+          await until(() => expect(seen.at(-1)).toEqual(['hello/ann', 'hi/bob', 'new!/me']));
+          release = api.hold();
+          api.control.fail = true;
+          const refused = live.send('again').catch(() => {});
+          await until(() => expect(seen.at(-1)).toEqual(['hello/ann', 'hi/bob', 'new!/me', 'again/me']));
+          release();
+          await refused;
+          await until(() => expect(seen.at(-1)).toEqual(['hello/ann', 'hi/bob', 'new!/me']));
+          stop();
+        });
       });
     });
-  });
-});
+  },
+);

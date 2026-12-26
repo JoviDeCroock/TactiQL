@@ -60,7 +60,9 @@ describe('tactiql agents', () => {
     expect(list.status).toBe(0);
     const lines = list.stdout.trimEnd().split('\n');
     expect(lines).toHaveLength(TOPIC_NAMES.length);
-    lines.forEach((line, index) => expect(line).toMatch(new RegExp(`^- .+: .+ → \`pnpm exec tactiql agents ${TOPIC_NAMES[index]}\`$`)));
+    lines.forEach((line, index) =>
+      expect(line).toMatch(new RegExp(`^- .+: .+ → \`pnpm exec tactiql agents ${TOPIC_NAMES[index]}\`$`)),
+    );
     for (const topic of TOPIC_NAMES) {
       const { status, stdout } = await tactiql('agents', topic);
       expect(status).toBe(0);
@@ -71,7 +73,9 @@ describe('tactiql agents', () => {
     expect((await tactiql('agents', 'sign-in')).stdout).toBe((await tactiql('agents', 'auth')).stdout);
     expect((await tactiql('agents', 'load-more')).stdout).toBe((await tactiql('agents', 'pagination')).stdout);
     expect((await tactiql('agents', 'defer')).stdout).toMatch(/^# pnpm exec tactiql agents later-parts: /);
-    expect((await tactiql('agents', 'Server Components')).stdout).toMatch(/^# pnpm exec tactiql agents server-components: /);
+    expect((await tactiql('agents', 'Server Components')).stdout).toMatch(
+      /^# pnpm exec tactiql agents server-components: /,
+    );
   });
 
   it('an unknown topic prints the list and exits 2, a usage problem', async () => {
@@ -81,7 +85,10 @@ describe('tactiql agents', () => {
     expect(stdout).toBe((await tactiql('agents', '--topics')).stdout);
     // A misspelt topic: the nearest named before the list.
     const misspelt = await tactiql('agents', 'paginaton');
-    expect([misspelt.status, misspelt.stderr]).toEqual([2, 'No topic "paginaton". Did you mean "pagination"? The topics:\n']);
+    expect([misspelt.status, misspelt.stderr]).toEqual([
+      2,
+      'No topic "paginaton". Did you mean "pagination"? The topics:\n',
+    ]);
   });
 
   it('--all prints the guide and every topic, each once', async () => {
@@ -89,7 +96,8 @@ describe('tactiql agents', () => {
     expect(status).toBe(0);
     expect(stdout.startsWith((await tactiql('agents')).stdout.trimEnd())).toBe(true);
     expect(stdout.match(/^# tactiql: guide for coding agents$/gm)).toHaveLength(1);
-    for (const topic of TOPIC_NAMES) expect(stdout.match(new RegExp(`^# pnpm exec tactiql agents ${topic}: `, 'gm')), topic).toHaveLength(1);
+    for (const topic of TOPIC_NAMES)
+      expect(stdout.match(new RegExp(`^# pnpm exec tactiql agents ${topic}: `, 'gm')), topic).toHaveLength(1);
   });
 
   it('every topic a recipe or a code names has a file', () => {
@@ -112,16 +120,44 @@ describe('tactiql agents', () => {
     };
     const read = (file: string) => readFileSync(join(dir, file), 'utf8');
     cpSync(join(fixture, '..', 'rsc', 'schema.graphql'), join(dir, 'schema.graphql'));
-    write('tsconfig.json', JSON.stringify({ compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', noEmit: true, types: [] }, include: ['src'] }));
+    write(
+      'tsconfig.json',
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          module: 'esnext',
+          moduleResolution: 'bundler',
+          jsx: 'preserve',
+          noEmit: true,
+          types: [],
+        },
+        include: ['src'],
+      }),
+    );
     write('src/runtime.d.ts', readFileSync(join(fixture, 'src', 'runtime.d.ts'), 'utf8'));
-    write('tactiql.config.json', '{\n  "schema": "schema.graphql",\n  "keyFields": false,\n  "serverComponents": true\n}\n');
-    write('src/queries.ts', "import { defineQuery } from './graphql';\n\nexport const todoById = defineQuery((query, id: string) => query.todo({ id }));\n");
-    write('src/held.ts', "import { connect } from './graphql';\nimport { todoById } from './queries';\n\nconst api = connect({ url: 'http://localhost/graphql' });\n" +
-      "const { fetch } = api;\n\nexport async function load(id: string) {\n  return (await fetch(todoById, id))?.text;\n}\n");
-    write('src/live.ts', "import { connect } from './graphql';\nimport { todoById } from './queries';\n\n" +
-      "export const current = connect({ url: 'http://localhost/graphql' }).live(todoById, '1');\n\nexport function Done() {\n  return current.data.value?.done;\n}\n");
-    write('src/app/home/page.tsx', "import { connect } from '../../graphql';\nimport { todoById } from '../../queries';\n\nexport const api = connect({ url: 'http://localhost/graphql' });\n\n" +
-      "export default async function Page() {\n  return <p>{(await api.fetch(todoById, '1'))?.tags.join(', ')}</p>;\n}\n");
+    write(
+      'tactiql.config.json',
+      '{\n  "schema": "schema.graphql",\n  "keyFields": false,\n  "serverComponents": true\n}\n',
+    );
+    write(
+      'src/queries.ts',
+      "import { defineQuery } from './graphql';\n\nexport const todoById = defineQuery((query, id: string) => query.todo({ id }));\n",
+    );
+    write(
+      'src/held.ts',
+      "import { connect } from './graphql';\nimport { todoById } from './queries';\n\nconst api = connect({ url: 'http://localhost/graphql' });\n" +
+        'const { fetch } = api;\n\nexport async function load(id: string) {\n  return (await fetch(todoById, id))?.text;\n}\n',
+    );
+    write(
+      'src/live.ts',
+      "import { connect } from './graphql';\nimport { todoById } from './queries';\n\n" +
+        "export const current = connect({ url: 'http://localhost/graphql' }).live(todoById, '1');\n\nexport function Done() {\n  return current.data.value?.done;\n}\n",
+    );
+    write(
+      'src/app/home/page.tsx',
+      "import { connect } from '../../graphql';\nimport { todoById } from '../../queries';\n\nexport const api = connect({ url: 'http://localhost/graphql' });\n\n" +
+        "export default async function Page() {\n  return <p>{(await api.fetch(todoById, '1'))?.tags.join(', ')}</p>;\n}\n",
+    );
     const cli = (...args: string[]) => tactiqlIn(dir, ...args, '--config', join(dir, 'tactiql.config.json'));
     expect((await cli('codegen')).status).toBe(0);
     expect((await cli('check')).status).toBe(1);
@@ -134,17 +170,29 @@ describe('tactiql agents', () => {
       "Fixed TACTIQL1186 at src/held.ts:4:13: Make a client per request with React's cache() (changed src/held.ts)",
       'Applied 4 fix(es)',
     ]);
-    expect(read('src/held.ts')).toBe("import { cache } from 'react';\nimport { connect } from './graphql';\nimport { todoById } from './queries';\n\n" +
-      "const api = cache(() => connect({ url: 'http://localhost/graphql' }));\n\nexport async function load(id: string) {\n  return (await api().fetch(todoById, id))?.text;\n}\n");
-    expect(read('src/app/home/page.tsx')).toContain("export const api = cache(() => connect({ url: 'http://localhost/graphql' }));");
-    expect(read('src/app/home/page.tsx')).toContain('(await api().fetch(todoById, \'1\'))?.tags');
-    expect(JSON.parse(read('tactiql.config.json'))).toEqual({ signals: true, schema: 'schema.graphql', keyFields: false, serverComponents: true });
+    expect(read('src/held.ts')).toBe(
+      "import { cache } from 'react';\nimport { connect } from './graphql';\nimport { todoById } from './queries';\n\n" +
+        "const api = cache(() => connect({ url: 'http://localhost/graphql' }));\n\nexport async function load(id: string) {\n  return (await api().fetch(todoById, id))?.text;\n}\n",
+    );
+    expect(read('src/app/home/page.tsx')).toContain(
+      "export const api = cache(() => connect({ url: 'http://localhost/graphql' }));",
+    );
+    expect(read('src/app/home/page.tsx')).toContain("(await api().fetch(todoById, '1'))?.tags");
+    expect(JSON.parse(read('tactiql.config.json'))).toEqual({
+      signals: true,
+      schema: 'schema.graphql',
+      keyFields: false,
+      serverComponents: true,
+    });
     // The schema module was generated again for signals: true.
     expect(read('src/graphql.ts')).toContain('@tactiql/runtime/signals');
     // What is left has no fix: the live query's client (a call on connect(), not a const of it).
     const after = await cli('check', '--json');
     expect(after.status).toBe(0);
-    const left = after.json.diagnostics.map((diagnostic: { code: string; file: string; fix?: unknown }) => `${diagnostic.code} ${diagnostic.file} ${diagnostic.fix ? 'fix' : '-'}`);
+    const left = after.json.diagnostics.map(
+      (diagnostic: { code: string; file: string; fix?: unknown }) =>
+        `${diagnostic.code} ${diagnostic.file} ${diagnostic.fix ? 'fix' : '-'}`,
+    );
     expect(left).toEqual(['TACTIQL1186 src/live.ts -']);
     // Nothing more to do: --json says what was fixed (nothing).
     expect((await cli('check', '--fix', '--json')).json).toMatchObject({ ok: true, fixed: [] });
@@ -157,10 +205,17 @@ describe('tactiql agents', () => {
       writeFileSync(join(dir, file), text);
     };
     cpSync(join(fixture, '..', 'rsc', 'schema.graphql'), join(dir, 'schema.graphql'));
-    write('tsconfig.json', JSON.stringify({ compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', noEmit: true, types: [] }, include: ['src'] }));
+    write(
+      'tsconfig.json',
+      JSON.stringify({
+        compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', noEmit: true, types: [] },
+        include: ['src'],
+      }),
+    );
     write('src/runtime.d.ts', readFileSync(join(fixture, 'src', 'runtime.d.ts'), 'utf8'));
     write('tactiql.config.json', '{\n  "schema": "schema.graphql",\n  "keyFields": false\n}\n');
-    const list = "import { startQuery } from './graphql';\n\ntype Iteratee<T> = ((row: T) => unknown) | string;\n" +
+    const list =
+      "import { startQuery } from './graphql';\n\ntype Iteratee<T> = ((row: T) => unknown) | string;\n" +
       'declare function sortBy<T>(rows: readonly T[], iteratee: Iteratee<T>): T[];\n\n' +
       "export function sorted() {\n  return sortBy(startQuery().todos({ limit: 10 }), 'txet').length;\n}\n";
     write('src/list.ts', list);
@@ -175,9 +230,29 @@ describe('tactiql agents', () => {
     expect(readFileSync(join(dir, 'src', 'list.ts'), 'utf8')).toBe(list);
     // --json: the fix is listed with its edits, and kept in the diagnostic, flagged, for whoever chooses it.
     const json = (await cli('check', '--fix', '--json')).json;
-    expect(json).toMatchObject({ ok: false, fixed: [], suggested: [{ code: 'TACTIQL1019', file: 'src/list.ts', line: 7, column: 52, description: "Write 'text'",
-      edits: [{ file: 'src/list.ts', range: { start: { line: 7, column: 53 }, end: { line: 7, column: 57 } }, text: 'text' }] }] });
-    expect(json.diagnostics.find((diagnostic: { code: string }) => diagnostic.code === 'TACTIQL1019').fix).toMatchObject({ suggested: true, description: "Write 'text'" });
+    expect(json).toMatchObject({
+      ok: false,
+      fixed: [],
+      suggested: [
+        {
+          code: 'TACTIQL1019',
+          file: 'src/list.ts',
+          line: 7,
+          column: 52,
+          description: "Write 'text'",
+          edits: [
+            {
+              file: 'src/list.ts',
+              range: { start: { line: 7, column: 53 }, end: { line: 7, column: 57 } },
+              text: 'text',
+            },
+          ],
+        },
+      ],
+    });
+    expect(
+      json.diagnostics.find((diagnostic: { code: string }) => diagnostic.code === 'TACTIQL1019').fix,
+    ).toMatchObject({ suggested: true, description: "Write 'text'" });
     expect(readFileSync(join(dir, 'src', 'list.ts'), 'utf8')).toBe(list);
   });
 
@@ -190,7 +265,11 @@ describe('tactiql agents', () => {
     const once = readFileSync(join(dir, 'AGENTS.md'), 'utf8');
     // The start marker carries the version that wrote it: `tactiql check` notes another version's.
     const { version } = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'));
-    expect(once).toMatch(new RegExp(`^# Project rules\\n\\nUse tabs.\\n\\n<!-- tactiql:start ${version.replaceAll('.', '\\.')} -->\\n# tactiql: guide`));
+    expect(once).toMatch(
+      new RegExp(
+        `^# Project rules\\n\\nUse tabs.\\n\\n<!-- tactiql:start ${version.replaceAll('.', '\\.')} -->\\n# tactiql: guide`,
+      ),
+    );
     expect(once).toContain('prints one, from the installed version (so always current)');
     expect(once.trimEnd().endsWith('<!-- tactiql:end -->')).toBe(true);
     expect((await init()).status).toBe(0);
@@ -207,25 +286,66 @@ describe('tactiql check: the topics of the agents guide', () => {
       writeFileSync(join(dir, file), text);
     };
     cpSync(join(fixture, '..', 'rsc', 'schema.graphql'), join(dir, 'schema.graphql'));
-    write('tsconfig.json', JSON.stringify({ compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', noEmit: true, types: [] }, include: ['src'] }));
+    write(
+      'tsconfig.json',
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          module: 'esnext',
+          moduleResolution: 'bundler',
+          jsx: 'preserve',
+          noEmit: true,
+          types: [],
+        },
+        include: ['src'],
+      }),
+    );
     write('src/runtime.d.ts', readFileSync(join(fixture, 'src', 'runtime.d.ts'), 'utf8'));
-    write('tactiql.config.json', JSON.stringify({ schema: 'schema.graphql', keyFields: false, serverComponents: true }));
-    write('src/queries.ts', "import { defineQuery } from './graphql';\n\nexport const todoById = defineQuery((query, id: string) => query.todo({ id }));\n");
-    write('src/Feed.tsx', "'use client';\nimport { startPages } from './graphql';\n\nexport function Feed() {\n  const feed = startPages((query, offset = 0) => query.todos({ limit: 10, offset }), (page, offset) => (page.length ? offset + 10 : null));\n  return <ul>{feed.pages.flat().map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}\n");
-    write('src/Add.tsx', "'use client';\nimport { startMutation } from './graphql';\n\nexport function Add() {\n  const mutation = startMutation();\n  return <button onClick={() => mutation.addTodo({ text: 'x' })}>Add</button>;\n}\n");
-    write('src/app/page.tsx', "import { Hydrate } from '@tactiql/runtime/react';\nimport { getApi } from '../api';\nimport { todoById } from '../queries';\nimport { Feed } from '../Feed';\n\n" +
-      "export default async function Page() {\n  const api = getApi();\n  const todo = await api.fetch(todoById, '1');\n  return <Hydrate api={api}><h1>{todo?.text}</h1><Feed /></Hydrate>;\n}\n");
-    write('src/api.ts', "import { cache } from 'react';\nimport { connect } from './graphql';\n\nexport const getApi = cache(() => connect({ url: 'http://localhost/graphql', fetchOptions: { headers: { authorization: 'Bearer x' } } }));\n");
-    write('src/Screen.test.tsx', "import { mockClient } from './graphql.testing';\n\nexport const client = mockClient({ query: { todo: { id: '1', text: 'x' } } });\n");
-    write('src/Later.tsx', "'use client';\nimport { Suspense } from 'react';\nimport { startQuery } from './graphql';\nimport { todoById } from './queries';\n\n" +
-      "export function Later({ id }: { id: string }) {\n  return <Suspense fallback={<p>…</p>}><Text id={id} /></Suspense>;\n}\n\nfunction Text({ id }: { id: string }) {\n  return <p>{startQuery(todoById, id)?.text}</p>;\n}\n");
+    write(
+      'tactiql.config.json',
+      JSON.stringify({ schema: 'schema.graphql', keyFields: false, serverComponents: true }),
+    );
+    write(
+      'src/queries.ts',
+      "import { defineQuery } from './graphql';\n\nexport const todoById = defineQuery((query, id: string) => query.todo({ id }));\n",
+    );
+    write(
+      'src/Feed.tsx',
+      "'use client';\nimport { startPages } from './graphql';\n\nexport function Feed() {\n  const feed = startPages((query, offset = 0) => query.todos({ limit: 10, offset }), (page, offset) => (page.length ? offset + 10 : null));\n  return <ul>{feed.pages.flat().map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}\n",
+    );
+    write(
+      'src/Add.tsx',
+      "'use client';\nimport { startMutation } from './graphql';\n\nexport function Add() {\n  const mutation = startMutation();\n  return <button onClick={() => mutation.addTodo({ text: 'x' })}>Add</button>;\n}\n",
+    );
+    write(
+      'src/app/page.tsx',
+      "import { Hydrate } from '@tactiql/runtime/react';\nimport { getApi } from '../api';\nimport { todoById } from '../queries';\nimport { Feed } from '../Feed';\n\n" +
+        "export default async function Page() {\n  const api = getApi();\n  const todo = await api.fetch(todoById, '1');\n  return <Hydrate api={api}><h1>{todo?.text}</h1><Feed /></Hydrate>;\n}\n",
+    );
+    write(
+      'src/api.ts',
+      "import { cache } from 'react';\nimport { connect } from './graphql';\n\nexport const getApi = cache(() => connect({ url: 'http://localhost/graphql', fetchOptions: { headers: { authorization: 'Bearer x' } } }));\n",
+    );
+    write(
+      'src/Screen.test.tsx',
+      "import { mockClient } from './graphql.testing';\n\nexport const client = mockClient({ query: { todo: { id: '1', text: 'x' } } });\n",
+    );
+    write(
+      'src/Later.tsx',
+      "'use client';\nimport { Suspense } from 'react';\nimport { startQuery } from './graphql';\nimport { todoById } from './queries';\n\n" +
+        'export function Later({ id }: { id: string }) {\n  return <Suspense fallback={<p>…</p>}><Text id={id} /></Suspense>;\n}\n\nfunction Text({ id }: { id: string }) {\n  return <p>{startQuery(todoById, id)?.text}</p>;\n}\n',
+    );
     // A <Suspense> around a component without a query of its own defers nothing.
-    write('src/Plain.tsx', "import { Suspense } from 'react';\n\nfunction Text() {\n  return <p>plain</p>;\n}\n\nexport function Plain() {\n  return <Suspense fallback={null}><Text /></Suspense>;\n}\n");
+    write(
+      'src/Plain.tsx',
+      "import { Suspense } from 'react';\n\nfunction Text() {\n  return <p>plain</p>;\n}\n\nexport function Plain() {\n  return <Suspense fallback={null}><Text /></Suspense>;\n}\n",
+    );
     expect((await tactiqlIn(dir, 'codegen')).status).toBe(0);
     return dir;
   }
 
-  const check = async (dir: string, ...args: string[]) => answer(['check', ...args], await runHere(dir, ['check', ...args]));
+  const check = async (dir: string, ...args: string[]) =>
+    answer(['check', ...args], await runHere(dir, ['check', ...args]));
   /** One project for the tests that change no module of it. */
   let unchanged: Promise<string> | undefined;
   const checkedProject = () => (unchanged ??= topicsProject());
@@ -248,7 +368,14 @@ describe('tactiql check: the topics of the agents guide', () => {
       expect(json.topics, file).toEqual(topics);
     }
     // The whole project: each topic it uses once, in the guide's order (client-state has no syntax of its own: found by name only).
-    expect((await check(dir, '--json')).json.topics).toEqual(['server-components', 'auth', 'pagination', 'mutations', 'testing', 'later-parts']);
+    expect((await check(dir, '--json')).json.topics).toEqual([
+      'server-components',
+      'auth',
+      'pagination',
+      'mutations',
+      'testing',
+      'later-parts',
+    ]);
   });
 
   it('names again for a module with startQuery(object), later-parts for one whose operation has a part another module defers', async () => {
@@ -259,16 +386,46 @@ describe('tactiql check: the topics of the agents guide', () => {
       writeFileSync(join(dir, file), text);
     };
     cpSync(join(fixture, '..', 'later', 'schema.graphql'), join(dir, 'schema.graphql'));
-    write('tsconfig.json', JSON.stringify({ compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', noEmit: true, types: [] }, include: ['src'] }));
+    write(
+      'tsconfig.json',
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          module: 'esnext',
+          moduleResolution: 'bundler',
+          jsx: 'preserve',
+          noEmit: true,
+          types: [],
+        },
+        include: ['src'],
+      }),
+    );
     write('src/runtime.d.ts', readFileSync(join(fixture, 'src', 'runtime.d.ts'), 'utf8'));
     write('tactiql.config.json', JSON.stringify({ schema: 'schema.graphql', refetch: { Todo: 'todo' } }));
-    write('src/Details.tsx', "import { startQuery, type Todo } from './graphql';\n\nexport function Details({ todo }: { todo: Todo }) {\n  const more = startQuery(todo);\n  return <p>{more.done ? 'done' : 'open'}</p>;\n}\n");
-    write('src/Selected.tsx', "import { Details } from './Details';\nimport { startQuery } from './graphql';\n\nexport function Selected({ id }: { id: string }) {\n  const todo = startQuery().todo({ id });\n  return todo && <Details todo={todo} />;\n}\n");
-    write('src/Row.tsx', "import { Later, type Todo } from './graphql';\n\nfunction Comments({ todo }: { todo: Todo }) {\n  return <p>{todo.comments({ first: 2 }).length}</p>;\n}\n\n" +
-      "export function Row({ todo }: { todo: Todo }) {\n  return <li>{todo.text}<Later pending=\"…\"><Comments todo={todo} /></Later></li>;\n}\n");
-    write('src/List.tsx', "import { startQuery } from './graphql';\nimport { Row } from './Row';\n\nexport function List() {\n  return <ul>{startQuery().todos.map((todo) => <Row key={todo.id} todo={todo} />)}</ul>;\n}\n");
+    write(
+      'src/Details.tsx',
+      "import { startQuery, type Todo } from './graphql';\n\nexport function Details({ todo }: { todo: Todo }) {\n  const more = startQuery(todo);\n  return <p>{more.done ? 'done' : 'open'}</p>;\n}\n",
+    );
+    write(
+      'src/Selected.tsx',
+      "import { Details } from './Details';\nimport { startQuery } from './graphql';\n\nexport function Selected({ id }: { id: string }) {\n  const todo = startQuery().todo({ id });\n  return todo && <Details todo={todo} />;\n}\n",
+    );
+    write(
+      'src/Row.tsx',
+      "import { Later, type Todo } from './graphql';\n\nfunction Comments({ todo }: { todo: Todo }) {\n  return <p>{todo.comments({ first: 2 }).length}</p>;\n}\n\n" +
+        'export function Row({ todo }: { todo: Todo }) {\n  return <li>{todo.text}<Later pending="…"><Comments todo={todo} /></Later></li>;\n}\n',
+    );
+    write(
+      'src/List.tsx',
+      "import { startQuery } from './graphql';\nimport { Row } from './Row';\n\nexport function List() {\n  return <ul>{startQuery().todos.map((todo) => <Row key={todo.id} todo={todo} />)}</ul>;\n}\n",
+    );
     expect((await tactiqlIn(dir, 'codegen')).status).toBe(0);
-    const expected: Record<string, string[]> = { 'src/Details.tsx': ['again'], 'src/Selected.tsx': [], 'src/Row.tsx': ['later-parts'], 'src/List.tsx': ['later-parts'] };
+    const expected: Record<string, string[]> = {
+      'src/Details.tsx': ['again'],
+      'src/Selected.tsx': [],
+      'src/Row.tsx': ['later-parts'],
+      'src/List.tsx': ['later-parts'],
+    };
     for (const [file, topics] of Object.entries(expected)) {
       const { json } = await check(dir, file, '--json');
       expect([file, json.diagnostics, json.topics]).toEqual([file, [], topics]);
@@ -278,7 +435,9 @@ describe('tactiql check: the topics of the agents guide', () => {
   it('the text form ends with the commands; nothing of it with --json; nothing for a module without topics', async () => {
     const dir = await checkedProject();
     const text = await check(dir, 'src/Feed.tsx', 'src/Add.tsx');
-    expect(text.stdout.trimEnd().split('\n').at(-1)).toBe('More on what these files use: `npx --no -- tactiql agents pagination`, `npx --no -- tactiql agents mutations`');
+    expect(text.stdout.trimEnd().split('\n').at(-1)).toBe(
+      'More on what these files use: `npx --no -- tactiql agents pagination`, `npx --no -- tactiql agents mutations`',
+    );
     const json = await check(dir, 'src/Feed.tsx', '--json');
     expect(json.stdout).not.toContain('More on what');
     expect(json.json.topics).toEqual(['pagination']);
@@ -288,11 +447,16 @@ describe('tactiql check: the topics of the agents guide', () => {
   it('a diagnostic names the topic of its cause', async () => {
     // A module added to the project: a project of its own.
     const dir = await topicsProject();
-    writeFileSync(join(dir, 'src', 'Insert.tsx'), "'use client';\nimport { startMutation, startQuery } from './graphql';\n\n" +
-      "export function Insert() {\n  const mutation = startMutation();\n  const todos = startQuery().todos({ limit: 5 });\n" +
-      "  return <button onClick={() => mutation.addTodo({ text: 'x' }, { insert: { into: todos.filter((todo) => todo.done), value: { id: 'new', text: 'x' } } })}>Add</button>;\n}\n");
+    writeFileSync(
+      join(dir, 'src', 'Insert.tsx'),
+      "'use client';\nimport { startMutation, startQuery } from './graphql';\n\n" +
+        'export function Insert() {\n  const mutation = startMutation();\n  const todos = startQuery().todos({ limit: 5 });\n' +
+        "  return <button onClick={() => mutation.addTodo({ text: 'x' }, { insert: { into: todos.filter((todo) => todo.done), value: { id: 'new', text: 'x' } } })}>Add</button>;\n}\n",
+    );
     const { json } = await check(dir, 'src/Insert.tsx', '--json');
-    expect(json.diagnostics.map((diagnostic: { code: string; topic?: string }) => [diagnostic.code, diagnostic.topic])).toEqual([['TACTIQL1127', 'mutations']]);
+    expect(
+      json.diagnostics.map((diagnostic: { code: string; topic?: string }) => [diagnostic.code, diagnostic.topic]),
+    ).toEqual([['TACTIQL1127', 'mutations']]);
   });
 
   it('notes a guide in AGENTS.md that another version wrote, once, without changing the exit code', async () => {
@@ -302,7 +466,11 @@ describe('tactiql check: the topics of the agents guide', () => {
       const text = await check(dir, 'src/queries.ts');
       const json = await check(dir, 'src/queries.ts', '--json');
       expect(json.status).toBe(text.status);
-      return { text: text.stderr.split('\n').filter((line) => line.startsWith('Note: ')), json: json.json.notes, status: text.status };
+      return {
+        text: text.stderr.split('\n').filter((line) => line.startsWith('Note: ')),
+        json: json.json.notes,
+        status: text.status,
+      };
     };
     // No AGENTS.md, or one without tactiql's markers: nothing to say.
     expect(await notes()).toEqual({ text: [], json: undefined, status: 0 });
@@ -313,11 +481,19 @@ describe('tactiql check: the topics of the agents guide', () => {
     expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain(`<!-- tactiql:start ${version} -->`);
     expect(await notes()).toEqual({ text: [], json: undefined, status: 0 });
     // Another version's, and one written before markers had a version: once, naming the command.
-    for (const [marker, said] of [['<!-- tactiql:start 0.0.0-older -->', 'version 0.0.0-older'], ['<!-- tactiql:start -->', 'an earlier version']] as const) {
-      writeFileSync(join(dir, 'AGENTS.md'), readFileSync(join(dir, 'AGENTS.md'), 'utf8').replace(/<!-- tactiql:start[^>]*-->/, marker));
+    for (const [marker, said] of [
+      ['<!-- tactiql:start 0.0.0-older -->', 'version 0.0.0-older'],
+      ['<!-- tactiql:start -->', 'an earlier version'],
+    ] as const) {
+      writeFileSync(
+        join(dir, 'AGENTS.md'),
+        readFileSync(join(dir, 'AGENTS.md'), 'utf8').replace(/<!-- tactiql:start[^>]*-->/, marker),
+      );
       const { text, json, status } = await notes();
       expect(status).toBe(0);
-      expect(text).toEqual([`Note: AGENTS.md holds the tactiql guide of ${said}; this is ${version}. Run "npx --no -- tactiql init --agents" to write this version's (topics printed by "npx --no -- tactiql agents" are always current).`]);
+      expect(text).toEqual([
+        `Note: AGENTS.md holds the tactiql guide of ${said}; this is ${version}. Run "npx --no -- tactiql init --agents" to write this version's (topics printed by "npx --no -- tactiql agents" are always current).`,
+      ]);
       expect(json).toEqual([text[0]!.slice('Note: '.length)]);
     }
   });

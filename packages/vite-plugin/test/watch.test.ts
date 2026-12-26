@@ -41,7 +41,10 @@ function edit(root: string, file: string, from: string, to: string): void {
 /** Watcher events, as Rollup and Rolldown emit them. */
 interface Watcher {
   on(event: 'change', listener: (id: string) => void): void;
-  on(event: 'event', listener: (event: { code: string; error?: Error; result?: { close(): Promise<void> } }) => void): void;
+  on(
+    event: 'event',
+    listener: (event: { code: string; error?: Error; result?: { close(): Promise<void> } }) => void,
+  ): void;
   close(): Promise<void>;
 }
 
@@ -81,8 +84,10 @@ describe('vite build --watch', { timeout: compileLimit(7) }, () => {
       await vi.waitFor(() => expect(failures.join('\n')).toContain('Syntax Error'), { timeout: compileLimit(1) });
       writeFileSync(schema, original);
       await vi.waitFor(() => expect(built, failures.join('\n')).toBe(true), { timeout: compileLimit(1) });
-      const code = readdirSync(join(root, 'dist')).filter((name) => /\.m?js$/.test(name))
-        .map((name) => readFileSync(join(root, 'dist', name), 'utf8')).join('\n');
+      const code = readdirSync(join(root, 'dist'))
+        .filter((name) => /\.m?js$/.test(name))
+        .map((name) => readFileSync(join(root, 'dist', name), 'utf8'))
+        .join('\n');
       expect(code).toContain('queries_viewerQuery');
     } finally {
       await watcher.close();
@@ -135,7 +140,10 @@ describe('vite build --watch', { timeout: compileLimit(7) }, () => {
       void event.result?.close();
     });
     // Every chunk: the definition is in one of its own, shared by its readers.
-    const output = () => readdirSync(join(root, 'dist')).map((file) => readFileSync(join(root, 'dist', file), 'utf8')).join('\n');
+    const output = () =>
+      readdirSync(join(root, 'dist'))
+        .map((file) => readFileSync(join(root, 'dist', file), 'utf8'))
+        .join('\n');
     // Waits for the builds the last edit starts to end: one, or two for a schema change (it
     // rewrites the generated module, which the bundle imports), and for one more after any
     // change the watcher reported once the last build had started. Each build empties the
@@ -145,13 +153,25 @@ describe('vite build --watch', { timeout: compileLimit(7) }, () => {
     const wait = 20_000;
     const rebuilt = async (count = 1) => {
       const wanted = edited.after + count;
-      const settled = () => builds.length >= wanted && builds.every((build) => build.ended) && builds.at(-1)!.changes === changes;
+      const settled = () =>
+        builds.length >= wanted && builds.every((build) => build.ended) && builds.at(-1)!.changes === changes;
       // A look every 20 ms, given up after `wait` ms and `wait / 20` looks (lookUntil's rule).
-      await lookUntil(() => !!failure || settled(), (done) => done, { timeout: wait, every: 20 });
+      await lookUntil(
+        () => !!failure || settled(),
+        (done) => done,
+        { timeout: wait, every: 20 },
+      );
       if (failure) throw failure;
       if (!settled()) {
-        const waiting = builds.length < wanted ? `build ${builds.length + 1} of ${wanted} to start` : builds.some((build) => !build.ended) ? `build ${builds.length} to end` : 'a build after the last change';
-        throw new Error(`waited for ${waiting}${edited.file ? `, after the edit of ${edited.file}` : ''}:\n${journal.join('\n')}`);
+        const waiting =
+          builds.length < wanted
+            ? `build ${builds.length + 1} of ${wanted} to start`
+            : builds.some((build) => !build.ended)
+              ? `build ${builds.length} to end`
+              : 'a build after the last change';
+        throw new Error(
+          `waited for ${waiting}${edited.file ? `, after the edit of ${edited.file}` : ''}:\n${journal.join('\n')}`,
+        );
       }
     };
     const viewerQuery = () => /query queries_viewerQuery \{[^"]*/.exec(output())![0];
@@ -169,15 +189,20 @@ describe('vite build --watch', { timeout: compileLimit(7) }, () => {
       await rebuilt();
       expect(cardQuery()).toContain('email');
 
-      edit(root, 'src/badge.ts', 'export function badge', [
-        "import type { Client } from '@urql/core';",
-        "import { connect } from './graphql';",
-        "import { viewer } from './queries';",
-        'export async function viewerHandle(client: Client) {',
-        '  return (await connect(client).fetch(viewer))?.handle;',
-        '}',
+      edit(
+        root,
+        'src/badge.ts',
         'export function badge',
-      ].join('\n'));
+        [
+          "import type { Client } from '@urql/core';",
+          "import { connect } from './graphql';",
+          "import { viewer } from './queries';",
+          'export async function viewerHandle(client: Client) {',
+          '  return (await connect(client).fetch(viewer))?.handle;',
+          '}',
+          'export function badge',
+        ].join('\n'),
+      );
       await rebuilt();
       expect(viewerQuery()).toContain('handle');
 
@@ -188,7 +213,12 @@ describe('vite build --watch', { timeout: compileLimit(7) }, () => {
 
       // The config still in use has no dependency on this new helper.
       // Creating just the helper must switch the build to the edited config.
-      edit(root, 'tactiql.config.ts', 'export default {', "import keyFields from './keys.mjs';\nexport default { keyFields,");
+      edit(
+        root,
+        'tactiql.config.ts',
+        'export default {',
+        "import keyFields from './keys.mjs';\nexport default { keyFields,",
+      );
       await rebuilt();
       expect(viewerQuery()).toContain(' id\\n');
       edited = { file: 'keys.mjs', after: started() };

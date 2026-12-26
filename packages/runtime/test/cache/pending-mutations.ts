@@ -10,28 +10,47 @@ import { until } from '../scenarios.ts';
 import { addTodo, deleteTodo, setDoneOptimistic, type Todo } from './artifacts.ts';
 import type { CacheSuite } from './suite.ts';
 
-export function pendingMutations(suite: CacheSuite, label: CacheSuite['caches'][number][0], exchange: CacheSuite['caches'][number][1]): void {
+export function pendingMutations(
+  suite: CacheSuite,
+  label: CacheSuite['caches'][number][0],
+  exchange: CacheSuite['caches'][number][1],
+): void {
   const { view, h, it, startQuery, app, seen, Todos, Feed, Mutator, start, text, plain, after, ALL } = suite;
   it(`a pending remove still hides an insert once it is confirmed (${label})`, async () => {
     const server = createServer();
-    const addReply = gate(), removeReply = gate(), listReply = gate();
+    const addReply = gate(),
+      removeReply = gate(),
+      listReply = gate();
     server.hold = ({ operation, after }) => {
       if (operation === 'AddMutation') return addReply.promise;
       if (operation === 'DeleteMutation') return removeReply.promise;
       if (operation === 'TodosQuery' && after) return listReply.promise;
     };
     server.fail = ({ operation }) => operation === 'DeleteMutation';
-    view.render(h(view.StrictMode, null, app(server.client(exchange()), [h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' })])));
+    view.render(
+      h(
+        view.StrictMode,
+        null,
+        app(server.client(exchange()), [h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' })]),
+      ),
+    );
     await until(() => expect(text()).toBe(ALL));
     const id = temporaryId();
-    const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
-      insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } },
-      refetch: [],
-    });
+    const added = seen.mutate(
+      addTodo,
+      'addTodo',
+      { text: 'new' },
+      {
+        insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } },
+        refetch: [],
+      },
+    );
     let removed: Promise<unknown> | undefined;
     try {
       await until(() => expect(text()).toBe(`${id}:o ${ALL}`));
-      removed = seen.mutate(deleteTodo, 'deleteTodo', { id }, { remove: { __typename: 'Todo', id }, refetch: false }).catch(error => error);
+      removed = seen
+        .mutate(deleteTodo, 'deleteTodo', { id }, { remove: { __typename: 'Todo', id }, refetch: false })
+        .catch((error) => error);
       await until(() => expect(text()).toBe(ALL));
       seen.texts = [];
       addReply.release();
@@ -49,24 +68,39 @@ export function pendingMutations(suite: CacheSuite, label: CacheSuite['caches'][
 
   it(`a pending patch of an inserted object stays on the object the server returned for it (${label})`, async () => {
     const server = createServer();
-    const addReply = gate(), patchReply = gate(), listReply = gate();
+    const addReply = gate(),
+      patchReply = gate(),
+      listReply = gate();
     server.hold = ({ operation, after }) => {
       if (operation === 'AddMutation') return addReply.promise;
       if (operation === 'SetDoneOptimistic') return patchReply.promise;
       if (operation === 'TodosQuery' && after) return listReply.promise;
     };
     server.fail = ({ operation }) => operation === 'SetDoneOptimistic';
-    view.render(h(view.StrictMode, null, app(server.client(exchange()), [h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' })])));
+    view.render(
+      h(
+        view.StrictMode,
+        null,
+        app(server.client(exchange()), [h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' })]),
+      ),
+    );
     await until(() => expect(text()).toBe(ALL));
     const id = temporaryId();
-    const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
-      insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } },
-      refetch: [],
-    });
+    const added = seen.mutate(
+      addTodo,
+      'addTodo',
+      { text: 'new' },
+      {
+        insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } },
+        refetch: [],
+      },
+    );
     let patched: Promise<unknown> | undefined;
     try {
       await until(() => expect(text()).toBe(`${id}:o ${ALL}`));
-      patched = seen.mutate(setDoneOptimistic, 'setDone', { id, done: true }, { optimistic: { id, done: true }, refetch: false }).catch((error) => error);
+      patched = seen
+        .mutate(setDoneOptimistic, 'setDone', { id, done: true }, { optimistic: { id, done: true }, refetch: false })
+        .catch((error) => error);
       await until(() => expect(text()).toBe(`${id}:x ${ALL}`));
       seen.texts = [];
       addReply.release();
@@ -93,17 +127,28 @@ export function pendingMutations(suite: CacheSuite, label: CacheSuite['caches'][
 
   it(`hides an object a pending insert shows when a later mutation removes it (${label})`, async () => {
     const server = createServer();
-    const add = gate(), del = gate();
-    server.hold = ({ operation }) => (operation === 'AddMutation' ? add.promise : operation === 'DeleteMutation' ? del.promise : undefined);
+    const add = gate(),
+      del = gate();
+    server.hold = ({ operation }) =>
+      operation === 'AddMutation' ? add.promise : operation === 'DeleteMutation' ? del.promise : undefined;
     server.fail = ({ operation }) => operation === 'DeleteMutation';
     start(server.client(exchange()), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
     const id = temporaryId();
-    const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } } });
+    const added = seen.mutate(
+      addTodo,
+      'addTodo',
+      { text: 'new' },
+      {
+        insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } },
+      },
+    );
     let deleted: Promise<unknown> | undefined;
     try {
       await until(() => expect(text()).toBe(`${id}:o ${ALL}`));
-      deleted = seen.mutate(deleteTodo, 'deleteTodo', { id }, { remove: { __typename: 'Todo', id } }).catch((error) => error);
+      deleted = seen
+        .mutate(deleteTodo, 'deleteTodo', { id }, { remove: { __typename: 'Todo', id } })
+        .catch((error) => error);
       await until(() => expect(text()).toBe(ALL));
       await sleep(30);
       expect(text()).toBe(ALL);
@@ -114,7 +159,13 @@ export function pendingMutations(suite: CacheSuite, label: CacheSuite['caches'][
       await added;
     }
     try {
-      await until(() => expect(server.requests.filter((request) => request.operation === 'DeleteMutation').map((request) => request.variables)).toEqual([{ id: 't6' }]));
+      await until(() =>
+        expect(
+          server.requests
+            .filter((request) => request.operation === 'DeleteMutation')
+            .map((request) => request.variables),
+        ).toEqual([{ id: 't6' }]),
+      );
       // Hidden under the server's key until the delete answers.
       expect(text()).toBe(ALL);
     } finally {
@@ -134,7 +185,11 @@ export function pendingMutations(suite: CacheSuite, label: CacheSuite['caches'][
       const add = gate();
       server.hold = ({ operation }) => (operation === 'AddMutation' ? add.promise : undefined);
       const feed = into === 'feed';
-      const client = start(server.client(exchange()), feed ? h(Feed, { key: 'feed' }) : h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+      const client = start(
+        server.client(exchange()),
+        feed ? h(Feed, { key: 'feed' }) : h(Todos, { key: 'todos' }),
+        h(Mutator, { key: 'mutator' }),
+      );
       const shown = (rows: string) => (feed ? `feed ${rows}` : rows);
       if (feed) {
         await until(() => expect(text()).toBe('feed t1:o t2:o'));
@@ -144,9 +199,19 @@ export function pendingMutations(suite: CacheSuite, label: CacheSuite['caches'][
       const before = feed ? 't1:o t2:o t3:o t4:o' : ALL;
       // The key the server gives it, known when the call is made.
       const value = { __typename: 'Todo', id: 't6', done: false };
-      const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
-        insert: { into: feed ? { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' } : { parent: null, key: 'todos', type: 'Todo' }, value },
-      });
+      const added = seen.mutate(
+        addTodo,
+        'addTodo',
+        { text: 'new' },
+        {
+          insert: {
+            into: feed
+              ? { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' }
+              : { parent: null, key: 'todos', type: 'Todo' },
+            value,
+          },
+        },
+      );
       try {
         await until(() => expect(text()).toBe(shown(`t6:o ${before}`)));
         await until(() => expect(server.todos[0]?.id).toBe('t6'));
@@ -184,10 +249,19 @@ export function pendingMutations(suite: CacheSuite, label: CacheSuite['caches'][
     start(server.client(exchange()), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe('feed t1:o t2:o'));
     const id = temporaryId();
-    const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
-      insert: { into: { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id, done: false }, at: 'end' },
-      refetch: false,
-    });
+    const added = seen.mutate(
+      addTodo,
+      'addTodo',
+      { text: 'new' },
+      {
+        insert: {
+          into: { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' },
+          value: { __typename: 'Todo', id, done: false },
+          at: 'end',
+        },
+        refetch: false,
+      },
+    );
     try {
       expect(text()).toBe('feed t1:o t2:o');
       void seen.feed!.loadMore();
@@ -205,17 +279,30 @@ export function pendingMutations(suite: CacheSuite, label: CacheSuite['caches'][
     const server = createServer();
     const hold = gate();
     server.hold = ({ operation }) => (operation === 'AddMutation' ? hold.promise : undefined);
-    const filtered = query('Filtered', 'query Filtered($limit: Int) { todos_filter: todos(limit: $limit) { __typename id done } }');
+    const filtered = query(
+      'Filtered',
+      'query Filtered($limit: Int) { todos_filter: todos(limit: $limit) { __typename id done } }',
+    );
     function Filtered({ limit }: { limit: number }) {
       const data = startQuery(filtered, { limit }) as unknown as { todos_filter: Todo[] };
       return h('p', null, `[${show(data.todos_filter)}]`);
     }
-    start(server.client(exchange()), h(Filtered, { key: 'one', limit: 1 }), h(Filtered, { key: 'two', limit: 2 }), h(Mutator, { key: 'mutator' }));
+    start(
+      server.client(exchange()),
+      h(Filtered, { key: 'one', limit: 1 }),
+      h(Filtered, { key: 'two', limit: 2 }),
+      h(Mutator, { key: 'mutator' }),
+    );
     await until(() => expect(text()).toBe('[t1:o][t1:o t2:o]'));
     const id = temporaryId();
     // What the compiler makes of `insert: { into: query.todos({ limit }) }` with limit 2.
     const into = { parent: null, key: 'todos_filter', type: 'Todo', args: { limit: 2 }, paths: ['limit', 'limit'] };
-    const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'Todo', id, done: false } }, refetch: false });
+    const added = seen.mutate(
+      addTodo,
+      'addTodo',
+      { text: 'new' },
+      { insert: { into, value: { __typename: 'Todo', id, done: false } }, refetch: false },
+    );
     try {
       await until(() => expect(text()).toContain(id));
       expect(text()).toBe(`[t1:o][${id}:o t1:o t2:o]`);
@@ -231,21 +318,34 @@ export function pendingMutations(suite: CacheSuite, label: CacheSuite['caches'][
     server.hold = ({ operation }) => (operation === 'AddMutation' ? hold.promise : undefined);
     // Two components read todos({ limit }) through a fragment: the same response key, each
     // query with its own variable for the fragment's argument.
-    const first = query('FirstFragmented', 'query FirstFragmented($limit_a: Int) { ...List_a } fragment List_a on Query { todos_list: todos(limit: $limit_a) { __typename id done } }');
-    const second = query('SecondFragmented', 'query SecondFragmented($limit_b: Int) { ...List_b } fragment List_b on Query { todos_list: todos(limit: $limit_b) { __typename id done } }');
+    const first = query(
+      'FirstFragmented',
+      'query FirstFragmented($limit_a: Int) { ...List_a } fragment List_a on Query { todos_list: todos(limit: $limit_a) { __typename id done } }',
+    );
+    const second = query(
+      'SecondFragmented',
+      'query SecondFragmented($limit_b: Int) { ...List_b } fragment List_b on Query { todos_list: todos(limit: $limit_b) { __typename id done } }',
+    );
     function Fragmented({ artifact, variables }: { artifact: OperationArtifact; variables: object }) {
       const data = startQuery(artifact, variables) as unknown as { todos_list: Todo[] };
       return h('p', null, `[${show(data.todos_list)}]`);
     }
-    start(server.client(exchange()),
+    start(
+      server.client(exchange()),
       h(Fragmented, { key: 'one', artifact: first, variables: { limit_a: 1 } }),
       h(Fragmented, { key: 'two', artifact: second, variables: { limit_b: 2 } }),
-      h(Mutator, { key: 'mutator' }));
+      h(Mutator, { key: 'mutator' }),
+    );
     await until(() => expect(text()).toBe('[t1:o][t1:o t2:o]'));
     const id = temporaryId();
     // What the compiler makes of `insert: { into: query.todos({ limit }) }` with limit 2, where a fragment reads the list.
     const into = { parent: null, key: 'todos_list', type: 'Todo', args: { limit: 2 }, fields: ['limit'] };
-    const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'Todo', id, done: false } }, refetch: false });
+    const added = seen.mutate(
+      addTodo,
+      'addTodo',
+      { text: 'new' },
+      { insert: { into, value: { __typename: 'Todo', id, done: false } }, refetch: false },
+    );
     try {
       await until(() => expect(text()).toContain(id));
       expect(text()).toBe(`[t1:o][${id}:o t1:o t2:o]`);
@@ -254,5 +354,4 @@ export function pendingMutations(suite: CacheSuite, label: CacheSuite['caches'][
       await added;
     }
   });
-
 }

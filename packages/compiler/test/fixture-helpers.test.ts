@@ -30,38 +30,57 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the helpers of a test, on %s
   beforeAll(async () => {
     root = copyExample(todos, realpathSync(mkdtempSync(join(tmpdir(), `tactiql-helpers-${backend}-`))));
     writeFileSync(join(root, 'src', 'helpers.tsx'), IMPORTS);
-    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', output: 'src/graphql.ts', backend }));
+    compiler = await Compiler.create(
+      resolveConfig({ root, schema: 'schema.graphql', output: 'src/graphql.ts', backend }),
+    );
   }, compileLimit(6));
   afterAll(() => {
     compiler?.close();
     rmSync(root, { recursive: true, force: true });
   });
-  const said = (body: string) => compiler.transform(join(root, 'src', 'helpers.tsx'), IMPORTS + body)!.diagnostics.map((each) => `${each.severity} ${each.code} ${each.message}`);
+  const said = (body: string) =>
+    compiler
+      .transform(join(root, 'src', 'helpers.tsx'), IMPORTS + body)!
+      .diagnostics.map((each) => `${each.severity} ${each.code} ${each.message}`);
 
   it.each([
-    ['takes a fixture and an option', `export function renderAt(ui: ReactNode, { fixture = {}, at = '/' }: { fixture?: ClientFixture; at?: string } = {}) {
+    [
+      'takes a fixture and an option',
+      `export function renderAt(ui: ReactNode, { fixture = {}, at = '/' }: { fixture?: ClientFixture; at?: string } = {}) {
   history.pushState(null, '', at);
   return renderWith(ui, { ...fixture, query: { ...fixture.query } });
-}`],
-    ['makes a fixture of data it is given', `export function listFixture(todos: Todo[]) {
+}`,
+    ],
+    [
+      'makes a fixture of data it is given',
+      `export function listFixture(todos: Todo[]) {
   return defineFixture({ query: { todos } });
 }
-export const one = renderWith(null, listFixture([mock<Todo>({ id: '1', text: 'a' })]));`],
-    ['makes a client of data it is given', `export function clientOf(todos: Todo[], viewer: User) {
+export const one = renderWith(null, listFixture([mock<Todo>({ id: '1', text: 'a' })]));`,
+    ],
+    [
+      'makes a client of data it is given',
+      `export function clientOf(todos: Todo[], viewer: User) {
   return mockClient({ query: { todos: ({ limit }) => (limit === 0 ? [] : todos), viewer } });
-}`],
-    ['takes a world of its own', `const world = () => ({ fixture: { query: { viewer: { name: 'a' } } } as ClientFixture });
+}`,
+    ],
+    [
+      'takes a world of its own',
+      `const world = () => ({ fixture: { query: { viewer: { name: 'a' } } } as ClientFixture });
 export function renderWorld(w = world()) {
   return mockClient(w.fixture);
-}`],
+}`,
+    ],
   ])('compiles one that %s', (_, body) => {
     expect(said(body)).toEqual([]);
   });
 
   it('still says when a helper hands the data to a place out of sight', () => {
-    expect(said(`declare function anywhere(value: { query: unknown }): void;
+    expect(
+      said(`declare function anywhere(value: { query: unknown }): void;
 export function sent(todos: Todo[]) {
   anywhere({ query: { todos } });
-}`)).toEqual([expect.stringMatching(/^error TACTIQL1352 .*holds Todo data handed to "anywhere"/)]);
+}`),
+    ).toEqual([expect.stringMatching(/^error TACTIQL1352 .*holds Todo data handed to "anywhere"/)]);
   });
 });

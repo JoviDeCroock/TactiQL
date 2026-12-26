@@ -5,7 +5,13 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { Compiler, resolveConfig, type AfterMutation, type LinkedOperation, type MutationCache } from '../../compiler/src/index.ts';
+import {
+  Compiler,
+  resolveConfig,
+  type AfterMutation,
+  type LinkedOperation,
+  type MutationCache,
+} from '../../compiler/src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sources = join(here, '..', 'src');
@@ -18,8 +24,16 @@ export type Framework = 'react' | 'preact';
 export function fixtureTsconfig(jsxImportSource: Framework) {
   return JSON.stringify({
     compilerOptions: {
-      target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', jsxImportSource,
-      strict: true, noEmit: true, skipLibCheck: true, types: [],
+      target: 'es2023',
+      lib: ['es2023', 'dom'],
+      module: 'esnext',
+      moduleResolution: 'bundler',
+      jsx: 'react-jsx',
+      jsxImportSource,
+      strict: true,
+      noEmit: true,
+      skipLibCheck: true,
+      types: [],
     },
     include: ['src'],
   });
@@ -40,15 +54,31 @@ interface Compiled {
  */
 const compiles = new Map<string, Promise<Compiled>>();
 
-const swapRuntime = (code: string, from: Framework, to: Framework) => code.replace(new RegExp(`(["'])@tactiql/runtime/${from}\\1`, 'g'), `$1@tactiql/runtime/${to}$1`);
+const swapRuntime = (code: string, from: Framework, to: Framework) =>
+  code.replace(new RegExp(`(["'])@tactiql/runtime/${from}\\1`, 'g'), `$1@tactiql/runtime/${to}$1`);
 
-async function compile(root: string, framework: Framework, sdl: string, files: Record<string, string>, config: Record<string, unknown>, allowed: readonly string[], inspect?: (compiler: Compiler, root: string) => void, edit?: (file: string, code: string) => string): Promise<Compiled> {
+async function compile(
+  root: string,
+  framework: Framework,
+  sdl: string,
+  files: Record<string, string>,
+  config: Record<string, unknown>,
+  allowed: readonly string[],
+  inspect?: (compiler: Compiler, root: string) => void,
+  edit?: (file: string, code: string) => string,
+): Promise<Compiled> {
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'schema.graphql'), sdl);
   writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig(framework));
   for (const [file, source] of Object.entries(files)) writeFileSync(join(root, 'src', file), source);
-  const resolved = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', runtime: `@tactiql/runtime/${framework}`, ...config });
+  const resolved = resolveConfig({
+    root,
+    schema: 'schema.graphql',
+    backend: 'typescript',
+    runtime: `@tactiql/runtime/${framework}`,
+    ...config,
+  });
   const compiler = await Compiler.create(resolved);
   try {
     const modules: Compiled['modules'] = [];
@@ -57,12 +87,21 @@ async function compile(root: string, framework: Framework, sdl: string, files: R
     const companions = ['graphql.cache.ts'].filter((file) => existsSync(join(root, 'src', file)));
     for (const file of ['graphql.ts', ...companions, ...Object.keys(files)]) {
       const path = join(root, 'src', file);
-      const result = file === 'graphql.ts' || companions.includes(file) ? undefined : compiler.transform(path, undefined, { verify: true });
-      const said = result?.diagnostics.map((diagnostic) => `${file}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`) ?? [];
-      const errors = said.filter((line) => !/TACTIQL1349/.test(line) && !allowed.some((code) => line.includes(` ${code} `)));
+      const result =
+        file === 'graphql.ts' || companions.includes(file)
+          ? undefined
+          : compiler.transform(path, undefined, { verify: true });
+      const said =
+        result?.diagnostics.map(
+          (diagnostic) => `${file}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`,
+        ) ?? [];
+      const errors = said.filter(
+        (line) => !/TACTIQL1349/.test(line) && !allowed.some((code) => line.includes(` ${code} `)),
+      );
       notes.push(...said);
       if (errors.length) throw new Error(errors.join('\n'));
-      const code = result?.code === undefined ? readFileSync(path, 'utf8') : edit ? edit(file, result.code) : result.code;
+      const code =
+        result?.code === undefined ? readFileSync(path, 'utf8') : edit ? edit(file, result.code) : result.code;
       modules.push([file, code, !!result]);
     }
     inspect?.(compiler, root);
@@ -77,15 +116,35 @@ async function compile(root: string, framework: Framework, sdl: string, files: R
  * `inspect` is given the compiler before it closes, and the project's directory. `edit` changes a compiled module before it is
  * written (an artifact as an older compiler wrote it).
  */
-export async function build(name: string, framework: Framework, sdl: string, files: Record<string, string>, entry: string, config: Record<string, unknown> = {}, allowed: readonly string[] = [], inspect?: (compiler: Compiler, root: string) => void, edit?: (file: string, code: string) => string) {
+export async function build(
+  name: string,
+  framework: Framework,
+  sdl: string,
+  files: Record<string, string>,
+  entry: string,
+  config: Record<string, unknown> = {},
+  allowed: readonly string[] = [],
+  inspect?: (compiler: Compiler, root: string) => void,
+  edit?: (file: string, code: string) => string,
+) {
   const root = join(scratch, `${name}-${framework}`);
   // A build that inspects the compiler or edits its output compiles on its own.
   const key = inspect || edit ? undefined : JSON.stringify([name, sdl, files, entry, config, allowed]);
   let made = key === undefined ? undefined : compiles.get(key);
   if (made && process.env.TACTIQL_TEST_COMPILE_BOTH) {
     const [other, own] = [await made, await compile(root, framework, sdl, files, config, allowed, inspect, edit)];
-    const swapped = other.modules.map(([file, code, transformed]) => [file, swapRuntime(code, other.framework, framework), transformed]);
-    if (JSON.stringify(swapped) !== JSON.stringify(own.modules) || JSON.stringify(other.notes) !== JSON.stringify(own.notes)) throw new Error(`${name}: the ${framework} compile differs from the ${other.framework} one by more than the runtime entry`);
+    const swapped = other.modules.map(([file, code, transformed]) => [
+      file,
+      swapRuntime(code, other.framework, framework),
+      transformed,
+    ]);
+    if (
+      JSON.stringify(swapped) !== JSON.stringify(own.modules) ||
+      JSON.stringify(other.notes) !== JSON.stringify(own.notes)
+    )
+      throw new Error(
+        `${name}: the ${framework} compile differs from the ${other.framework} one by more than the runtime entry`,
+      );
   }
   if (!made) {
     made = compile(root, framework, sdl, files, config, allowed, inspect, edit);
@@ -100,7 +159,11 @@ export async function build(name: string, framework: Framework, sdl: string, fil
   for (const [file, written, transformed] of compiledFor.modules) {
     const code = swapRuntime(written, compiledFor.framework, framework);
     if (transformed) compiled[file] = code;
-    const pointed = code.replace(/(["'])@tactiql\/runtime(?:\/([\w-]+))?\1/g, (_match, quote: string, runtimeEntry: string | undefined) => `${quote}${join(sources, `${runtimeEntry ?? 'index'}.ts`)}${quote}`);
+    const pointed = code.replace(
+      /(["'])@tactiql\/runtime(?:\/([\w-]+))?\1/g,
+      (_match, quote: string, runtimeEntry: string | undefined) =>
+        `${quote}${join(sources, `${runtimeEntry ?? 'index'}.ts`)}${quote}`,
+    );
     writeFileSync(join(out, 'src', file), pointed);
   }
   const exports = (await import(pathToFileURL(join(out, 'src', entry)).href)) as Record<string, any>;
@@ -116,19 +179,42 @@ export type Rule = { readonly cache: MutationCache; readonly rows: readonly Afte
  * cache's rule after each mutation (with `graphcache: true` in `config`, Graphcache's), for
  * `mutationAsks`. Compiled on its own, nothing written out or imported.
  */
-export async function checked(name: string, framework: Framework, sdl: string, files: Record<string, string>, config: Record<string, unknown> = {}) {
+export async function checked(
+  name: string,
+  framework: Framework,
+  sdl: string,
+  files: Record<string, string>,
+  config: Record<string, unknown> = {},
+) {
   const root = join(scratch, `${name}-${framework}`);
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'schema.graphql'), sdl);
   writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig(framework));
   for (const [file, source] of Object.entries(files)) writeFileSync(join(root, 'src', file), source);
-  const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', runtime: `@tactiql/runtime/${framework}`, ...config }));
+  const compiler = await Compiler.create(
+    resolveConfig({
+      root,
+      schema: 'schema.graphql',
+      backend: 'typescript',
+      runtime: `@tactiql/runtime/${framework}`,
+      ...config,
+    }),
+  );
   try {
     const result = compiler.check();
     const queries = result.operations.filter((operation) => operation.kind === 'query');
-    const rules = new Map<string, Rule>(result.operations.filter((operation) => operation.kind === 'mutation').map((operation) => [operation.name, compiler.afterMutation(operation, queries)] as const));
-    return { diagnostics: result.diagnostics, operations: result.operations as readonly LinkedOperation[], queries, rules };
+    const rules = new Map<string, Rule>(
+      result.operations
+        .filter((operation) => operation.kind === 'mutation')
+        .map((operation) => [operation.name, compiler.afterMutation(operation, queries)] as const),
+    );
+    return {
+      diagnostics: result.diagnostics,
+      operations: result.operations as readonly LinkedOperation[],
+      queries,
+      rules,
+    };
   } finally {
     compiler.close();
   }
@@ -139,7 +225,10 @@ export async function viewOf(framework: Framework, window: { document: { createE
   const container = window.document.createElement('div') as unknown as HTMLElement;
   // The first button, or the one whose text is `label`.
   const click = (label?: string) => {
-    const buttons = [...container.querySelectorAll('button')] as unknown as { textContent: string | null; click(): void }[];
+    const buttons = [...container.querySelectorAll('button')] as unknown as {
+      textContent: string | null;
+      click(): void;
+    }[];
     (label === undefined ? buttons[0] : buttons.find((button) => button.textContent === label))!.click();
   };
   if (framework === 'react') {
@@ -147,11 +236,27 @@ export async function viewOf(framework: Framework, window: { document: { createE
     const { createRoot } = await import('react-dom/client');
     const bindings = await import('../src/react.ts');
     const root = createRoot(container);
-    return { h: createElement as (...args: unknown[]) => unknown, StrictMode: StrictMode as unknown, bindings: bindings as any, render: (tree: unknown) => root.render(tree as never), unmount: () => root.unmount(), text: () => container.textContent ?? '', click };
+    return {
+      h: createElement as (...args: unknown[]) => unknown,
+      StrictMode: StrictMode as unknown,
+      bindings: bindings as any,
+      render: (tree: unknown) => root.render(tree as never),
+      unmount: () => root.unmount(),
+      text: () => container.textContent ?? '',
+      click,
+    };
   }
   const { h, render } = await import('preact');
   const bindings = await import('../src/preact.ts');
-  return { h: h as (...args: unknown[]) => unknown, StrictMode: undefined, bindings: bindings as any, render: (tree: unknown) => render(tree as never, container), unmount: () => render(null, container), text: () => container.textContent ?? '', click };
+  return {
+    h: h as (...args: unknown[]) => unknown,
+    StrictMode: undefined,
+    bindings: bindings as any,
+    render: (tree: unknown) => render(tree as never, container),
+    unmount: () => render(null, container),
+    text: () => container.textContent ?? '',
+    click,
+  };
 }
 
 /** A compiled module without the `nullable` of its artifacts, as compilers before wrote a pages operation's. */

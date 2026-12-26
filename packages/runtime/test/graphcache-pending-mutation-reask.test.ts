@@ -46,14 +46,25 @@ function setup(options: CacheExchangeOpts = {}) {
     exchanges: [cacheExchange(options), fetchExchange],
     preferGetMethod: false,
     fetch: async (_url, init) => {
-      const { operationName, variables = {} } = JSON.parse(String(init?.body)) as { operationName: string; variables?: { id?: string; text?: string } };
+      const { operationName, variables = {} } = JSON.parse(String(init?.body)) as {
+        operationName: string;
+        variables?: { id?: string; text?: string };
+      };
       sent.push(variables.id ? `${operationName}(${variables.id})` : operationName);
       const respond = (todo: Todo) => ({ __typename: todo.__typename, id: todo.id, text: todo.text });
       if (operationName === 'Add' || operationName === 'Rename') {
         // The server runs the mutation at once; its answer waits.
         let todo = todos.find((each) => each.id === variables.id);
         if (todo) todo.text = variables.text!;
-        else todos.push((todo = { __typename: 'Todo', id: 'n1', text: variables.text!, author: { __typename: 'User', id: 'u3', name: 'Linus' } }));
+        else
+          todos.push(
+            (todo = {
+              __typename: 'Todo',
+              id: 'n1',
+              text: variables.text!,
+              author: { __typename: 'User', id: 'u3', name: 'Linus' },
+            }),
+          );
         await new Promise<void>((resolve) => holds.push(resolve));
         return Response.json({ data: { [operationName === 'Add' ? 'addTodo' : 'renameTodo']: respond(todo) } });
       }
@@ -68,7 +79,12 @@ function setup(options: CacheExchangeOpts = {}) {
   /** Reads one todo's details, as a row of a list would; resolves once it has an answer. */
   const read = async (id: string) => {
     const results: OperationResult[] = [];
-    readers.push(pipe(client.query(Details, { id }), subscribe((result) => results.push(result))));
+    readers.push(
+      pipe(
+        client.query(Details, { id }),
+        subscribe((result) => results.push(result)),
+      ),
+    );
     await until(() => results.length > 0);
   };
   /** Sends a mutation and resolves with what was sent from when its answer was let go. */
@@ -91,7 +107,10 @@ it('a mutation without an updater whose result is an object Graphcache has not s
   const { client, read, mutate, close } = setup();
   await read('t1');
   await read('t2');
-  expect(await mutate(() => client.mutation(Add, { text: 'three' }).toPromise())).toEqual(['Details(t1)', 'Details(t2)']);
+  expect(await mutate(() => client.mutation(Add, { text: 'three' }).toPromise())).toEqual([
+    'Details(t1)',
+    'Details(t2)',
+  ]);
   close();
 });
 

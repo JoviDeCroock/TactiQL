@@ -16,7 +16,13 @@ import { until } from './scenarios.ts';
 const Q = gql`query Q { viewer { __typename id } }`;
 const definition = (name: string, fields: string): CompiledDefinition => ({
   arity: 0,
-  artifact: { kind: 'query', id: name, name, document: `query ${name} { viewer { __typename id ${fields} } }`, typenames: ['User'] },
+  artifact: {
+    kind: 'query',
+    id: name,
+    name,
+    document: `query ${name} { viewer { __typename id ${fields} } }`,
+    typenames: ['User'],
+  },
   variables: () => [{}, undefined],
   read: (data) => (data as { viewer: unknown }).viewer,
 });
@@ -26,7 +32,10 @@ const viewerOfK2 = definition('K2', 'name email');
 type State = { data: unknown; loading: boolean; error?: unknown };
 
 /** A Graphcache client; `exchanges` places the cache among others (`afterCacheExchange()` right after it by default). */
-function setup(exchanges: (cache: Exchange) => Exchange[] = (cache) => [cache, afterCacheExchange(), fetchExchange], options: Record<string, unknown> = {}) {
+function setup(
+  exchanges: (cache: Exchange) => Exchange[] = (cache) => [cache, afterCacheExchange(), fetchExchange],
+  options: Record<string, unknown> = {},
+) {
   const server = { user: 1, sent: [] as string[], failK: false, headers: [] as (string | null)[] };
   const client = new Client({
     url: 'http://localhost/graphql',
@@ -37,9 +46,19 @@ function setup(exchanges: (cache: Exchange) => Exchange[] = (cache) => [cache, a
       const { operationName } = JSON.parse(String(init?.body)) as { operationName: string };
       server.sent.push(operationName);
       server.headers.push(new Headers(init?.headers).get('x-app'));
-      if (operationName === 'Q') return Response.json({ data: { viewer: { __typename: 'User', id: String(server.user) } } });
+      if (operationName === 'Q')
+        return Response.json({ data: { viewer: { __typename: 'User', id: String(server.user) } } });
       if (server.failK) throw new TypeError('offline');
-      return Response.json({ data: { viewer: { __typename: 'User', id: String(server.user), name: `user ${server.user}`, email: `u${server.user}@x` } } });
+      return Response.json({
+        data: {
+          viewer: {
+            __typename: 'User',
+            id: String(server.user),
+            name: `user ${server.user}`,
+            email: `u${server.user}@x`,
+          },
+        },
+      });
     },
   });
   return { client, server };
@@ -52,7 +71,8 @@ const move = async (client: Client, server: { user: number }, user: number) => {
 };
 
 /** Every entry of the log has its outcome: nothing it saw is on its way. */
-const settled = (log: ReturnType<typeof requestLog>) => until(() => expect(log.every((entry) => entry.outcome)).toBe(true));
+const settled = (log: ReturnType<typeof requestLog>) =>
+  until(() => expect(log.every((entry) => entry.outcome)).toBe(true));
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -107,7 +127,9 @@ describe('the cache drops its own ask of a query: asked once', () => {
       server.failK = true;
       await move(client, server, 2);
       // A failed refresh keeps the data, with its error.
-      await until(() => expect(states.at(-1)).toMatchObject({ loading: false, data: { id: '1' }, error: expect.anything() }));
+      await until(() =>
+        expect(states.at(-1)).toMatchObject({ loading: false, data: { id: '1' }, error: expect.anything() }),
+      );
       expect(server.sent).toEqual(['K', 'Q', 'K']);
       server.failK = false;
       await move(client, server, 2);
@@ -122,8 +144,11 @@ describe('the cache drops its own ask of a query: asked once', () => {
     const addHeader = mapExchange({
       onOperation(operation) {
         const given = operation.context.fetchOptions;
-        const fetchOptions = typeof given === 'function' ? given() : given ?? {};
-        return makeOperation(operation.kind, operation, { ...operation.context, fetchOptions: { ...fetchOptions, headers: { ...(fetchOptions.headers as object), 'x-app': 'header' } } });
+        const fetchOptions = typeof given === 'function' ? given() : (given ?? {});
+        return makeOperation(operation.kind, operation, {
+          ...operation.context,
+          fetchOptions: { ...fetchOptions, headers: { ...(fetchOptions.headers as object), 'x-app': 'header' } },
+        });
       },
     });
     const { client, server } = setup((cache) => [addHeader, cache, afterCacheExchange(), fetchExchange]);
@@ -161,7 +186,10 @@ describe('the cache drops its own ask of a query: asked once', () => {
     const one: State[] = [];
     const two: State[] = [];
     const api = connect(client);
-    const stops = [api.watch(viewerOfK, (state: State) => one.push(state)), api.watch(viewerOfK2, (state: State) => two.push(state))];
+    const stops = [
+      api.watch(viewerOfK, (state: State) => one.push(state)),
+      api.watch(viewerOfK2, (state: State) => two.push(state)),
+    ];
     try {
       await until(() => expect(one.at(-1)?.loading === false && two.at(-1)?.loading === false).toBe(true));
       await move(client, server, 2);
@@ -178,7 +206,7 @@ describe('the cache drops its own ask of a query: asked once', () => {
 // it `b`. Each one's answer leaves the other without its data, and the cache drops its ask of
 // the other. Asking each again for good would never end.
 describe('two queries that undo each other', () => {
-  it("one ask each, then a warning that names the loop; nothing more is sent", async () => {
+  it('one ask each, then a warning that names the loop; nothing more is sent', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const sent: string[] = [];
     const client = new Client({
@@ -188,7 +216,14 @@ describe('two queries that undo each other', () => {
       fetch: async (_url, init) => {
         const { operationName } = JSON.parse(String(init?.body)) as { operationName: string };
         sent.push(operationName);
-        return Response.json({ data: { viewer: operationName === 'A' ? { __typename: 'User', id: 'a', name: 'A' } : { __typename: 'User', id: 'b', email: 'B' } } });
+        return Response.json({
+          data: {
+            viewer:
+              operationName === 'A'
+                ? { __typename: 'User', id: 'a', name: 'A' }
+                : { __typename: 'User', id: 'b', email: 'B' },
+          },
+        });
       },
     });
     const log = requestLog(client);
@@ -204,7 +239,10 @@ describe('two queries that undo each other', () => {
       expect(String(warn.mock.calls[0]![0])).toContain('two queries whose answers change what the other reads');
       // A, B; B's answer drops A: asked; A's answer drops B: asked; B's answer drops A again, in its wake: the loop.
       expect(sent).toEqual(['A', 'B', 'A', 'B']);
-      expect(log.at(-1)).toMatchObject({ outcome: 'cancelled', detail: "asks #4 again, the cache sent nothing: not asked, two queries undo each other's data" });
+      expect(log.at(-1)).toMatchObject({
+        outcome: 'cancelled',
+        detail: "asks #4 again, the cache sent nothing: not asked, two queries undo each other's data",
+      });
     } finally {
       for (const stop of stops) stop();
       log.stop();
@@ -223,7 +261,9 @@ describe("a client of the app's on Graphcache's own cacheExchange(), without aft
       await move(client, server, 2);
       await until(() => expect(warn).toHaveBeenCalledOnce());
       // Said at the cache's first ask from its own data, before the reader has waited (see after-cache-position G7).
-      expect(String(warn.mock.calls[0]![0])).toContain("put normalizedCache from '@tactiql/runtime/graphcache' in place of its cacheExchange");
+      expect(String(warn.mock.calls[0]![0])).toContain(
+        "put normalizedCache from '@tactiql/runtime/graphcache' in place of its cacheExchange",
+      );
       expect(server.sent).toEqual(['K', 'Q']);
       expect(states.at(-1)).toMatchObject({ loading: true, data: { id: '1' } });
       // Said once per client.
@@ -244,7 +284,9 @@ describe("a client of the app's on Graphcache's own cacheExchange(), without aft
         const { operationName } = JSON.parse(String(init?.body)) as { operationName: string };
         const count = sent.push(operationName);
         if (operationName === 'Q') return Response.json({ data: { viewer: { __typename: 'User', id: '2' } } });
-        return Response.json({ data: { viewer: { __typename: 'User', id: count > 1 ? '2' : '1', name: `user ${count > 1 ? 2 : 1}` } } });
+        return Response.json({
+          data: { viewer: { __typename: 'User', id: count > 1 ? '2' : '1', name: `user ${count > 1 ? 2 : 1}` } },
+        });
       },
     });
     const states: State[] = [];

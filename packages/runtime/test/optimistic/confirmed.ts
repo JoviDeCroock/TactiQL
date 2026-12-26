@@ -6,7 +6,20 @@
 import type { Client } from '@urql/core';
 import { expect, it } from 'vitest';
 import { toDocument, unguarded, type OperationArtifact, type Pages } from '../../src/index.ts';
-import { type Connection, createServer, feedQuery, gate, mutation, query, setDoneMutation, show, sleep, type Todo, todoQuery, todosQuery } from '../optimistic.ts';
+import {
+  type Connection,
+  createServer,
+  feedQuery,
+  gate,
+  mutation,
+  query,
+  setDoneMutation,
+  show,
+  sleep,
+  type Todo,
+  todoQuery,
+  todosQuery,
+} from '../optimistic.ts';
 import { until } from '../scenarios.ts';
 import type { OptimisticSuite } from './suite.ts';
 
@@ -15,7 +28,11 @@ import type { OptimisticSuite } from './suite.ts';
  * points stay wrapped after its first mutation: query operations carry when they went to
  * the network, for the staleness rule; they still call the client's own.
  */
-async function expectUnstamped(client: Client, execute: Client['executeRequestOperation'], reexecute: Client['reexecuteOperation']) {
+async function expectUnstamped(
+  client: Client,
+  execute: Client['executeRequestOperation'],
+  reexecute: Client['reexecuteOperation'],
+) {
   expect(client.executeRequestOperation).not.toBe(execute);
   expect(client.reexecuteOperation).not.toBe(reexecute);
   const result = await client.query(toDocument(todoQuery), { id: 't1' }, { requestPolicy: 'network-only' }).toPromise();
@@ -24,15 +41,32 @@ async function expectUnstamped(client: Client, execute: Client['executeRequestOp
 }
 
 export function confirmedValues(suite: OptimisticSuite): void {
-  const { view, h, startQuery, startPages, refetch, app, seen, Todos, Mutator, start, text, toggle, plain, todosAfter } = suite;
+  const {
+    view,
+    h,
+    startQuery,
+    startPages,
+    refetch,
+    app,
+    seen,
+    Todos,
+    Mutator,
+    start,
+    text,
+    toggle,
+    plain,
+    todosAfter,
+  } = suite;
   it('lets the event loop run when a refetch caused by an earlier mutation answers during a later one', async () => {
     const server = createServer();
     const refetched = gate();
     const second = gate();
     server.hold = ({ operation, variables, after }) =>
-      operation === 'TodosQuery' && after === 1 ? refetched.promise
-      : operation === 'SetDoneMutation' && variables.done === true ? second.promise
-      : undefined;
+      operation === 'TodosQuery' && after === 1
+        ? refetched.promise
+        : operation === 'SetDoneMutation' && variables.done === true
+          ? second.promise
+          : undefined;
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toContain('t1:o'));
     // The server answers false: the screen already agrees, so the overlay goes at once.
@@ -40,8 +74,15 @@ export function confirmedValues(suite: OptimisticSuite): void {
     await until(() => expect(plain(client)).toBe(true));
     await until(() => expect(todosAfter(server, 1)).toHaveLength(1));
     // The cache's refetch is still out, sent while no overlay existed, when the next mutation starts.
-    const done = seen.mutate(setDoneMutation, 'setDone', { id: 't1', done: true }, { optimistic: { id: 't1', done: true } });
-    await until(() => expect(server.requests.filter(({ operation }) => operation === 'SetDoneMutation')).toHaveLength(2));
+    const done = seen.mutate(
+      setDoneMutation,
+      'setDone',
+      { id: 't1', done: true },
+      { optimistic: { id: 't1', done: true } },
+    );
+    await until(() =>
+      expect(server.requests.filter(({ operation }) => operation === 'SetDoneMutation')).toHaveLength(2),
+    );
     refetched.release();
     await until(() => expect(text()).toContain('t1:x'));
     await sleep(50);
@@ -57,7 +98,8 @@ export function confirmedValues(suite: OptimisticSuite): void {
     const older = gate();
     let failing = false;
     server.fail = ({ operation }) => failing && operation === 'TodosQuery';
-    server.hold = ({ operation, after }) => (failing && operation === 'TodosQuery' && after === 0 ? older.promise : undefined);
+    server.hold = ({ operation, after }) =>
+      failing && operation === 'TodosQuery' && after === 0 ? older.promise : undefined;
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     const execute = client.executeRequestOperation;
     const reexecute = client.reexecuteOperation;
@@ -90,7 +132,12 @@ export function confirmedValues(suite: OptimisticSuite): void {
     const refetched = refetch(seen.query);
     await until(() => expect(server.requests).toHaveLength(requests + 1));
     try {
-      await seen.mutate(setDoneMutation, 'setDone', { id: 't1', done: false }, { optimistic: { id: 't1', done: false } });
+      await seen.mutate(
+        setDoneMutation,
+        'setDone',
+        { id: 't1', done: false },
+        { optimistic: { id: 't1', done: false } },
+      );
       expect(server.todos[0]!.done).toBe(false);
       expect(text()).toContain('t1:o');
       seen.texts = [];
@@ -137,14 +184,25 @@ export function confirmedValues(suite: OptimisticSuite): void {
   it('keeps an older pending edit covered by a newer confirmed one, after the refetch too', async () => {
     const server = createServer();
     const first = gate();
-    server.hold = ({ operation, variables }) => (operation === 'SetDoneMutation' && variables.done ? first.promise : undefined);
+    server.hold = ({ operation, variables }) =>
+      operation === 'SetDoneMutation' && variables.done ? first.promise : undefined;
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toContain('t1:o'));
-    const older = seen.mutate(setDoneMutation, 'setDone', { id: 't1', done: true }, { optimistic: { id: 't1', done: true } });
+    const older = seen.mutate(
+      setDoneMutation,
+      'setDone',
+      { id: 't1', done: true },
+      { optimistic: { id: 't1', done: true } },
+    );
     try {
       await until(() => expect(text()).toContain('t1:x'));
       seen.texts = [];
-      await seen.mutate(setDoneMutation, 'setDone', { id: 't1', done: false }, { optimistic: { id: 't1', done: false } });
+      await seen.mutate(
+        setDoneMutation,
+        'setDone',
+        { id: 't1', done: false },
+        { optimistic: { id: 't1', done: false } },
+      );
       await until(() => expect(todosAfter(server, 1)).toHaveLength(1));
       await sleep(30);
       expect(server.todos[0]!.done).toBe(false);
@@ -172,11 +230,17 @@ export function confirmedValues(suite: OptimisticSuite): void {
       nullable: { 'todo.author': { __typename: 0, id: 0, name: 0 } },
     };
     const more: OperationArtifact = {
-      ...query('HandleQuery', 'query HandleQuery { todo(id: "t1") { __typename id author { __typename id name handle: name } } }'),
+      ...query(
+        'HandleQuery',
+        'query HandleQuery { todo(id: "t1") { __typename id author { __typename id name handle: name } } }',
+      ),
       nullable: { 'todo.author': { __typename: 0, id: 0, name: 0, handle: 0 } },
     };
     const assign: OperationArtifact = {
-      ...mutation('AssignMutation', 'mutation AssignMutation($id: ID!, $author: ID) { assign(id: $id, author: $author) { __typename id author { __typename id name } } }'),
+      ...mutation(
+        'AssignMutation',
+        'mutation AssignMutation($id: ID!, $author: ID) { assign(id: $id, author: $author) { __typename id author { __typename id name } } }',
+      ),
       optimistic: { keys: { Todo: ['id'] }, fields: { author: { keys: { User: ['id'] } } } },
     };
     function Author() {
@@ -188,7 +252,12 @@ export function confirmedValues(suite: OptimisticSuite): void {
     }
     start(server.client(), h(Author, { key: 'author' }), h(Handle, { key: 'handle' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe('unassigned nobody'));
-    const done = seen.mutate(assign, 'assign', { id: 't1', author: 'u1' }, { optimistic: { id: 't1', author: { id: 'u1', name: 'optimistic' } } });
+    const done = seen.mutate(
+      assign,
+      'assign',
+      { id: 't1', author: 'u1' },
+      { optimistic: { id: 't1', author: { id: 'u1', name: 'optimistic' } } },
+    );
     try {
       // The second query selects a key the optimistic value does not have: it keeps its null.
       await until(() => expect(text()).toBe('optimistic nobody'), 200);
@@ -236,7 +305,11 @@ export function confirmedValues(suite: OptimisticSuite): void {
     const answer = gate();
     const refetched = gate();
     server.hold = ({ operation, after }) =>
-      operation === 'ToggleMutation' ? answer.promise : operation === 'TodosQuery' && after > 0 ? refetched.promise : undefined;
+      operation === 'ToggleMutation'
+        ? answer.promise
+        : operation === 'TodosQuery' && after > 0
+          ? refetched.promise
+          : undefined;
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toContain('t1:o'));
     const done = toggle('t1', true);
@@ -273,7 +346,12 @@ export function confirmedValues(suite: OptimisticSuite): void {
     }
     const client = start(server.client(), h(Twice, { key: 'twice' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe('false/false/todo 1'));
-    const done = seen.mutate(setDoneMutation, 'setDone', { id: 't1', done: true }, { optimistic: { id: 't1', done: true } });
+    const done = seen.mutate(
+      setDoneMutation,
+      'setDone',
+      { id: 't1', done: true },
+      { optimistic: { id: 't1', done: true } },
+    );
     try {
       await until(() => expect(text()).toBe('true/true/todo 1'));
     } finally {
@@ -282,5 +360,4 @@ export function confirmedValues(suite: OptimisticSuite): void {
     }
     await until(() => expect(plain(client)).toBe(true));
   });
-
 }

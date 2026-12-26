@@ -8,7 +8,18 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, lensesIn, parseSnapshot, renderSnapshot, resolveConfig, resolveLens, snapshotOf, writeSchemaModule, type BackendName, type Lens } from '../src/index.ts';
+import {
+  Compiler,
+  lensesIn,
+  parseSnapshot,
+  renderSnapshot,
+  resolveConfig,
+  resolveLens,
+  snapshotOf,
+  writeSchemaModule,
+  type BackendName,
+  type Lens,
+} from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -82,7 +93,8 @@ describe.each<BackendName>(['typescript'])('lenses on %s', (backend) => {
     copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
     copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
     mkdirSync(join(root, 'src'));
-    for (const name of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
+    for (const name of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts'])
+      copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
     copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     for (const [name, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', name), text);
     const config = resolveConfig({ root, schema: 'schema.graphql', backend });
@@ -111,7 +123,11 @@ describe.each<BackendName>(['typescript'])('lenses on %s', (backend) => {
     }
     expect(list.map((lens) => [lens.kind, lens.name, lens.title])).toEqual([
       // The fields by response path (a union's id once), each list with none under it on its own, as the snapshot notes it.
-      ['operation', 'ListQuery', 'ListQuery · query · 11 fields · unbounded search; up to 50 todos · up to 5 comments each · at most 250'],
+      [
+        'operation',
+        'ListQuery',
+        'ListQuery · query · 11 fields · unbounded search; up to 50 todos · up to 5 comments each · at most 250',
+      ],
     ]);
     expect(row.map((lens) => [lens.kind, lens.name, lens.title, text('Row.tsx', lens).slice(0, 20)])).toEqual([
       // Its own fields (a comment's key among them), not where it is spread: that is the second stage.
@@ -120,14 +136,21 @@ describe.each<BackendName>(['typescript'])('lenses on %s', (backend) => {
     expect(row[0]!.operations).toBeUndefined();
     expect(add.map((lens) => [lens.kind, lens.name, lens.title, text('Add.tsx', lens)])).toEqual([
       // A mutation's response: addTodo and its key.
-      ['operation', 'Add_addTodoMutation', 'Add_addTodoMutation · mutation · 2 fields', "mutation.addTodo({ text: 'x' })"],
+      [
+        'operation',
+        'Add_addTodoMutation',
+        'Add_addTodoMutation · mutation · 2 fields',
+        "mutation.addTodo({ text: 'x' })",
+      ],
     ]);
     // The second stage, for one lens.
     const resolved = resolveLens(compiler, file('Row.tsx'), row[0]!.name)!;
     // Where it is spread: per item of the list, as the hover says it.
     expect(resolved.title).toBe('fragment Row_todo on Todo · 5 fields read here · in ListQuery (up to 50 todos)');
     const listQuery = compiler.check().operations.find((operation) => operation.name === 'ListQuery')!;
-    expect(resolved.operations).toEqual([{ name: 'ListQuery', kind: 'query', file: file('List.tsx'), id: listQuery.id, bound: 'up to 50 todos' }]);
+    expect(resolved.operations).toEqual([
+      { name: 'ListQuery', kind: 'query', file: file('List.tsx'), id: listQuery.id, bound: 'up to 50 todos' },
+    ]);
     // Its ids are the operations' persisted ids, as a check gives them.
     const operations = compiler.check().operations;
     for (const lens of [...list, ...add].filter((each) => each.kind === 'operation')) {
@@ -137,7 +160,7 @@ describe.each<BackendName>(['typescript'])('lenses on %s', (backend) => {
     expect([...compiler.textReads().unattributed.keys()]).toEqual([]);
   });
 
-  it("says after a mutation, when resolved, what the snapshot says each query does after it: asked again, not asked again, nothing", () => {
+  it('says after a mutation, when resolved, what the snapshot says each query does after it: asked again, not asked again, nothing', () => {
     // Stage one says nothing of it.
     expect(lensesIn(compiler, file('Add.tsx'))![0]!.after).toBeUndefined();
     const snapshot = parseSnapshot(renderSnapshot(snapshotOf(compiler, compiler.check().operations)));
@@ -149,12 +172,19 @@ describe.each<BackendName>(['typescript'])('lenses on %s', (backend) => {
       const section = snapshot.operations.find((operation) => operation.name === lens.name)!;
       // One source: the snapshot's own lines, every one counted once in the title.
       expect(lens.after!.lines).toEqual(section.after);
-      expect(lens.after!.asked.length + lens.after!.patched.length + lens.after!.notAsked.length).toBe(section.after.length);
+      expect(lens.after!.asked.length + lens.after!.patched.length + lens.after!.notAsked.length).toBe(
+        section.after.length,
+      );
       expect(lensesIn(compiler, file(name), { operations: true })![0]!.after).toEqual(lens.after);
       titles.push(lens.title.slice(lens.title.indexOf(' · after it')));
       lines.push(lens.after!.lines);
     }
-    expect(titles).toEqual([' · after it: 1 query asked again', ' · after it: 1 query asked again', ' · after it: 1 not asked again', ' · after it: nothing asked again']);
+    expect(titles).toEqual([
+      ' · after it: 1 query asked again',
+      ' · after it: 1 query asked again',
+      ' · after it: 1 not asked again',
+      ' · after it: nothing asked again',
+    ]);
     expect(lines).toEqual([
       ['ListQuery: asked again: list of Todo'],
       // refetch names a type the list holds (search: a User): asked again for it.
@@ -165,7 +195,7 @@ describe.each<BackendName>(['typescript'])('lenses on %s', (backend) => {
     ]);
   });
 
-  it("gives each list the bound the operations snapshot notes on it: up to, per item of, at most, unbounded", () => {
+  it('gives each list the bound the operations snapshot notes on it: up to, per item of, at most, unbounded', () => {
     const snapshot = parseSnapshot(renderSnapshot(snapshotOf(compiler, compiler.check().operations)));
     let checked = 0;
     for (const lens of lensesIn(compiler, file('List.tsx'))!.filter((each) => each.kind === 'operation')) {
@@ -183,7 +213,9 @@ describe.each<BackendName>(['typescript'])('lenses on %s', (backend) => {
         const notes = byFields.get(fields.join(' › '))!;
         expect(notes, fields.join(' › ')).toBeDefined();
         const own = bound.steps.at(-1)!;
-        expect(notes).toContain(own.by === 'argument' ? `up to ${own.limit}` : own.by === 'variable' ? `up to $${own.variable}` : 'unbounded');
+        expect(notes).toContain(
+          own.by === 'argument' ? `up to ${own.limit}` : own.by === 'variable' ? `up to $${own.variable}` : 'unbounded',
+        );
         const above = bound.steps.slice(0, -1).map((step) => step.label);
         if (above.length) expect(notes).toContain(`per item of ${above.join(' › ')}`);
         else expect(notes.some((note) => note.startsWith('per item of '))).toBe(false);

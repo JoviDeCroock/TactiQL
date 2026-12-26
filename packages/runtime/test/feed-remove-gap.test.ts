@@ -15,12 +15,24 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 
 /** The offsets of the feed's page requests since `from`. */
 const offsets = (run: Awaited<ReturnType<typeof mount>>, from: number) =>
-  run.api.sent.slice(from).flatMap((request) => (request.name.includes('feedPages') ? [request.vars.offset ?? 0] : request.name.startsWith('Feed_') ? [request.name] : []));
+  run.api.sent
+    .slice(from)
+    .flatMap((request) =>
+      request.name.includes('feedPages')
+        ? [request.vars.offset ?? 0]
+        : request.name.startsWith('Feed_')
+          ? [request.name]
+          : [],
+    );
 
 describe.each(CACHES)('a remove with refetch: false, then loadMore() (%s)', (cache) => {
   it('asks the page that lost the row again, then the next page: the row that moved up shows', async () => {
@@ -91,7 +103,10 @@ describe.each(CACHES)('a remove with refetch: false, then loadMore() (%s)', (cac
       const loading = run.api.sent.length;
       await run.handles('Cursor').loadMore();
       await until(() => expect(run.shows('C'), run.trail()).toBe('f2,f3,f4'));
-      expect(run.api.sent.slice(loading).map((request) => request.vars.after), run.trail()).toEqual(['f2']);
+      expect(
+        run.api.sent.slice(loading).map((request) => request.vars.after),
+        run.trail(),
+      ).toEqual(['f2']);
     } finally {
       run.close();
     }

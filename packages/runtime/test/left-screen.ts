@@ -55,30 +55,42 @@ const schema = buildSchema(`
 `);
 
 const listQuery: OperationArtifact = {
-  kind: 'query', name: 'left_ListQuery', id: 'left-list',
+  kind: 'query',
+  name: 'left_ListQuery',
+  id: 'left-list',
   document: 'query left_ListQuery { todos { __typename id text } }',
   typenames: ['Todo'],
 };
 /** The list with the rule's lists: a Todo in a mutation's result has an open place in it (`list of Todo`), so the rule asks it again. */
 const listRuled: OperationArtifact = { ...listQuery, open: ['[Todo]'] };
 const detailsQuery: OperationArtifact = {
-  kind: 'query', name: 'left_DetailsQuery', id: 'left-details',
-  document: 'query left_DetailsQuery($id: ID!) { node(id: $id) { __typename id ... on Todo { __typename author id } } }',
+  kind: 'query',
+  name: 'left_DetailsQuery',
+  id: 'left-details',
+  document:
+    'query left_DetailsQuery($id: ID!) { node(id: $id) { __typename id ... on Todo { __typename author id } } }',
   typenames: ['Todo'],
 };
 /** A feed's pages of the todos (`startPages`): one page holds them all. */
 const feedQuery: OperationArtifact = {
-  kind: 'query', name: 'left_FeedQuery', id: 'left-feed',
-  document: 'query left_FeedQuery($first: Int!, $after: String) { todoPages(first: $first, after: $after) { __typename items { __typename id text } next } }',
+  kind: 'query',
+  name: 'left_FeedQuery',
+  id: 'left-feed',
+  document:
+    'query left_FeedQuery($first: Int!, $after: String) { todoPages(first: $first, after: $after) { __typename items { __typename id text } next } }',
   typenames: ['Todo', 'TodoPage'],
 };
 const addTodo: OperationArtifact = {
-  kind: 'mutation', name: 'left_AddMutation', id: 'left-add',
+  kind: 'mutation',
+  name: 'left_AddMutation',
+  id: 'left-add',
   document: 'mutation left_AddMutation($text: String!) { addTodo(text: $text) { __typename id text } }',
   typenames: ['Todo'],
 };
 const changed: OperationArtifact = {
-  kind: 'subscription', name: 'left_ChangedSubscription', id: 'left-changed',
+  kind: 'subscription',
+  name: 'left_ChangedSubscription',
+  id: 'left-changed',
   document: 'subscription left_ChangedSubscription { todoChanged { __typename id text } }',
   typenames: ['Todo'],
 };
@@ -86,16 +98,20 @@ const changed: OperationArtifact = {
 type Request = { operation: string; variables: Record<string, unknown> };
 
 /** A response urql reads in microtasks: its text is a resolved promise (a real Response's body may take a task). */
-const respond = (body: unknown) => ({
-  status: 200,
-  statusText: 'OK',
-  headers: new Headers({ 'Content-Type': 'application/json' }),
-  text: () => Promise.resolve(JSON.stringify(body)),
-}) as unknown as Response;
+const respond = (body: unknown) =>
+  ({
+    status: 200,
+    statusText: 'OK',
+    headers: new Headers({ 'Content-Type': 'application/json' }),
+    text: () => Promise.resolve(JSON.stringify(body)),
+  }) as unknown as Response;
 
 function createServer() {
   const server = {
-    todos: [{ id: 't1', text: 'one', author: 'Ada' }, { id: 't2', text: 'two', author: 'Grace' }],
+    todos: [
+      { id: 't1', text: 'one', author: 'Ada' },
+      { id: 't2', text: 'two', author: 'Grace' },
+    ],
     requests: [] as Request[],
     /** An answer waits on this after it is computed. */
     hold: (_request: Request): Promise<void> | undefined => undefined,
@@ -105,7 +121,8 @@ function createServer() {
     subscribers: () => 0,
     client(): Client {
       const sinks: { next(value: unknown): void }[] = [];
-      server.push = (todo) => sinks.forEach((sink) => sink.next({ data: { todoChanged: { __typename: 'Todo', ...todo } } }));
+      server.push = (todo) =>
+        sinks.forEach((sink) => sink.next({ data: { todoChanged: { __typename: 'Todo', ...todo } } }));
       server.subscribers = () => sinks.length;
       const events: Exchange = subscriptionExchange({
         forwardSubscription: () => ({
@@ -115,7 +132,12 @@ function createServer() {
           },
         }),
       });
-      return new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, events, fetchExchange], fetch, preferGetMethod: false });
+      return new Client({
+        url: 'http://localhost/graphql',
+        exchanges: [cacheExchange, events, fetchExchange],
+        fetch,
+        preferGetMethod: false,
+      });
     },
   };
   let added = 0;
@@ -130,10 +152,20 @@ function createServer() {
     },
   };
   const fetch = async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
-    const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
+    const body = JSON.parse(String(init?.body)) as {
+      query: string;
+      operationName: string;
+      variables?: Record<string, unknown>;
+    };
     const request = { operation: body.operationName, variables: body.variables ?? {} };
     server.requests.push(request);
-    const result = await execute({ schema, document: parse(body.query), rootValue, variableValues: request.variables, typeResolver: () => 'Todo' });
+    const result = await execute({
+      schema,
+      document: parse(body.query),
+      rootValue,
+      variableValues: request.variables,
+      typeResolver: () => 'Todo',
+    });
     const answer = JSON.parse(JSON.stringify(result));
     await server.hold(request);
     return respond(answer);
@@ -144,10 +176,13 @@ function createServer() {
 /** How many of the client's queries are open: started and not torn down yet, as the client's operations show them. */
 function openQueries(client: Client): () => number {
   const open = new Set<number>();
-  pipe(client.operations$, subscribe((operation) => {
-    if (operation.kind === 'query') open.add(operation.key);
-    else if (operation.kind === 'teardown') open.delete(operation.key);
-  }));
+  pipe(
+    client.operations$,
+    subscribe((operation) => {
+      if (operation.kind === 'query') open.add(operation.key);
+      else if (operation.kind === 'teardown') open.delete(operation.key);
+    }),
+  );
   return () => open.size;
 }
 
@@ -176,7 +211,8 @@ function pollTimers() {
     return handle;
   }) as typeof setTimeout;
   globalThis.clearTimeout = ((handle?: unknown) => {
-    if (!(typeof handle === 'object' && handle !== null && pending.delete(handle))) clear(handle as Parameters<typeof clearTimeout>[0]);
+    if (!(typeof handle === 'object' && handle !== null && pending.delete(handle)))
+      clear(handle as Parameters<typeof clearTimeout>[0]);
   }) as typeof clearTimeout;
   return {
     /** How many poll timers are set and not cleared. */
@@ -195,8 +231,18 @@ function pollTimers() {
 
 export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, hooks: LeftScreenHooks): void {
   const { h } = view;
-  const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: Record<string, unknown>, options?: { pollInterval?: number }) => any;
-  const startSubscription = bindings.startSubscription as () => (artifact: OperationArtifact, field: string, variables: Record<string, unknown>, reducer: undefined, options: { refetch: string[] }) => unknown;
+  const startQuery = bindings.startQuery as (
+    artifact: OperationArtifact,
+    variables?: Record<string, unknown>,
+    options?: { pollInterval?: number },
+  ) => any;
+  const startSubscription = bindings.startSubscription as () => (
+    artifact: OperationArtifact,
+    field: string,
+    variables: Record<string, unknown>,
+    reducer: undefined,
+    options: { refetch: string[] },
+  ) => unknown;
   type Mutate = (artifact: OperationArtifact, field: string, variables: Record<string, unknown>) => Promise<unknown>;
   const seen = { mutate: undefined as unknown as Mutate };
 
@@ -205,12 +251,26 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
     return h('p', null, `${todo.text}: ${more.node.author}`);
   }
   /** The list, each row's Details under a boundary of its own. */
-  function List({ artifact = listQuery, details = true, poll }: { artifact?: OperationArtifact; details?: boolean; poll?: number }) {
+  function List({
+    artifact = listQuery,
+    details = true,
+    poll,
+  }: {
+    artifact?: OperationArtifact;
+    details?: boolean;
+    poll?: number;
+  }) {
     const data = startQuery(artifact) as { todos: { id: string; text: string }[] };
     seen.mutate = (bindings.startMutation as () => Mutate)();
-    return h('div', null, ...data.todos.map((todo) => (details
-      ? h(bindings.QueryBoundary, { key: todo.id, pending: 'waiting;' }, h(Details, { todo, poll }))
-      : h('p', { key: todo.id }, `${todo.text};`))));
+    return h(
+      'div',
+      null,
+      ...data.todos.map((todo) =>
+        details
+          ? h(bindings.QueryBoundary, { key: todo.id, pending: 'waiting;' }, h(Details, { todo, poll }))
+          : h('p', { key: todo.id }, `${todo.text};`),
+      ),
+    );
   }
   /** The todos as a feed (`startPages`), one page. */
   function Feed() {
@@ -221,7 +281,11 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
       (data: unknown) => (data as { todoPages: Page }).todoPages,
       (page: unknown) => (page as Page).next ?? undefined,
     );
-    return h('div', null, ...feed.pages.flatMap((page) => page.items).map((todo) => h('p', { key: todo.id }, `${todo.text};`)));
+    return h(
+      'div',
+      null,
+      ...feed.pages.flatMap((page) => page.items).map((todo) => h('p', { key: todo.id }, `${todo.text};`)),
+    );
   }
   /** A component that stays: it starts the mutation, and holds the subscription. */
   function Writer() {
@@ -243,10 +307,13 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
     hooks.useEffect(() => void trace.push('passive'), []);
     return h('p', null, 'elsewhere');
   }
-  const render = (client: Client, ...tree: unknown[]) => view.render(h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: 'loading' }, ...tree)));
-  const asked = (server: ReturnType<typeof createServer>, from = 0) => server.requests.slice(from).map((request) => `${request.operation} ${JSON.stringify(request.variables)}`);
+  const render = (client: Client, ...tree: unknown[]) =>
+    view.render(h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: 'loading' }, ...tree)));
+  const asked = (server: ReturnType<typeof createServer>, from = 0) =>
+    server.requests.slice(from).map((request) => `${request.operation} ${JSON.stringify(request.variables)}`);
   /** The queries asked from `from` on (the mutation's own request leaves whenever urql sends it). */
-  const queried = (server: ReturnType<typeof createServer>, from = 0) => asked(server, from).filter((line) => !line.startsWith(addTodo.name));
+  const queried = (server: ReturnType<typeof createServer>, from = 0) =>
+    asked(server, from).filter((line) => !line.startsWith(addTodo.name));
   const LIST = 'left_ListQuery {}';
   const T1 = 'left_DetailsQuery {"id":"t1"}';
   const T2 = 'left_DetailsQuery {"id":"t2"}';
@@ -264,7 +331,12 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
    * which runs `inWindow` in its commit; waits until the client let go of every query, then holds
    * that nothing was asked from the commit on. Returns the trace, for the order it says.
    */
-  async function leave(server: ReturnType<typeof createServer>, tree: unknown, shows: string, before: (client: Client) => (() => void) | Promise<() => void>) {
+  async function leave(
+    server: ReturnType<typeof createServer>,
+    tree: unknown,
+    shows: string,
+    before: (client: Client) => (() => void) | Promise<() => void>,
+  ) {
     const client = server.client();
     const open = openQueries(client);
     render(client, h(Writer, null), h(Watcher, null), tree);
@@ -272,10 +344,18 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
     const inWindow = await before(client);
     const trace: string[] = [];
     let from = Infinity;
-    render(client, h(Writer, null), h(Watcher, null), h(Elsewhere, { trace, onCommit: () => {
-      from = server.requests.length;
-      inWindow();
-    } }));
+    render(
+      client,
+      h(Writer, null),
+      h(Watcher, null),
+      h(Elsewhere, {
+        trace,
+        onCommit: () => {
+          from = server.requests.length;
+          inWindow();
+        },
+      }),
+    );
     await until(() => expect(view.text()).toBe('elsewhere'));
     await until(() => expect(trace).toContain('passive'));
     await until(() => expect(open()).toBe(0));
@@ -388,8 +468,14 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
       const trace: string[] = [];
       let from = Infinity;
       // The second Details moves from t1 to t2, which the first one shows already: the move asks nothing.
-      const tree = (id: string, onCommit: () => void) => render(client, h(Writer, null),
-        h(Details, { todo: { id: 't2', text: 'kept' } }), h(Details, { todo: { id, text: 'moved' } }), h(Elsewhere, { key: id, trace, onCommit }));
+      const tree = (id: string, onCommit: () => void) =>
+        render(
+          client,
+          h(Writer, null),
+          h(Details, { todo: { id: 't2', text: 'kept' } }),
+          h(Details, { todo: { id, text: 'moved' } }),
+          h(Elsewhere, { key: id, trace, onCommit }),
+        );
       tree('t1', () => {});
       await until(() => expect(view.text()).toBe('kept: Gracemoved: Adaelsewhere'));
       await steady(() => expect(queried(server).sort()).toEqual([T1, T2]));
@@ -439,14 +525,26 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
       const client = server.client();
       const answer = gate();
       server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
-      view.render(h(view.StrictMode, null, h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: 'loading' }, h(Writer, null), h(List, null)))));
+      view.render(
+        h(
+          view.StrictMode,
+          null,
+          h(
+            bindings.Provider,
+            { value: client },
+            h(bindings.QueryBoundary, { pending: 'loading' }, h(Writer, null), h(List, null)),
+          ),
+        ),
+      );
       await until(() => expect(view.text()).toBe('one: Adatwo: Grace'));
       await steady(() => expect(asked(server)).toEqual([LIST, T1, T2]));
       const settled = seen.mutate(addTodo, 'addTodo', { text: 'three' });
       answer.release();
       await settled;
       await until(() => expect(view.text()).toBe('one: Adatwo: Gracethree: Linus'));
-      await steady(() => expect(asked(server).slice(4).sort()).toEqual([LIST, T1, T2, 'left_DetailsQuery {"id":"n1"}'].sort()));
+      await steady(() =>
+        expect(asked(server).slice(4).sort()).toEqual([LIST, T1, T2, 'left_DetailsQuery {"id":"n1"}'].sort()),
+      );
     });
 
     it('a screen a boundary hides while it suspends again keeps its data and asks what a mutation changed once it shows again', async () => {
@@ -459,9 +557,15 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
         if (suspend) throw suspend;
         return null;
       }
-      const tree = (key: number) => view.render(h(bindings.Provider, { value: client },
-        h(Writer, null),
-        h(view.Suspense, { fallback: 'hidden;' }, h(List, { details: false }), h(Maybe, { key }))));
+      const tree = (key: number) =>
+        view.render(
+          h(
+            bindings.Provider,
+            { value: client },
+            h(Writer, null),
+            h(view.Suspense, { fallback: 'hidden;' }, h(List, { details: false }), h(Maybe, { key })),
+          ),
+        );
       tree(0);
       await until(() => expect(view.text()).toBe('one;two;'));
       const shown = gate();
@@ -486,7 +590,11 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
       if (hooks.remountsShown) expect(log.sent).toEqual(['mutation addTodo (call)', 'query left_ListQuery (mount)']);
       else {
         expect(log.sent).toEqual(['mutation addTodo (call)', 'query left_ListQuery (mutation: addTodo) after 1']);
-        expect(log.at(-1)).toMatchObject({ reason: 'mutation', after: 1, detail: expect.stringContaining('kept back while its screen was hidden, sent when it showed again') });
+        expect(log.at(-1)).toMatchObject({
+          reason: 'mutation',
+          after: 1,
+          detail: expect.stringContaining('kept back while its screen was hidden, sent when it showed again'),
+        });
       }
     });
 
@@ -502,9 +610,15 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
         if (suspend) throw suspend;
         return null;
       }
-      const tree = (key: number) => view.render(h(bindings.Provider, { value: client },
-        h(Writer, null),
-        h(view.Suspense, { fallback: 'hidden;' }, h(List, { details: false }), h(Maybe, { key }))));
+      const tree = (key: number) =>
+        view.render(
+          h(
+            bindings.Provider,
+            { value: client },
+            h(Writer, null),
+            h(view.Suspense, { fallback: 'hidden;' }, h(List, { details: false }), h(Maybe, { key })),
+          ),
+        );
       tree(0);
       await until(() => expect(view.text()).toBe('one;two;'));
       suspend = shown.promise;
@@ -521,34 +635,48 @@ export function leftScreenScenarios(view: View, bindings: LeftScreenBindings, ho
       await steady(() => expect(asked(server, from)).toEqual(['left_AddMutation {"text":"three"}']));
     });
 
-    it.skipIf(!hooks.Activity)('a screen <Activity mode="hidden"> hides keeps its data and asks what a mutation changed once it shows again', async () => {
-      const server = createServer();
-      const client = server.client();
-      const answer = gate();
-      server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
-      // Its layout effects say when React hid it (`hidden`) and showed it again: the render that hides it commits later.
-      const trace: string[] = [];
-      function Shown() {
-        hooks.useLayoutEffect(() => {
-          trace.push('shown');
-          return () => void trace.push('hidden');
-        }, []);
-        return null;
-      }
-      const tree = (mode: 'visible' | 'hidden') => view.render(h(bindings.Provider, { value: client },
-        h(bindings.QueryBoundary, { pending: 'loading' }, h(Writer, null), h(hooks.Activity, { mode }, h(List, { details: false }), h(Shown, null)))));
-      tree('visible');
-      await until(() => expect(view.text()).toBe('one;two;'));
-      tree('hidden');
-      await until(() => expect(trace.at(-1)).toBe('hidden'));
-      const from = server.requests.length;
-      const settled = seen.mutate(addTodo, 'addTodo', { text: 'three' });
-      answer.release();
-      await settled;
-      await steady(() => expect(asked(server, from)).toEqual(['left_AddMutation {"text":"three"}']));
-      tree('visible');
-      await until(() => expect(view.text()).toBe('one;two;three;'));
-      await steady(() => expect(asked(server, from)).toEqual(['left_AddMutation {"text":"three"}', LIST]));
-    });
+    it.skipIf(!hooks.Activity)(
+      'a screen <Activity mode="hidden"> hides keeps its data and asks what a mutation changed once it shows again',
+      async () => {
+        const server = createServer();
+        const client = server.client();
+        const answer = gate();
+        server.hold = (request) => (request.operation === addTodo.name ? answer.promise : undefined);
+        // Its layout effects say when React hid it (`hidden`) and showed it again: the render that hides it commits later.
+        const trace: string[] = [];
+        function Shown() {
+          hooks.useLayoutEffect(() => {
+            trace.push('shown');
+            return () => void trace.push('hidden');
+          }, []);
+          return null;
+        }
+        const tree = (mode: 'visible' | 'hidden') =>
+          view.render(
+            h(
+              bindings.Provider,
+              { value: client },
+              h(
+                bindings.QueryBoundary,
+                { pending: 'loading' },
+                h(Writer, null),
+                h(hooks.Activity, { mode }, h(List, { details: false }), h(Shown, null)),
+              ),
+            ),
+          );
+        tree('visible');
+        await until(() => expect(view.text()).toBe('one;two;'));
+        tree('hidden');
+        await until(() => expect(trace.at(-1)).toBe('hidden'));
+        const from = server.requests.length;
+        const settled = seen.mutate(addTodo, 'addTodo', { text: 'three' });
+        answer.release();
+        await settled;
+        await steady(() => expect(asked(server, from)).toEqual(['left_AddMutation {"text":"three"}']));
+        tree('visible');
+        await until(() => expect(view.text()).toBe('one;two;three;'));
+        await steady(() => expect(asked(server, from)).toEqual(['left_AddMutation {"text":"three"}', LIST]));
+      },
+    );
   });
 }

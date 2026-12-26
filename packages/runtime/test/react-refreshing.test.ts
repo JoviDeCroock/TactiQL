@@ -6,7 +6,11 @@ import { refreshingScenarios } from './refreshing.ts';
 // react-dom decides whether it can use the DOM when it loads, so the window comes first.
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 
 const { Component, Suspense, StrictMode, createElement, useEffect, useLayoutEffect } = await import('react');
@@ -19,7 +23,9 @@ class Boundary extends Component<{ children?: unknown }, { error: Error | undefi
     return { error };
   }
   override render() {
-    return this.state.error ? createElement('p', null, `error: ${this.state.error.message}`) : (this.props.children as never);
+    return this.state.error
+      ? createElement('p', null, `error: ${this.state.error.message}`)
+      : (this.props.children as never);
   }
 }
 

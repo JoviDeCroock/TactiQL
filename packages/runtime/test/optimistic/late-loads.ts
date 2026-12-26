@@ -7,13 +7,40 @@ import { cacheExchange, subscriptionExchange, type ExecutionResult } from '@urql
 import { describe, expect, it } from 'vitest';
 import { connect, type CompiledDefinition } from '../../src/client.ts';
 import type { OperationArtifact } from '../../src/index.ts';
-import { createServer, feedQuery, gate, type Mutate, show, sleep, type Todo, todoQuery, todosQuery, toggleMutation } from '../optimistic.ts';
+import {
+  createServer,
+  feedQuery,
+  gate,
+  type Mutate,
+  show,
+  sleep,
+  type Todo,
+  todoQuery,
+  todosQuery,
+  toggleMutation,
+} from '../optimistic.ts';
 import { painted } from '../preact-frames.ts';
 import { until } from '../scenarios.ts';
 import type { OptimisticSuite } from './suite.ts';
 
 export function lateLoads(suite: OptimisticSuite): void {
-  const { view, h, Suspense, startQuery, startPages, app, seen, Todos, Mutator, start, text, toggle, plain, Kept, caches } = suite;
+  const {
+    view,
+    h,
+    Suspense,
+    startQuery,
+    startPages,
+    app,
+    seen,
+    Todos,
+    Mutator,
+    start,
+    text,
+    toggle,
+    plain,
+    Kept,
+    caches,
+  } = suite;
   for (const outcome of ['fails', 'succeeds'] as const) {
     for (const [cacheName, cache] of caches) {
       it(`keepPrevious: the previous variables' data kept on screen shows the overlays pending now when a mutation ${outcome} (${cacheName})`, async () => {
@@ -22,12 +49,20 @@ export function lateLoads(suite: OptimisticSuite): void {
         const settle = gate();
         const first = suite.run + 1;
         const second = suite.run + 1000;
-        server.hold = ({ operation, variables }) => (operation === 'ToggleMutation' ? settle.promise : variables.limit === second ? answer.promise : undefined);
+        server.hold = ({ operation, variables }) =>
+          operation === 'ToggleMutation' ? settle.promise : variables.limit === second ? answer.promise : undefined;
         server.fail = ({ operation }) => operation === 'ToggleMutation' && outcome === 'fails';
-        const client = start(server.client(cache()), h(Kept, { key: 'kept', limit: first }), h(Mutator, { key: 'mutator' }));
+        const client = start(
+          server.client(cache()),
+          h(Kept, { key: 'kept', limit: first }),
+          h(Mutator, { key: 'mutator' }),
+        );
         try {
           await until(() => expect(text()).toBe('t1:o t2:o'));
-          const done = toggle('t1', true).then(() => 'confirmed', () => 'failed');
+          const done = toggle('t1', true).then(
+            () => 'confirmed',
+            () => 'failed',
+          );
           await until(() => expect(text()).toBe('t1:x t2:o'));
           view.render(app(client, [h(Kept, { key: 'kept', limit: second }), h(Mutator, { key: 'mutator' })]));
           await until(() => expect(text()).toBe('t1:x t2:o stale'));
@@ -54,7 +89,9 @@ export function lateLoads(suite: OptimisticSuite): void {
       const second = suite.run + 1000;
       server.hold = ({ variables }) => (variables.limit === second ? answer.promise : undefined);
       let sink: { next(result: ExecutionResult): void } | undefined;
-      const events = subscriptionExchange({ forwardSubscription: () => ({ subscribe: (observer) => ((sink = observer), { unsubscribe: () => {} }) }) });
+      const events = subscriptionExchange({
+        forwardSubscription: () => ({ subscribe: (observer) => ((sink = observer), { unsubscribe: () => {} }) }),
+      });
       const client = start(server.client(cache(), events), h(Kept, { key: 'kept', limit: first }));
       const changed: OperationArtifact = {
         kind: 'subscription',
@@ -64,7 +101,9 @@ export function lateLoads(suite: OptimisticSuite): void {
         typenames: ['Todo'],
         entities: { Todo: { keys: ['id'], fields: ['done'] } },
       };
-      const iterator = (connect(client).subscription(changed, 'todoChanged') as AsyncIterable<unknown>)[Symbol.asyncIterator]();
+      const iterator = (connect(client).subscription(changed, 'todoChanged') as AsyncIterable<unknown>)[
+        Symbol.asyncIterator
+      ]();
       try {
         await until(() => expect(text()).toBe('t1:o t2:o'));
         const event = iterator.next();
@@ -118,7 +157,11 @@ export function lateLoads(suite: OptimisticSuite): void {
         it(`${cacheName}: ${shape} never shows data older than the mutation's result`, async () => {
           const server = createServer();
           const answer = gate();
-          server.hold = (request) => (request.operation === operation && server.requests.filter((sent) => sent.operation === operation).length === 1 ? answer.promise : undefined);
+          server.hold = (request) =>
+            request.operation === operation &&
+            server.requests.filter((sent) => sent.operation === operation).length === 1
+              ? answer.promise
+              : undefined;
           const client = server.client(cache());
           // The mutation runs from a component that is on screen while the query loads.
           seen.mutate = undefined as unknown as Mutate;
@@ -128,7 +171,12 @@ export function lateLoads(suite: OptimisticSuite): void {
           view.render(app(client, [viewOf(), h(Mutator, { key: 'mutator' })]));
           await until(() => expect(server.requests.some((request) => request.operation === operation)).toBe(true));
           try {
-            await seen.mutate(toggleMutation, 'toggleTodo', { id: 't1' }, { optimistic: { id: 't1', done: true }, refetch: false });
+            await seen.mutate(
+              toggleMutation,
+              'toggleTodo',
+              { id: 't1' },
+              { optimistic: { id: 't1', done: true }, refetch: false },
+            );
           } finally {
             answer.release();
           }
@@ -149,8 +197,19 @@ export function lateLoads(suite: OptimisticSuite): void {
   // still never shows data older than it, and is asked once more.
   it('document cache: a first load answered after a result that patched another query in full is asked once more', async () => {
     const server = createServer();
-    const listed: OperationArtifact = { ...todoQuery, name: 'ListedQuery', id: 'ListedQuery', document: todoQuery.document!.replace('TodoQuery', 'ListedQuery'), reads: { Todo: ['done'] } };
-    const loading: OperationArtifact = { ...listed, name: 'LoadingQuery', id: 'LoadingQuery', document: todoQuery.document!.replace('TodoQuery', 'LoadingQuery') };
+    const listed: OperationArtifact = {
+      ...todoQuery,
+      name: 'ListedQuery',
+      id: 'ListedQuery',
+      document: todoQuery.document!.replace('TodoQuery', 'ListedQuery'),
+      reads: { Todo: ['done'] },
+    };
+    const loading: OperationArtifact = {
+      ...listed,
+      name: 'LoadingQuery',
+      id: 'LoadingQuery',
+      document: todoQuery.document!.replace('TodoQuery', 'LoadingQuery'),
+    };
     const texts: string[] = [];
     function Listed() {
       const data = startQuery(listed, { id: 't1' }) as unknown as { todo: Todo };
@@ -162,14 +221,24 @@ export function lateLoads(suite: OptimisticSuite): void {
       return h('p', null, `loading ${show([data.todo])};`);
     }
     const answer = gate();
-    server.hold = (request) => (request.operation === 'LoadingQuery' && server.requests.filter((sent) => sent.operation === 'LoadingQuery').length === 1 ? answer.promise : undefined);
+    server.hold = (request) =>
+      request.operation === 'LoadingQuery' &&
+      server.requests.filter((sent) => sent.operation === 'LoadingQuery').length === 1
+        ? answer.promise
+        : undefined;
     const client = server.client(cacheExchange);
     start(client, h(Listed, { key: 'listed' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe('listed t1:o;'));
     // A mount's effects run (Preact runs them after the next frame).
     await painted();
     // Its own boundary: the one around Listed would hide it while Loading suspends, and a hidden query is no view.
-    view.render(app(client, [h(Listed, { key: 'listed' }), h(Suspense, { key: 'loading', fallback: null }, h(Loading, null)), h(Mutator, { key: 'mutator' })]));
+    view.render(
+      app(client, [
+        h(Listed, { key: 'listed' }),
+        h(Suspense, { key: 'loading', fallback: null }, h(Loading, null)),
+        h(Mutator, { key: 'mutator' }),
+      ]),
+    );
     await until(() => expect(server.requests.some((request) => request.operation === 'LoadingQuery')).toBe(true));
     const toggleListed = { ...toggleMutation, entities: { Todo: { keys: ['id'], fields: ['done'] } } };
     try {
@@ -185,5 +254,4 @@ export function lateLoads(suite: OptimisticSuite): void {
     expect(server.requests.filter((request) => request.operation === 'ListedQuery')).toHaveLength(1);
     expect(server.requests.filter((request) => request.operation === 'LoadingQuery')).toHaveLength(2);
   });
-
 }

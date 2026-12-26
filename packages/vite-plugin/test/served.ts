@@ -5,7 +5,17 @@
  * cold build a tool is held to in `served-reference.ts`, and `play` in `served-play.ts`.
  */
 import type { BackendName } from '@tactiql/compiler';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,13 +47,17 @@ export function sources(root: string): string[] {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name);
       if (entry.isDirectory()) visit(path);
-      else if (/\.[cm]?[jt]sx?$/.test(entry.name) && !/\.d\.[cm]?ts$/.test(entry.name) && path !== join(root, 'src', 'graphql.ts')) out.push(relative(root, path));
+      else if (
+        /\.[cm]?[jt]sx?$/.test(entry.name) &&
+        !/\.d\.[cm]?ts$/.test(entry.name) &&
+        path !== join(root, 'src', 'graphql.ts')
+      )
+        out.push(relative(root, path));
     }
   };
   for (const directory of ['src', 'extra', 'shared']) visit(join(root, directory));
   return out.sort();
 }
-
 
 /** A generated project at `name` for a backend, with React linked from the runtime's dependencies. */
 export function makeProject(name: string, backend: BackendName, lists = 2, widgets = 6): string {
@@ -120,7 +134,9 @@ export function generate(root: string, backend: BackendName, lists: number, widg
   const files: Record<string, string> = {};
   const add = (file: string, text: string) => (files[file] = text);
   add('schema.graphql', SCHEMA);
-  add('tactiql.config.ts', `import { defineConfig } from '@tactiql/compiler';
+  add(
+    'tactiql.config.ts',
+    `import { defineConfig } from '@tactiql/compiler';
 
 export default defineConfig({
   schema: 'schema.graphql',
@@ -128,21 +144,40 @@ export default defineConfig({
   backend: '${backend}',
   persisted: { manifest: 'persisted-operations.json' },
 });
-`);
-  add('tsconfig.base.json', JSON.stringify({
-    compilerOptions: {
-      target: 'es2023', lib: ['es2023', 'dom', 'dom.iterable'], module: 'esnext', moduleResolution: 'bundler',
-      jsx: 'react-jsx', strict: true, noEmit: true, skipLibCheck: true,
-    },
-  }, null, 2) + '\n');
+`,
+  );
+  add(
+    'tsconfig.base.json',
+    JSON.stringify(
+      {
+        compilerOptions: {
+          target: 'es2023',
+          lib: ['es2023', 'dom', 'dom.iterable'],
+          module: 'esnext',
+          moduleResolution: 'bundler',
+          jsx: 'react-jsx',
+          strict: true,
+          noEmit: true,
+          skipLibCheck: true,
+        },
+      },
+      null,
+      2,
+    ) + '\n',
+  );
   add('tsconfig.json', JSON.stringify({ extends: './tsconfig.base.json', include: ['src'] }, null, 2) + '\n');
   const listNames = Array.from({ length: lists }, (_, k) => `List${k}`);
-  add('src/main.tsx', `import { createRoot } from 'react-dom/client';
+  add(
+    'src/main.tsx',
+    `import { createRoot } from 'react-dom/client';
 import { App } from './App';
 
 createRoot(document.getElementById('root')!).render(<App />);
-`);
-  add('src/App.tsx', `import { QueryBoundary } from './graphql';
+`,
+  );
+  add(
+    'src/App.tsx',
+    `import { QueryBoundary } from './graphql';
 import { AddTodo } from './actions/AddTodo';
 ${listNames.map((name) => `import { ${name} } from './lists/${name}';`).join('\n')}
 import { DetailPage } from './pages/DetailPage';
@@ -166,17 +201,29 @@ ${listNames.map((name) => `      <${name} />`).join('\n')}
     </QueryBoundary>
   );
 }
-`);
-  add('src/queries.ts', `import { defineQuery } from './graphql';
+`,
+  );
+  add(
+    'src/queries.ts',
+    `import { defineQuery } from './graphql';
 
 export const viewer = defineQuery((query) => query.viewer);
 export const todoById = defineQuery((query, id: string) => query.todo({ id }));
-`);
+`,
+  );
   add('src/constants.ts', `export const PAGE = 5;\nexport const AVATAR = 24;\n`);
   add('src/types.ts', `import type { Todo } from './graphql';\n\nexport type RowFields = Pick<Todo, 'id' | 'text'>;\n`);
-  add('src/context.ts', `import { createContext } from 'react';\nimport type { User } from './graphql';\n\nexport const ViewerContext = createContext<User | null>(null);\n`);
-  add('src/hooks/useViewer.ts', `import { startQuery } from '../graphql';\n\nexport function useViewer() {\n  return startQuery().viewer;\n}\n`);
-  add('src/pages/TodosPage.tsx', `import { ViewerContext } from '../context';
+  add(
+    'src/context.ts',
+    `import { createContext } from 'react';\nimport type { User } from './graphql';\n\nexport const ViewerContext = createContext<User | null>(null);\n`,
+  );
+  add(
+    'src/hooks/useViewer.ts',
+    `import { startQuery } from '../graphql';\n\nexport function useViewer() {\n  return startQuery().viewer;\n}\n`,
+  );
+  add(
+    'src/pages/TodosPage.tsx',
+    `import { ViewerContext } from '../context';
 import { PAGE } from '../constants';
 import { startQuery } from '../graphql';
 import { TodoRow } from '../todos/TodoRow';
@@ -196,30 +243,42 @@ export function TodosPage({ limit }: { limit: number }) {
     </ViewerContext>
   );
 }
-`);
-  add('src/todos/TodoRow.tsx', `import type { Todo } from '../graphql';
+`,
+  );
+  add(
+    'src/todos/TodoRow.tsx',
+    `import type { Todo } from '../graphql';
 import { TodoMeta } from './meta/TodoMeta';
 
 export function TodoRow({ todo }: { todo: Todo }) {
   return <li>{todo.text} <TodoMeta todo={todo} /></li>;
 }
-`);
-  add('src/todos/meta/TodoMeta.tsx', `import type { Todo } from '../../graphql';
+`,
+  );
+  add(
+    'src/todos/meta/TodoMeta.tsx',
+    `import type { Todo } from '../../graphql';
 import { AuthorBadge } from '../../users/AuthorBadge';
 
 export function TodoMeta({ todo }: { todo: Todo }) {
   return <small>{todo.status} <AuthorBadge user={todo.author} /></small>;
 }
-`);
-  add('src/users/AuthorBadge.tsx', `import type { User } from '../graphql';
+`,
+  );
+  add(
+    'src/users/AuthorBadge.tsx',
+    `import type { User } from '../graphql';
 import { Avatar } from './avatar/Avatar';
 
 export function AuthorBadge({ user }: { user: User }) {
   return <span><Avatar user={user} /> {user.name}</span>;
 }
-`);
+`,
+  );
   add('src/users/avatar/Avatar.tsx', AVATAR('""'));
-  add('src/pages/ViewerPage.tsx', `import { startQuery } from '../graphql';
+  add(
+    'src/pages/ViewerPage.tsx',
+    `import { startQuery } from '../graphql';
 import { viewer } from '../queries';
 import { ViewerCard } from '../viewer/ViewerCard';
 import { ViewerMail } from '../viewer/ViewerMail';
@@ -229,18 +288,33 @@ export function ViewerPage() {
   const user = startQuery(viewer);
   return <header><ViewerCard user={user} /><ViewerName /><ViewerMail /></header>;
 }
-`);
-  add('src/viewer/ViewerCard.tsx', `import type { User } from '../graphql';
+`,
+  );
+  add(
+    'src/viewer/ViewerCard.tsx',
+    `import type { User } from '../graphql';
 import { Avatar } from '../users/avatar/Avatar';
 
 export function ViewerCard({ user }: { user: User }) {
   return <div><Avatar user={user} />{user.handle}</div>;
 }
-`);
-  add('src/viewer/ViewerName.tsx', `import { useViewer } from '../hooks/useViewer';\n\nexport function ViewerName() {\n  return <b>{useViewer().name}</b>;\n}\n`);
-  add('src/viewer/ViewerMail.tsx', `import { useViewer } from '../hooks/useViewer';\n\nexport function ViewerMail() {\n  return <i>{useViewer().email}</i>;\n}\n`);
-  add('src/viewer/ContextReader.tsx', `import { useContext } from 'react';\nimport { ViewerContext } from '../context';\n\nexport function ContextReader() {\n  return <em>{useContext(ViewerContext)?.handle}</em>;\n}\n`);
-  add('src/pages/DetailPage.tsx', `import { startQuery } from '../graphql';
+`,
+  );
+  add(
+    'src/viewer/ViewerName.tsx',
+    `import { useViewer } from '../hooks/useViewer';\n\nexport function ViewerName() {\n  return <b>{useViewer().name}</b>;\n}\n`,
+  );
+  add(
+    'src/viewer/ViewerMail.tsx',
+    `import { useViewer } from '../hooks/useViewer';\n\nexport function ViewerMail() {\n  return <i>{useViewer().email}</i>;\n}\n`,
+  );
+  add(
+    'src/viewer/ContextReader.tsx',
+    `import { useContext } from 'react';\nimport { ViewerContext } from '../context';\n\nexport function ContextReader() {\n  return <em>{useContext(ViewerContext)?.handle}</em>;\n}\n`,
+  );
+  add(
+    'src/pages/DetailPage.tsx',
+    `import { startQuery } from '../graphql';
 import { todoById } from '../queries';
 import { TodoRow } from '../todos/TodoRow';
 
@@ -249,8 +323,11 @@ export function DetailPage({ id }: { id: string }) {
   if (!todo) return null;
   return <article><TodoRow todo={todo} />{todo.note}</article>;
 }
-`);
-  add('src/pages/FeedPage.tsx', `import { startPages } from '../graphql';
+`,
+  );
+  add(
+    'src/pages/FeedPage.tsx',
+    `import { startPages } from '../graphql';
 import { TodoRow } from '../todos/TodoRow';
 
 export function FeedPage() {
@@ -260,8 +337,11 @@ export function FeedPage() {
   );
   return <ol>{feed.pages.flatMap((page) => page.edges).map((edge) => <TodoRow key={edge.cursor} todo={edge.node} />)}</ol>;
 }
-`);
-  add('src/pages/Latest.tsx', `import { startSubscription } from '../graphql';
+`,
+  );
+  add(
+    'src/pages/Latest.tsx',
+    `import { startSubscription } from '../graphql';
 import { TodoRow } from '../todos/TodoRow';
 
 export function Latest() {
@@ -270,15 +350,21 @@ export function Latest() {
   if (!latest) return <p>none</p>;
   return <p><TodoRow todo={latest} /></p>;
 }
-`);
-  add('src/actions/AddTodo.tsx', `import { startMutation } from '../graphql';
+`,
+  );
+  add(
+    'src/actions/AddTodo.tsx',
+    `import { startMutation } from '../graphql';
 
 export function AddTodo() {
   const mutation = startMutation();
   return <button onClick={async () => { const todo = await mutation.addTodo({ text: 'new' }); console.log(todo.text, todo.author.name); }}>Add</button>;
 }
-`);
-  add('src/pages/SearchPage.tsx', `import { startQuery } from '../graphql';
+`,
+  );
+  add(
+    'src/pages/SearchPage.tsx',
+    `import { startQuery } from '../graphql';
 import { AuthorBadge } from '../users/AuthorBadge';
 
 export function SearchPage({ text, wide = false }: { text: string; wide?: boolean }) {
@@ -292,27 +378,33 @@ export function SearchPage({ text, wide = false }: { text: string; wide?: boolea
     </ul>
   );
 }
-`);
+`,
+  );
   for (let n = 0; n < widgets; n++) {
-    add(`src/widgets/${groupOf(n)}/W${n}.tsx`, `import type { Todo } from '../../graphql';
+    add(
+      `src/widgets/${groupOf(n)}/W${n}.tsx`,
+      `import type { Todo } from '../../graphql';
 
 export function W${n}({ todo }: { todo: Todo }) {
   return <span>{${FIELDS[n % FIELDS.length]}}</span>;
 }
-`);
+`,
+    );
   }
   for (let k = 0; k < lists; k++) {
     const per = Math.max(1, Math.floor(widgets / Math.max(1, lists)));
     const mine = Array.from({ length: per }, (_, i) => k * per + i).filter((n) => n < widgets);
-    add(`src/lists/List${k}.tsx`, `import { startQuery } from '../graphql';
+    add(
+      `src/lists/List${k}.tsx`,
+      `import { startQuery } from '../graphql';
 ${mine.map((n) => `import { W${n} } from '../widgets/${groupOf(n)}/W${n}';`).join('\n')}
 
 export function List${k}() {
   const todos = startQuery().todos({ limit: ${k + 1}, offset: ${k} });
   return <ul>{todos.map((todo) => <li key={todo.id}>${mine.map((n) => `<W${n} todo={todo} />`).join('')}</li>)}</ul>;
 }
-`);
+`,
+    );
   }
   for (const [file, text] of Object.entries(files)) write(root, file, text);
 }
-

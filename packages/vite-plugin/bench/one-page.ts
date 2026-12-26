@@ -59,7 +59,10 @@ BuildSession.prototype.start = function (this: BuildSession, ...args: Parameters
   return start.apply(this, args);
 };
 /** The modules analysed since the last update (an analysis is made on demand, and runs when it is asked something). */
-const analysed = () => [...(session?.compiler as unknown as { analyses: Map<string, { ran?: boolean } | null> }).analyses.values()].filter((analysis) => analysis?.ran).length;
+const analysed = () =>
+  [...(session?.compiler as unknown as { analyses: Map<string, { ran?: boolean } | null> }).analyses.values()].filter(
+    (analysis) => analysis?.ran,
+  ).length;
 /** Each write of the snapshot: its steps' times, its wall time from the first step to the last, its requests and analyses. */
 interface Write {
   steps: number[];
@@ -98,7 +101,11 @@ const step = (session: BuildSession, run: () => void, whole: boolean) => {
     writing = undefined;
   }
 };
-const prototype = BuildSession.prototype as unknown as { slice(): void; behindSlice(): void; scheduleSnapshot: BuildSession['scheduleSnapshot'] };
+const prototype = BuildSession.prototype as unknown as {
+  slice(): void;
+  behindSlice(): void;
+  scheduleSnapshot: BuildSession['scheduleSnapshot'];
+};
 const slice = prototype.slice;
 prototype.slice = function (this: BuildSession) {
   // A step of the compile of the modules a save left behind is not the write's.
@@ -106,7 +113,15 @@ prototype.slice = function (this: BuildSession) {
   step(this, () => slice.call(this), false);
 };
 /** The compile of the modules the save under way left behind: its steps, the longest (and its requests), and when it sent them. */
-let behind: { steps: number; longest: number; most: number; sentAt?: number; requests?: number; analysed?: number; ids?: number } = { steps: 0, longest: 0, most: 0 };
+let behind: {
+  steps: number;
+  longest: number;
+  most: number;
+  sentAt?: number;
+  requests?: number;
+  analysed?: number;
+  ids?: number;
+} = { steps: 0, longest: 0, most: 0 };
 /** The requests of the save under way. */
 let saveCounts: Map<string, number> | undefined;
 const behindSlice = prototype.behindSlice;
@@ -130,8 +145,10 @@ const describeWrite = (write: Write | undefined) => {
   if (!write) return 'none';
   const longest = Math.max(...write.steps);
   const inSteps = write.steps.reduce((sum, ms) => sum + ms, 0);
-  return `${write.steps.length} step(s) over ${Math.round(write.wall)} ms (${Math.round(inSteps)} ms in them), the longest ${Math.round(longest)} ms; ` +
-    `${write.requests} requests, ${write.analysed} more modules analysed (in one step at most ${write.most.analysed} modules, ${write.most.requests} requests)`;
+  return (
+    `${write.steps.length} step(s) over ${Math.round(write.wall)} ms (${Math.round(inSteps)} ms in them), the longest ${Math.round(longest)} ms; ` +
+    `${write.requests} requests, ${write.analysed} more modules analysed (in one step at most ${write.most.analysed} modules, ${write.most.requests} requests)`
+  );
 };
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-one-page-')));
@@ -140,17 +157,22 @@ try {
   // Only compiled, never run: the runtime the output imports is a stub.
   writeFileSync(join(root, 'runtime-stub.js'), 'export {};\n');
   if (values.subscription) {
-    writeFileSync(join(root, 'src', 'f0', 'Live0.tsx'), `import { startSubscription } from '../graphql';
+    writeFileSync(
+      join(root, 'src', 'f0', 'Live0.tsx'),
+      `import { startSubscription } from '../graphql';
 import { Item0 } from './Item0';
 export function Live0(props: { authorId: string }) {
   const latest = startSubscription().todoAdded({ authorId: props.authorId });
   return <div>{latest && <Item0 todo={latest} details />}</div>;
 }
-`);
+`,
+    );
   }
   const plugin = tactiql({
     config: {
-      schema: 'schema.graphql', backend: values.backend as BackendName, ...(values.snapshot ? { snapshot: true } : {}),
+      schema: 'schema.graphql',
+      backend: values.backend as BackendName,
+      ...(values.snapshot ? { snapshot: true } : {}),
       ...(values['shared-mutations'] ? { mutationResults: 'shared' as const } : {}),
     },
   }) as Plugin;
@@ -170,9 +192,12 @@ export function Live0(props: { authorId: string }) {
     const result = hotUpdate.call(this, options);
     const reported = Array.isArray(result) ? result.length : 0;
     hot = {
-      start: hot?.start ?? begin, end: performance.now(), reported: Math.max(hot?.reported ?? 0, reported),
+      start: hot?.start ?? begin,
+      end: performance.now(),
+      reported: Math.max(hot?.reported ?? 0, reported),
       // What the first call sent: the one that compiles.
-      requests: hot?.requests ?? (counts ? total(counts) : 0), analysed: hot?.analysed ?? analysed(),
+      requests: hot?.requests ?? (counts ? total(counts) : 0),
+      analysed: hot?.analysed ?? analysed(),
     };
     return result;
   };
@@ -198,22 +223,31 @@ export function Live0(props: { authorId: string }) {
    * times the answer.
    */
   let asks = 0;
-  const duringWrite = (): Promise<string> => new Promise((resolve, reject) => {
-    const ask = () => {
-      const into = writing?.steps.length ?? 0;
-      const begin = performance.now();
-      fetch(`http://127.0.0.1:${port}/src/f0/Page0.tsx?ask=${++asks}`).then((response) => response.text()).then(() => {
-        resolve(`a request for Page0 sent ${values.whole ? 'as it began' : `${into} step(s) into it`} answered in ${Math.round(performance.now() - begin)} ms`);
-      }, reject);
-    };
-    if (values.whole) beforeWhole = ask;
-    else void (async () => {
-      for (const waited = performance.now(); !(writing && writing.steps.length >= 3) && !writes.length && performance.now() - waited < 10_000; ) {
-        await new Promise((next) => setImmediate(next));
-      }
-      ask();
-    })();
-  });
+  const duringWrite = (): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const ask = () => {
+        const into = writing?.steps.length ?? 0;
+        const begin = performance.now();
+        fetch(`http://127.0.0.1:${port}/src/f0/Page0.tsx?ask=${++asks}`)
+          .then((response) => response.text())
+          .then(() => {
+            resolve(
+              `a request for Page0 sent ${values.whole ? 'as it began' : `${into} step(s) into it`} answered in ${Math.round(performance.now() - begin)} ms`,
+            );
+          }, reject);
+      };
+      if (values.whole) beforeWhole = ask;
+      else
+        void (async () => {
+          for (
+            const waited = performance.now();
+            !(writing && writing.steps.length >= 3) && !writes.length && performance.now() - waited < 10_000;
+          ) {
+            await new Promise((next) => setImmediate(next));
+          }
+          ask();
+        })();
+    });
   try {
     const client = server.environments.client;
     const served = new Set<string>();
@@ -222,18 +256,31 @@ export function Live0(props: { authorId: string }) {
       served.add(url);
       await client.transformRequest(url);
       const module = await client.moduleGraph.getModuleByUrl(url);
-      await Promise.all([...(module?.importedModules ?? [])].filter((each) => each.file?.startsWith(join(root, 'src'))).map((each) => open(each.url)));
+      await Promise.all(
+        [...(module?.importedModules ?? [])]
+          .filter((each) => each.file?.startsWith(join(root, 'src')))
+          .map((each) => open(each.url)),
+      );
     };
     for (let page = 0; page < pages; page++) await open(`/src/f${page}/Page${page}.tsx`);
     if (values.subscription) await open('/src/f0/Live0.tsx');
     const followUp = session!.followUp;
-    session!.followUp = values.now ? undefined : (ids) => {
-      Object.assign(behind, { sentAt: performance.now(), requests: counts ? total(counts) : 0, analysed: analysed(), ids: ids.length });
-      followUp?.(ids);
-    };
-    console.log(`${features * 5} modules, ${values.backend}; ${pages} page(s)${values.subscription ? ' and a subscription' : ''}${values['shared-mutations'] ? ', mutations shared' : ''} open: ${served.size} modules served, ${analysed()} analysed; start and open ${Math.round(performance.now() - opened)} ms`);
+    session!.followUp = values.now
+      ? undefined
+      : (ids) => {
+          Object.assign(behind, {
+            sentAt: performance.now(),
+            requests: counts ? total(counts) : 0,
+            analysed: analysed(),
+            ids: ids.length,
+          });
+          followUp?.(ids);
+        };
+    console.log(
+      `${features * 5} modules, ${values.backend}; ${pages} page(s)${values.subscription ? ' and a subscription' : ''}${values['shared-mutations'] ? ', mutations shared' : ''} open: ${served.size} modules served, ${analysed()} analysed; start and open ${Math.round(performance.now() - opened)} ms`,
+    );
     if (values.snapshot) {
-      for (const waited = performance.now(); !writes.length && performance.now() - waited < 60_000; ) await sleep(20);
+      for (const waited = performance.now(); !writes.length && performance.now() - waited < 60_000;) await sleep(20);
       for (const write of writes.splice(0)) console.log(`  the first snapshot write: ${describeWrite(write)}`);
     }
     for (const name of values.edits.split(',')) {
@@ -241,7 +288,10 @@ export function Live0(props: { authorId: string }) {
       if (!edit) throw new Error(`--edits are of ${Object.keys(EDITS).join(', ')}`);
       const path = join(root, 'src', edit.file);
       const text = readFileSync(path, 'utf8');
-      for (const [label, next] of [[name, edit.from ? text.replace(edit.from, edit.to) : text + edit.to], [`${name} undone`, text]] as const) {
+      for (const [label, next] of [
+        [name, edit.from ? text.replace(edit.from, edit.to) : text + edit.to],
+        [`${name} undone`, text],
+      ] as const) {
         hot = undefined;
         writes.length = 0;
         counts = saveCounts = countRequests(session!.compiler as Compiler);
@@ -262,20 +312,26 @@ export function Live0(props: { authorId: string }) {
         const urls = ['/src/shared/Label.tsx', ...(later ? [] : ['/src/f0/Page0.tsx'])];
         for (const url of urls) await (await fetch(`http://127.0.0.1:${port}${url}?t=${savedAt}`)).text();
         const answered = performance.now();
-        console.log(`${label.padEnd(20)} watcher ${Math.round(heard.start - saved)} ms, hotUpdate ${Math.round(heard.end - heard.start)} ms (${heard.reported} modules, ` +
-          `${heard.requests} requests, ${heard.analysed} analysed), ${later ? 'Label (Page0 behind)' : 'Label and Page0'} ${Math.round(answered - asked)} ms; save to page ${Math.round(answered - saved)} ms; ` +
-          `${total(counts)} requests, ${analysed()} modules analysed`);
+        console.log(
+          `${label.padEnd(20)} watcher ${Math.round(heard.start - saved)} ms, hotUpdate ${Math.round(heard.end - heard.start)} ms (${heard.reported} modules, ` +
+            `${heard.requests} requests, ${heard.analysed} analysed), ${later ? 'Label (Page0 behind)' : 'Label and Page0'} ${Math.round(answered - asked)} ms; save to page ${Math.round(answered - saved)} ms; ` +
+            `${total(counts)} requests, ${analysed()} modules analysed`,
+        );
         if (values.subscription || values['shared-mutations']) {
-          for (const waited = performance.now(); session!.behindPending && performance.now() - waited < 60_000; ) await sleep(5);
-          console.log(behind.sentAt === undefined
-            ? `  then the modules left behind: ${behind.steps} step(s), the longest ${Math.round(behind.longest)} ms (${behind.most} requests); none changed`
-            : `  then the modules left behind: ${behind.ids} sent ${Math.round(behind.sentAt - saved)} ms after the save, ${behind.steps} step(s), ` +
-              `the longest ${Math.round(behind.longest)} ms (${behind.most} requests); ` +
-              `${behind.requests} requests, ${behind.analysed} modules analysed by then`);
+          for (const waited = performance.now(); session!.behindPending && performance.now() - waited < 60_000;)
+            await sleep(5);
+          console.log(
+            behind.sentAt === undefined
+              ? `  then the modules left behind: ${behind.steps} step(s), the longest ${Math.round(behind.longest)} ms (${behind.most} requests); none changed`
+              : `  then the modules left behind: ${behind.ids} sent ${Math.round(behind.sentAt - saved)} ms after the save, ${behind.steps} step(s), ` +
+                  `the longest ${Math.round(behind.longest)} ms (${behind.most} requests); ` +
+                  `${behind.requests} requests, ${behind.analysed} modules analysed by then`,
+          );
         }
         if (values.snapshot) {
           const asked = await during;
-          for (const waited = performance.now(); !writes.length && performance.now() - waited < 60_000; ) await sleep(20);
+          for (const waited = performance.now(); !writes.length && performance.now() - waited < 60_000;)
+            await sleep(20);
           console.log(`  then the snapshot write: ${describeWrite(writes[0])}; ${asked}`);
         }
       }

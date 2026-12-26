@@ -41,7 +41,8 @@ function List({ limit }: { limit: number }) {
   return createElement('p', { className: `list-${limit}` }, todos.map((todo) => todo.text).join(' '));
 }
 
-const boundary = (limit: number) => createElement(Suspense, { key: limit, fallback: `loading ${limit}` }, createElement(List, { limit }));
+const boundary = (limit: number) =>
+  createElement(Suspense, { key: limit, fallback: `loading ${limit}` }, createElement(List, { limit }));
 
 const SCRIPT = '<script>(globalThis[Symbol.for("tactiql.streamed")]';
 
@@ -85,7 +86,7 @@ function expectScriptsAheadOfEachFlush(text: string) {
 }
 
 describe('hydrationStream() on the server', () => {
-  it('into(): a boundary\'s script goes ahead of the flush that completes its HTML, never inside a flush', async () => {
+  it("into(): a boundary's script goes ahead of the flush that completes its HTML, never inside a flush", async () => {
     const server = createServer();
     const held = gate();
     // The list of two waits at the server: its boundary completes in a later flush than the list of one.
@@ -94,7 +95,13 @@ describe('hydrationStream() on the server', () => {
     const html = hydrationStream();
     const sink = destination();
     const { pipe } = renderToPipeableStream(
-      html.wrap(createElement(Hydrate, { api, url: '/graphql', children: createElement('main', null, boundary(1), boundary(2)) } as never)),
+      html.wrap(
+        createElement(Hydrate, {
+          api,
+          url: '/graphql',
+          children: createElement('main', null, boundary(1), boundary(2)),
+        } as never),
+      ),
       { onShellReady: () => void pipe(html.into(sink) as never) },
     );
     await until(() => sink.text().includes('class="list-1"'));
@@ -116,15 +123,25 @@ describe('hydrationStream() on the server', () => {
     expect(server.requests).toHaveLength(2);
   });
 
-  it('into(): React renders the document: the shell\'s scripts go in its <head>', async () => {
+  it("into(): React renders the document: the shell's scripts go in its <head>", async () => {
     const server = createServer();
     const api = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false });
     await api.preload(definition, 3);
     const html = hydrationStream();
     const sink = destination();
-    const page = createElement('html', null, createElement('head', null, createElement('title', null, 'todos')),
-      createElement('body', null, createElement(Hydrate, { api, url: '/graphql', children: createElement(List, { limit: 3 }) } as never)));
-    const { pipe } = renderToPipeableStream(html.wrap(page), { onShellReady: () => void pipe(html.into(sink) as never) });
+    const page = createElement(
+      'html',
+      null,
+      createElement('head', null, createElement('title', null, 'todos')),
+      createElement(
+        'body',
+        null,
+        createElement(Hydrate, { api, url: '/graphql', children: createElement(List, { limit: 3 }) } as never),
+      ),
+    );
+    const { pipe } = renderToPipeableStream(html.wrap(page), {
+      onShellReady: () => void pipe(html.into(sink) as never),
+    });
     await sink.ended;
     const text = sink.text();
     expect(text.startsWith('<!DOCTYPE html>')).toBe(true);
@@ -142,7 +159,15 @@ describe('hydrationStream() on the server', () => {
     server.hold = (_request, variables) => (variables.limit === 2 ? held.promise : undefined);
     const api = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false });
     const html = hydrationStream();
-    const stream = await renderToReadableStream(html.wrap(createElement(Hydrate, { api, url: '/graphql', children: createElement('main', null, boundary(1), boundary(2)) } as never)));
+    const stream = await renderToReadableStream(
+      html.wrap(
+        createElement(Hydrate, {
+          api,
+          url: '/graphql',
+          children: createElement('main', null, boundary(1), boundary(2)),
+        } as never),
+      ),
+    );
     const reader = stream.pipeThrough(html.transform).getReader();
     const decoder = new TextDecoder();
     const reads: string[] = [];
@@ -171,9 +196,12 @@ describe('hydrationStream() on the server', () => {
     const api = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false });
     const html = hydrationStream({ nonce: 'abc"<' });
     const sink = destination();
-    const { pipe } = renderToPipeableStream(html.wrap(createElement(Hydrate, { api, url: '/graphql', children: boundary(1) } as never)), {
-      onAllReady: () => void pipe(html.into(sink) as never),
-    });
+    const { pipe } = renderToPipeableStream(
+      html.wrap(createElement(Hydrate, { api, url: '/graphql', children: boundary(1) } as never)),
+      {
+        onAllReady: () => void pipe(html.into(sink) as never),
+      },
+    );
     await sink.ended;
     const text = sink.text();
     const open = '<script nonce="abc&#34;&#60;">';
@@ -186,7 +214,7 @@ describe('hydrationStream() on the server', () => {
   });
 });
 
-describe('one client, one request\'s render', () => {
+describe("one client, one request's render", () => {
   /** One request: its HTML, and what React reported. */
   function request(tree: ReactNode): Promise<{ html: string; errors: string[]; shellError?: string }> {
     return new Promise((resolve) => {
@@ -202,7 +230,7 @@ describe('one client, one request\'s render', () => {
     });
   }
 
-  it('a client made once for every request: the second request\'s render throws in the boundary, with none of the first\'s data', async () => {
+  it("a client made once for every request: the second request's render throws in the boundary, with none of the first's data", async () => {
     const server = createServer();
     const once = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false });
     const tree = () => createElement(Provider, { value: once.client }, boundary(2));
@@ -212,7 +240,9 @@ describe('one client, one request\'s render', () => {
     server.revise(' (second visitor)');
     const second = await request(tree());
     expect(second.errors).toHaveLength(1);
-    expect(second.errors[0]).toContain('startQuery() renders with a client that already served another request\'s render');
+    expect(second.errors[0]).toContain(
+      "startQuery() renders with a client that already served another request's render",
+    );
     expect(second.errors[0]).toContain('shared: true');
     // The boundary went to the browser to render (its fallback), with nothing of the first request.
     expect(second.html).toContain('loading 2');
@@ -227,31 +257,43 @@ describe('one client, one request\'s render', () => {
     const tree = () => createElement(Provider, { value: once.client }, createElement(List, { limit: 1 }));
     expect((await request(tree())).html).toContain('t1');
     const second = await request(tree());
-    expect(second.shellError).toContain('already served another request\'s render');
+    expect(second.shellError).toContain("already served another request's render");
   });
 
-  it('<Hydrate> given an api of every request: the second request\'s render throws', async () => {
+  it("<Hydrate> given an api of every request: the second request's render throws", async () => {
     const server = createServer();
     const once = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false });
     const tree = () => createElement(Hydrate, { api: once, url: '/graphql', children: boundary(1) } as never);
     expect((await request(tree())).html).toContain('t1');
     const second = await request(tree());
-    expect(second.shellError).toContain('<Hydrate api> renders with a client that already served another request\'s render');
+    expect(second.shellError).toContain(
+      "<Hydrate api> renders with a client that already served another request's render",
+    );
   });
 
-  it('a urql client of the app\'s own: refused the same, told to make it per request', async () => {
+  it("a urql client of the app's own: refused the same, told to make it per request", async () => {
     const server = createServer();
-    const own = new Client({ url: 'http://localhost/graphql', exchanges: [fetchExchange], fetch: server.fetch, preferGetMethod: false });
+    const own = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [fetchExchange],
+      fetch: server.fetch,
+      preferGetMethod: false,
+    });
     const tree = () => createElement(Provider, { value: own }, boundary(1));
     expect((await request(tree())).errors).toEqual([]);
     const second = await request(tree());
-    expect(second.errors[0]).toContain('renders with a urql client that already served another request\'s render');
+    expect(second.errors[0]).toContain("renders with a urql client that already served another request's render");
     expect(second.errors[0]).not.toContain('shared: true');
   });
 
   it('connect({ shared: true }), the same for every visitor: renders in every request, and sends nothing (nothing tells whose it is)', async () => {
     const server = createServer();
-    const shared = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false, shared: true });
+    const shared = connect({
+      url: 'http://localhost/graphql',
+      fetch: server.fetch,
+      preferGetMethod: false,
+      shared: true,
+    });
     const tree = () => createElement(Hydrate, { api: shared, url: '/graphql', children: boundary(1) } as never);
     const first = await request(tree());
     const second = await request(tree());
@@ -269,7 +311,11 @@ describe('one client, one request\'s render', () => {
     const held = gate();
     ada.hold = () => held.promise;
     const page = (server: ReturnType<typeof createServer>) =>
-      createElement(Hydrate, { api: connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false }), url: '/graphql', children: boundary(1) } as never);
+      createElement(Hydrate, {
+        api: connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false }),
+        url: '/graphql',
+        children: boundary(1),
+      } as never);
     const first = request(page(ada));
     const second = await request(page(grace));
     held.release();
@@ -291,25 +337,38 @@ describe('outside hydrationStream()', () => {
       new Promise<void>((resolve, reject) => {
         const api = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false });
         const sink = destination();
-        const { pipe } = renderToPipeableStream(createElement(Provider, { value: api.client }, boundary(1)), { onAllReady: () => void pipe(sink as never), onError: reject });
+        const { pipe } = renderToPipeableStream(createElement(Provider, { value: api.client }, boundary(1)), {
+          onAllReady: () => void pipe(sink as never),
+          onError: reject,
+        });
         void sink.ended.then(resolve);
       });
     await render();
     await render();
-    const said = warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('outside hydrationStream()'));
+    const said = warn.mock.calls
+      .map(([message]) => String(message))
+      .filter((message) => message.includes('outside hydrationStream()'));
     expect(said).toHaveLength(1);
     expect(said[0]).toContain('startQuery() ran on a server outside hydrationStream()');
   });
 
-  it('a test\'s mockClient() rendered on a server (a component test) is no visitor\'s request: not said', async () => {
+  it("a test's mockClient() rendered on a server (a component test) is no visitor's request: not said", async () => {
     forgetUnstreamedNote();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const table = schemaTable(SchemaModel.fromSDL('type Query { todos(limit: Int): [Todo!]! } type Todo { id: ID! text: String! }')) as SchemaTable;
+    const table = schemaTable(
+      SchemaModel.fromSDL('type Query { todos(limit: Int): [Todo!]! } type Todo { id: ID! text: String! }'),
+    ) as SchemaTable;
     const client = mockClientOf(table, { query: { todos: () => [{ id: 't1', text: 'mocked' }] } });
     const sink = destination();
-    const { pipe } = renderToPipeableStream(createElement(Provider, { value: client }, boundary(1)), { onAllReady: () => void pipe(sink as never) });
+    const { pipe } = renderToPipeableStream(createElement(Provider, { value: client }, boundary(1)), {
+      onAllReady: () => void pipe(sink as never),
+    });
     await sink.ended;
     expect(sink.text()).toContain('mocked');
-    expect(warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('outside hydrationStream()'))).toEqual([]);
+    expect(
+      warn.mock.calls
+        .map(([message]) => String(message))
+        .filter((message) => message.includes('outside hydrationStream()')),
+    ).toEqual([]);
   });
 });

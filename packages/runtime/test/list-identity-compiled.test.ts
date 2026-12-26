@@ -20,7 +20,11 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -65,7 +69,10 @@ export function Screen() {
 }
 `,
   'Written.tsx': screen('e', "query.items({ tag: 'a', limit: 10 })"),
-  'Other.tsx': screen('n', "[...query.items({ tag: 'a', limit: 5 }), ...query.items({ tag: 'b' }), ...query.items({ tag: null })]"),
+  'Other.tsx': screen(
+    'n',
+    "[...query.items({ tag: 'a', limit: 5 }), ...query.items({ tag: 'b' }), ...query.items({ tag: null })]",
+  ),
   'Left.tsx': screen('g', "query.items({ tag: 'f', filter: { label: 'x' } })"),
   'Order.tsx': `import { defineQuery, startQuery } from './graphql';
 export const byLabel = defineQuery((query, label: string) => query.items({ tag: 'f', filter: { status: 'OPEN', label } }));
@@ -120,19 +127,30 @@ function server(documents?: ReadonlyMap<string, string>) {
   const held: (() => void)[] = [];
   const rootValue = {
     // No tag at all is the list of z; tag null is a list of its own (empty).
-    items: (args: { tag?: string | null; limit: number }) => items.filter((item) => item.tag === (args.tag === undefined ? 'z' : args.tag)).slice(0, args.limit),
-    addItem: (args: { tag: string; text: string }) => new Promise((resolve) => held.push(() => {
-      const item = { id: `s${++made}`, text: `S:${args.text}`, tag: args.tag };
-      items = [item, ...items];
-      resolve(item);
-    })),
-    removeItem: (args: { id: string }) => new Promise((resolve) => held.push(() => {
-      items = items.filter((item) => item.id !== args.id);
-      resolve(true);
-    })),
+    items: (args: { tag?: string | null; limit: number }) =>
+      items.filter((item) => item.tag === (args.tag === undefined ? 'z' : args.tag)).slice(0, args.limit),
+    addItem: (args: { tag: string; text: string }) =>
+      new Promise((resolve) =>
+        held.push(() => {
+          const item = { id: `s${++made}`, text: `S:${args.text}`, tag: args.tag };
+          items = [item, ...items];
+          resolve(item);
+        }),
+      ),
+    removeItem: (args: { id: string }) =>
+      new Promise((resolve) =>
+        held.push(() => {
+          items = items.filter((item) => item.id !== args.id);
+          resolve(true);
+        }),
+      ),
   };
   const fetch = async (_url: unknown, init?: RequestInit) => {
-    const body = JSON.parse(String(init?.body)) as { query?: string; documentId?: string; variables?: Record<string, unknown> };
+    const body = JSON.parse(String(init?.body)) as {
+      query?: string;
+      documentId?: string;
+      variables?: Record<string, unknown>;
+    };
     // A stripped document is sent by its id: the server has the text (a persisted operations manifest).
     const source = body.query || documents?.get(body.documentId!) || '';
     requests.push(/(?:query|mutation)\s+(\w+)/.exec(source)?.[1] ?? '?');
@@ -150,7 +168,11 @@ describe.each<Framework>(['react', 'preact'])('%s', (framework) => {
       const api = server();
       const client = new Client({
         url: 'http://localhost/graphql',
-        exchanges: [cache === 'Graphcache' ? graphcache(exports.graphcache ?? {}) : documentCache, afterCacheExchange(), fetchExchange],
+        exchanges: [
+          cache === 'Graphcache' ? graphcache(exports.graphcache ?? {}) : documentCache,
+          afterCacheExchange(),
+          fetchExchange,
+        ],
         fetch: api.fetch as never,
         preferGetMethod: false,
       });
@@ -160,10 +182,29 @@ describe.each<Framework>(['react', 'preact'])('%s', (framework) => {
       const stop = exports.Outside.watch(client, watched) as () => void;
       exports.Outside.clients.value = client;
       const shows = (marker: string) => new RegExp(`(?<![\\w])${marker}\\[([^\\]]*)\\]`).exec(view.text())?.[1];
-      const trail = () => `requests: ${api.requests.join(',')}; screen: ${view.text()}; watch: ${watched.at(-1)}; live: ${exports.Outside.liveText()}`;
-      view.render(h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: 'loading' }, ...SCREENS.map((name) => h(exports[name].Screen, { key: name })))));
+      const trail = () =>
+        `requests: ${api.requests.join(',')}; screen: ${view.text()}; watch: ${watched.at(-1)}; live: ${exports.Outside.liveText()}`;
+      view.render(
+        h(
+          bindings.Provider,
+          { value: client },
+          h(
+            bindings.QueryBoundary,
+            { pending: 'loading' },
+            ...SCREENS.map((name) => h(exports[name].Screen, { key: name })),
+          ),
+        ),
+      );
       try {
-        await until(() => expect([shows('a'), shows('h'), shows('x'), watched.at(-1), exports.Outside.liveText()], trail()).toEqual(['one', 'eff', 'zed', 'one', 'one']));
+        await until(() =>
+          expect([shows('a'), shows('h'), shows('x'), watched.at(-1), exports.Outside.liveText()], trail()).toEqual([
+            'one',
+            'eff',
+            'zed',
+            'one',
+            'one',
+          ]),
+        );
         const mounted = api.requests.length;
         const same = (text: string) => ({ a: text, b: text, c: text, d: text, e: text });
         const lists = () => ({ a: shows('a'), b: shows('b'), c: shows('c'), d: shows('d'), e: shows('e') });
@@ -175,7 +216,10 @@ describe.each<Framework>(['react', 'preact'])('%s', (framework) => {
         });
         // Another limit, another tag, and null where the list left the argument out: other lists.
         expect(shows('n'), trail()).toBe('one,bee');
-        expect(api.requests.slice(mounted).map((name) => name.endsWith('Mutation')), trail()).toEqual([true, true, true]);
+        expect(
+          api.requests.slice(mounted).map((name) => name.endsWith('Mutation')),
+          trail(),
+        ).toEqual([true, true, true]);
         for (const answer of api.held.splice(0)) answer();
         await Promise.all(added);
         await until(() => {
@@ -185,7 +229,10 @@ describe.each<Framework>(['react', 'preact'])('%s', (framework) => {
         });
         // The document cache asks nothing; Graphcache asks the lists of items itself after the new objects.
         if (cache === 'document cache') {
-          expect(api.requests.slice(mounted).filter((name) => !name.includes('Mutation')), trail()).toEqual([]);
+          expect(
+            api.requests.slice(mounted).filter((name) => !name.includes('Mutation')),
+            trail(),
+          ).toEqual([]);
           expect(shows('n'), trail()).toBe('one,bee');
         }
         // `remove: { from }` the same list: every reader of it hides the row, another list keeps it.
@@ -199,7 +246,8 @@ describe.each<Framework>(['react', 'preact'])('%s', (framework) => {
         for (const answer of api.held.splice(0)) answer();
         await removed;
         await until(() => expect(lists(), trail()).toEqual(same('S:new')));
-        if (cache === 'document cache') expect(api.requests.slice(before), trail()).toEqual([expect.stringMatching(/removeItem/)]);
+        if (cache === 'document cache')
+          expect(api.requests.slice(before), trail()).toEqual([expect.stringMatching(/removeItem/)]);
       } finally {
         stop();
         exports.Outside.clients.value = null;
@@ -219,11 +267,18 @@ describe.each<Framework>(['react', 'preact'])('%s', (framework) => {
         await added;
         // refetch: false: the row stays at the start until the feeds are next asked (Graphcache asks them after a new object).
         if (cache === 'document cache') {
-          await until(() => expect([run.shows('F'), run.shows('G')], run.trail()).toEqual(['S:new,f1,f2', 'S:new,f1,f2']));
+          await until(() =>
+            expect([run.shows('F'), run.shows('G')], run.trail()).toEqual(['S:new,f1,f2', 'S:new,f1,f2']),
+          );
           expect(run.api.requests.slice(mounted), run.trail()).toEqual(['M:Feed_add_addTodoMutation']);
         } else await until(() => expect(run.shows('G'), run.trail()).toBe(run.shows('F')));
         const removed = run.handles('Feed').removeFrom('f1');
-        await until(() => expect([run.shows('F'), run.shows('G')].map((shown) => shown!.split(',').includes('f1')), run.trail()).toEqual([false, false]));
+        await until(() =>
+          expect(
+            [run.shows('F'), run.shows('G')].map((shown) => shown!.split(',').includes('f1')),
+            run.trail(),
+          ).toEqual([false, false]),
+        );
         await run.api.answer('removeTodo');
         await removed;
         await until(() => expect(run.shows('G'), run.trail()).toBe(run.shows('F')));
@@ -243,28 +298,45 @@ describe('stripped documents', () => {
     const plain = await build('list-identity', 'react', sdl, files, 'index.tsx', { signals: true });
     const documents = new Map<string, string>();
     for (const code of Object.values(plain.compiled)) {
-      for (const [, id, text] of code.matchAll(/"id":"([0-9a-f]{64})","document":("(?:[^"\\]|\\.)*")/g)) documents.set(id!, JSON.parse(text!) as string);
+      for (const [, id, text] of code.matchAll(/"id":"([0-9a-f]{64})","document":("(?:[^"\\]|\\.)*")/g))
+        documents.set(id!, JSON.parse(text!) as string);
     }
     // Production: a stripped document is no error there (the module's live queries make theirs when it is imported).
     const previous = process.env.NODE_ENV;
     process.env.NODE_ENV = 'production';
-    const { exports } = await build('list-identity-stripped', 'react', sdl, files, 'index.tsx', { signals: true, persisted: { stripDocuments: true } });
+    const { exports } = await build('list-identity-stripped', 'react', sdl, files, 'index.tsx', {
+      signals: true,
+      persisted: { stripDocuments: true },
+    });
     const api = server(documents);
-    const client = new Client({ url: 'http://localhost/graphql', exchanges: [documentCache, afterCacheExchange(), fetchExchange], fetch: api.fetch as never, preferGetMethod: false });
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [documentCache, afterCacheExchange(), fetchExchange],
+      fetch: api.fetch as never,
+      preferGetMethod: false,
+    });
     const watched: string[] = [];
     const stop = exports.Outside.watch(client, watched) as () => void;
     exports.Outside.clients.value = client;
     const unfollow = exports.Outside.follow() as () => void;
-    const trail = () => `requests: ${api.requests.join(',')}; watch: ${watched.at(-1)}; literal: ${exports.Outside.literalText()}`;
+    const trail = () =>
+      `requests: ${api.requests.join(',')}; watch: ${watched.at(-1)}; literal: ${exports.Outside.literalText()}`;
     try {
       await until(() => expect([exports.Outside.literalText(), watched.at(-1)], trail()).toEqual(['one', 'one']));
       const added = exports.Outside.add('new');
-      await until(() => expect([exports.Outside.literalText(), watched.at(-1)], trail()).toEqual(['new,one', 'new,one']));
+      await until(() =>
+        expect([exports.Outside.literalText(), watched.at(-1)], trail()).toEqual(['new,one', 'new,one']),
+      );
       for (const answer of api.held.splice(0)) answer();
       await added;
-      await until(() => expect([exports.Outside.literalText(), watched.at(-1)], trail()).toEqual(['S:new,one', 'S:new,one']));
+      await until(() =>
+        expect([exports.Outside.literalText(), watched.at(-1)], trail()).toEqual(['S:new,one', 'S:new,one']),
+      );
       // The two queries, once each: nothing is asked for the insert.
-      expect(api.requests.filter((name) => !name.includes('Mutation')).sort(), trail()).toEqual(['Definition_byTagQuery', 'Outside_byLiteralQuery']);
+      expect(api.requests.filter((name) => !name.includes('Mutation')).sort(), trail()).toEqual([
+        'Definition_byTagQuery',
+        'Outside_byLiteralQuery',
+      ]);
     } finally {
       stop();
       unfollow();

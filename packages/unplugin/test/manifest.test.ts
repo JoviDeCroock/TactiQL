@@ -27,7 +27,11 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 /** What `tactiql persist` writes. */
 function persisted(root: string): string {
   const out = join(root, 'persist', 'operations.json');
-  const result = spawnSync(process.execPath, [cli, 'persist', out], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+  const result = spawnSync(process.execPath, [cli, 'persist', out], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, NO_COLOR: '1' },
+  });
   expect(result.status, result.stderr).toBe(0);
   return readFileSync(out, 'utf8');
 }
@@ -37,33 +41,44 @@ const external = (id: string) => !id.startsWith('.') && !id.startsWith('/') && !
 
 describe('the persisted manifest', () => {
   for (const tool of ['Rollup', 'Rolldown'] as const) {
-    it(`${tool} keeps a manifest conflict in unbundled modules after closing the compiler`, async () => {
-      const root = makeProject(`conflict-${tool}`, 'typescript');
-      const input = join(root, 'src', 'entry.ts');
-      write(root, 'src/entry.ts', 'export const entry = true;');
-      const previous = '{"old":"query Old { viewer { id } }"}\n';
-      write(root, 'persisted-operations.json', previous);
-      addManifestConflict(root);
-      const bundle = tool === 'Rollup'
-        ? await rollup({ input, plugins: [tactiqlRollup({ root })] })
-        : await rolldown({ input, plugins: [tactiqlRolldown({ root })] });
-      try {
-        await expect(bundle.write({ dir: join(root, 'dist'), format: 'esm' })).rejects.toThrow('a_list_PageQuery');
-        expect(manifest(root)).toBe(previous);
-      } finally {
-        await bundle.close();
-      }
-    }, compileLimit(1));
+    it(
+      `${tool} keeps a manifest conflict in unbundled modules after closing the compiler`,
+      async () => {
+        const root = makeProject(`conflict-${tool}`, 'typescript');
+        const input = join(root, 'src', 'entry.ts');
+        write(root, 'src/entry.ts', 'export const entry = true;');
+        const previous = '{"old":"query Old { viewer { id } }"}\n';
+        write(root, 'persisted-operations.json', previous);
+        addManifestConflict(root);
+        const bundle =
+          tool === 'Rollup'
+            ? await rollup({ input, plugins: [tactiqlRollup({ root })] })
+            : await rolldown({ input, plugins: [tactiqlRolldown({ root })] });
+        try {
+          await expect(bundle.write({ dir: join(root, 'dist'), format: 'esm' })).rejects.toThrow('a_list_PageQuery');
+          expect(manifest(root)).toBe(previous);
+        } finally {
+          await bundle.close();
+        }
+      },
+      compileLimit(1),
+    );
   }
 
   it('is the same file from tactiql persist, Rollup, esbuild and webpack', { timeout: compileLimit(2) }, async () => {
     const root = makeProject('manifest', 'typescript');
     // A module no bundle imports: its operation is the project's too.
-    write(root, 'src/Unused.tsx', "import { startQuery } from './graphql';\n\nexport function Unused() {\n  return <p>{startQuery().viewer.bio}</p>;\n}\n");
+    write(
+      root,
+      'src/Unused.tsx',
+      "import { startQuery } from './graphql';\n\nexport function Unused() {\n  return <p>{startQuery().viewer.bio}</p>;\n}\n",
+    );
     const expected = persisted(root);
     expect(expected).toContain('query UnusedQuery');
     // Ordered by operation name.
-    const names = Object.values(JSON.parse(expected) as Record<string, string>).map((document) => /^\w+ (\w+)/.exec(document)![1]!);
+    const names = Object.values(JSON.parse(expected) as Record<string, string>).map(
+      (document) => /^\w+ (\w+)/.exec(document)![1]!,
+    );
     expect(names).toEqual([...names].sort());
 
     // Rollup, with esbuild for TypeScript.
@@ -71,24 +86,31 @@ describe('the persisted manifest', () => {
     const bundle = await rollup({
       input: join(root, 'src', 'main.tsx'),
       external,
-      plugins: [tactiqlRollup({ root }), {
-        name: 'typescript',
-        async resolveId(source, importer) {
-          if (!importer || !source.startsWith('.')) return null;
-          const base = join(dirname(importer), source);
-          for (const candidate of ['.ts', '.tsx'].map((extension) => base + extension)) {
-            try {
-              readFileSync(candidate);
-              return candidate;
-            } catch {}
-          }
-          return null;
+      plugins: [
+        tactiqlRollup({ root }),
+        {
+          name: 'typescript',
+          async resolveId(source, importer) {
+            if (!importer || !source.startsWith('.')) return null;
+            const base = join(dirname(importer), source);
+            for (const candidate of ['.ts', '.tsx'].map((extension) => base + extension)) {
+              try {
+                readFileSync(candidate);
+                return candidate;
+              } catch {}
+            }
+            return null;
+          },
+          transform(code, id) {
+            if (!/\.tsx?$/.test(id)) return null;
+            return esbuild.transformSync(code, {
+              loader: id.endsWith('.tsx') ? 'tsx' : 'ts',
+              jsx: 'automatic',
+              format: 'esm',
+            }).code;
+          },
         },
-        transform(code, id) {
-          if (!/\.tsx?$/.test(id)) return null;
-          return esbuild.transformSync(code, { loader: id.endsWith('.tsx') ? 'tsx' : 'ts', jsx: 'automatic', format: 'esm' }).code;
-        },
-      }],
+      ],
     });
     await bundle.write({ dir: join(root, 'dist'), format: 'esm' });
     await bundle.close();
@@ -118,9 +140,20 @@ describe('the persisted manifest', () => {
     };
     const taps = new Map<string, () => void>();
     const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
-    plugin.webpack({ context: root, options: { mode: 'production' }, hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') } });
+    plugin.webpack({
+      context: root,
+      options: { mode: 'production' },
+      hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') },
+    });
     await plugin.buildStart.call({ addWatchFile() {} });
-    const context = { addWatchFile() {}, getNativeBuildContext: () => ({ framework: 'webpack', loaderContext: { cacheable() {} } }), error: (error: unknown) => { throw error; }, warn() {} };
+    const context = {
+      addWatchFile() {},
+      getNativeBuildContext: () => ({ framework: 'webpack', loaderContext: { cacheable() {} } }),
+      error: (error: unknown) => {
+        throw error;
+      },
+      warn() {},
+    };
     for (const file of sources(root).filter((file) => /TodosPage|queries/.test(file))) {
       plugin.transform.handler.call(context, readFileSync(join(root, file), 'utf8'), join(root, file));
     }

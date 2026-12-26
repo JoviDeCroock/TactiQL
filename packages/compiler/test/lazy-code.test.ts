@@ -118,56 +118,91 @@ export function Panel({ todo }: { todo: Todo }) { return <section>{todo.text}{to
 function loadsIn(code: string): Record<string, string> {
   const install = /import \{ installLazyCode as (\$\w+) \} from "@tactiql\/runtime\/lazy-code";/.exec(code)?.[1];
   if (!install) return {};
-  return Object.fromEntries(code.split(`${install}($tactiql_`).slice(1).map((call) => {
-    const [, name, codes] = /^pages_(\w+?)(?:Query)?, (\[.*?\])\);/.exec(call)!;
-    return [name!, codes!];
-  }));
+  return Object.fromEntries(
+    code
+      .split(`${install}($tactiql_`)
+      .slice(1)
+      .map((call) => {
+        const [, name, codes] = /^pages_(\w+?)(?:Query)?, (\[.*?\])\);/.exec(call)!;
+        return [name!, codes!];
+      }),
+  );
 }
 
 describe.each<BackendName>(['typescript', 'tsrs'])('the code of lazy components on %s', (backend) => {
-  it('loads with the query where the component renders for certain, and follows an edit of the module that renders it', async () => {
-    const root = join(scratch, backend);
-    let tick = Date.now() / 1000 + 10;
-    const write = (all: Record<string, string>) => {
-      for (const [file, text] of Object.entries(all)) {
-        const path = join(root, 'src', file);
-        mkdirSync(dirname(path), { recursive: true });
-        writeFileSync(path, text);
-        utimesSync(path, tick, tick++);
-      }
-    };
-    const written = files('<Deep todo={todo} />');
-    write(written);
-    writeFileSync(join(root, 'package.json'), '{ "name": "lazy-code" }');
-    writeFileSync(join(root, 'schema.graphql'), SDL);
-    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-      compilerOptions: { target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', strict: true, noEmit: true, skipLibCheck: true, types: [],
-        paths: { '@tactiql/runtime/*': [join(here, '../../runtime/dist/*.d.ts')], '@tactiql/runtime': [join(here, '../../runtime/dist/index.d.ts')] } },
-      include: ['src'],
-    }));
-    const session = new BuildSession({ config: { schema: 'schema.graphql', backend } });
-    await session.start(root, { serve: false, production: true });
-    try {
-      const loads = () => {
-        const result = session.transform(join(root, 'src/pages.tsx'), PAGES)!;
-        expect(result.errors).toEqual([]);
-        return loadsIn(result.code!);
+  it(
+    'loads with the query where the component renders for certain, and follows an edit of the module that renders it',
+    async () => {
+      const root = join(scratch, backend);
+      let tick = Date.now() / 1000 + 10;
+      const write = (all: Record<string, string>) => {
+        for (const [file, text] of Object.entries(all)) {
+          const path = join(root, 'src', file);
+          mkdirSync(dirname(path), { recursive: true });
+          writeFileSync(path, text);
+          utimesSync(path, tick, tick++);
+        }
       };
-      const always = '[[() => import("./parts/Rare")]]';
-      const certain = { Exit: always, Wrapped: always, InLater: always, Prop: '[[() => import("./parts/Rare"), ["open"]]]', ThroughPanel: always, useOne: always, Dynamic: '[[() => $tactiqlLoader?.()], [() => $tactiqlLoader1?.(), ["open"]]]' };
-      expect(loads()).toEqual(certain);
-      const { code } = session.transform(join(root, 'src/pages.tsx'), PAGES)!;
-      expect(code).toContain('let $tactiqlLoader, $tactiqlLoader1;');
-      expect(code).toContain("const Browser = memo(dynamic($tactiqlLoader = () => import('./parts/Rare'), { ssr: false }));");
-      expect(code).toContain("const load = $tactiqlLoader1 = async () => (await import('./parts/Rare')).Named;");
+      const written = files('<Deep todo={todo} />');
+      write(written);
+      writeFileSync(join(root, 'package.json'), '{ "name": "lazy-code" }');
+      writeFileSync(join(root, 'schema.graphql'), SDL);
+      writeFileSync(
+        join(root, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: {
+            target: 'es2023',
+            lib: ['es2023', 'dom'],
+            module: 'esnext',
+            moduleResolution: 'bundler',
+            jsx: 'react-jsx',
+            strict: true,
+            noEmit: true,
+            skipLibCheck: true,
+            types: [],
+            paths: {
+              '@tactiql/runtime/*': [join(here, '../../runtime/dist/*.d.ts')],
+              '@tactiql/runtime': [join(here, '../../runtime/dist/index.d.ts')],
+            },
+          },
+          include: ['src'],
+        }),
+      );
+      const session = new BuildSession({ config: { schema: 'schema.graphql', backend } });
+      await session.start(root, { serve: false, production: true });
+      try {
+        const loads = () => {
+          const result = session.transform(join(root, 'src/pages.tsx'), PAGES)!;
+          expect(result.errors).toEqual([]);
+          return loadsIn(result.code!);
+        };
+        const always = '[[() => import("./parts/Rare")]]';
+        const certain = {
+          Exit: always,
+          Wrapped: always,
+          InLater: always,
+          Prop: '[[() => import("./parts/Rare"), ["open"]]]',
+          ThroughPanel: always,
+          useOne: always,
+          Dynamic: '[[() => $tactiqlLoader?.()], [() => $tactiqlLoader1?.(), ["open"]]]',
+        };
+        expect(loads()).toEqual(certain);
+        const { code } = session.transform(join(root, 'src/pages.tsx'), PAGES)!;
+        expect(code).toContain('let $tactiqlLoader, $tactiqlLoader1;');
+        expect(code).toContain(
+          "const Browser = memo(dynamic($tactiqlLoader = () => import('./parts/Rare'), { ssr: false }));",
+        );
+        expect(code).toContain("const load = $tactiqlLoader1 = async () => (await import('./parts/Rare')).Named;");
 
-      // The document stays the same: only whether the component renders changes, in another module.
-      write({ 'parts/Panel.tsx': files('{todo.done && <Deep todo={todo} />}')['parts/Panel.tsx']! });
-      expect(session.rebuild()).toContain(join(root, 'src/pages.tsx'));
-      const { ThroughPanel: _, ...others } = certain;
-      expect(loads()).toEqual(others);
-    } finally {
-      session.close();
-    }
-  }, compileLimit(6));
+        // The document stays the same: only whether the component renders changes, in another module.
+        write({ 'parts/Panel.tsx': files('{todo.done && <Deep todo={todo} />}')['parts/Panel.tsx']! });
+        expect(session.rebuild()).toContain(join(root, 'src/pages.tsx'));
+        const { ThroughPanel: _, ...others } = certain;
+        expect(loads()).toEqual(others);
+      } finally {
+        session.close();
+      }
+    },
+    compileLimit(6),
+  );
 });

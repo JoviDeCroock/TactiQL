@@ -28,14 +28,20 @@ const here = dirname(fileURLToPath(import.meta.url));
 /** An answer computed from another module's analysis: what that module's body does changes it. */
 const BODY = ['a body reads one more field of a parameter', 'a returned value'];
 /** An answer computed by searching the project (importers, callers, readers): who imports what changes it. */
-const IMPORTERS = ['a re-export or import retargeted to a copy of its module', 'the module deleted, then created again'];
+const IMPORTERS = [
+  'a re-export or import retargeted to a copy of its module',
+  'the module deleted, then created again',
+];
 /** A member looked up by name across the project: what each module defines changes it. */
 const NAMES = ['a function renamed', 'a body reads one more field of a parameter'];
 /**
  * A module named apart from the files of its name: a file of that name coming or going beside its directory renames it
  * and what spreads it; one below its directory renames only the new file.
  */
-const NAMESAKE = ['a file of its name created in another directory', 'a file of its name created in a directory below it'];
+const NAMESAKE = [
+  'a file of its name created in another directory',
+  'a file of its name created in a directory below it',
+];
 
 interface Row {
   /** The member of `AnalysisHost`, or `(order)` for a module there for the two orders alone. */
@@ -58,7 +64,11 @@ const SOUNDNESS: readonly Row[] = [
   { member: 'bindersOf', module: 'src/soundness/groupingErrors.ts', kinds: IMPORTERS },
   { member: 'listWriter', module: 'src/soundness/registryCells.ts', kinds: IMPORTERS },
   { member: 'mapUse', module: 'src/soundness/qa8MapInlineReaders.ts', kinds: IMPORTERS },
-  { member: 'heldValues', module: 'src/soundness/qa8ProtoLooseReader.ts', kinds: ["a constant's initializer, its type the same", ...IMPORTERS] },
+  {
+    member: 'heldValues',
+    module: 'src/soundness/qa8ProtoLooseReader.ts',
+    kinds: ["a constant's initializer, its type the same", ...IMPORTERS],
+  },
   { member: 'membersNamed', module: 'src/soundness/dispatchShapeCaller.ts', kinds: NAMES },
   { member: 'memberFunctions', module: 'src/soundness/overridesBase.ts', kinds: NAMES },
   { member: 'implementationsByType', module: 'src/soundness/guardOverridesMade.ts', kinds: NAMES },
@@ -70,7 +80,11 @@ const SOUNDNESS: readonly Row[] = [
   { member: 'genericEffectsFor', module: 'src/soundness/genericImported.ts', kinds: BODY },
   // A chain of generic helpers past the depth followed: the function said there is the one a cold compile says, whatever
   // summaries the session kept from calls nearer their own.
-  { member: 'genericEffectsFor', module: 'src/soundness/genericDepth.ts', kinds: ['the module deleted, then created again'] },
+  {
+    member: 'genericEffectsFor',
+    module: 'src/soundness/genericDepth.ts',
+    kinds: ['the module deleted, then created again'],
+  },
   { member: 'exportsNamed', module: 'src/soundness/lazyAdvice.tsx', kinds: ['a function renamed', ...IMPORTERS] },
   // A module whose operation depends on no search of the project: only the files of its name rename it.
   { member: 'moduleName', module: 'src/soundness/againUnion.ts', kinds: NAMESAKE },
@@ -101,55 +115,89 @@ const APP: readonly Row[] = [
 afterAll(() => closeMatrixParser());
 
 describe.each<BackendName>(['typescript', 'tsrs'])('the edit matrix, cut, on %s', (backend) => {
-  const FIXTURES = [['soundness', SOUNDNESS, {}], ['live', LIVE, { keyFields: false, signals: true }], ['app', APP, {}]] as const;
-  it.each(FIXTURES)('compiles the %s rows after each edit as a cold build does, in either order', async (fixture, rows, config) => {
-    const cut = cutOf(join(here, 'fixtures', fixture), rows.map((row) => row.module));
-    try {
-      // Each module of a row's group gets the row's kinds of edit.
-      const { groups } = groupsOf(cut);
-      const rowsOf = new Map<string, Row[]>();
-      for (const row of rows) {
-        const group = groups.find((members) => members.includes(join(cut, row.module)))!;
-        for (const member of group) rowsOf.set(member.slice(cut.length + 1), [...(rowsOf.get(member.slice(cut.length + 1)) ?? []), row]);
+  const FIXTURES = [
+    ['soundness', SOUNDNESS, {}],
+    ['live', LIVE, { keyFields: false, signals: true }],
+    ['app', APP, {}],
+  ] as const;
+  it.each(FIXTURES)(
+    'compiles the %s rows after each edit as a cold build does, in either order',
+    async (fixture, rows, config) => {
+      const cut = cutOf(
+        join(here, 'fixtures', fixture),
+        rows.map((row) => row.module),
+      );
+      try {
+        // Each module of a row's group gets the row's kinds of edit.
+        const { groups } = groupsOf(cut);
+        const rowsOf = new Map<string, Row[]>();
+        for (const row of rows) {
+          const group = groups.find((members) => members.includes(join(cut, row.module)))!;
+          for (const member of group)
+            rowsOf.set(member.slice(cut.length + 1), [...(rowsOf.get(member.slice(cut.length + 1)) ?? []), row]);
+        }
+        const { counts, findings } = await runMatrix({
+          backend,
+          fixture: cut,
+          config,
+          kindsOf: (module) => [...new Set((rowsOf.get(module) ?? []).flatMap((row) => row.kinds))],
+          wholeProject: false,
+        });
+        const named = (module: string) => {
+          const at = module.replace(/^.*?\/src\//, 'src/');
+          const row =
+            rowsOf
+              .get(at)
+              ?.map((each) => each.member)
+              .join(', ') ?? 'no row';
+          return `${row}: ${at}`;
+        };
+        expect(
+          findings.map(
+            (finding) => `${named(finding.module)}: ${finding.edit}, step ${finding.step} (${finding.what})`,
+          ),
+        ).toEqual([]);
+        // Every row was edited.
+        expect(counts.steps).toBeGreaterThanOrEqual(rows.length);
+        expect(await orderDifferences(cut, backend, config)).toEqual([]);
+        // And with a file of a row's name in another directory: which module is met first names neither.
+        for (const row of rows.filter((each) => each.member === 'moduleName')) {
+          const namesake = join(cut, dirname(dirname(row.module)), 'namesake', basename(row.module));
+          mkdirSync(dirname(namesake), { recursive: true });
+          writeFileSync(namesake, 'export const namesake = 1;\n');
+          expect(await orderDifferences(cut, backend, config), `with ${namesake.slice(cut.length + 1)}`).toEqual([]);
+        }
+      } finally {
+        rmSync(cut, { recursive: true, force: true });
       }
-      const { counts, findings } = await runMatrix({
-        backend,
-        fixture: cut,
-        config,
-        kindsOf: (module) => [...new Set((rowsOf.get(module) ?? []).flatMap((row) => row.kinds))],
-        wholeProject: false,
-      });
-      const named = (module: string) => {
-        const at = module.replace(/^.*?\/src\//, 'src/');
-        const row = rowsOf.get(at)?.map((each) => each.member).join(', ') ?? 'no row';
-        return `${row}: ${at}`;
-      };
-      expect(findings.map((finding) => `${named(finding.module)}: ${finding.edit}, step ${finding.step} (${finding.what})`)).toEqual([]);
-      // Every row was edited.
-      expect(counts.steps).toBeGreaterThanOrEqual(rows.length);
-      expect(await orderDifferences(cut, backend, config)).toEqual([]);
-      // And with a file of a row's name in another directory: which module is met first names neither.
-      for (const row of rows.filter((each) => each.member === 'moduleName')) {
-        const namesake = join(cut, dirname(dirname(row.module)), 'namesake', basename(row.module));
-        mkdirSync(dirname(namesake), { recursive: true });
-        writeFileSync(namesake, 'export const namesake = 1;\n');
-        expect(await orderDifferences(cut, backend, config), `with ${namesake.slice(cut.length + 1)}`).toEqual([]);
-      }
-    } finally {
-      rmSync(cut, { recursive: true, force: true });
-    }
-  }, compileLimit(MEASURES.editMatrixCutSoundness.cpu)); // the soundness rows, the largest
+    },
+    compileLimit(MEASURES.editMatrixCutSoundness.cpu),
+  ); // the soundness rows, the largest
 
   // Every module's namesake made at once (the whole matrix's step) makes `src/namesake/columns.ts` and `columns.tsx`
   // together: TypeScript leaves the `.tsx` out of the program, and neither the session nor a cold build has a module there.
-  it('compiles a namesake `.ts` and `.tsx` made at once as a cold build does', async () => {
-    const cut = cutOf(join(here, 'fixtures', 'app'), ['src/flows/columns.tsx', 'src/registry/columns.ts']);
-    try {
-      const { counts, findings } = await runMatrix({ backend, fixture: cut, kinds: [NAMESAKE[0]!], kindsOf: () => [] });
-      expect(findings.map((finding) => `${finding.module.slice(cut.length + 1)}: ${finding.edit}, step ${finding.step} (${finding.what})`)).toEqual([]);
-      expect(counts.steps).toBe(2);
-    } finally {
-      rmSync(cut, { recursive: true, force: true });
-    }
-  }, compileLimit(15));
+  it(
+    'compiles a namesake `.ts` and `.tsx` made at once as a cold build does',
+    async () => {
+      const cut = cutOf(join(here, 'fixtures', 'app'), ['src/flows/columns.tsx', 'src/registry/columns.ts']);
+      try {
+        const { counts, findings } = await runMatrix({
+          backend,
+          fixture: cut,
+          kinds: [NAMESAKE[0]!],
+          kindsOf: () => [],
+        });
+        expect(
+          findings.map(
+            (finding) =>
+              `${finding.module.slice(cut.length + 1)}: ${finding.edit}, step ${finding.step} (${finding.what})`,
+          ),
+        ).toEqual([]);
+        expect(counts.steps).toBe(2);
+      } finally {
+        rmSync(cut, { recursive: true, force: true });
+      }
+    },
+    compileLimit(15),
+  );
 });

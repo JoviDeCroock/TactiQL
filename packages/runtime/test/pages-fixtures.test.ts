@@ -16,14 +16,17 @@ import { quiet, until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 const { Suspense, createElement: h, act } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { Provider } = await import('../src/react.ts');
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
-
 
 const sdl = /* GraphQL */ `
 type Query {
@@ -259,23 +262,37 @@ let root: string;
 const table = schemaTable(SchemaModel.fromSDL(sdl)) as SchemaTable;
 
 beforeAll(async () => {
-  const built = await build('pages-fixtures', 'react', sdl, { 'Shapes.tsx': app }, 'Shapes.tsx', {}, [], (compiler, dir) => {
-    root = dir;
-    for (const name of Object.keys(SCREENS) as Screen[]) printed[name] = screenFixtureOf(compiler, name)!.code;
-  });
+  const built = await build(
+    'pages-fixtures',
+    'react',
+    sdl,
+    { 'Shapes.tsx': app },
+    'Shapes.tsx',
+    {},
+    [],
+    (compiler, dir) => {
+      root = dir;
+      for (const name of Object.keys(SCREENS) as Screen[]) printed[name] = screenFixtureOf(compiler, name)!.code;
+    },
+  );
   screens = built.exports;
 }, compileLimit(20));
 
 /** A printed fixture as a test that pastes it runs it: `mockClient` is the generated module's. */
-const evaluate = (code: string) => new Function('mockClient', `return ${code};`)((fixture: object) => mockClientOf(table, fixture as never));
+const evaluate = (code: string) =>
+  new Function('mockClient', `return ${code};`)((fixture: object) => mockClientOf(table, fixture as never));
 
-describe('a feed\'s printed fixture, pasted', () => {
+describe("a feed's printed fixture, pasted", () => {
   it.each(Object.keys(SCREENS) as Screen[])('%s: page one on one request, and its pages end', async (name) => {
     const client = evaluate(printed[name]);
     const log = requestLog(client);
     const container = document.createElement('div');
     const view = createRoot(container);
-    await act(async () => view.render(h(Provider, { value: client } as never, h(Suspense, { fallback: 'Loading' }, h(screens[name] as never)))));
+    await act(async () =>
+      view.render(
+        h(Provider, { value: client } as never, h(Suspense, { fallback: 'Loading' }, h(screens[name] as never))),
+      ),
+    );
     const rows = () => container.querySelectorAll('li').length;
     const more = () => container.querySelector('#more') as HTMLButtonElement;
     await until(() => expect(rows()).toBeGreaterThan(0));
@@ -302,17 +319,24 @@ describe('a feed\'s printed fixture, pasted', () => {
     expect(printed[name]).toContain(`=> ${SCREENS[name]}`);
   });
 
-  it('type-check as printed', () => {
-    writeFileSync(join(root, 'src', 'printed.ts'), [
-      "import { mockClient } from './graphql.testing';",
-      ...(Object.keys(SCREENS) as Screen[]).map((name) => `export const ${name} = ${printed[name]};`),
-      // The one error, so a tsc that checked nothing does not pass.
-      "export const wrong: number = 'not a number';",
-      '',
-    ].join('\n'));
-    const output = tscDiagnostics(root, ['-p', join(root, 'tsconfig.json')]);
-    const errors = output.split('\n').filter((line) => line.startsWith('src/'));
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toMatch(/^src\/printed\.ts\(\d+,14\): error TS2322/);
-  }, compileLimit(10));
+  it(
+    'type-check as printed',
+    () => {
+      writeFileSync(
+        join(root, 'src', 'printed.ts'),
+        [
+          "import { mockClient } from './graphql.testing';",
+          ...(Object.keys(SCREENS) as Screen[]).map((name) => `export const ${name} = ${printed[name]};`),
+          // The one error, so a tsc that checked nothing does not pass.
+          "export const wrong: number = 'not a number';",
+          '',
+        ].join('\n'),
+      );
+      const output = tscDiagnostics(root, ['-p', join(root, 'tsconfig.json')]);
+      const errors = output.split('\n').filter((line) => line.startsWith('src/'));
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatch(/^src\/printed\.ts\(\d+,14\): error TS2322/);
+    },
+    compileLimit(10),
+  );
 });

@@ -74,26 +74,38 @@ afterEach(() => {
 });
 
 describe('firstPart', () => {
-  it.each(['incremental', 'event-stream'] as const)('%s: lets go of a request after its last part without an unhandled AbortError', async (format) => {
-    process.on('unhandledRejection', listen);
-    const server = createDeferServer({ format });
-    const held = gate();
-    server.hold = () => held.promise;
-    const { fetch, end } = browserFetch(server);
-    const client = new Client({ url: 'http://localhost/graphql', exchanges: [fetchExchange], fetch, preferGetMethod: false });
-    const later: unknown[] = [];
-    const { promise } = firstPart(client.query(query, { id: 't1' }) as never, 'network-only', (result) => void later.push(result));
-    const first = await promise;
-    expect(first?.hasNext).toBe(true);
-    held.release();
-    // The last part: firstPart lets go of the request then.
-    while (later.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
-    expect(later).toHaveLength(1);
-    // Rejections are reported after the microtasks of the turn that made them.
-    for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
-    end.release();
-    for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(unhandled.map((reason) => (reason as Error).name)).toEqual([]);
-    expect(server.requests).toHaveLength(1);
-  });
+  it.each(['incremental', 'event-stream'] as const)(
+    '%s: lets go of a request after its last part without an unhandled AbortError',
+    async (format) => {
+      process.on('unhandledRejection', listen);
+      const server = createDeferServer({ format });
+      const held = gate();
+      server.hold = () => held.promise;
+      const { fetch, end } = browserFetch(server);
+      const client = new Client({
+        url: 'http://localhost/graphql',
+        exchanges: [fetchExchange],
+        fetch,
+        preferGetMethod: false,
+      });
+      const later: unknown[] = [];
+      const { promise } = firstPart(
+        client.query(query, { id: 't1' }) as never,
+        'network-only',
+        (result) => void later.push(result),
+      );
+      const first = await promise;
+      expect(first?.hasNext).toBe(true);
+      held.release();
+      // The last part: firstPart lets go of the request then.
+      while (later.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+      expect(later).toHaveLength(1);
+      // Rejections are reported after the microtasks of the turn that made them.
+      for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+      end.release();
+      for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled.map((reason) => (reason as Error).name)).toEqual([]);
+      expect(server.requests).toHaveLength(1);
+    },
+  );
 });

@@ -9,15 +9,21 @@ import type { Suite } from './suite.ts';
 export function actionsAndHooks(suite: Suite): void {
   const { compile, documents, failures, run } = suite;
 
-  it('follows a feed, a hook\'s own query and a context of either of two hooks (QA9, followed on main too)', () => {
+  it("follows a feed, a hook's own query and a context of either of two hooks (QA9, followed on main too)", () => {
     const docs = documents('qa9Proof.tsx');
-    for (const name of ['qa9Proof_useQaOpenPagesQuery', 'qa9Proof_useQaDonePagesQuery', 'qa9Proof_useQaFirstQuery', 'qa9Proof_useQaSecondQuery']) {
+    for (const name of [
+      'qa9Proof_useQaOpenPagesQuery',
+      'qa9Proof_useQaDonePagesQuery',
+      'qa9Proof_useQaFirstQuery',
+      'qa9Proof_useQaSecondQuery',
+    ]) {
       expect([name, /\btext\b/.test(docs[name] ?? '')]).toEqual([name, true]);
     }
-    for (const name of ['qa9Proof_EitherContextQuery', 'qa9Proof_EitherContextQuery2']) expect([name, /\bdone\b/.test(docs[name] ?? '')]).toEqual([name, true]);
+    for (const name of ['qa9Proof_EitherContextQuery', 'qa9Proof_EitherContextQuery2'])
+      expect([name, /\bdone\b/.test(docs[name] ?? '')]).toEqual([name, true]);
   });
 
-  it('sends a value every query computes that a function receiving data passes on as a child\'s argument, and checks it at the read', async () => {
+  it("sends a value every query computes that a function receiving data passes on as a child's argument, and checks it at the read", async () => {
     provide(undefined);
     const constant = await run('passedAmbient.ts', 'Const');
     expect(constant.value).toEqual(['avatar-40', 'avatar-40']);
@@ -41,7 +47,9 @@ export function actionsAndHooks(suite: Suite): void {
     const providedBy = (operation: { name: string; id: string; document: string }) => {
       const result = executeSync({ schema, document: parse(operation.document), rootValue: rootValue() });
       expect(result.errors).toBeUndefined();
-      const data = guardData(JSON.parse(JSON.stringify(result.data)), { kind: 'query', ...operation }) as { viewer: unknown };
+      const data = guardData(JSON.parse(JSON.stringify(result.data)), { kind: 'query', ...operation }) as {
+        viewer: unknown;
+      };
       return { viewer: data.viewer, signOut: () => {} };
     };
     try {
@@ -50,7 +58,9 @@ export function actionsAndHooks(suite: Suite): void {
       expect((await run('contextReaders.ts', 'Avatar')).value).toBe('avatar-40');
       expect((await run('contextReaders.ts', 'Written')).value).toEqual([]);
       // A provider the compiler cannot see, with data of a query that selected nothing for the readers: the guard catches the read.
-      provide(providedBy({ name: 'Elsewhere', id: 'elsewhere', document: 'query Elsewhere { viewer { __typename id } }' }));
+      provide(
+        providedBy({ name: 'Elsewhere', id: 'elsewhere', document: 'query Elsewhere { viewer { __typename id } }' }),
+      );
       await expect(run('contextReaders.ts', 'Name')).rejects.toThrow(/name/);
     } finally {
       provide(undefined);
@@ -61,12 +71,18 @@ export function actionsAndHooks(suite: Suite): void {
     // Without `done` selected the guard throws at the read; in production the mutation would be sent with id "".
     for (const form of ['Indexed', 'Later', 'InObject', 'Alone', 'Tuple', 'Whole', 'HandedOn']) {
       const { value, sent } = await run('actions.ts', form);
-      expect([form, value, sent.at(-1)]).toEqual([form, true, { operation: expect.stringMatching(/deleteTodoMutation$/), variables: { id: '2' } }]);
+      expect([form, value, sent.at(-1)]).toEqual([
+        form,
+        true,
+        { operation: expect.stringMatching(/deleteTodoMutation$/), variables: { id: '2' } },
+      ]);
     }
     // Two components naming their action the same own a fragment each, named after the component.
     expect((await run('actions.ts', 'Renamed')).value).toBeNull();
     expect((await run('actions.ts', 'RenamedToo')).value).toBeNull();
-    const fragments = compile('actions.ts').operations.flatMap((operation) => operation.fragments.map((fragment) => fragment.name));
+    const fragments = compile('actions.ts').operations.flatMap((operation) =>
+      operation.fragments.map((fragment) => fragment.name),
+    );
     expect(fragments).toContain('soundness_actions_Renamed_rename_todo');
     expect(fragments).toContain('soundness_actions_RenamedToo_rename_todo');
   });
@@ -92,30 +108,48 @@ export function actionsAndHooks(suite: Suite): void {
     expect((await run('hookBranches.ts', 'EarlyEmpty', false)).value).toEqual([]);
   });
 
-  it("selects what an action reads where a reader of a context its provider puts run in calls it: one action, an object of several, another module", () => {
+  it('selects what an action reads where a reader of a context its provider puts run in calls it: one action, an object of several, another module', () => {
     // (A provider is JSX, which the runner does not run: each reader's query is checked to select what its action reads.)
     expect(compile('contextActionsProvider.tsx').diagnostics).toEqual([]);
     const selected = Object.entries(documents('contextActions.tsx'))
       .filter(([name]) => name.endsWith('Query'))
-      .map(([name, document]) => [name, ['done', 'text'].filter((field) => new RegExp(`\\b${field}\\b`).test(document))]);
+      .map(([name, document]) => [
+        name,
+        ['done', 'text'].filter((field) => new RegExp(`\\b${field}\\b`).test(document)),
+      ]);
     expect(selected).toEqual([
-      ['contextActions_LocalReaderQuery', ['done']], ['contextActions_OtherModuleQuery', ['done']], ['contextActions_DestructuredQuery', ['text']],
-      ['contextActions_ThroughConstQuery', ['done']], ['contextActions_OnTheReadQuery', ['text']],
+      ['contextActions_LocalReaderQuery', ['done']],
+      ['contextActions_OtherModuleQuery', ['done']],
+      ['contextActions_DestructuredQuery', ['text']],
+      ['contextActions_ThroughConstQuery', ['done']],
+      ['contextActions_OnTheReadQuery', ['text']],
     ]);
   });
 
-  it('selects what the readers of a context typed with some of a schema type\'s fields read, an object field among them', () => {
+  it("selects what the readers of a context typed with some of a schema type's fields read, an object field among them", () => {
     // Was `author { name }` alone for each: the value was taken as an object of the app's, `text` a member holding no data.
-    const selected = Object.entries(documents('contextPicked.tsx'))
-      .map(([name, document]) => [name.replace(/^contextPicked_|Query$/g, ''), /\btext\b/.test(document), /\bauthor\b/.test(document) && /\bname\b/.test(document)]);
-    expect(selected).toEqual(['ProvidesPicked', 'ProvidesOmitted', 'ProvidesPartlyPicked', 'ProvidesReadonlyPicked', 'ProvidesExtended', 'ProvidesHolder']
-      .map((name) => [name, true, true]));
+    const selected = Object.entries(documents('contextPicked.tsx')).map(([name, document]) => [
+      name.replace(/^contextPicked_|Query$/g, ''),
+      /\btext\b/.test(document),
+      /\bauthor\b/.test(document) && /\bname\b/.test(document),
+    ]);
+    expect(selected).toEqual(
+      [
+        'ProvidesPicked',
+        'ProvidesOmitted',
+        'ProvidesPartlyPicked',
+        'ProvidesReadonlyPicked',
+        'ProvidesExtended',
+        'ProvidesHolder',
+      ].map((name) => [name, true, true]),
+    );
   });
 
   it('knows hooks under other names, and fetches what is read from an earlier render unconditionally', () => {
     const { diagnostics, operations } = compile('renders.ts');
     expect(failures(diagnostics)).toEqual([]);
-    const document = (name: string) => operations.find((operation) => operation.name === `renders_${name}Query`)!.document;
+    const document = (name: string) =>
+      operations.find((operation) => operation.name === `renders_${name}Query`)!.document;
     // State given the query's data in its component: followed, and fetched whatever the condition of the read.
     expect(document('AliasedState')).toMatch(/\btext\b(?! @include)/);
     expect(document('Memoized')).toMatch(/\btext\b(?! @include)/);
@@ -126,7 +160,8 @@ export function actionsAndHooks(suite: Suite): void {
   it('knows hooks through namespaces, re-exports under other names and literal keys', () => {
     const { diagnostics, operations } = compile('rendersNamespace.ts');
     expect(failures(diagnostics)).toEqual([]);
-    const document = (name: string) => operations.find((operation) => operation.name === `rendersNamespace_${name}Query`)!.document;
+    const document = (name: string) =>
+      operations.find((operation) => operation.name === `rendersNamespace_${name}Query`)!.document;
     expect(document('NamespaceState')).toMatch(/\btext\b(?! @include)/);
     expect(document('NamespaceDeferred')).toMatch(/\btext\b(?! @include)/);
     expect(document('BracketDeferred')).toMatch(/\btext\b(?! @include)/);

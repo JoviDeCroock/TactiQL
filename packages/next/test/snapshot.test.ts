@@ -31,12 +31,19 @@ function project(name: string): string {
   return root;
 }
 
-const snapshot = (root: string) => (existsSync(join(root, SNAPSHOT)) ? readFileSync(join(root, SNAPSHOT), 'utf8') : undefined);
+const snapshot = (root: string) =>
+  existsSync(join(root, SNAPSHOT)) ? readFileSync(join(root, SNAPSHOT), 'utf8') : undefined;
 
 /** Turbopack compiles every module of the project with the loader, in `mode`. */
-async function turbopack(root: string, mode: 'development' | 'production', options: Partial<LoaderOptions> = {}): Promise<void> {
+async function turbopack(
+  root: string,
+  mode: 'development' | 'production',
+  options: Partial<LoaderOptions> = {},
+): Promise<void> {
   const loaderOptions: LoaderOptions = { root, config, ...options };
-  for (const file of readdirSync(join(root, 'src')).filter((name) => name.endsWith('.ts') && !name.includes('.spec.'))) {
+  for (const file of readdirSync(join(root, 'src')).filter(
+    (name) => name.endsWith('.ts') && !name.includes('.spec.'),
+  )) {
     const resourcePath = join(root, 'src', file);
     await new Promise<void>((resolve, reject) => {
       tactiqlLoader.call(
@@ -71,7 +78,11 @@ describe('the operations snapshot with Next.js', { timeout: compileLimit(4) }, (
   it('next dev (Turbopack) keeps it current once its compiles settle', async () => {
     const root = project('dev');
     await turbopack(root, 'development');
-    await lookUntil(() => snapshot(root), (written) => written !== undefined, { timeout: 30_000, every: 100 });
+    await lookUntil(
+      () => snapshot(root),
+      (written) => written !== undefined,
+      { timeout: 30_000, every: 100 },
+    );
     expect(snapshot(root)).toContain('# queries_viewerQuery · query');
   });
 

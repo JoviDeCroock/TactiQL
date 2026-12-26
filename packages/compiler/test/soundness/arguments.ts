@@ -27,53 +27,67 @@ export function callArguments(suite: Suite): void {
       groups.set(group, [...(groups.get(group) ?? []), cell]);
     }
 
-    it.each([...groups.keys()])('compiles every value passed to a %s child to a document that reads what is asked, or names what to change', async (group) => {
-      const path = file('matrixCell.ts');
-      const problems: string[] = [];
-      const advice = /\b(Pass|pass|Use|use|Read|read|Compute|compute|Change|Move|Make|Give|give|Declare|Call|Write|Narrow|Provide|render)\b/;
-      for (const cell of groups.get(group)!) {
-        for (const [mode, each] of [['inline', inline], ['native', native]] as const) {
-          let result;
-          try {
-            result = runnable(each.transform(path, cell.code, { verify: true })!);
-          } catch (error) {
-            problems.push(`${cell.id} (${mode}): the compiler throws ${(error as Error).message}`);
-            continue;
-          }
-          const errors = failures(result.diagnostics);
-          for (const error of errors) {
-            if (error.code === 'TACTIQL2003') problems.push(`${cell.id} (${mode}): TACTIQL2003 ${error.message}`);
-            else if (!advice.test(error.message)) problems.push(`${cell.id} (${mode}): ${error.code} says nothing to change: ${error.message}`);
-          }
-          if (cell.error) {
-            if (!errors.length) problems.push(`${cell.id} (${mode}): compiles, but no query can compute the value passed`);
-            continue;
-          }
-          if (errors.length) {
-            problems.push(`${cell.id} (${mode}): ${errors.map((error) => `${error.code} ${error.message}`).join(' | ')}`);
-            continue;
-          }
-          // Native fragment arguments are checked by parsing; the executor runs the inline documents.
-          if (mode === 'native' || cell.compileOnly) {
-            for (const operation of result.operations) {
-              try {
-                parse(operation.document, { experimentalFragmentArguments: true });
-              } catch (error) {
-                problems.push(`${cell.id} (native): the document does not parse: ${(error as Error).message}`);
-              }
+    it.each([...groups.keys()])(
+      'compiles every value passed to a %s child to a document that reads what is asked, or names what to change',
+      async (group) => {
+        const path = file('matrixCell.ts');
+        const problems: string[] = [];
+        const advice =
+          /\b(Pass|pass|Use|use|Read|read|Compute|compute|Change|Move|Make|Give|give|Declare|Call|Write|Narrow|Provide|render)\b/;
+        for (const cell of groups.get(group)!) {
+          for (const [mode, each] of [
+            ['inline', inline],
+            ['native', native],
+          ] as const) {
+            let result;
+            try {
+              result = runnable(each.transform(path, cell.code, { verify: true })!);
+            } catch (error) {
+              problems.push(`${cell.id} (${mode}): the compiler throws ${(error as Error).message}`);
+              continue;
             }
-            continue;
-          }
-          try {
-            const { value } = await runCode(result.code!, 'Run', ...ARGS);
-            if (JSON.stringify(value) !== JSON.stringify(cell.expected)) problems.push(`${cell.id}: reads ${JSON.stringify(value)}, the source ${JSON.stringify(cell.expected)}`);
-          } catch (error) {
-            problems.push(`${cell.id}: throws when run: ${(error as Error).message}`);
+            const errors = failures(result.diagnostics);
+            for (const error of errors) {
+              if (error.code === 'TACTIQL2003') problems.push(`${cell.id} (${mode}): TACTIQL2003 ${error.message}`);
+              else if (!advice.test(error.message))
+                problems.push(`${cell.id} (${mode}): ${error.code} says nothing to change: ${error.message}`);
+            }
+            if (cell.error) {
+              if (!errors.length)
+                problems.push(`${cell.id} (${mode}): compiles, but no query can compute the value passed`);
+              continue;
+            }
+            if (errors.length) {
+              problems.push(
+                `${cell.id} (${mode}): ${errors.map((error) => `${error.code} ${error.message}`).join(' | ')}`,
+              );
+              continue;
+            }
+            // Native fragment arguments are checked by parsing; the executor runs the inline documents.
+            if (mode === 'native' || cell.compileOnly) {
+              for (const operation of result.operations) {
+                try {
+                  parse(operation.document, { experimentalFragmentArguments: true });
+                } catch (error) {
+                  problems.push(`${cell.id} (native): the document does not parse: ${(error as Error).message}`);
+                }
+              }
+              continue;
+            }
+            try {
+              const { value } = await runCode(result.code!, 'Run', ...ARGS);
+              if (JSON.stringify(value) !== JSON.stringify(cell.expected))
+                problems.push(
+                  `${cell.id}: reads ${JSON.stringify(value)}, the source ${JSON.stringify(cell.expected)}`,
+                );
+            } catch (error) {
+              problems.push(`${cell.id}: throws when run: ${(error as Error).message}`);
+            }
           }
         }
-      }
-      expect(problems).toEqual([]);
-    });
+        expect(problems).toEqual([]);
+      },
+    );
   });
 
   it('reads a list a hook or helper keeps in a const from a method that takes a function, and returns', async () => {
@@ -96,10 +110,19 @@ export function callArguments(suite: Suite): void {
       NullishSpread: (p) => ({ limit: 2, ...(p.paging ?? {}) }),
       LaterWins: (p) => ({ ...p.paging, limit: 1, ...(p.big && { limit: 2 }) }),
     };
-    const todos = ({ limit, offset }: Args) => ['1', '2', '3'].slice(offset ?? 0, limit == null ? undefined : (offset ?? 0) + limit);
+    const todos = ({ limit, offset }: Args) =>
+      ['1', '2', '3'].slice(offset ?? 0, limit == null ? undefined : (offset ?? 0) + limit);
     const inputs: P[] = [
-      {}, { big: true }, { big: false }, { paging: { limit: 2 } }, { paging: { limit: 2, offset: 1 } }, { more: { limit: 1 } }, { more: { offset: 2 } },
-      { paging: { limit: 2 }, more: { limit: undefined } }, { paging: { offset: 1 }, more: { offset: null } }, { big: true, paging: { limit: null } },
+      {},
+      { big: true },
+      { big: false },
+      { paging: { limit: 2 } },
+      { paging: { limit: 2, offset: 1 } },
+      { more: { limit: 1 } },
+      { more: { offset: 2 } },
+      { paging: { limit: 2 }, more: { limit: undefined } },
+      { paging: { offset: 1 }, more: { offset: null } },
+      { big: true, paging: { limit: null } },
     ];
     for (const [form, build] of Object.entries(forms)) {
       for (const p of inputs) {
@@ -108,7 +131,8 @@ export function callArguments(suite: Suite): void {
         expect([form, p, value]).toEqual([form, p, todos(args)]);
         // Each variable sent is the object's value (as urql sends them: undefined left out, `null` sent); a literal is in the document.
         const json = JSON.parse(JSON.stringify(args)) as Record<string, unknown>;
-        for (const [name, sentValue] of Object.entries(sent[0]!.variables ?? {})) expect([form, p, name, sentValue]).toEqual([form, p, name, json[name]]);
+        for (const [name, sentValue] of Object.entries(sent[0]!.variables ?? {}))
+          expect([form, p, name, sentValue]).toEqual([form, p, name, json[name]]);
       }
     }
     // A fragment's arguments are what its callers pass: the message shows the expression, which compiles and computes the same.
@@ -119,13 +143,22 @@ export function callArguments(suite: Suite): void {
     expect(compile('spreadFormAdvised.ts').diagnostics).toEqual([]);
     for (const more of [undefined, {}, { first: 3 }, { first: undefined }, { first: null }]) {
       const first = { first: 1, ...more }.first;
-      expect([more, (await run('spreadFormAdvised.ts', 'Fragment', { more })).value]).toEqual([more, [Array.from({ length: first ?? 2 }, (_, index) => `c${index}`)]]);
+      expect([more, (await run('spreadFormAdvised.ts', 'Fragment', { more })).value]).toEqual([
+        more,
+        [Array.from({ length: first ?? 2 }, (_, index) => `c${index}`)],
+      ]);
     }
   });
 
   it('passes module values read through a namespace import, a static of a class or a default export as fragment arguments, and reads them in a fragment', async () => {
     expect(errors('moduleValueArgs.ts')).toEqual([]);
-    for (const [fn, size] of [['Named', 32], ['Namespace', 32], ['Fixed', 24], ['Static', 48], ['DefaultExport', 99]] as const) {
+    for (const [fn, size] of [
+      ['Named', 32],
+      ['Namespace', 32],
+      ['Fixed', 24],
+      ['Static', 48],
+      ['DefaultExport', 99],
+    ] as const) {
       expect([fn, (await run('moduleValueArgs.ts', fn)).value]).toEqual([fn, [`avatar-${size}`]]);
     }
     // Read in the fragment: the query computes them where it starts, from the module that holds them.
@@ -149,12 +182,19 @@ export function callArguments(suite: Suite): void {
 
   it('takes an arguments object in a function given data that each query computes: a module-level const of one, a spread of it, or one of two literals chosen by a parameter', async () => {
     expect(errors('argumentObjectsHeld.ts')).toEqual([]);
-    for (const [fn, size, variables] of [['ConstObject', 16, {}], ['PlainObject', 20, { PLAIN: 20 }], ['ImportedObject', 32, { AVATAR: 32 }],
-      ['SpreadObject', 20, { PLAIN: 20 }]] as const) {
+    for (const [fn, size, variables] of [
+      ['ConstObject', 16, {}],
+      ['PlainObject', 20, { PLAIN: 20 }],
+      ['ImportedObject', 32, { AVATAR: 32 }],
+      ['SpreadObject', 20, { PLAIN: 20 }],
+    ] as const) {
       const ran = await run('argumentObjectsHeld.ts', fn);
       expect([fn, ran.value, ran.sent[0]!.variables]).toEqual([fn, [`avatar-${size}`], variables]);
     }
-    for (const [big, size] of [[true, 96], [false, 32]] as const) {
+    for (const [big, size] of [
+      [true, 96],
+      [false, 32],
+    ] as const) {
       const ran = await run('argumentObjectsHeld.ts', 'EitherObject', big);
       expect([ran.value, ran.sent[0]!.variables]).toEqual([[`avatar-${size}`], { size }]);
     }
@@ -164,7 +204,12 @@ export function callArguments(suite: Suite): void {
 
   it('names the prop that carries a field argument where props are handed on whole, and what to pass by name', () => {
     const reported = compile('wholePropsErrors.tsx').diagnostics;
-    expect(reported.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message.replace(/, so that value .* by name, /, ' ... ')}`)).toEqual([
+    expect(
+      reported.map(
+        (d) =>
+          `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message.replace(/, so that value .* by name, /, ' ... ')}`,
+      ),
+    ).toEqual([
       '9:25 TACTIQL1012[pass-by-name] <WholeFace> reads a field with "look.size", from its prop "look" ... "look" among them: look={look}.',
       '15:26 TACTIQL1012[pass-by-name] <WholeSized> reads a field with its prop "size" ... "size" among them: size={size}.',
     ]);
@@ -173,13 +218,20 @@ export function callArguments(suite: Suite): void {
   it('says why an arguments object in a function given data is not one each query computes, and to write one call per value of a loop', () => {
     const reported = compile('argumentObjectsHeldErrors.ts').diagnostics;
     expect(reported.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
-      '9:22 TACTIQL1005[take-as-prop]', '13:3 TACTIQL1004[compute-final-value]', '18:28 TACTIQL1005[compute-in-parent]', '21:30 TACTIQL1005[compute-in-parent]',
-      '25:44 TACTIQL1005[one-call-per-value]', '29:58 TACTIQL1005[one-call-per-value]', '40:47 TACTIQL1004[one-call-per-value]',
+      '9:22 TACTIQL1005[take-as-prop]',
+      '13:3 TACTIQL1004[compute-final-value]',
+      '18:28 TACTIQL1005[compute-in-parent]',
+      '21:30 TACTIQL1005[compute-in-parent]',
+      '25:44 TACTIQL1005[one-call-per-value]',
+      '29:58 TACTIQL1005[one-call-per-value]',
+      '40:47 TACTIQL1004[one-call-per-value]',
     ]);
     const why = reported.map((d) => d.message);
     expect(why[2]).toContain('with "LARGE", a value every query computes for itself');
-    expect(why[4]).toBe('"size" is each item of "SIZES" in turn, and a query asks for a field once for each argument value it knows when it starts, ' +
-      'not once for each pass of a loop. Write one call for each value: avatar({ size: 24 }) and avatar({ size: 48 }).');
+    expect(why[4]).toBe(
+      '"size" is each item of "SIZES" in turn, and a query asks for a field once for each argument value it knows when it starts, ' +
+        'not once for each pass of a loop. Write one call for each value: avatar({ size: 24 }) and avatar({ size: 48 }).',
+    );
     expect(why[5]).toContain('"size" is each item of "sizes" in turn');
     expect(why[6]).toBe(why[4]);
   });
@@ -189,19 +241,28 @@ export function callArguments(suite: Suite): void {
     // defineQuery(): in its body, and as an argument's default.
     const defined = await run('moduleValuesDefined.ts', 'Defined');
     expect(defined.value).toEqual([['avatar-32'], ['avatar-48'], ['avatar-99'], ['avatar-48']]);
-    expect(defined.sent.map((each) => each.variables)).toEqual([{ size: 32 }, { size: 48 }, { size: 99 }, { size: 48 }]);
+    expect(defined.sent.map((each) => each.variables)).toEqual([
+      { size: 32 },
+      { size: 48 },
+      { size: 99 },
+      { size: 48 },
+    ]);
     const { call, sent } = adhoc('moduleValuesDefined.ts');
     expect(await call('adhoc')).toEqual([['avatar-32', 'avatar-48', 'avatar-99']]);
     expect(sent).toEqual([{ size: 32, size_2: 48, size_3: 99 }]);
     // A feed: its page's argument and what is read of its pages.
     const feed = await run('moduleValuesDefined.ts', 'Feed');
-    expect(feed.value).toEqual([['todo 1', 'avatar-32', 'avatar-99'], ['todo 2', 'avatar-32', 'avatar-99']]);
+    expect(feed.value).toEqual([
+      ['todo 1', 'avatar-32', 'avatar-99'],
+      ['todo 2', 'avatar-32', 'avatar-99'],
+    ]);
     expect(feed.sent[0]!.variables).toEqual({ first: 2, after: null, size: 32, size_2: 99 });
   });
 
   it("computes the language's conversions of primitives where the query starts: in an argument, a guard, a definition, a page function and a fragment argument", async () => {
     expect(errors('pureConversions.ts')).toEqual([]);
-    const sent = async (fn: string, ...args: unknown[]) => (await run('pureConversions.ts', fn, ...args)).sent.map((each) => each.variables);
+    const sent = async (fn: string, ...args: unknown[]) =>
+      (await run('pureConversions.ts', fn, ...args)).sent.map((each) => each.variables);
     expect(await sent('PureNumber', '2')).toEqual([{ limit: 2 }]);
     expect(await sent('PureParsed', '2px', '1e0')).toEqual([{ limit: 2, offset: 1 }]);
     expect(await sent('PureMath', 2.7, 0)).toEqual([{ limit: 1 }]);
@@ -224,32 +285,62 @@ export function callArguments(suite: Suite): void {
     expect([literal.value, literal.sent[0]!.variables]).toEqual([[['avatar-16', 2]], {}]);
     const passed = await run('pureConversions.ts', 'PureFragmentPassed', '4', ' abc ');
     expect([passed.value, passed.sent[0]!.variables]).toEqual([[['avatar-8', 3]], { first: 3, size: 8 }]);
-    expect(compile('pureConversions.ts').code).toContain('{ first: ((label).trim()).length, size: globalThis.Math.max(globalThis.Number(size), 8) }');
+    expect(compile('pureConversions.ts').code).toContain(
+      '{ first: ((label).trim()).length, size: globalThis.Math.max(globalThis.Number(size), 8) }',
+    );
   });
 
   it("refuses a call in an argument that is not one of the language's conversions of primitives, and says why", () => {
     expect(errors('pureConversionsErrors.ts')).toEqual([
-      '7:38 TACTIQL1004', '12:38 TACTIQL1004', '18:38 TACTIQL1004', '23:38 TACTIQL1004', '29:38 TACTIQL1004', '36:27 TACTIQL1004', '43:27 TACTIQL1015',
-      '48:37 TACTIQL1005', '58:89 TACTIQL1092', '69:38 TACTIQL1004',
+      '7:38 TACTIQL1004',
+      '12:38 TACTIQL1004',
+      '18:38 TACTIQL1004',
+      '23:38 TACTIQL1004',
+      '29:38 TACTIQL1004',
+      '36:27 TACTIQL1004',
+      '43:27 TACTIQL1015',
+      '48:37 TACTIQL1005',
+      '58:89 TACTIQL1092',
+      '69:38 TACTIQL1004',
     ]);
     const messages = failures(compile('pureConversionsErrors.ts').diagnostics).map((diagnostic) => diagnostic.message);
-    expect(messages[0]).toContain('but it calls Number(): "box" is not a string, number or boolean by its declared type, and converting anything else may run code of its own');
-    expect(messages[1]).toContain('but it calls Math.random(): Math.random() gives another value each time it is called.');
-    expect(messages[2]).toContain('but it calls parseFloat(): "parseFloat" is a name this module declares, not the language\'s parseFloat().');
-    expect(messages[3]).toContain('"text" may be an object by its declared type (string | { trim(): string; }), whose trim() is code of its own.');
-    expect(messages[4]).toContain('but it calls params.get(). Of calls, only the language\'s conversions of strings, numbers and booleans are computed where the query starts');
+    expect(messages[0]).toContain(
+      'but it calls Number(): "box" is not a string, number or boolean by its declared type, and converting anything else may run code of its own',
+    );
+    expect(messages[1]).toContain(
+      'but it calls Math.random(): Math.random() gives another value each time it is called.',
+    );
+    expect(messages[2]).toContain(
+      'but it calls parseFloat(): "parseFloat" is a name this module declares, not the language\'s parseFloat().',
+    );
+    expect(messages[3]).toContain(
+      '"text" may be an object by its declared type (string | { trim(): string; }), whose trim() is code of its own.',
+    );
+    expect(messages[4]).toContain(
+      "but it calls params.get(). Of calls, only the language's conversions of strings, numbers and booleans are computed where the query starts",
+    );
     // Not the conversion: what it converts is declared after the query starts.
     expect(messages[5]).toContain('but "late" is declared after the query starts (line 35)');
-    expect(messages[9]).toContain('but it calls String(): "result" is not a string, number or boolean by its declared type');
-    expect(messages[7]).toContain('from the prop "size" of impureAvatarOf with the call size.toFixed() (it may throw on what it is given), which the query cannot compute');
+    expect(messages[9]).toContain(
+      'but it calls String(): "result" is not a string, number or boolean by its declared type',
+    );
+    expect(messages[7]).toContain(
+      'from the prop "size" of impureAvatarOf with the call size.toFixed() (it may throw on what it is given), which the query cannot compute',
+    );
     // What the conversion converts is named, not the conversion.
     expect(messages[8]).toContain('and "impureOutside" is neither.');
   });
 
   it('says to export the class whose static a fragment reads where a query of another module cannot import it, and the exported class runs', async () => {
     const hidden = failures(compile('moduleClassHiddenQuery.ts').diagnostics);
-    expect(hidden.map((diagnostic) => `${basename(diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['moduleClassHidden.ts:9:30 TACTIQL1135']);
-    expect(hidden[0]!.message).toContain('which imports "Sizes" from moduleClassHidden.ts for it, but that module does not export it. Export the class: export class Sizes { ... }');
+    expect(
+      hidden.map(
+        (diagnostic) => `${basename(diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`,
+      ),
+    ).toEqual(['moduleClassHidden.ts:9:30 TACTIQL1135']);
+    expect(hidden[0]!.message).toContain(
+      'which imports "Sizes" from moduleClassHidden.ts for it, but that module does not export it. Export the class: export class Sizes { ... }',
+    );
     const shown = await runLinked('moduleClassShownQuery.ts', ['moduleClassShown.ts'], 'Shown');
     expect([shown.value, shown.sent[0]!.variables]).toEqual([['avatar-40'], { avatar: 40 }]);
   });
@@ -263,9 +354,13 @@ export function callArguments(suite: Suite): void {
     expect((await run('argumentObjects.ts', 'PropOfProps', { paging: { limit: 1, offset: 1 } })).sent).toEqual([
       { operation: 'soundness_argumentObjects_PropOfPropsQuery', variables: { limit: 1, offset: 1, paging: true } },
     ]);
-    const variables = compile('argumentObjects.ts').operations.find((operation) => operation.name === 'soundness_argumentObjects_ConditionalQuery')!.variables;
+    const variables = compile('argumentObjects.ts').operations.find(
+      (operation) => operation.name === 'soundness_argumentObjects_ConditionalQuery',
+    )!.variables;
     expect(variables.map((variable) => `${variable.name} = ${variable.expr}`)).toEqual([
-      'limit = paging ? paging.limit : undefined', 'offset = paging ? paging.offset : undefined', 'paging = !!(paging)',
+      'limit = paging ? paging.limit : undefined',
+      'offset = paging ? paging.offset : undefined',
+      'paging = !!(paging)',
     ]);
   });
 
@@ -297,8 +392,15 @@ export function callArguments(suite: Suite): void {
     expect(await ids('AssignedLet', true)).toEqual(['1', '2', '3']);
     expect(await ids('AssignedLet', false)).toEqual(['1']);
     // What cannot be computed where the query starts names the part, and what the message says to write compiles.
-    expect(errors('argumentFormErrors.ts')).toEqual(['11:23 TACTIQL1003', '17:23 TACTIQL1003', '23:24 TACTIQL1003', '31:18 TACTIQL1004']);
-    const [call, wide, either, after] = compile('argumentFormErrors.ts').diagnostics.map((diagnostic) => diagnostic.message);
+    expect(errors('argumentFormErrors.ts')).toEqual([
+      '11:23 TACTIQL1003',
+      '17:23 TACTIQL1003',
+      '23:24 TACTIQL1003',
+      '31:18 TACTIQL1004',
+    ]);
+    const [call, wide, either, after] = compile('argumentFormErrors.ts').diagnostics.map(
+      (diagnostic) => diagnostic.message,
+    );
     expect(call).toContain('(const args = make(paging);) and pass it: q.todos({ ...args, offset: 1 })');
     expect(wide).toContain('"settings" is Settings. Write them out: q.todos({ limit: settings.limit, offset: 1 })');
     expect(either).toContain('(in "big ? make(paging) : SMALL")');

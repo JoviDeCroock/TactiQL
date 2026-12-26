@@ -43,11 +43,15 @@ afterAll(closeJsxParser);
 
 // Every fixture is code an app could compile, the suggested fixes (the *Advised and *Advice modules) among them: a type
 // error would have the analysis answer for code no app has. One checker, once: the outcome is tsc's, not the analysis'.
-it('type checks every fixture, the suggested fixes among them, against the generated module', { timeout: compileLimit(3) }, () => {
-  writeSchemaModule(resolveConfig({ root: own, schema: 'schema.graphql' }));
-  const tsc = join(import.meta.dirname, '../../../node_modules/typescript/bin/tsc');
-  execFileSync(process.execPath, [tsc, '-p', join(own, 'tsconfig.json')], { stdio: 'inherit' });
-});
+it(
+  'type checks every fixture, the suggested fixes among them, against the generated module',
+  { timeout: compileLimit(3) },
+  () => {
+    writeSchemaModule(resolveConfig({ root: own, schema: 'schema.graphql' }));
+    const tsc = join(import.meta.dirname, '../../../node_modules/typescript/bin/tsc');
+    execFileSync(process.execPath, [tsc, '-p', join(own, 'tsconfig.json')], { stdio: 'inherit' });
+  },
+);
 
 describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) => {
   const suite = createSuite(backend);

@@ -19,15 +19,18 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 function withDump(name: string): string {
   const root = join(scratch, name);
   cpSync(fixture, root, { recursive: true });
-  writeFileSync(join(root, 'src', 'dump.tsx'), [
-    "import { startQuery } from './graphql';",
-    '',
-    'export function Dump() {',
-    '  const query = startQuery();',
-    '  return <pre>{JSON.stringify(query.viewer)}</pre>;',
-    '}',
-    '',
-  ].join('\n'));
+  writeFileSync(
+    join(root, 'src', 'dump.tsx'),
+    [
+      "import { startQuery } from './graphql';",
+      '',
+      'export function Dump() {',
+      '  const query = startQuery();',
+      '  return <pre>{JSON.stringify(query.viewer)}</pre>;',
+      '}',
+      '',
+    ].join('\n'),
+  );
   return root;
 }
 
@@ -37,8 +40,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what the app fetches of the 
   let compiler: Compiler;
   let dumped: Compiler;
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root: fixture, schema: 'schema.graphql', keys: { User: ['login'] }, backend }));
-    dumped = await Compiler.create(resolveConfig({ root: withDump(backend), schema: 'schema.graphql', keys: { User: ['login'] }, backend }));
+    compiler = await Compiler.create(
+      resolveConfig({ root: fixture, schema: 'schema.graphql', keys: { User: ['login'] }, backend }),
+    );
+    dumped = await Compiler.create(
+      resolveConfig({ root: withDump(backend), schema: 'schema.graphql', keys: { User: ['login'] }, backend }),
+    );
   }, compileLimit(2));
   afterAll(() => {
     compiler?.close();
@@ -49,8 +56,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what the app fetches of the 
     const usage = schemaUsage(compiler);
     // Note is fetched where `items` selects Item's fields: an interface's types are covered too.
     expect(usage.types).toEqual(['Item', 'Note', 'Query', 'Todo', 'User']);
-    const fetched = usage.fetched.map(({ type, field, reads, modules, operations, key, deprecated }) =>
-      `${type}.${field} ${reads}/${modules} ${operations.join()}${key ? ' key' : ''}${deprecated !== undefined ? ` deprecated: ${deprecated}` : ''}`);
+    const fetched = usage.fetched.map(
+      ({ type, field, reads, modules, operations, key, deprecated }) =>
+        `${type}.${field} ${reads}/${modules} ${operations.join()}${key ? ' key' : ''}${deprecated !== undefined ? ` deprecated: ${deprecated}` : ''}`,
+    );
     expect(fetched).toEqual([
       // A read on the interface counts for each type that implements it, and theirs for it.
       'Item.id 3/1 reads_PageQuery',
@@ -71,8 +80,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what the app fetches of the 
       'User.login 0/0 reads_PageQuery key deprecated: No longer supported',
       'User.name 1/1 reads_PageQuery',
     ]);
-    expect(usage.unused).toEqual([{ type: 'Todo', field: 'author' }, { type: 'User', field: 'id' }]);
-    expect(usage.deprecated.map(({ type, field, reads, key }) => `${type}.${field}: ${reads.map((read) => `${read.line}:${read.column} ${read.text}`).join(', ')}${key ? ' (key)' : ''}`)).toEqual([
+    expect(usage.unused).toEqual([
+      { type: 'Todo', field: 'author' },
+      { type: 'User', field: 'id' },
+    ]);
+    expect(
+      usage.deprecated.map(
+        ({ type, field, reads, key }) =>
+          `${type}.${field}: ${reads.map((read) => `${read.line}:${read.column} ${read.text}`).join(', ')}${key ? ' (key)' : ''}`,
+      ),
+    ).toEqual([
       'Todo.done: 7:59 todo.done',
       // The read through the interface, where TACTIQL1372 warns too.
       'Todo.label: 7:34 todo.label, 20:22 item.label',
@@ -84,18 +101,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what the app fetches of the 
     // Narrowed to types; one the schema does not have names the nearest.
     expect(schemaUsage(compiler, ['User']).fetched.map((entry) => entry.field)).toEqual(['login', 'name']);
     expect(() => schemaUsage(compiler, ['Usr'])).toThrow(UnknownType);
-    expect(() => schemaUsage(compiler, ['Usr'])).toThrow('The schema has no object type or interface "Usr". Did you mean "User"?');
+    expect(() => schemaUsage(compiler, ['Usr'])).toThrow(
+      'The schema has no object type or interface "Usr". Did you mean "User"?',
+    );
   });
 
   it('says where data goes that the compiler cannot follow, and which unused fields it may read', () => {
     const usage = schemaUsage(dumped);
-    expect(usage.notKnown).toEqual([expect.objectContaining({
-      file: join(scratch, backend, 'src', 'dump.tsx'),
-      line: 5,
-      code: 'TACTIQL1351',
-      types: ['User'],
-    })]);
+    expect(usage.notKnown).toEqual([
+      expect.objectContaining({
+        file: join(scratch, backend, 'src', 'dump.tsx'),
+        line: 5,
+        code: 'TACTIQL1351',
+        types: ['User'],
+      }),
+    ]);
     // User.id may be read by JSON.stringify: not known to be unused. Todo.author is none of its types.
-    expect(usage.unused).toEqual([{ type: 'Todo', field: 'author' }, { type: 'User', field: 'id', mayBeReadAt: [0] }]);
+    expect(usage.unused).toEqual([
+      { type: 'Todo', field: 'author' },
+      { type: 'User', field: 'id', mayBeReadAt: [0] },
+    ]);
   });
 });

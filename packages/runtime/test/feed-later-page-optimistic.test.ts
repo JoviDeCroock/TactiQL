@@ -30,7 +30,11 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -68,7 +72,10 @@ export function Row({ todo }: { todo: Todo }) {
 `;
 
 /** The list of a feed and its calls: `more`, an insert at its end and a remove from it. */
-const list = (props: string, start: string) => `import { startMutation, startPages, temporaryId${props ? `, type ${props}` : ''} } from './graphql';
+const list = (
+  props: string,
+  start: string,
+) => `import { startMutation, startPages, temporaryId${props ? `, type ${props}` : ''} } from './graphql';
 import { Row } from './Row';
 
 export const calls: { more?: () => Promise<unknown>; add?: (text: string) => Promise<unknown>; remove?: (id: string) => Promise<unknown> } = {};
@@ -104,7 +111,10 @@ export function Page() {
 `,
   },
   key: {
-    'Todos.tsx': list('Project', 'parent,\n    (project, after: string | null = null) => project.todos({ first: 1, after })'),
+    'Todos.tsx': list(
+      'Project',
+      'parent,\n    (project, after: string | null = null) => project.todos({ first: 1, after })',
+    ),
     'Page.tsx': `import { startQuery } from './graphql';
 import { Todos } from './Todos';
 ${exported}
@@ -153,15 +163,31 @@ function createServer() {
     { id: 'a2', text: 'Second', assignee: null as string | null, checks: [] as { name: string; ok: boolean }[] },
   ];
   let made = 2;
-  const todo = (each: (typeof todos)[number]) => ({ __typename: 'Todo', id: each.id, text: each.text, assignee: each.assignee ? users[each.assignee as 'u1'] : null, checks: each.checks.map((check) => ({ __typename: 'Check', ...check })) });
+  const todo = (each: (typeof todos)[number]) => ({
+    __typename: 'Todo',
+    id: each.id,
+    text: each.text,
+    assignee: each.assignee ? users[each.assignee as 'u1'] : null,
+    checks: each.checks.map((check) => ({ __typename: 'Check', ...check })),
+  });
   const pages = ({ first, after }: { first?: number; after?: string | null }) => {
     const start = after ? Number(after) : 0;
     const nodes = todos.slice(start, start + (first ?? todos.length)).map(todo);
-    return { nodes, pageInfo: { endCursor: String(start + nodes.length), hasNextPage: start + nodes.length < todos.length } };
+    return {
+      nodes,
+      pageInfo: { endCursor: String(start + nodes.length), hasNextPage: start + nodes.length < todos.length },
+    };
   };
   const project = { __typename: 'Project', id: 'p1', name: 'Project', todos: pages };
   const rootValue = {
-    node: ({ id }: { id: string }) => (id === 'p1' ? project : id in users ? users[id as 'u1'] : todos.some((each) => each.id === id) ? todo(todos.find((each) => each.id === id)!) : null),
+    node: ({ id }: { id: string }) =>
+      id === 'p1'
+        ? project
+        : id in users
+          ? users[id as 'u1']
+          : todos.some((each) => each.id === id)
+            ? todo(todos.find((each) => each.id === id)!)
+            : null,
     todos: pages,
     project: ({ id }: { id: string }) => (id === 'p1' ? project : null),
     board: ({ name }: { name: string }) => ({ __typename: 'Board', name, todos: pages }),
@@ -191,10 +217,16 @@ function createServer() {
     release: () => waiting.shift()?.(),
     waiting: () => waiting.length,
     fetch: async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
-      const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
+      const body = JSON.parse(String(init?.body)) as {
+        query: string;
+        operationName: string;
+        variables?: Record<string, unknown>;
+      };
       server.requests.push(body.operationName);
-      if (server.hold.some((end) => body.operationName.endsWith(end))) await new Promise<void>((resume) => waiting.push(resume));
-      if (server.fail.some((end) => body.operationName.endsWith(end))) return Response.json({ data: null, errors: [{ message: 'not allowed' }] });
+      if (server.hold.some((end) => body.operationName.endsWith(end)))
+        await new Promise<void>((resume) => waiting.push(resume));
+      if (server.fail.some((end) => body.operationName.endsWith(end)))
+        return Response.json({ data: null, errors: [{ message: 'not allowed' }] });
       const result = await execute({ schema, document: parse(body.query), rootValue, variableValues: body.variables });
       if (result.errors?.length) throw new Error(result.errors.map((error) => error.message).join('\n'));
       return Response.json(JSON.parse(JSON.stringify(result)));
@@ -208,11 +240,26 @@ const caches = ['document cache', 'Graphcache'] as const;
 async function mount(framework: Framework, exports: Record<string, any>, cache: (typeof caches)[number]) {
   const server = createServer();
   const exchange = cache === 'Graphcache' ? graphcache({ ...exports.graphcache, logger: () => {} }) : documentCache;
-  const client = new Client({ url: 'http://127.0.0.1:9/graphql', exchanges: [exchange, afterCacheExchange(), fetchExchange], fetch: server.fetch as never, preferGetMethod: false });
+  const client = new Client({
+    url: 'http://127.0.0.1:9/graphql',
+    exchanges: [exchange, afterCacheExchange(), fetchExchange],
+    fetch: server.fetch as never,
+    preferGetMethod: false,
+  });
   const log = requestLog(client);
   const view = await viewOf(framework, window as never);
   const { Provider, QueryBoundary } = view.bindings;
-  view.render(view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading;', fallback: (error: Error) => `failed: ${error.message};` }, view.h(exports.Page, {}))));
+  view.render(
+    view.h(
+      Provider,
+      { value: client },
+      view.h(
+        QueryBoundary,
+        { pending: 'loading;', fallback: (error: Error) => `failed: ${error.message};` },
+        view.h(exports.Page, {}),
+      ),
+    ),
+  );
   // Every request the log has seen answered but those the server holds, and nothing more on its way a moment later.
   const open = () => log.filter((entry) => !entry.outcome).length - server.waiting();
   const settled = async () => {
@@ -231,48 +278,83 @@ async function mount(framework: Framework, exports: Record<string, any>, cache: 
 
 /** What a row rendered since `from`, each change once: a value that flashes shows here. */
 const rendered = (seen: readonly string[], text: string, from = 0) =>
-  seen.slice(from).filter((each) => each.startsWith(`${text}:`)).filter((each, index, all) => each !== all[index - 1]);
+  seen
+    .slice(from)
+    .filter((each) => each.startsWith(`${text}:`))
+    .filter((each, index, all) => each !== all[index - 1]);
 
 // Once per process: development says it once per query and path, whichever view library shows it.
 describe('a pages operation without shapes, on React and the document cache', () => {
-  it('without the pages operation\'s shapes, a value written over null and into an empty list on page two does not show, and development says where', async () => {
-    const files = { 'Row.tsx': row, ...feeds.key };
-    const { exports } = await build('feed-later-unshaped', 'react', sdl, files, 'Page.tsx', { graphcache: true, keys: { Board: null, Check: null } }, [], undefined, (file, code) => (file === 'Todos.tsx' ? withoutShapes(code) : code));
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { server, view, settled, stop } = await mount('react', exports, 'document cache');
-    try {
-      await until(() => expect(view.text()).toBe('First:-:-;'));
-      await settled();
-      await exports.calls.more();
-      await until(() => expect(view.text()).toBe('First:-:-;Second:-:-;'));
-      await settled();
-      server.hold = ['Mutation'];
-      const assigning = exports.assigns.a2({ id: 'u1', name: 'Ann' });
-      await until(() => expect(server.waiting()).toBe(1));
-      // Page one shows the written values (its shapes are the parent query's); page two cannot.
-      expect(view.text()).toBe('First:-:-;Second:-:-;');
-      const said = warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('is not shown at'));
-      expect(said.map((message) => /not shown at (\S+) in (\S+):/.exec(message)?.slice(1).join(' in ').replace(/_[0-9a-f]{8}/g, '')).sort()).toEqual([
-        'node.todos.nodes.assignee in Todos_feedPagesQuery',
-        'node.todos.nodes.checks in Todos_feedPagesQuery',
-      ]);
-      server.release();
-      await assigning;
-      await settled();
-      await until(() => expect(view.text()).toBe('First:-:-;Second:Ann Lee:review+build;'));
-    } finally {
-      warn.mockRestore();
-      stop();
-    }
-  }, compileLimit(3));
-
+  it(
+    "without the pages operation's shapes, a value written over null and into an empty list on page two does not show, and development says where",
+    async () => {
+      const files = { 'Row.tsx': row, ...feeds.key };
+      const { exports } = await build(
+        'feed-later-unshaped',
+        'react',
+        sdl,
+        files,
+        'Page.tsx',
+        { graphcache: true, keys: { Board: null, Check: null } },
+        [],
+        undefined,
+        (file, code) => (file === 'Todos.tsx' ? withoutShapes(code) : code),
+      );
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { server, view, settled, stop } = await mount('react', exports, 'document cache');
+      try {
+        await until(() => expect(view.text()).toBe('First:-:-;'));
+        await settled();
+        await exports.calls.more();
+        await until(() => expect(view.text()).toBe('First:-:-;Second:-:-;'));
+        await settled();
+        server.hold = ['Mutation'];
+        const assigning = exports.assigns.a2({ id: 'u1', name: 'Ann' });
+        await until(() => expect(server.waiting()).toBe(1));
+        // Page one shows the written values (its shapes are the parent query's); page two cannot.
+        expect(view.text()).toBe('First:-:-;Second:-:-;');
+        const said = warn.mock.calls
+          .map(([message]) => String(message))
+          .filter((message) => message.includes('is not shown at'));
+        expect(
+          said
+            .map((message) =>
+              /not shown at (\S+) in (\S+):/
+                .exec(message)
+                ?.slice(1)
+                .join(' in ')
+                .replace(/_[0-9a-f]{8}/g, ''),
+            )
+            .sort(),
+        ).toEqual([
+          'node.todos.nodes.assignee in Todos_feedPagesQuery',
+          'node.todos.nodes.checks in Todos_feedPagesQuery',
+        ]);
+        server.release();
+        await assigning;
+        await settled();
+        await until(() => expect(view.text()).toBe('First:-:-;Second:Ann Lee:review+build;'));
+      } finally {
+        warn.mockRestore();
+        stop();
+      }
+    },
+    compileLimit(3),
+  );
 });
 
 describe.each(['react', 'preact'] as const)('%s', (framework) => {
   const projects = new Map<Feed, Promise<Awaited<ReturnType<typeof build>>>>();
   const project = (feed: Feed) => {
     let built = projects.get(feed);
-    if (!built) projects.set(feed, (built = build(`feed-later-${feed}`, framework, sdl, { 'Row.tsx': row, ...feeds[feed] }, 'Page.tsx', { graphcache: true, keys: { Board: null, Check: null } })));
+    if (!built)
+      projects.set(
+        feed,
+        (built = build(`feed-later-${feed}`, framework, sdl, { 'Row.tsx': row, ...feeds[feed] }, 'Page.tsx', {
+          graphcache: true,
+          keys: { Board: null, Check: null },
+        })),
+      );
     return built;
   };
 
@@ -289,64 +371,91 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       return { exports, ...mounted };
     };
 
-    it.each(['root', 'key', 'path', 'union'] as const)('a feed asked by its %s: an assignee written where page two has null, and checks where it has none, show at once, then the server\'s', async (feed) => {
-      const { exports, server, log, view, settled, stop } = await twoPages(feed);
-      try {
-        const from = exports.seen.length;
-        server.hold = ['Mutation'];
-        const assigning = exports.assigns.a2({ id: 'u1', name: 'Ann' });
-        await until(() => expect(server.waiting()).toBe(1));
-        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:Ann:review;'));
-        server.release();
-        await assigning;
-        await settled();
-        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:Ann Lee:review+build;'));
-        expect(rendered(exports.seen, 'Second', from), JSON.stringify(log, null, 1)).toEqual(['Second:Ann:review', 'Second:Ann Lee:review+build']);
-      } finally {
-        stop();
-      }
-    }, compileLimit(3));
+    it.each(['root', 'key', 'path', 'union'] as const)(
+      "a feed asked by its %s: an assignee written where page two has null, and checks where it has none, show at once, then the server's",
+      async (feed) => {
+        const { exports, server, log, view, settled, stop } = await twoPages(feed);
+        try {
+          const from = exports.seen.length;
+          server.hold = ['Mutation'];
+          const assigning = exports.assigns.a2({ id: 'u1', name: 'Ann' });
+          await until(() => expect(server.waiting()).toBe(1));
+          await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:Ann:review;'));
+          server.release();
+          await assigning;
+          await settled();
+          await until(() =>
+            expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:Ann Lee:review+build;'),
+          );
+          expect(rendered(exports.seen, 'Second', from), JSON.stringify(log, null, 1)).toEqual([
+            'Second:Ann:review',
+            'Second:Ann Lee:review+build',
+          ]);
+        } finally {
+          stop();
+        }
+      },
+      compileLimit(3),
+    );
 
-    it.each(['root', 'key', 'path', 'union'] as const)('a feed asked by its %s: the written assignee and checks are taken back when the mutation fails', async (feed) => {
-      const { exports, server, log, view, settled, stop } = await twoPages(feed);
-      try {
-        const from = exports.seen.length;
-        server.hold = ['Mutation'];
-        server.fail = ['assignMutation'];
-        const assigning = exports.assigns.a2({ id: 'u1', name: 'Ann' });
-        await until(() => expect(server.waiting()).toBe(1));
-        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:Ann:review;'));
-        server.release();
-        await assigning.catch(() => undefined);
-        await settled();
-        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:-:-;'));
-        expect(rendered(exports.seen, 'Second', from), JSON.stringify(log, null, 1)).toEqual(['Second:Ann:review', 'Second:-:-']);
-      } finally {
-        stop();
-      }
-    }, compileLimit(3));
+    it.each(['root', 'key', 'path', 'union'] as const)(
+      'a feed asked by its %s: the written assignee and checks are taken back when the mutation fails',
+      async (feed) => {
+        const { exports, server, log, view, settled, stop } = await twoPages(feed);
+        try {
+          const from = exports.seen.length;
+          server.hold = ['Mutation'];
+          server.fail = ['assignMutation'];
+          const assigning = exports.assigns.a2({ id: 'u1', name: 'Ann' });
+          await until(() => expect(server.waiting()).toBe(1));
+          await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:Ann:review;'));
+          server.release();
+          await assigning.catch(() => undefined);
+          await settled();
+          await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:-:-;'));
+          expect(rendered(exports.seen, 'Second', from), JSON.stringify(log, null, 1)).toEqual([
+            'Second:Ann:review',
+            'Second:-:-',
+          ]);
+        } finally {
+          stop();
+        }
+      },
+      compileLimit(3),
+    );
 
-    it.each(['root', 'key', 'path', 'union'] as const)('a feed asked by its %s: the written assignee and checks hold beside an insert into and a remove from the feed while all three run', async (feed) => {
-      const { exports, server, log, view, settled, stop } = await twoPages(feed);
-      try {
-        const from = exports.seen.length;
-        server.hold = ['Mutation'];
-        const assigning = exports.assigns.a2({ id: 'u1', name: 'Ann' });
-        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:Ann:review;'));
-        const adding = exports.calls.add('Third');
-        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:Ann:review;Third:-:-;'));
-        const removing = exports.calls.remove('a1');
-        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('Second:Ann:review;Third:-:-;'));
-        await until(() => expect(server.waiting()).toBe(3));
-        server.hold = [];
-        while (server.waiting()) server.release();
-        await Promise.all([assigning, adding, removing]);
-        await settled();
-        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('Second:Ann Lee:review+build;Third:-:-;'));
-        expect(rendered(exports.seen, 'Second', from), JSON.stringify(log, null, 1)).toEqual(['Second:Ann:review', 'Second:Ann Lee:review+build']);
-      } finally {
-        stop();
-      }
-    }, compileLimit(3));
+    it.each(['root', 'key', 'path', 'union'] as const)(
+      'a feed asked by its %s: the written assignee and checks hold beside an insert into and a remove from the feed while all three run',
+      async (feed) => {
+        const { exports, server, log, view, settled, stop } = await twoPages(feed);
+        try {
+          const from = exports.seen.length;
+          server.hold = ['Mutation'];
+          const assigning = exports.assigns.a2({ id: 'u1', name: 'Ann' });
+          await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:Ann:review;'));
+          const adding = exports.calls.add('Third');
+          await until(() =>
+            expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-;Second:Ann:review;Third:-:-;'),
+          );
+          const removing = exports.calls.remove('a1');
+          await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('Second:Ann:review;Third:-:-;'));
+          await until(() => expect(server.waiting()).toBe(3));
+          server.hold = [];
+          while (server.waiting()) server.release();
+          await Promise.all([assigning, adding, removing]);
+          await settled();
+          await until(() =>
+            expect(view.text(), JSON.stringify(log, null, 1)).toBe('Second:Ann Lee:review+build;Third:-:-;'),
+          );
+          expect(rendered(exports.seen, 'Second', from), JSON.stringify(log, null, 1)).toEqual([
+            'Second:Ann:review',
+            'Second:Ann Lee:review+build',
+          ]);
+        } finally {
+          stop();
+        }
+      },
+      compileLimit(3),
+    );
   });
 });

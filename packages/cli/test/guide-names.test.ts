@@ -41,13 +41,23 @@ function specifiers(source: string): Set<string> {
 it("names only the packages' entry points", () => {
   const exported = new Map<string, Set<string>>();
   for (const dir of packages) {
-    const json = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { name: string; exports?: Record<string, unknown> };
+    const json = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+      name: string;
+      exports?: Record<string, unknown>;
+    };
     exported.set(json.name, new Set(Object.keys(json.exports ?? { '.': true })));
   }
   const named = specifiers(text);
-  expect([...named]).toEqual(expect.arrayContaining([
-    '@tactiql/unplugin/esbuild', '@tactiql/unplugin/rollup', '@tactiql/unplugin/webpack', '@tactiql/unplugin/rspack', '@tactiql/unplugin/rolldown', '@tactiql/next',
-  ]));
+  expect([...named]).toEqual(
+    expect.arrayContaining([
+      '@tactiql/unplugin/esbuild',
+      '@tactiql/unplugin/rollup',
+      '@tactiql/unplugin/webpack',
+      '@tactiql/unplugin/rspack',
+      '@tactiql/unplugin/rolldown',
+      '@tactiql/next',
+    ]),
+  );
   const missing = [...named].filter((specifier) => {
     const [scope, name, ...entry] = specifier.split('/');
     return !exported.get(`${scope}/${name}`)?.has(entry.length ? `./${entry.join('/')}` : '.');
@@ -58,7 +68,11 @@ it("names only the packages' entry points", () => {
 it('mentions only the environment names the packages read or set', () => {
   const code = packages
     .flatMap((dir) => (existsSync(join(dir, 'src')) ? filesUnder(join(dir, 'src'), /\.tsx?$/) : []))
-    .map((path) => readFileSync(path, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, ''))
+    .map((path) =>
+      readFileSync(path, 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^\s*\/\/.*$/gm, ''),
+    )
     .join('\n');
   const named = new Set(text.match(/\bTACTIQL_[A-Z_]+\b/g));
   expect([...named]).toEqual(expect.arrayContaining(['TACTIQL_MANIFEST', 'TACTIQL_DEBUG']));

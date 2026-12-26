@@ -39,15 +39,20 @@ const schema = buildSchema(`
 
 /** The list's query: the rows, and what the parent's fragment for Details selects (the key, and todo.text). */
 const listQuery: OperationArtifact = {
-  kind: 'query', name: 'again_ListQuery', id: 'again-list',
+  kind: 'query',
+  name: 'again_ListQuery',
+  id: 'again-list',
   document: 'query again_ListQuery { todos { __typename id text } }',
   typenames: ['Todo'],
 };
 
 /** Details' own operation: the todo by its key, under `@include(if: $keyed)`. */
 const detailsQuery: OperationArtifact = {
-  kind: 'query', name: 'again_DetailsQuery', id: 'again-details',
-  document: 'query again_DetailsQuery($id: ID!, $keyed: Boolean!) { node_ddac779b: node(id: $id) @include(if: $keyed) { __typename id ... on Todo { __typename author id } } }',
+  kind: 'query',
+  name: 'again_DetailsQuery',
+  id: 'again-details',
+  document:
+    'query again_DetailsQuery($id: ID!, $keyed: Boolean!) { node_ddac779b: node(id: $id) @include(if: $keyed) { __typename id ... on Todo { __typename author id } } }',
   typenames: ['Todo'],
   reads: { Todo: ['author'] },
   skip: { root: 'Query', unless: [['keyed']] },
@@ -55,7 +60,9 @@ const detailsQuery: OperationArtifact = {
 } as OperationArtifact;
 
 const addTodo: OperationArtifact = {
-  kind: 'mutation', name: 'again_AddMutation', id: 'again-add',
+  kind: 'mutation',
+  name: 'again_AddMutation',
+  id: 'again-add',
   document: 'mutation again_AddMutation($text: String!) { addTodo(text: $text) { __typename id text } }',
   typenames: ['Todo'],
   optimistic: { keys: { Todo: ['id'] } },
@@ -63,8 +70,11 @@ const addTodo: OperationArtifact = {
 } as OperationArtifact;
 
 const setAuthor: OperationArtifact = {
-  kind: 'mutation', name: 'again_SetAuthorMutation', id: 'again-set-author',
-  document: 'mutation again_SetAuthorMutation($id: ID!, $author: String!) { setAuthor(id: $id, author: $author) { __typename id author } }',
+  kind: 'mutation',
+  name: 'again_SetAuthorMutation',
+  id: 'again-set-author',
+  document:
+    'mutation again_SetAuthorMutation($id: ID!, $author: String!) { setAuthor(id: $id, author: $author) { __typename id author } }',
   typenames: ['Todo'],
   entities: { Todo: { keys: ['id'], fields: ['author'] } },
 } as OperationArtifact;
@@ -74,7 +84,10 @@ type Request = { operation: string; variables: Record<string, unknown> };
 
 function createServer() {
   const server = {
-    todos: [{ id: 't1', text: 'one', author: 'Ada' }, { id: 't2', text: 'two', author: 'Grace' }],
+    todos: [
+      { id: 't1', text: 'one', author: 'Ada' },
+      { id: 't2', text: 'two', author: 'Grace' },
+    ],
     requests: [] as Request[],
     /** An answer waits on this after it is computed: what the server knew when the request came. */
     hold: (_request: Request): Promise<void> | undefined => undefined,
@@ -83,13 +96,19 @@ function createServer() {
     /** Todos node(id:) answers null for: deleted since the list was loaded. */
     gone: new Set<string>(),
     client(): Client {
-      return new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, fetchExchange], fetch, preferGetMethod: false });
+      return new Client({
+        url: 'http://localhost/graphql',
+        exchanges: [cacheExchange, fetchExchange],
+        fetch,
+        preferGetMethod: false,
+      });
     },
   };
   let added = 0;
   const rootValue = {
     todos: () => server.todos,
-    node: ({ id }: { id: string }) => (server.gone.has(id) ? null : server.todos.find((todo) => todo.id === id) ?? null),
+    node: ({ id }: { id: string }) =>
+      server.gone.has(id) ? null : (server.todos.find((todo) => todo.id === id) ?? null),
     addTodo: ({ text }: { text: string }) => {
       if (server.failAdd) throw new Error('Rejected');
       const todo = { id: `n${++added}`, text, author: 'Linus' };
@@ -103,11 +122,21 @@ function createServer() {
     },
   };
   const fetch = async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
-    const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
+    const body = JSON.parse(String(init?.body)) as {
+      query: string;
+      operationName: string;
+      variables?: Record<string, unknown>;
+    };
     const request = { operation: body.operationName, variables: body.variables ?? {} };
     server.requests.push(request);
     await new Promise((resolve) => setTimeout(resolve, 2));
-    const result = await execute({ schema, document: parse(body.query), rootValue, variableValues: request.variables, typeResolver: () => 'Todo' });
+    const result = await execute({
+      schema,
+      document: parse(body.query),
+      rootValue,
+      variableValues: request.variables,
+      typeResolver: () => 'Todo',
+    });
     // Computed now, sent after the hold: an answer that was on its way while things changed.
     const answer = JSON.parse(JSON.stringify(result));
     await server.hold(request);
@@ -118,14 +147,36 @@ function createServer() {
 
 export function againScenarios(view: View, bindings: AgainBindings): void {
   const { h } = view;
-  const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: Record<string, unknown>) => unknown;
-  const again = bindings.again as <T>(start: unknown, artifact: OperationArtifact, variables: unknown, path: string[], keys: string[], source: unknown) => T;
-  type Mutate = (artifact: OperationArtifact, field: string, variables: Record<string, unknown>, options?: unknown) => Promise<unknown>;
+  const startQuery = bindings.startQuery as (
+    artifact: OperationArtifact,
+    variables?: Record<string, unknown>,
+  ) => unknown;
+  const again = bindings.again as <T>(
+    start: unknown,
+    artifact: OperationArtifact,
+    variables: unknown,
+    path: string[],
+    keys: string[],
+    source: unknown,
+  ) => T;
+  type Mutate = (
+    artifact: OperationArtifact,
+    field: string,
+    variables: Record<string, unknown>,
+    options?: unknown,
+  ) => Promise<unknown>;
   const seen = { mutate: undefined as unknown as Mutate, more: [] as unknown[] };
 
   /** Details as compiled. */
   function Details({ todo }: { todo: Todo }) {
-    const more = again<{ author: string }>(startQuery, detailsQuery, { id: todo.id, keyed: !isTemporaryKey(todo.id) }, ['node_ddac779b'], ['id'], todo);
+    const more = again<{ author: string }>(
+      startQuery,
+      detailsQuery,
+      { id: todo.id, keyed: !isTemporaryKey(todo.id) },
+      ['node_ddac779b'],
+      ['id'],
+      todo,
+    );
     seen.more.push(more);
     return h('p', null, `${todo.text}: ${more.author}`);
   }
@@ -133,14 +184,37 @@ export function againScenarios(view: View, bindings: AgainBindings): void {
   function List() {
     const data = startQuery(listQuery) as { todos: Todo[] };
     seen.mutate = (bindings.startMutation as () => Mutate)();
-    return h('div', null, ...data.todos.map((todo) =>
-      h(bindings.QueryBoundary, { key: todo.id, pending: 'waiting;', fallback: (error: Error) => `error: ${error.message};` }, h(Details, { todo }))));
+    return h(
+      'div',
+      null,
+      ...data.todos.map((todo) =>
+        h(
+          bindings.QueryBoundary,
+          { key: todo.id, pending: 'waiting;', fallback: (error: Error) => `error: ${error.message};` },
+          h(Details, { todo }),
+        ),
+      ),
+    );
   }
-  const render = (client: Client, tree: unknown) => view.render(h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: 'loading' }, tree)));
-  const asked = (server: ReturnType<typeof createServer>) => server.requests.filter((request) => request.operation === detailsQuery.name).map((request) => request.variables);
+  const render = (client: Client, tree: unknown) =>
+    view.render(h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: 'loading' }, tree)));
+  const asked = (server: ReturnType<typeof createServer>) =>
+    server.requests.filter((request) => request.operation === detailsQuery.name).map((request) => request.variables);
   const insert = (text: string) => {
     const id = temporaryId();
-    return seen.mutate(addTodo, 'addTodo', { text }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, text }, at: 'end' } })
+    return seen
+      .mutate(
+        addTodo,
+        'addTodo',
+        { text },
+        {
+          insert: {
+            into: { parent: null, key: 'todos', type: 'Todo' },
+            value: { __typename: 'Todo', id, text },
+            at: 'end',
+          },
+        },
+      )
       .catch((error: unknown) => error);
   };
 
@@ -150,7 +224,10 @@ export function againScenarios(view: View, bindings: AgainBindings): void {
     const server = createServer();
     render(server.client(), h(List, null));
     await until(() => expect(view.text()).toBe('one: Adatwo: Grace'));
-    expect(asked(server)).toEqual([{ id: 't1', keyed: true }, { id: 't2', keyed: true }]);
+    expect(asked(server)).toEqual([
+      { id: 't1', keyed: true },
+      { id: 't2', keyed: true },
+    ]);
   });
 
   it('an answer of null is an error for the boundary, naming the todo', async () => {
@@ -159,8 +236,11 @@ export function againScenarios(view: View, bindings: AgainBindings): void {
     // The list has t2; the server says it is gone when Details asks.
     server.gone.add('t2');
     render(server.client(), h(List, null));
-    await until(() => expect(view.text()).toBe(
-      'error: tactiql: Todo id "t2" is not there any more: again_DetailsQuery asked for it again by its key and the server answered null.;'));
+    await until(() =>
+      expect(view.text()).toBe(
+        'error: tactiql: Todo id "t2" is not there any more: again_DetailsQuery asked for it again by its key and the server answered null.;',
+      ),
+    );
   });
 
   describe('while the todo is an insert not on the server yet (its key from temporaryId())', () => {
@@ -177,7 +257,11 @@ export function againScenarios(view: View, bindings: AgainBindings): void {
       answer.release();
       await added;
       await until(() => expect(view.text()).toBe('one: Adatwo: Gracethree: Linus'));
-      expect(asked(server)).toEqual([{ id: 't1', keyed: true }, { id: 't2', keyed: true }, { id: 'n1', keyed: true }]);
+      expect(asked(server)).toEqual([
+        { id: 't1', keyed: true },
+        { id: 't2', keyed: true },
+        { id: 'n1', keyed: true },
+      ]);
       expect(waitingForKeys()).toBe(0);
     });
 
@@ -213,11 +297,16 @@ export function againScenarios(view: View, bindings: AgainBindings): void {
       answer.release();
       await added;
       await until(() => expect(waitingForKeys()).toBe(0));
-      await steady(() => expect(asked(server)).toEqual([{ id: 't1', keyed: true }, { id: 't2', keyed: true }]));
+      await steady(() =>
+        expect(asked(server)).toEqual([
+          { id: 't1', keyed: true },
+          { id: 't2', keyed: true },
+        ]),
+      );
     });
   });
 
-  it('a mutation that changes the todo settles while Details\' request is on its way: the screen ends on its value', async () => {
+  it("a mutation that changes the todo settles while Details' request is on its way: the screen ends on its value", async () => {
     const server = createServer();
     const first = gate();
     let held = false;
@@ -237,7 +326,7 @@ export function againScenarios(view: View, bindings: AgainBindings): void {
     expect(view.text()).toBe('one: Barbara');
   });
 
-  it('refetch(more) asks Details\' own query again, by the same key, and shows its answer', async () => {
+  it("refetch(more) asks Details' own query again, by the same key, and shows its answer", async () => {
     const server = createServer();
     server.todos = [server.todos[0]!];
     render(server.client(), h(List, null));
@@ -245,7 +334,10 @@ export function againScenarios(view: View, bindings: AgainBindings): void {
     server.todos[0]!.author = 'Barbara';
     await (bindings.refetch as (target: unknown) => Promise<void>)(seen.more.at(-1));
     await until(() => expect(view.text()).toBe('one: Barbara'));
-    expect(asked(server)).toEqual([{ id: 't1', keyed: true }, { id: 't1', keyed: true }]);
+    expect(asked(server)).toEqual([
+      { id: 't1', keyed: true },
+      { id: 't1', keyed: true },
+    ]);
     // The list's query is not asked again.
     expect(server.requests.filter((request) => request.operation !== detailsQuery.name)).toHaveLength(1);
   });

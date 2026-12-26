@@ -46,7 +46,12 @@ export const webpackWatch = { poll: POLL, aggregateTimeout: 50 };
  * `WATCHPACK_POLLING`. Next's own compiles poll through `watchOptions.pollIntervalMs` in its
  * config.
  */
-export const pollingEnv: Record<string, string> = { TACTIQL_TEST_WATCH: JSON.stringify(viteWatch), CHOKIDAR_USEPOLLING: 'true', CHOKIDAR_INTERVAL: String(POLL), WATCHPACK_POLLING: String(POLL) };
+export const pollingEnv: Record<string, string> = {
+  TACTIQL_TEST_WATCH: JSON.stringify(viteWatch),
+  CHOKIDAR_USEPOLLING: 'true',
+  CHOKIDAR_INTERVAL: String(POLL),
+  WATCHPACK_POLLING: String(POLL),
+};
 
 /** Touches files and directories, their contents unchanged: a save that changes nothing. */
 export function touch(paths: Iterable<string>): void {
@@ -67,9 +72,17 @@ export function touch(paths: Iterable<string>): void {
  * edit made before is never reported. False once `timeout` ms have passed and it has looked
  * `timeout / 25` times (`lookUntil`'s rule: a stall of this process does not use up the wait).
  */
-export async function watched(watcher: { getWatched(): Record<string, string[]> }, paths: Iterable<string>, timeout = 20_000): Promise<boolean> {
+export async function watched(
+  watcher: { getWatched(): Record<string, string[]> },
+  paths: Iterable<string>,
+  timeout = 20_000,
+): Promise<boolean> {
   const wanted = [...paths];
-  const missing = await lookUntil(() => unwatched(watcher, wanted).length, (count) => count === 0, { timeout, every: 25 });
+  const missing = await lookUntil(
+    () => unwatched(watcher, wanted).length,
+    (count) => count === 0,
+    { timeout, every: 25 },
+  );
   return missing === 0;
 }
 
@@ -88,7 +101,9 @@ export function unwatched(watcher: { getWatched(): Record<string, string[]> }, p
 export function projectFiles(root: string): string[] {
   const generated = [join(root, 'src', 'graphql.ts'), join(root, 'src', 'graphql.testing.ts')];
   const files: string[] = [];
-  for (const entry of readdirSync(root, { withFileTypes: true })) if (entry.isFile()) files.push(join(root, entry.name));
-  for (const entry of readdirSync(join(root, 'src'), { withFileTypes: true, recursive: true })) if (entry.isFile()) files.push(join(entry.parentPath, entry.name));
+  for (const entry of readdirSync(root, { withFileTypes: true }))
+    if (entry.isFile()) files.push(join(root, entry.name));
+  for (const entry of readdirSync(join(root, 'src'), { withFileTypes: true, recursive: true }))
+    if (entry.isFile()) files.push(join(entry.parentPath, entry.name));
   return files.filter((file) => !generated.includes(file));
 }

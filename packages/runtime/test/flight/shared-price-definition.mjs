@@ -5,7 +5,8 @@ export const product = {
     kind: 'query',
     name: 'SharedPriceQuery',
     id: 'shared-price',
-    document: 'query SharedPriceQuery($id: ID!, $country: CountryCode, $language: LanguageCode) @inContext(country: $country, language: $language) { product(id: $id) { __typename id price } }',
+    document:
+      'query SharedPriceQuery($id: ID!, $country: CountryCode, $language: LanguageCode) @inContext(country: $country, language: $language) { product(id: $id) { __typename id price } }',
     directives: { country: ['inContext', 'country'], language: ['inContext', 'language'] },
     typenames: ['Product'],
   },

@@ -36,7 +36,10 @@ export function queries(suite: ScenariosSuite): void {
     start(server, h(Todos, { limit: 2 }));
     await until(() => expect(view.text()).toBe('t1,t2'));
     server.fail = 1;
-    const error = await refetch(seen.query).then(() => undefined, (reason: CombinedError) => reason);
+    const error = await refetch(seen.query).then(
+      () => undefined,
+      (reason: CombinedError) => reason,
+    );
     expect(error?.name).toBe('QueryError');
     expect(error?.message).toContain('The server is down');
     await sleep(20);
@@ -93,14 +96,22 @@ export function queries(suite: ScenariosSuite): void {
 
   it('mounts three readers of one query', async () => {
     const server = createServer();
-    start(server, [h(Todos, { key: 'a', limit: 2 }), boundary('b', h(Todos, { limit: 2 })), h(Todos, { key: 'c', limit: 2 })]);
+    start(server, [
+      h(Todos, { key: 'a', limit: 2 }),
+      boundary('b', h(Todos, { limit: 2 })),
+      h(Todos, { key: 'c', limit: 2 }),
+    ]);
     await until(() => expect(view.text()).toBe('t1,t2t1,t2t1,t2'));
     expect(server.responses).toBe(1);
   });
 
   it('mounts readers of one query with different variables side by side', async () => {
     const server = createServer();
-    start(server, [h(Todos, { key: 'a', limit: 2 }), h(Todos, { key: 'b', limit: 3 }), h(Todos, { key: 'c', limit: 2 })]);
+    start(server, [
+      h(Todos, { key: 'a', limit: 2 }),
+      h(Todos, { key: 'b', limit: 3 }),
+      h(Todos, { key: 'c', limit: 2 }),
+    ]);
     await until(() => expect(view.text()).toBe('t1,t2t1,t2,t3t1,t2'));
     expect(server.responses).toBe(2);
   });
@@ -204,7 +215,9 @@ export function queries(suite: ScenariosSuite): void {
     start(server, h(Todos, { limit: 1 }));
     await until(() => expect(view.text()).toBe('t1'));
     const query = seen.query as { todos: Todo[] };
-    expect(() => refetch({ ...query })).toThrow(/takes what startQuery\(\) or startPages\(\) returned[\s\S]*onRefresh prop/);
+    expect(() => refetch({ ...query })).toThrow(
+      /takes what startQuery\(\) or startPages\(\) returned[\s\S]*onRefresh prop/,
+    );
     expect(() => refetch(query.todos)).toThrow(/takes what startQuery\(\)/);
     view.unmount();
 
@@ -217,5 +230,4 @@ export function queries(suite: ScenariosSuite): void {
     await until(() => expect(view.text()).toMatch(/^error: .*while rendering/));
     view.unmount();
   });
-
 }

@@ -102,21 +102,38 @@ function project(name: string, graphcache: boolean): string {
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'schema.graphql'), SCHEMA);
   copyFileSync(join(app, 'tsconfig.json'), join(root, 'tsconfig.json'));
-  for (const file of ['jsx.d.ts', 'modules.d.ts', 'runtime.d.ts']) copyFileSync(join(app, 'src', file), join(root, 'src', file));
+  for (const file of ['jsx.d.ts', 'modules.d.ts', 'runtime.d.ts'])
+    copyFileSync(join(app, 'src', file), join(root, 'src', file));
   for (const [file, text] of Object.entries(FILES)) writeFileSync(join(root, file), text);
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name, private: true }));
-  writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', ...(graphcache ? { graphcache: true } : {}) }));
+  writeFileSync(
+    join(root, 'tactiql.config.json'),
+    JSON.stringify({ schema: 'schema.graphql', ...(graphcache ? { graphcache: true } : {}) }),
+  );
   expect(tactiql(root, 'codegen').status).toBe(0);
   return root;
 }
 
 function tactiql(cwd: string, ...args: string[]) {
-  const result = spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', TACTIQL_DEBUG: '' } });
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr, json: args.includes('--json') ? JSON.parse(result.stdout) : undefined };
+  const result = spawnSync(process.execPath, [bin, ...args], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, NO_COLOR: '1', TACTIQL_DEBUG: '' },
+  });
+  return {
+    status: result.status,
+    stdout: result.stdout,
+    stderr: result.stderr,
+    json: args.includes('--json') ? JSON.parse(result.stdout) : undefined,
+  };
 }
 
 function git(cwd: string, ...args: string[]) {
-  const result = spawnSync('git', ['-c', 'user.name=tactiql', '-c', 'user.email=tactiql@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+  const result = spawnSync(
+    'git',
+    ['-c', 'user.name=tactiql', '-c', 'user.email=tactiql@example.invalid', '-c', 'commit.gpgsign=false', ...args],
+    { cwd, encoding: 'utf8' },
+  );
   if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
   return result.stdout;
 }
@@ -124,46 +141,75 @@ function git(cwd: string, ...args: string[]) {
 const PAGES = 'AccountPage_OrderHistory_feedPagesQuery';
 const STUB = 'OrderHistory_feedPagesQuery';
 
-describe.each([['without Graphcache', false], ['with Graphcache', true]] as const)('a feed read again by the path, %s', (name, graphcache) => {
-  it('every command runs: the feed\'s own pages operation is never sent, its route\'s is, under the query that sends it', () => {
-    const root = project(name.replace(/ /g, '-'), graphcache);
+describe.each([
+  ['without Graphcache', false],
+  ['with Graphcache', true],
+] as const)('a feed read again by the path, %s', (name, graphcache) => {
+  it(
+    "every command runs: the feed's own pages operation is never sent, its route's is, under the query that sends it",
+    () => {
+      const root = project(name.replace(/ /g, '-'), graphcache);
 
-    const check = tactiql(root, 'check');
-    expect([check.status, check.stderr]).toEqual([0, expect.not.stringContaining('Unexpected <EOF>')]);
-    // Graphcache's note on types without a key reads every document sent, and only those.
-    if (graphcache) expect(check.stderr).toContain('Note: OrderList has no key');
-    expect(tactiql(root, 'check', '--json').json).toMatchObject({ ok: true, diagnostics: [] });
+      const check = tactiql(root, 'check');
+      expect([check.status, check.stderr]).toEqual([0, expect.not.stringContaining('Unexpected <EOF>')]);
+      // Graphcache's note on types without a key reads every document sent, and only those.
+      if (graphcache) expect(check.stderr).toContain('Note: OrderList has no key');
+      expect(tactiql(root, 'check', '--json').json).toMatchObject({ ok: true, diagnostics: [] });
 
-    const snapshot = tactiql(root, 'codegen', '--snapshot');
-    expect([snapshot.status, snapshot.stdout]).toEqual([0, expect.stringContaining('Wrote tactiql.operations.graphql\n')]);
-    const text = readFileSync(join(root, 'tactiql.operations.graphql'), 'utf8');
-    expect(text).toContain(`# ${PAGES} · query · src/AccountPage.tsx · id `);
-    expect(text).not.toMatch(new RegExp(`^# ${STUB} `, 'm'));
+      const snapshot = tactiql(root, 'codegen', '--snapshot');
+      expect([snapshot.status, snapshot.stdout]).toEqual([
+        0,
+        expect.stringContaining('Wrote tactiql.operations.graphql\n'),
+      ]);
+      const text = readFileSync(join(root, 'tactiql.operations.graphql'), 'utf8');
+      expect(text).toContain(`# ${PAGES} · query · src/AccountPage.tsx · id `);
+      expect(text).not.toMatch(new RegExp(`^# ${STUB} `, 'm'));
 
-    const mutation = tactiql(root, 'print', 'Cancel_setOrderStateMutation');
-    expect([mutation.status, mutation.stdout]).toEqual([0, expect.stringContaining('# patch of setOrderState:')]);
+      const mutation = tactiql(root, 'print', 'Cancel_setOrderStateMutation');
+      expect([mutation.status, mutation.stdout]).toEqual([0, expect.stringContaining('# patch of setOrderState:')]);
 
-    const printed = tactiql(root, 'print', '--json').json;
-    expect(printed.ok).toBe(true);
-    const operations = printed.operations as { name: string; id?: string; sent?: boolean; routes?: string[] }[];
-    expect(operations.map((operation) => operation.name).sort()).toEqual(['AccountPageQuery', PAGES, 'Cancel_setOrderStateMutation', STUB]);
-    expect(operations.find((operation) => operation.name === STUB)).toEqual(expect.objectContaining({ sent: false, routes: [PAGES] }));
-    expect(operations.find((operation) => operation.name === STUB)).not.toHaveProperty('id');
-    for (const operation of operations.filter((each) => each.name !== STUB)) expect(operation.id).toMatch(/^[0-9a-f]{64}$/);
-    const stub = tactiql(root, 'print', STUB);
-    expect([stub.status, stub.stdout]).toEqual([0, expect.stringContaining(`# ${STUB} (query) in src/OrderHistory.tsx\n# never sent\n`)]);
-    expect(stub.stdout).toContain(`# its pages operations: ${PAGES}\n`);
+      const printed = tactiql(root, 'print', '--json').json;
+      expect(printed.ok).toBe(true);
+      const operations = printed.operations as { name: string; id?: string; sent?: boolean; routes?: string[] }[];
+      expect(operations.map((operation) => operation.name).sort()).toEqual([
+        'AccountPageQuery',
+        PAGES,
+        'Cancel_setOrderStateMutation',
+        STUB,
+      ]);
+      expect(operations.find((operation) => operation.name === STUB)).toEqual(
+        expect.objectContaining({ sent: false, routes: [PAGES] }),
+      );
+      expect(operations.find((operation) => operation.name === STUB)).not.toHaveProperty('id');
+      for (const operation of operations.filter((each) => each.name !== STUB))
+        expect(operation.id).toMatch(/^[0-9a-f]{64}$/);
+      const stub = tactiql(root, 'print', STUB);
+      expect([stub.status, stub.stdout]).toEqual([
+        0,
+        expect.stringContaining(`# ${STUB} (query) in src/OrderHistory.tsx\n# never sent\n`),
+      ]);
+      expect(stub.stdout).toContain(`# its pages operations: ${PAGES}\n`);
 
-    expect(tactiql(root, 'persist').status).toBe(0);
-    const manifest = JSON.parse(readFileSync(join(root, 'persisted-operations.json'), 'utf8')) as Record<string, string>;
-    expect(Object.keys(manifest).sort()).toEqual(operations.filter((each) => each.name !== STUB).map((operation) => operation.id).sort());
+      expect(tactiql(root, 'persist').status).toBe(0);
+      const manifest = JSON.parse(readFileSync(join(root, 'persisted-operations.json'), 'utf8')) as Record<
+        string,
+        string
+      >;
+      expect(Object.keys(manifest).sort()).toEqual(
+        operations
+          .filter((each) => each.name !== STUB)
+          .map((operation) => operation.id)
+          .sort(),
+      );
 
-    git(root, 'init', '-q', '-b', 'main');
-    git(root, 'add', '-A');
-    git(root, 'commit', '-q', '-m', 'base');
-    const diff = tactiql(root, 'diff', '--base', 'main');
-    expect([diff.status, diff.stdout]).toEqual([0, expect.stringContaining('no operation changes')]);
-  }, compileLimit(15));
+      git(root, 'init', '-q', '-b', 'main');
+      git(root, 'add', '-A');
+      git(root, 'commit', '-q', '-m', 'base');
+      const diff = tactiql(root, 'diff', '--base', 'main');
+      expect([diff.status, diff.stdout]).toEqual([0, expect.stringContaining('no operation changes')]);
+    },
+    compileLimit(15),
+  );
 });
 
 describe('a throw in tactiql itself, at the command boundary', () => {
@@ -200,22 +246,33 @@ describe('a throw in tactiql itself, at the command boundary', () => {
     }
   }
 
-  it('says the command, the operation and the module it was linking, that it is a bug, and the stack only under TACTIQL_DEBUG=1', async () => {
-    const root = project('boundary', false);
-    const said = 'tactiql check stopped on an error in tactiql itself while linking AccountPageQuery in src/AccountPage.tsx: injected\n' +
-      'This is a bug in tactiql: report it with this message and the command. TACTIQL_DEBUG=1 prints where it was thrown.\n';
-    expect(await thrown(root, ['check'])).toEqual({ status: 2, stdout: '', stderr: said });
+  it(
+    'says the command, the operation and the module it was linking, that it is a bug, and the stack only under TACTIQL_DEBUG=1',
+    async () => {
+      const root = project('boundary', false);
+      const said =
+        'tactiql check stopped on an error in tactiql itself while linking AccountPageQuery in src/AccountPage.tsx: injected\n' +
+        'This is a bug in tactiql: report it with this message and the command. TACTIQL_DEBUG=1 prints where it was thrown.\n';
+      expect(await thrown(root, ['check'])).toEqual({ status: 2, stdout: '', stderr: said });
 
-    const debug = await thrown(root, ['check'], { TACTIQL_DEBUG: '1' });
-    expect(debug.status).toBe(2);
-    expect(debug.stderr.startsWith(said.trimEnd())).toBe(true);
-    expect(debug.stderr).toMatch(/\n {4}at /);
+      const debug = await thrown(root, ['check'], { TACTIQL_DEBUG: '1' });
+      expect(debug.status).toBe(2);
+      expect(debug.stderr.startsWith(said.trimEnd())).toBe(true);
+      expect(debug.stderr).toMatch(/\n {4}at /);
 
-    const json = await thrown(root, ['check', '--json']);
-    expect(json.status).toBe(2);
-    expect(JSON.parse(json.stdout)).toMatchObject({
-      ok: false,
-      diagnostics: [{ code: 'internal', file: 'src/AccountPage.tsx', message: expect.stringContaining('while linking AccountPageQuery in src/AccountPage.tsx: injected') }],
-    });
-  }, compileLimit(10));
+      const json = await thrown(root, ['check', '--json']);
+      expect(json.status).toBe(2);
+      expect(JSON.parse(json.stdout)).toMatchObject({
+        ok: false,
+        diagnostics: [
+          {
+            code: 'internal',
+            file: 'src/AccountPage.tsx',
+            message: expect.stringContaining('while linking AccountPageQuery in src/AccountPage.tsx: injected'),
+          },
+        ],
+      });
+    },
+    compileLimit(10),
+  );
 });

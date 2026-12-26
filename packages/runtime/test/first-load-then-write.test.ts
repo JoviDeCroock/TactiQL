@@ -35,7 +35,13 @@ const definition: CompiledDefinition = {
   read: (data) => (data as { todo: { text: string } }).todo,
 };
 
-const bump: OperationArtifact = { kind: 'mutation', name: 'Bump', id: 'bump', document: 'mutation Bump { bump }', typenames: [] };
+const bump: OperationArtifact = {
+  kind: 'mutation',
+  name: 'Bump',
+  id: 'bump',
+  document: 'mutation Bump { bump }',
+  typenames: [],
+};
 
 const caches = [
   ['document cache', (): Exchange[] => [cacheExchange]],
@@ -45,8 +51,11 @@ const caches = [
   ['Graphcache, afterCacheExchange', (): Exchange[] => [graphcache(), afterCacheExchange()]],
 ] as const;
 
-const cases = caches.flatMap(([name, exchanges]) => (['api.fetch', 'refetch(live)'] as const).map((by) => [name, by, exchanges] as const));
-const title = 'a network-only ask after a mutation, while a first load from before it is on its way, resolves with data from after it (%s, %s)';
+const cases = caches.flatMap(([name, exchanges]) =>
+  (['api.fetch', 'refetch(live)'] as const).map((by) => [name, by, exchanges] as const),
+);
+const title =
+  'a network-only ask after a mutation, while a first load from before it is on its way, resolves with data from after it (%s, %s)';
 const blind = (name: string) => name === 'Graphcache';
 
 it.each(cases.filter(([name]) => !blind(name)))(title, (_name, by, exchanges) => scenario(by, exchanges));
@@ -78,9 +87,10 @@ async function scenario(by: 'api.fetch' | 'refetch(live)', exchanges: () => read
     for (let wait = 0; wait < 50 && held.length < 1; wait++) await sleep(1);
     expect(held, 'the first load is on its way').toHaveLength(1);
     await api.mutation(bump, 'bump', {}, { refetch: false });
-    const asked: Promise<string | undefined> = by === 'api.fetch'
-      ? api.fetch(definition, { requestPolicy: 'network-only' }).then((todo) => (todo as { text: string }).text)
-      : refetch(live).then(() => (live.data.peek() as { text: string } | undefined)?.text);
+    const asked: Promise<string | undefined> =
+      by === 'api.fetch'
+        ? api.fetch(definition, { requestPolicy: 'network-only' }).then((todo) => (todo as { text: string }).text)
+        : refetch(live).then(() => (live.data.peek() as { text: string } | undefined)?.text);
     for (let rounds = 0; rounds < 20; rounds++) {
       for (const release of held.splice(0)) release();
       await sleep(5);

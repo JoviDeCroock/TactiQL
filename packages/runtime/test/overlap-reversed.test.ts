@@ -32,7 +32,11 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -80,7 +84,11 @@ function createServer(ran: 'as called' | 'as answered', failing: readonly string
     answer: (name: string) => waiting.get(name)?.(),
     held: (name: string) => waiting.has(name),
     fetch: async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
-      const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
+      const body = JSON.parse(String(init?.body)) as {
+        query: string;
+        operationName: string;
+        variables?: Record<string, unknown>;
+      };
       server.requests.push(body.operationName);
       const mutation = /close|reopen|merge/i.exec(body.operationName)?.[0].toLowerCase();
       const state = mutation === 'close' ? 'CLOSED' : mutation === 'merge' ? 'MERGED' : 'OPEN';
@@ -94,10 +102,20 @@ function createServer(ran: 'as called' | 'as answered', failing: readonly string
         if (ran === 'as answered') issue.state = state;
         // The answer is what the server held after this mutation ran.
         const answer = () => ({ issue: ran === 'as called' ? said : { ...issue } });
-        const result = await execute({ schema, document: parse(body.query), rootValue: { closeIssue: answer, reopenIssue: answer, mergeIssue: answer }, variableValues: body.variables });
+        const result = await execute({
+          schema,
+          document: parse(body.query),
+          rootValue: { closeIssue: answer, reopenIssue: answer, mergeIssue: answer },
+          variableValues: body.variables,
+        });
         return Response.json(JSON.parse(JSON.stringify(result)));
       }
-      const result = await execute({ schema, document: parse(body.query), rootValue: { issue: () => ({ ...issue }) }, variableValues: body.variables });
+      const result = await execute({
+        schema,
+        document: parse(body.query),
+        rootValue: { issue: () => ({ ...issue }) },
+        variableValues: body.variables,
+      });
       return Response.json(JSON.parse(JSON.stringify(result)));
     },
   };
@@ -106,7 +124,11 @@ function createServer(ran: 'as called' | 'as answered', failing: readonly string
 
 describe.each(['react', 'preact'] as const)('%s', (framework: Framework) => {
   let built: ReturnType<typeof build> | undefined;
-  const project = () => (built ??= build('overlap-reversed', framework, sdl, files, 'IssuePage.tsx', { graphcache: true, mutationResults: 'shared' }));
+  const project = () =>
+    (built ??= build('overlap-reversed', framework, sdl, files, 'IssuePage.tsx', {
+      graphcache: true,
+      mutationResults: 'shared',
+    }));
 
   describe.each(['document cache', 'Graphcache'] as const)('%s', (cache) => {
     it.each([
@@ -114,111 +136,199 @@ describe.each(['react', 'preact'] as const)('%s', (framework: Framework) => {
       ['in reverse', 'as answered'],
       ['in order', 'as called'],
       ['in order', 'as answered'],
-    ] as const)('close then reopen, answered %s, run %s: OPEN while they overlap, never CLOSED in between, then the server\'s word', async (order, ran) => {
-      const { exports } = await project();
-      exports.seen.length = 0;
-      const server = createServer(ran);
-      const exchange = cache === 'Graphcache' ? graphcache({ ...exports.graphcache, logger: () => {} }) : documentCache;
-      const client = new Client({ url: 'http://127.0.0.1:9/graphql', exchanges: [exchange, afterCacheExchange(), fetchExchange], fetch: server.fetch as never, preferGetMethod: false });
-      const log = requestLog(client);
-      const view = await viewOf(framework, window as never);
-      const { Provider, QueryBoundary } = view.bindings;
-      view.render(view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading', fallback: (error: Error) => `failed: ${error.message}` }, view.h(exports.IssuePage, { id: 'i1' }))));
-      try {
-        await until(() => expect(view.text()).toBe('Flaky: It fails (OPEN)'));
-        const close = exports.handles.close();
-        await until(() => expect(server.held('close')).toBe(true));
-        await until(() => expect(view.text()).toBe('Flaky: It fails (CLOSED)'));
-        const reopen = exports.handles.reopen();
-        await until(() => expect(server.held('reopen')).toBe(true));
-        await until(() => expect(view.text()).toBe('Flaky: It fails (OPEN)'));
-        const [first, second] = order === 'in reverse' ? (['reopen', 'close'] as const) : (['close', 'reopen'] as const);
-        server.answer(first);
-        await (first === 'close' ? close : reopen);
-        await until(() => expect(view.text()).toBe('Flaky: It fails (OPEN)'));
-        server.answer(second);
-        await (second === 'close' ? close : reopen);
-        // What the server holds once both ran: what the request from after them says.
-        const last = ran === 'as called' || order === 'in order' ? 'OPEN' : 'CLOSED';
-        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe(`Flaky: It fails (${last})`));
-        // Answered in another order than the calls: one request settles it, the page asked once after both,
-        // for the field the calls wrote (not the first one their results carry). In order, the last answer is
-        // the last edit's, as if they had not overlapped: nothing is asked. Run as called, the page already
-        // shows the server's word: the request is waited for by its count (a slow render asks it later).
-        const settling = order === 'in reverse' ? ['IssuePageQuery'] : [];
-        await until(() => expect(server.requests, JSON.stringify(log, null, 1)).toHaveLength(3 + settling.length));
-        await until(() => expect(log.every((entry) => entry.outcome), JSON.stringify(log, null, 1)).toBe(true));
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        expect(view.text()).toBe(`Flaky: It fails (${last})`);
-        expect(exports.seen, JSON.stringify(log, null, 1)).toEqual(last === 'OPEN' ? ['OPEN', 'CLOSED', 'OPEN'] : ['OPEN', 'CLOSED', 'OPEN', 'CLOSED']);
-        expect(log.filter((entry) => entry.operation === 'IssuePageQuery' && entry.reason === 'mutation' && entry.outcome === 'network').map((entry) => entry.cause?.rule), JSON.stringify(log, null, 1)).toEqual(settling.map(() => 'writes Issue.state'));
-        expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'IssuePage_close_closeIssueMutation', 'IssuePage_reopen_reopenIssueMutation', ...settling]);
-      } finally {
-        server.answer('close');
-        server.answer('reopen');
-        log.stop();
-        view.unmount();
-      }
-    }, compileLimit(3));
+    ] as const)(
+      "close then reopen, answered %s, run %s: OPEN while they overlap, never CLOSED in between, then the server's word",
+      async (order, ran) => {
+        const { exports } = await project();
+        exports.seen.length = 0;
+        const server = createServer(ran);
+        const exchange =
+          cache === 'Graphcache' ? graphcache({ ...exports.graphcache, logger: () => {} }) : documentCache;
+        const client = new Client({
+          url: 'http://127.0.0.1:9/graphql',
+          exchanges: [exchange, afterCacheExchange(), fetchExchange],
+          fetch: server.fetch as never,
+          preferGetMethod: false,
+        });
+        const log = requestLog(client);
+        const view = await viewOf(framework, window as never);
+        const { Provider, QueryBoundary } = view.bindings;
+        view.render(
+          view.h(
+            Provider,
+            { value: client },
+            view.h(
+              QueryBoundary,
+              { pending: 'loading', fallback: (error: Error) => `failed: ${error.message}` },
+              view.h(exports.IssuePage, { id: 'i1' }),
+            ),
+          ),
+        );
+        try {
+          await until(() => expect(view.text()).toBe('Flaky: It fails (OPEN)'));
+          const close = exports.handles.close();
+          await until(() => expect(server.held('close')).toBe(true));
+          await until(() => expect(view.text()).toBe('Flaky: It fails (CLOSED)'));
+          const reopen = exports.handles.reopen();
+          await until(() => expect(server.held('reopen')).toBe(true));
+          await until(() => expect(view.text()).toBe('Flaky: It fails (OPEN)'));
+          const [first, second] =
+            order === 'in reverse' ? (['reopen', 'close'] as const) : (['close', 'reopen'] as const);
+          server.answer(first);
+          await (first === 'close' ? close : reopen);
+          await until(() => expect(view.text()).toBe('Flaky: It fails (OPEN)'));
+          server.answer(second);
+          await (second === 'close' ? close : reopen);
+          // What the server holds once both ran: what the request from after them says.
+          const last = ran === 'as called' || order === 'in order' ? 'OPEN' : 'CLOSED';
+          await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe(`Flaky: It fails (${last})`));
+          // Answered in another order than the calls: one request settles it, the page asked once after both,
+          // for the field the calls wrote (not the first one their results carry). In order, the last answer is
+          // the last edit's, as if they had not overlapped: nothing is asked. Run as called, the page already
+          // shows the server's word: the request is waited for by its count (a slow render asks it later).
+          const settling = order === 'in reverse' ? ['IssuePageQuery'] : [];
+          await until(() => expect(server.requests, JSON.stringify(log, null, 1)).toHaveLength(3 + settling.length));
+          await until(() =>
+            expect(
+              log.every((entry) => entry.outcome),
+              JSON.stringify(log, null, 1),
+            ).toBe(true),
+          );
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          expect(view.text()).toBe(`Flaky: It fails (${last})`);
+          expect(exports.seen, JSON.stringify(log, null, 1)).toEqual(
+            last === 'OPEN' ? ['OPEN', 'CLOSED', 'OPEN'] : ['OPEN', 'CLOSED', 'OPEN', 'CLOSED'],
+          );
+          expect(
+            log
+              .filter(
+                (entry) =>
+                  entry.operation === 'IssuePageQuery' && entry.reason === 'mutation' && entry.outcome === 'network',
+              )
+              .map((entry) => entry.cause?.rule),
+            JSON.stringify(log, null, 1),
+          ).toEqual(settling.map(() => 'writes Issue.state'));
+          expect(server.requests, JSON.stringify(log, null, 1)).toEqual([
+            'IssuePageQuery',
+            'IssuePage_close_closeIssueMutation',
+            'IssuePage_reopen_reopenIssueMutation',
+            ...settling,
+          ]);
+        } finally {
+          server.answer('close');
+          server.answer('reopen');
+          log.stop();
+          view.unmount();
+        }
+      },
+      compileLimit(3),
+    );
 
     it.each([
       ['in reverse', 'as called'],
       ['in reverse', 'as answered'],
       ['in order', 'as called'],
       ['in order', 'as answered'],
-    ] as const)('close, reopen and merge at once, reopen failing first, close and merge answered %s, run %s: MERGED until the server\'s word', async (order, ran) => {
-      const { exports } = await project();
-      exports.seen.length = 0;
-      const server = createServer(ran, ['reopen']);
-      const exchange = cache === 'Graphcache' ? graphcache({ ...exports.graphcache, logger: () => {} }) : documentCache;
-      const client = new Client({ url: 'http://127.0.0.1:9/graphql', exchanges: [exchange, afterCacheExchange(), fetchExchange], fetch: server.fetch as never, preferGetMethod: false });
-      const log = requestLog(client);
-      const view = await viewOf(framework, window as never);
-      const { Provider, QueryBoundary } = view.bindings;
-      view.render(view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading', fallback: (error: Error) => `failed: ${error.message}` }, view.h(exports.IssuePage, { id: 'i1' }))));
-      try {
-        await until(() => expect(view.text()).toBe('Flaky: It fails (OPEN)'));
-        const close = exports.handles.close();
-        await until(() => expect(server.held('close')).toBe(true));
-        await until(() => expect(view.text()).toBe('Flaky: It fails (CLOSED)'));
-        const reopen = exports.handles.reopen().then(() => 'done', () => 'failed');
-        await until(() => expect(server.held('reopen')).toBe(true));
-        await until(() => expect(view.text()).toBe('Flaky: It fails (OPEN)'));
-        const merge = exports.handles.merge();
-        await until(() => expect(server.held('merge')).toBe(true));
-        await until(() => expect(view.text()).toBe('Flaky: It fails (MERGED)'));
-        // Reopen fails: taken back, under the last edit's value, which stays.
-        server.answer('reopen');
-        expect(await reopen).toBe('failed');
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        expect(view.text()).toBe('Flaky: It fails (MERGED)');
-        const [first, second] = order === 'in reverse' ? (['merge', 'close'] as const) : (['close', 'merge'] as const);
-        server.answer(first);
-        await (first === 'close' ? close : merge);
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        expect(view.text()).toBe('Flaky: It fails (MERGED)');
-        server.answer(second);
-        await (second === 'close' ? close : merge);
-        // What the server holds once both ran.
-        const last = ran === 'as called' || order === 'in order' ? 'MERGED' : 'CLOSED';
-        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe(`Flaky: It fails (${last})`));
-        // The failed reopen asks nothing; close and merge answered in reverse ask the page once after both
-        // (waited for by its count: run as called, the page already shows the server's word).
-        const settling = order === 'in reverse' ? ['IssuePageQuery'] : [];
-        await until(() => expect(server.requests, JSON.stringify(log, null, 1)).toHaveLength(4 + settling.length));
-        await until(() => expect(log.every((entry) => entry.outcome), JSON.stringify(log, null, 1)).toBe(true));
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        expect(view.text()).toBe(`Flaky: It fails (${last})`);
-        expect(exports.seen, JSON.stringify(log, null, 1)).toEqual(['OPEN', 'CLOSED', 'OPEN', 'MERGED', ...(last === 'CLOSED' ? ['CLOSED'] : [])]);
-        expect(log.filter((entry) => entry.operation === 'IssuePageQuery' && entry.reason === 'mutation' && entry.outcome === 'network').map((entry) => entry.cause?.rule), JSON.stringify(log, null, 1)).toEqual(settling.map(() => 'writes Issue.state'));
-        expect(server.requests, JSON.stringify(log, null, 1)).toEqual([
-          'IssuePageQuery', 'IssuePage_close_closeIssueMutation', 'IssuePage_reopen_reopenIssueMutation', 'IssuePage_merge_mergeIssueMutation', ...settling,
-        ]);
-      } finally {
-        for (const name of ['close', 'reopen', 'merge']) server.answer(name);
-        log.stop();
-        view.unmount();
-      }
-    }, compileLimit(3));
+    ] as const)(
+      "close, reopen and merge at once, reopen failing first, close and merge answered %s, run %s: MERGED until the server's word",
+      async (order, ran) => {
+        const { exports } = await project();
+        exports.seen.length = 0;
+        const server = createServer(ran, ['reopen']);
+        const exchange =
+          cache === 'Graphcache' ? graphcache({ ...exports.graphcache, logger: () => {} }) : documentCache;
+        const client = new Client({
+          url: 'http://127.0.0.1:9/graphql',
+          exchanges: [exchange, afterCacheExchange(), fetchExchange],
+          fetch: server.fetch as never,
+          preferGetMethod: false,
+        });
+        const log = requestLog(client);
+        const view = await viewOf(framework, window as never);
+        const { Provider, QueryBoundary } = view.bindings;
+        view.render(
+          view.h(
+            Provider,
+            { value: client },
+            view.h(
+              QueryBoundary,
+              { pending: 'loading', fallback: (error: Error) => `failed: ${error.message}` },
+              view.h(exports.IssuePage, { id: 'i1' }),
+            ),
+          ),
+        );
+        try {
+          await until(() => expect(view.text()).toBe('Flaky: It fails (OPEN)'));
+          const close = exports.handles.close();
+          await until(() => expect(server.held('close')).toBe(true));
+          await until(() => expect(view.text()).toBe('Flaky: It fails (CLOSED)'));
+          const reopen = exports.handles.reopen().then(
+            () => 'done',
+            () => 'failed',
+          );
+          await until(() => expect(server.held('reopen')).toBe(true));
+          await until(() => expect(view.text()).toBe('Flaky: It fails (OPEN)'));
+          const merge = exports.handles.merge();
+          await until(() => expect(server.held('merge')).toBe(true));
+          await until(() => expect(view.text()).toBe('Flaky: It fails (MERGED)'));
+          // Reopen fails: taken back, under the last edit's value, which stays.
+          server.answer('reopen');
+          expect(await reopen).toBe('failed');
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          expect(view.text()).toBe('Flaky: It fails (MERGED)');
+          const [first, second] =
+            order === 'in reverse' ? (['merge', 'close'] as const) : (['close', 'merge'] as const);
+          server.answer(first);
+          await (first === 'close' ? close : merge);
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          expect(view.text()).toBe('Flaky: It fails (MERGED)');
+          server.answer(second);
+          await (second === 'close' ? close : merge);
+          // What the server holds once both ran.
+          const last = ran === 'as called' || order === 'in order' ? 'MERGED' : 'CLOSED';
+          await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe(`Flaky: It fails (${last})`));
+          // The failed reopen asks nothing; close and merge answered in reverse ask the page once after both
+          // (waited for by its count: run as called, the page already shows the server's word).
+          const settling = order === 'in reverse' ? ['IssuePageQuery'] : [];
+          await until(() => expect(server.requests, JSON.stringify(log, null, 1)).toHaveLength(4 + settling.length));
+          await until(() =>
+            expect(
+              log.every((entry) => entry.outcome),
+              JSON.stringify(log, null, 1),
+            ).toBe(true),
+          );
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          expect(view.text()).toBe(`Flaky: It fails (${last})`);
+          expect(exports.seen, JSON.stringify(log, null, 1)).toEqual([
+            'OPEN',
+            'CLOSED',
+            'OPEN',
+            'MERGED',
+            ...(last === 'CLOSED' ? ['CLOSED'] : []),
+          ]);
+          expect(
+            log
+              .filter(
+                (entry) =>
+                  entry.operation === 'IssuePageQuery' && entry.reason === 'mutation' && entry.outcome === 'network',
+              )
+              .map((entry) => entry.cause?.rule),
+            JSON.stringify(log, null, 1),
+          ).toEqual(settling.map(() => 'writes Issue.state'));
+          expect(server.requests, JSON.stringify(log, null, 1)).toEqual([
+            'IssuePageQuery',
+            'IssuePage_close_closeIssueMutation',
+            'IssuePage_reopen_reopenIssueMutation',
+            'IssuePage_merge_mergeIssueMutation',
+            ...settling,
+          ]);
+        } finally {
+          for (const name of ['close', 'reopen', 'merge']) server.answer(name);
+          log.stop();
+          view.unmount();
+        }
+      },
+      compileLimit(3),
+    );
   });
 });

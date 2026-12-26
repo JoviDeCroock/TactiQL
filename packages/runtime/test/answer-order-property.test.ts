@@ -69,7 +69,13 @@ const feedPage: CompiledDefinition = {
   read: (data) => data,
 };
 
-const bump: OperationArtifact = { kind: 'mutation', name: 'Bump', id: 'bump', document: 'mutation Bump { bump }', typenames: [] };
+const bump: OperationArtifact = {
+  kind: 'mutation',
+  name: 'Bump',
+  id: 'bump',
+  document: 'mutation Bump { bump }',
+  typenames: [],
+};
 
 /** Marks the todo done, with a `patch` of `Todo.done`: a fetch's answer from before it is older than the patch. */
 const mark: OperationArtifact = {
@@ -90,7 +96,10 @@ function random(seed: number) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  return { chance: (p: number) => next() < p, pick: <T>(items: readonly T[]) => items[Math.floor(next() * items.length)]! };
+  return {
+    chance: (p: number) => next() < p,
+    pick: <T>(items: readonly T[]) => items[Math.floor(next() * items.length)]!,
+  };
 }
 
 /** `v3#7`: the state after three mutations, as request 7 found it. */
@@ -104,9 +113,17 @@ const caches = [
   ['Graphcache', (): Exchange => graphcache({ keys: { Todo: (todo) => String(todo.id) } })],
 ] as const;
 
-it.each(caches)('the screen ends on the answer of the request sent last, and an awaited refetch is as new as the writes before it (%s)', (_name, cache) => property(cache, 'query'), compileLimit(2));
+it.each(caches)(
+  'the screen ends on the answer of the request sent last, and an awaited refetch is as new as the writes before it (%s)',
+  (_name, cache) => property(cache, 'query'),
+  compileLimit(2),
+);
 
-it.each(caches)('a live feed: the screen ends on the answer of the request sent last, and an awaited refetch(feed) is as new as the writes before it (%s)', (_name, cache) => property(cache, 'feed'), compileLimit(2));
+it.each(caches)(
+  'a live feed: the screen ends on the answer of the request sent last, and an awaited refetch(feed) is as new as the writes before it (%s)',
+  (_name, cache) => property(cache, 'feed'),
+  compileLimit(2),
+);
 
 async function property(cache: () => Exchange, target: 'query' | 'feed'): Promise<void> {
   const rng = random(20261210);
@@ -148,25 +165,35 @@ async function property(cache: () => Exchange, target: 'query' | 'feed'): Promis
     let settled = 0;
     const forwarded: { request: number; settled: number }[] = [];
     const failures: string[] = [];
-    const watching = pipe(client.operations$, subscribe((operation) => {
-      if (operation.kind !== 'query' || operation.context.requestPolicy !== 'network-only') return;
-      const request = forwarded.length + 2;
-      const own = tagOf(operation);
-      if (own?.reason === 'stale' && own.cause?.name === 'patch' && settled > 0) {
-        const covering = forwarded.find((each) => each.settled === settled && !released.has(each.request));
-        if (covering) failures.push(`#${request} asked again (stale: patch) while #${covering.request}, sent after the latest mutation settled, was on its way`);
-      }
-      forwarded.push({ request, settled });
-    }));
+    const watching = pipe(
+      client.operations$,
+      subscribe((operation) => {
+        if (operation.kind !== 'query' || operation.context.requestPolicy !== 'network-only') return;
+        const request = forwarded.length + 2;
+        const own = tagOf(operation);
+        if (own?.reason === 'stale' && own.cause?.name === 'patch' && settled > 0) {
+          const covering = forwarded.find((each) => each.settled === settled && !released.has(each.request));
+          if (covering)
+            failures.push(
+              `#${request} asked again (stale: patch) while #${covering.request}, sent after the latest mutation settled, was on its way`,
+            );
+        }
+        forwarded.push({ request, settled });
+      }),
+    );
     const api = connect(client);
     const live = target === 'query' ? api.live(definition) : api.live(feedDefinition);
-    const shown = () => ('data' in live ? (live.data.peek() as { text: string } | undefined) : (live.pages.peek()[0] as { text: string } | undefined))?.text;
+    const shown = () =>
+      ('data' in live
+        ? (live.data.peek() as { text: string } | undefined)
+        : (live.pages.peek()[0] as { text: string } | undefined)
+      )?.text;
     const stop = effect(() => void ('data' in live ? live.data.value : live.pages.value));
     const replay: string[] = [];
     const pending: Promise<unknown>[] = [];
     let sent = 0;
     const open = new Set<string>();
-    const label = <T,>(name: string, promise: Promise<T>) => {
+    const label = <T>(name: string, promise: Promise<T>) => {
       open.add(name);
       return promise.finally(() => open.delete(name));
     };
@@ -174,28 +201,67 @@ async function property(cache: () => Exchange, target: 'query' | 'feed'): Promis
       for (let wait = 0; wait < 50 && !shown(); wait++) await sleep(1);
       expect(shown(), `first load (run ${run})`).toBe('v0#1');
       for (let step = 0; step < 12; step++) {
-        const what = rng.pick(['refetch', 'refetch', 'fetch', 'fetch', 'mutate', 'mark', 'release', 'release', 'flow'] as const);
+        const what = rng.pick([
+          'refetch',
+          'refetch',
+          'fetch',
+          'fetch',
+          'mutate',
+          'mark',
+          'release',
+          'release',
+          'flow',
+        ] as const);
         replay.push(what);
         if (what === 'refetch') {
           const writes = sent;
-          pending.push(label(`refetch@${step}`, refetch(live)).then(() => {
-            const got = parse(shown());
-            if (!got || got.version < writes) failures.push(`refetch after ${writes} writes resolved showing ${shown()}`);
-          }, () => {}));
+          pending.push(
+            label(`refetch@${step}`, refetch(live)).then(
+              () => {
+                const got = parse(shown());
+                if (!got || got.version < writes)
+                  failures.push(`refetch after ${writes} writes resolved showing ${shown()}`);
+              },
+              () => {},
+            ),
+          );
         } else if (what === 'fetch') {
           const writes = settled;
-          pending.push(label(`fetch@${step}`, api.fetch(target === 'query' ? definition : feedPage, { requestPolicy: 'network-only' })).then((answer) => {
-            const text = (target === 'query' ? (answer as { text: string }) : (answer as { todos: { text: string }[] }).todos[0]!).text;
-            const got = parse(text);
-            if (!got || got.version < writes) failures.push(`fetch after ${writes} settled writes resolved with ${text}`);
-          }, () => {}));
+          pending.push(
+            label(
+              `fetch@${step}`,
+              api.fetch(target === 'query' ? definition : feedPage, { requestPolicy: 'network-only' }),
+            ).then(
+              (answer) => {
+                const text = (
+                  target === 'query'
+                    ? (answer as { text: string })
+                    : (answer as { todos: { text: string }[] }).todos[0]!
+                ).text;
+                const got = parse(text);
+                if (!got || got.version < writes)
+                  failures.push(`fetch after ${writes} settled writes resolved with ${text}`);
+              },
+              () => {},
+            ),
+          );
         } else if (what === 'mutate' || what === 'mark') {
           sent++;
           const refetchOption = rng.chance(0.5) ? false : ['Todo'];
-          const running = what === 'mark'
-            ? api.mutation(mark, 'mark', {}, { patch: { __typename: 'Todo', id: 't1', done: true }, refetch: refetchOption })
-            : api.mutation(bump, 'bump', {}, { refetch: refetchOption });
-          pending.push(label(`${what}@${step}`, running).catch(() => {}).finally(() => settled++));
+          const running =
+            what === 'mark'
+              ? api.mutation(
+                  mark,
+                  'mark',
+                  {},
+                  { patch: { __typename: 'Todo', id: 't1', done: true }, refetch: refetchOption },
+                )
+              : api.mutation(bump, 'bump', {}, { refetch: refetchOption });
+          pending.push(
+            label(`${what}@${step}`, running)
+              .catch(() => {})
+              .finally(() => settled++),
+          );
         } else if (what === 'release' && held.length) {
           releaseOne();
         }
@@ -207,13 +273,19 @@ async function property(cache: () => Exchange, target: 'query' | 'feed'): Promis
         await sleep(2);
       }
       const timeout = sleep(2000).then(() => 'timeout');
-      if ((await Promise.race([Promise.all(pending), timeout])) === 'timeout') throw new Error(`never settled: ${[...open].join(', ')} (run ${run}: ${replay.join(' ')}; held ${held.length}, shown ${shown()}) ${log.lines.join(' | ')}`);
+      if ((await Promise.race([Promise.all(pending), timeout])) === 'timeout')
+        throw new Error(
+          `never settled: ${[...open].join(', ')} (run ${run}: ${replay.join(' ')}; held ${held.length}, shown ${shown()}) ${log.lines.join(' | ')}`,
+        );
       await sleep(5);
       const context = `run ${run}: ${replay.join(' ')}`;
       expect(failures, context).toEqual([]);
       // Each request the server got was sent as one of these (the oracle's numbering holds).
       expect(forwarded.length + 1, context).toBe(requests);
-      expect(parse(shown())?.request, `the screen shows ${shown()}, the last request was #${requests} (${context})`).toBe(requests);
+      expect(
+        parse(shown())?.request,
+        `the screen shows ${shown()}, the last request was #${requests} (${context})`,
+      ).toBe(requests);
     } finally {
       for (const each of held.splice(0)) each.release();
       watching.unsubscribe();

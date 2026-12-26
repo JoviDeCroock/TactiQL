@@ -48,7 +48,10 @@ function random(seed: number) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  return { chance: (p: number) => next() < p, pick: <T>(items: readonly T[]) => items[Math.floor(next() * items.length)]! };
+  return {
+    chance: (p: number) => next() < p,
+    pick: <T>(items: readonly T[]) => items[Math.floor(next() * items.length)]!,
+  };
 }
 
 const MEMBERS = ['m1', 'm2', 'm3', 'm4'];
@@ -56,7 +59,8 @@ const NAMES = ['Ada', 'Grace', 'Pat', 'Lin'];
 
 function state(rng: ReturnType<typeof random>): State {
   const members: State['members'] = {};
-  for (const id of MEMBERS) members[id] = { name: rng.pick(NAMES), manager: rng.chance(0.5) ? rng.pick(MEMBERS) : null };
+  for (const id of MEMBERS)
+    members[id] = { name: rng.pick(NAMES), manager: rng.chance(0.5) ? rng.pick(MEMBERS) : null };
   return { status: rng.pick(['OPEN', 'CLOSED']), assignee: rng.chance(0.8) ? rng.pick(MEMBERS) : null, members };
 }
 
@@ -98,7 +102,9 @@ function ticketSelection(rng: ReturnType<typeof random>): Selection {
 }
 
 const text = (selection: Selection): string =>
-  `{ __typename id ${Object.entries(selection).map(([field, below]) => (below === true ? field : `${field} ${text(below)}`)).join(' ')} }`;
+  `{ __typename id ${Object.entries(selection)
+    .map(([field, below]) => (below === true ? field : `${field} ${text(below)}`))
+    .join(' ')} }`;
 
 /** The selection over the server's state: what a request answers. */
 function answer(selection: Selection, current: State): Record<string, unknown> {
@@ -106,12 +112,14 @@ function answer(selection: Selection, current: State): Record<string, unknown> {
     if (!id) return null;
     const out: Record<string, unknown> = { __typename: 'Member', id };
     for (const [field, more] of Object.entries(below)) {
-      out[field] = field === 'name' ? current.members[id]!.name : member(current.members[id]!.manager, more as Selection);
+      out[field] =
+        field === 'name' ? current.members[id]!.name : member(current.members[id]!.manager, more as Selection);
     }
     return out;
   };
   const out: Record<string, unknown> = { __typename: 'Ticket', id: 't1' };
-  for (const [field, more] of Object.entries(selection)) out[field] = field === 'status' ? current.status : member(current.assignee, more as Selection);
+  for (const [field, more] of Object.entries(selection))
+    out[field] = field === 'status' ? current.status : member(current.assignee, more as Selection);
   return out;
 }
 
@@ -125,7 +133,9 @@ function entities(selection: Selection) {
     }
   };
   visit('Ticket', selection);
-  return Object.fromEntries(Object.entries(fields).map(([type, names]) => [type, { keys: ['id'], fields: [...names].sort() }]));
+  return Object.fromEntries(
+    Object.entries(fields).map(([type, names]) => [type, { keys: ['id'], fields: [...names].sort() }]),
+  );
 }
 
 /** Whether data has, at every object, exactly the fields the selection asks there. */
@@ -173,7 +183,14 @@ it('leaves a query alone only where the patch shows what a request would bring, 
 
     const verdict = verdictFor(mutation, result, query, shown);
     const client = new Client({ url: 'http://localhost/graphql', exchanges: [] });
-    const stop = watch(client, { typenames: query.typenames, places: query, shown: () => [[1, shown]], loading: () => false, changed: () => {}, reexecute: () => true });
+    const stop = watch(client, {
+      typenames: query.typenames,
+      places: query,
+      shown: () => [[1, shown]],
+      loading: () => false,
+      changed: () => {},
+      reexecute: () => true,
+    });
     start(client, mutation, {}).confirm(result.update, result);
     const patched = JSON.parse(JSON.stringify(patch(client, 1, shown, shapes as never)));
     stop();

@@ -14,7 +14,10 @@ import { afterMutationLines, Compiler, resolveConfig, type BackendName, type Dia
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const path = join(root, 'src', 'recipes', 'recipe.tsx');
 
-const list = (options: string, row = "{todo.text} {todo.done ? 'x' : 'o'}") => `import { startMutation, startQuery } from '../graphql';
+const list = (
+  options: string,
+  row = "{todo.text} {todo.done ? 'x' : 'o'}",
+) => `import { startMutation, startQuery } from '../graphql';
 
 export function Todos() {
   const query = startQuery(${options});
@@ -27,12 +30,17 @@ export function Todos() {
 }
 `;
 
-const shown = (diagnostics: readonly Diagnostic[]) => diagnostics.filter((each) => each.code === 'TACTIQL1373').map((each) => `${each.severity} [${each.recipe}] ${each.message}`);
+const shown = (diagnostics: readonly Diagnostic[]) =>
+  diagnostics
+    .filter((each) => each.code === 'TACTIQL1373')
+    .map((each) => `${each.severity} [${each.recipe}] ${each.message}`);
 
 describe.each<BackendName>(['typescript', 'tsrs'])("a query's stableUnder, on %s", (backend) => {
   let compiler: Compiler;
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root, tsconfig: 'tsconfig.recipes.json', schema: 'schema.graphql', backend }));
+    compiler = await Compiler.create(
+      resolveConfig({ root, tsconfig: 'tsconfig.recipes.json', schema: 'schema.graphql', backend }),
+    );
   }, compileLimit(6));
   afterAll(() => compiler?.close());
   const compile = (source: string) => compiler.transform(path, source)!;
@@ -77,37 +85,59 @@ export function Recent() {
 
   it('says a stableUnder it cannot read, where it is written (TACTIQL1373): never a list asked as any list without a word', () => {
     expect(shown(compile(`const fields = ['done'];\n${list('{ stableUnder: fields }')}`).diagnostics)).toEqual([
-      expect.stringMatching(/^error \[literal\] The stableUnder of \w+ is not an array written in the call: the compiler reads it where startQuery\(\) is written/),
+      expect.stringMatching(
+        /^error \[literal\] The stableUnder of \w+ is not an array written in the call: the compiler reads it where startQuery\(\) is written/,
+      ),
     ]);
-    expect(shown(compile(`const options = { stableUnder: ['done'] };\n${list('{ ...options }')}`).diagnostics)).toEqual([
-      expect.stringMatching(/^error \[literal\] The stableUnder of \w+ is in a spread:/),
-    ]);
+    expect(shown(compile(`const options = { stableUnder: ['done'] };\n${list('{ ...options }')}`).diagnostics)).toEqual(
+      [expect.stringMatching(/^error \[literal\] The stableUnder of \w+ is in a spread:/)],
+    );
     expect(shown(compile(`const options = { stableUnder: ['done'] };\n${list('options')}`).diagnostics)).toEqual([
-      expect.stringMatching(/^error \[literal\] The stableUnder of \w+ is in options the call does not write as an object literal:/),
+      expect.stringMatching(
+        /^error \[literal\] The stableUnder of \w+ is in options the call does not write as an object literal:/,
+      ),
     ]);
     // Options whose type has no stableUnder are read as before.
     expect(shown(compile(`const options = { pollInterval: 1000 };\n${list('options')}`).diagnostics)).toEqual([]);
-    expect(shown(compile(`import { defineQuery } from '../graphql';
+    expect(
+      shown(
+        compile(`import { defineQuery } from '../graphql';
 const fields = ['done'];
 export const recent = defineQuery((query, limit: number) => query.todos({ limit }), { stableUnder: fields });
-`).diagnostics)).toEqual([expect.stringMatching(/^error \[literal\] The stableUnder of \w+ is not an array written in the call: the compiler reads it where defineQuery\(\) is written/)]);
+`).diagnostics,
+      ),
+    ).toEqual([
+      expect.stringMatching(
+        /^error \[literal\] The stableUnder of \w+ is not an array written in the call: the compiler reads it where defineQuery\(\) is written/,
+      ),
+    ]);
   });
 
   it("says a field its list's items do not have (an error: a typo would read as stable), one the list does not show (a warning), and a query without a list", () => {
     expect(shown(compile(list("{ stableUnder: ['dnoe'] }")).diagnostics)).toEqual([
-      expect.stringMatching(/^error \[field-of-type\] \w+ declares stableUnder naming dnoe, which its list's Todo does not have: .*"done"/),
+      expect.stringMatching(
+        /^error \[field-of-type\] \w+ declares stableUnder naming dnoe, which its list's Todo does not have: .*"done"/,
+      ),
     ]);
     expect(shown(compile(list("{ stableUnder: ['done'] }", '{todo.text}')).diagnostics)).toEqual([
-      expect.stringMatching(/^warning \[selected-field\] \w+ declares stableUnder naming Todo\.done, which its list does not select:/),
+      expect.stringMatching(
+        /^warning \[selected-field\] \w+ declares stableUnder naming Todo\.done, which its list does not select:/,
+      ),
     ]);
     // A key field is always selected.
     expect(shown(compile(list("{ stableUnder: ['id'] }", '{todo.text}')).diagnostics)).toEqual([]);
-    expect(shown(compile(`import { startQuery } from '../graphql';
+    expect(
+      shown(
+        compile(`import { startQuery } from '../graphql';
 
 export function One() {
   const query = startQuery({ stableUnder: ['done'] });
   return <p>{query.todo({ id: '1' })?.text}</p>;
 }
-`).diagnostics)).toEqual([expect.stringMatching(/^error \[leave-out\] \w+ declares stableUnder, and has no list it can leave alone:/)]);
+`).diagnostics,
+      ),
+    ).toEqual([
+      expect.stringMatching(/^error \[leave-out\] \w+ declares stableUnder, and has no list it can leave alone:/),
+    ]);
   });
 });

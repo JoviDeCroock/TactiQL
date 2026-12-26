@@ -13,8 +13,8 @@ async function tab(browser) {
   // A separate cookie jar for each visitor.
   const page = await browser.newPage();
   page.setDefaultTimeout(compileLimit(3));
-  page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => {
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text());
   });
   return page;
@@ -23,13 +23,15 @@ async function tab(browser) {
 async function switchAccounts(browser) {
   const page = await tab(browser);
   // This app has an in-page GraphQL server. Serve just the built files.
-  await page.route('**/*', route => {
+  await page.route('**/*', (route) => {
     const { origin, pathname } = new URL(route.request().url());
     if (origin !== 'http://session.test' || !/^\/(?:assets\/[\w.-]+)?$/.test(pathname)) return route.abort();
-    return route.fulfill({ path: join(import.meta.dirname, '../examples/session/dist', pathname === '/' ? 'index.html' : pathname) });
+    return route.fulfill({
+      path: join(import.meta.dirname, '../examples/session/dist', pathname === '/' ? 'index.html' : pathname),
+    });
   });
   await page.goto('http://session.test/');
-  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const click = (name) => page.getByRole('button', { name, exact: true }).click();
   await click('Alice');
   await page.getByRole('textbox').fill('A private draft for Alice');
   await click('Bob');
@@ -55,26 +57,36 @@ async function hydrateVisitors(browser) {
     const pages = await Promise.all(visitors.map(() => tab(browser)));
     // Both visitors must see their own page while the same deferred part
     // is still in flight. Do not rely on how quickly the server answers.
-    await Promise.all(pages.map(async (page, index) => {
-      const name = visitors[index];
-      await page.goto(`${app.url}/sign-in?name=${name.toLowerCase()}`, { waitUntil: 'commit' });
-      await page.locator('.comments-pending').first().waitFor();
-      assert.equal(await page.locator('#name').innerText(), name);
-    }));
+    await Promise.all(
+      pages.map(async (page, index) => {
+        const name = visitors[index];
+        await page.goto(`${app.url}/sign-in?name=${name.toLowerCase()}`, { waitUntil: 'commit' });
+        await page.locator('.comments-pending').first().waitFor();
+        assert.equal(await page.locator('#name').innerText(), name);
+      }),
+    );
     resolve();
-    await Promise.all(pages.map(async page => {
-      await page.waitForLoadState('load');
-      await page.locator('.comments').nth(2).waitFor();
-      await page.getByRole('button', { name: 'More' }).press('Enter');
-      await page.locator('#feed li').nth(3).waitFor();
-    }));
+    await Promise.all(
+      pages.map(async (page) => {
+        await page.waitForLoadState('load');
+        await page.locator('.comments').nth(2).waitFor();
+        await page.getByRole('button', { name: 'More' }).press('Enter');
+        await page.locator('#feed li').nth(3).waitFor();
+      }),
+    );
     // Hydration reuses the streamed results. Only the two page advances need a
     // browser request, one for each account.
-    assert.deepEqual(state.requests.filter(r => r.from === 'browser').map(r => [r.user, r.operation]).sort(), [
-      ['ada', 'App_Feed_feedPagesQuery'],
-      ['grace', 'App_Feed_feedPagesQuery'],
-    ]);
-    await Promise.all(pages.map(page => page.close()));
+    assert.deepEqual(
+      state.requests
+        .filter((r) => r.from === 'browser')
+        .map((r) => [r.user, r.operation])
+        .sort(),
+      [
+        ['ada', 'App_Feed_feedPagesQuery'],
+        ['grace', 'App_Feed_feedPagesQuery'],
+      ],
+    );
+    await Promise.all(pages.map((page) => page.close()));
     console.log('Checked two concurrent React streams, hydration and pagination.');
   } finally {
     resolve();

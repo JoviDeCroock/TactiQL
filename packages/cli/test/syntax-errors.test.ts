@@ -36,7 +36,17 @@ async function project(name: string, files: Record<string, string>, tsconfig: ob
     'schema.graphql': readFileSync(join(todos, 'schema.graphql'), 'utf8'),
     'tactiql.config.json': JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts' }),
     'tsconfig.json': JSON.stringify({
-      compilerOptions: { target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', strict: true, noEmit: true, skipLibCheck: true, ...tsconfig },
+      compilerOptions: {
+        target: 'es2023',
+        lib: ['es2023', 'dom'],
+        module: 'esnext',
+        moduleResolution: 'bundler',
+        jsx: 'react-jsx',
+        strict: true,
+        noEmit: true,
+        skipLibCheck: true,
+        ...tsconfig,
+      },
       include: ['src'],
     }),
     'src/Page.tsx': PAGE,
@@ -61,28 +71,46 @@ const AT = 'src/TodoText.tsx:3:17 - error TACTIQL2008: src/TodoText.tsx does not
 describe('a module that does not parse (TACTIQL2008)', () => {
   it('fails check, codegen, print and transform at its first error, once', async () => {
     const dir = await project('broken', { 'src/TodoText.tsx': BROKEN });
-    for (const args of [['check'], ['check', 'src/TodoText.tsx'], ['print'], ['print', 'src/TodoText.tsx'], ['transform', 'src/TodoText.tsx', '--stdout'], ['codegen', '--snapshot']]) {
+    for (const args of [
+      ['check'],
+      ['check', 'src/TodoText.tsx'],
+      ['print'],
+      ['print', 'src/TodoText.tsx'],
+      ['transform', 'src/TodoText.tsx', '--stdout'],
+      ['codegen', '--snapshot'],
+    ]) {
       const { status, stdout, stderr } = await tactiql(dir, ...args);
       const said = stdout + stderr;
       expect(status, args.join(' ')).toBe(1);
       expect(said.split(AT).length - 1, `${args.join(' ')}:\n${said}`).toBe(1);
-      if (args.join(' ') === 'check') expect(stderr).toContain(`${AT}Identifier expected (and 3 more after it). Its reads cannot be followed until it does.`);
+      if (args.join(' ') === 'check')
+        expect(stderr).toContain(
+          `${AT}Identifier expected (and 3 more after it). Its reads cannot be followed until it does.`,
+        );
     }
     expect(() => readFileSync(join(dir, 'tactiql.operations.graphql'))).toThrow();
   });
 
   it('in a module that reads no data, and in a .js module of a project that allows JavaScript', async () => {
-    const quiet = await project('quiet', { 'src/util.ts': 'export const twice = (n: number) => n * 2\nexport const half = (n: number => n / 2;\n' });
-    expect((await tactiql(quiet, 'check')).stderr).toContain("src/util.ts:2:32 - error TACTIQL2008: src/util.ts does not parse: ',' expected.");
+    const quiet = await project('quiet', {
+      'src/util.ts': 'export const twice = (n: number) => n * 2\nexport const half = (n: number => n / 2;\n',
+    });
+    expect((await tactiql(quiet, 'check')).stderr).toContain(
+      "src/util.ts:2:32 - error TACTIQL2008: src/util.ts does not parse: ',' expected.",
+    );
     const js = await project('js', { 'src/util.js': 'export const half = (n => n / 2;\n' }, { allowJs: true });
-    expect((await tactiql(js, 'check')).stderr).toContain("src/util.js:1:32 - error TACTIQL2008: src/util.js does not parse: ')' expected.");
+    expect((await tactiql(js, 'check')).stderr).toContain(
+      "src/util.js:1:32 - error TACTIQL2008: src/util.js does not parse: ')' expected.",
+    );
   });
 
   it('not in a file the project does not include, nor for type errors alone', async () => {
     const outside = await project('outside', { 'scripts/seed.ts': 'export const half = (n: number => n / 2;\n' });
     expect((await tactiql(outside, 'check')).status).toBe(0);
     // A type error is the type checker's to report: the module's reads are followed as they are written.
-    const typed = await project('typed', { 'src/TodoText.tsx': TEXT.replace('return <p>', 'const count: number = todo.text;\n  return <p>') });
+    const typed = await project('typed', {
+      'src/TodoText.tsx': TEXT.replace('return <p>', 'const count: number = todo.text;\n  return <p>'),
+    });
     const { status, stdout } = await tactiql(typed, 'print', 'src/Page.tsx');
     expect(status).toBe(0);
     expect(stdout).toContain('text');
@@ -95,7 +123,13 @@ describe('a path that is not there', () => {
   const plain = () => (dir ??= project('paths', {}));
 
   it('is a usage error naming it, for every command that takes one', async () => {
-    for (const args of [['print', 'src/Nope.tsx'], ['print', 'src/Nope.tsx', '--fixture', 'TodoText'], ['check', 'src/Nope.tsx'], ['why', 'src/Nope.tsx:3'], ['transform', 'src/Nope.tsx', '--stdout']]) {
+    for (const args of [
+      ['print', 'src/Nope.tsx'],
+      ['print', 'src/Nope.tsx', '--fixture', 'TodoText'],
+      ['check', 'src/Nope.tsx'],
+      ['why', 'src/Nope.tsx:3'],
+      ['transform', 'src/Nope.tsx', '--stdout'],
+    ]) {
       const { status, stderr } = await tactiql(await plain(), ...args);
       expect(status, args.join(' ')).toBe(2);
       expect(stderr, args.join(' ')).toMatch(/^src\/Nope\.tsx: no such file\./);
@@ -103,7 +137,11 @@ describe('a path that is not there', () => {
   });
 
   it('nor is an operation name that matches none, alone or beside one that does', async () => {
-    for (const args of [['print', 'Nope'], ['print', 'Page', 'Nope'], ['print', 'Nope', '--fields']]) {
+    for (const args of [
+      ['print', 'Nope'],
+      ['print', 'Page', 'Nope'],
+      ['print', 'Nope', '--fields'],
+    ]) {
       const { status, stderr } = await tactiql(await plain(), ...args);
       expect(status, args.join(' ')).toBe(2);
       // With the operations there are, to pick from.

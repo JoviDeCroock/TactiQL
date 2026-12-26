@@ -23,9 +23,14 @@ async function artifactsOf(config: ResolvedConfig): Promise<Record<string, unkno
   process.env.TACTIQL_COMPACT_THRESHOLD = '1e15';
   const compiler = await Compiler.create(config);
   try {
-    return compiler.projectFiles()
+    return compiler
+      .projectFiles()
       .filter((file) => /\.[cm]?tsx?$/.test(file) && !file.includes('/node_modules/'))
-      .flatMap((file) => artifactsIn(compiler.transform(file)?.code ?? '').map(([, text]) => JSON.parse(text) as Record<string, unknown>));
+      .flatMap((file) =>
+        artifactsIn(compiler.transform(file)?.code ?? '').map(
+          ([, text]) => JSON.parse(text) as Record<string, unknown>,
+        ),
+      );
   } finally {
     compiler.close();
     if (before === undefined) delete process.env.TACTIQL_COMPACT_THRESHOLD;
@@ -48,11 +53,17 @@ function roundTrip(artifacts: readonly Record<string, unknown>[]): { compacted: 
     // Every field there is written compact: none falls back for not expanding to what it was.
     expect(Object.keys(compact ?? {}).sort(), String(artifact.name)).toEqual([...present].sort());
     // An object of members in a `nullable` entry (`{ '|User': shape, ... }`) is written by group, at any depth.
-    if (compact?.nullable) expect(JSON.stringify(compact.nullable), `${String(artifact.name)}.nullable`).not.toMatch(/"\|\w/);
+    if (compact?.nullable)
+      expect(JSON.stringify(compact.nullable), `${String(artifact.name)}.nullable`).not.toMatch(/"\|\w/);
     const rest = Object.fromEntries(Object.entries(artifact).filter(([name]) => !present.includes(name)));
-    const read = expanding(JSON.parse(JSON.stringify(rest)) as Record<string, unknown>, JSON.parse(JSON.stringify(compact)), lists.lists);
+    const read = expanding(
+      JSON.parse(JSON.stringify(rest)) as Record<string, unknown>,
+      JSON.parse(JSON.stringify(compact)),
+      lists.lists,
+    );
     for (const name of Object.keys(artifact)) {
-      if (name === 'nullable') expect(sorted(read[name]), `${String(artifact.name)}.${name}`).toEqual(sorted(artifact[name]));
+      if (name === 'nullable')
+        expect(sorted(read[name]), `${String(artifact.name)}.${name}`).toEqual(sorted(artifact[name]));
       else expect(JSON.stringify(read[name]), `${String(artifact.name)}.${name}`).toBe(JSON.stringify(artifact[name]));
     }
     // A field is expanded once: the same object at every read.
@@ -66,7 +77,11 @@ function roundTrip(artifacts: readonly Record<string, unknown>[]): { compacted: 
 /** `nullable` is read by key, never in order. */
 function sorted(value: unknown): unknown {
   return value && typeof value === 'object' && !Array.isArray(value)
-    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([key, each]) => [key, sorted(each)]))
+    ? Object.fromEntries(
+        Object.entries(value)
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([key, each]) => [key, sorted(each)]),
+      )
     : value;
 }
 
@@ -81,10 +96,22 @@ function bigProject(sdl: string): string {
   mkdirSync(join(root, 'node_modules', '@tactiql'), { recursive: true });
   symlinkSync(join(import.meta.dirname, '..', '..', 'runtime'), join(root, 'node_modules', '@tactiql', 'runtime'));
   writeFileSync(join(root, 'schema.graphql'), sdl);
-  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-    compilerOptions: { target: 'es2023', module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', strict: true, noEmit: true, skipLibCheck: true, types: [] },
-    include: ['src'],
-  }));
+  writeFileSync(
+    join(root, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        target: 'es2023',
+        module: 'esnext',
+        moduleResolution: 'bundler',
+        jsx: 'preserve',
+        strict: true,
+        noEmit: true,
+        skipLibCheck: true,
+        types: [],
+      },
+      include: ['src'],
+    }),
+  );
   return root;
 }
 
@@ -101,10 +128,14 @@ export function BoardPage({ name }: { name: string }) {
 `;
 
 describe('compact artifacts expand to the artifacts they replace', () => {
-  it('on a schema of GitHub’s size', async () => {
-    const schema = bigSchema();
-    const root = bigProject(schema.sdl);
-    writeFileSync(join(root, 'src', 'shapes.ts'), `import { startMutation, startQuery } from './graphql';
+  it(
+    'on a schema of GitHub’s size',
+    async () => {
+      const schema = bigSchema();
+      const root = bigProject(schema.sdl);
+      writeFileSync(
+        join(root, 'src', 'shapes.ts'),
+        `import { startMutation, startQuery } from './graphql';
 export function nodeTitle(id: string) {
   const node = startQuery().node({ id });
   return node?.__typename === 'Issue' ? node.title : node?.id;
@@ -119,31 +150,47 @@ export function act() {
 export function timelineActors(number: number) {
   return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.actor?.login);
 }
-`);
-    const artifacts = await artifactsOf(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
-    const { compacted } = roundTrip(artifacts);
-    expect(compacted).toBe(4);
-  }, compileLimit(8));
+`,
+      );
+      const artifacts = await artifactsOf(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
+      const { compacted } = roundTrip(artifacts);
+      expect(compacted).toBe(4);
+    },
+    compileLimit(8),
+  );
 
-  it('in the pages artifact of a route, which is written compact on its own', async () => {
-    const root = bigProject(bigSchema().sdl);
-    writeFileSync(join(root, 'src', 'routes.tsx'), ROUTES);
-    const artifacts = (await artifactsOf(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }))).filter((artifact) => artifact.routes);
-    expect(artifacts.map((artifact) => artifact.name)).toEqual(['routes_BoardPageQuery']);
-    for (const artifact of artifacts) {
-      const lists = new TypeLists();
-      const written = writeArtifact(artifact, lists, '$artifact', '$types');
-      expect(written.code).toMatch(/"pages":\$artifact\(/);
-      const read = new Function('$artifact', '$types', `return ${written.code};`)(expanding, lists.lists) as Record<string, unknown>;
-      expect(JSON.parse(JSON.stringify(read))).toEqual(artifact);
-    }
-  }, compileLimit(8));
+  it(
+    'in the pages artifact of a route, which is written compact on its own',
+    async () => {
+      const root = bigProject(bigSchema().sdl);
+      writeFileSync(join(root, 'src', 'routes.tsx'), ROUTES);
+      const artifacts = (
+        await artifactsOf(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }))
+      ).filter((artifact) => artifact.routes);
+      expect(artifacts.map((artifact) => artifact.name)).toEqual(['routes_BoardPageQuery']);
+      for (const artifact of artifacts) {
+        const lists = new TypeLists();
+        const written = writeArtifact(artifact, lists, '$artifact', '$types');
+        expect(written.code).toMatch(/"pages":\$artifact\(/);
+        const read = new Function('$artifact', '$types', `return ${written.code};`)(expanding, lists.lists) as Record<
+          string,
+          unknown
+        >;
+        expect(JSON.parse(JSON.stringify(read))).toEqual(artifact);
+      }
+    },
+    compileLimit(8),
+  );
 
-  it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('tactiql.config.ts')))('in the %s example', async (name) => {
-    const artifacts = await artifactsOf({ ...(await loadConfig(join(examples, name))), backend: 'typescript' });
-    expect(artifacts.length).toBeGreaterThan(0);
-    roundTrip(artifacts);
-  }, compileLimit(12));
+  it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('tactiql.config.ts')))(
+    'in the %s example',
+    async (name) => {
+      const artifacts = await artifactsOf({ ...(await loadConfig(join(examples, name))), backend: 'typescript' });
+      expect(artifacts.length).toBeGreaterThan(0);
+      roundTrip(artifacts);
+    },
+    compileLimit(12),
+  );
 });
 
 // An `open` link names each object it is on by type and response key (`Order from
@@ -152,7 +199,10 @@ export function timelineActors(number: number) {
 describe('links of `open` by the response keys they are at', () => {
   it('reach the threshold, are written once for the types that share them, and expand to what they were', () => {
     const members = Array.from({ length: 40 }, (_, at) => `Event${String(at).padStart(2, '0')}`);
-    const open = members.flatMap((type) => [`[${type}] Issue.timeline`, `${type} from Issue.timelineItems_63f06fd0,Query.node`]);
+    const open = members.flatMap((type) => [
+      `[${type}] Issue.timeline`,
+      `${type} from Issue.timelineItems_63f06fd0,Query.node`,
+    ]);
     const artifact = { name: 'Q', open };
     expect(JSON.stringify(open).length).toBeGreaterThan(2048);
     const lists = new TypeLists();
@@ -162,16 +212,22 @@ describe('links of `open` by the response keys they are at', () => {
     expect(read.open).toEqual(open);
   });
 
-  it('in the null-links fixture: a link with two arguments, under a list and under an interface', async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-compact-')));
-    roots.push(root);
-    cpSync(join(import.meta.dirname, 'fixtures', 'null-links'), root, { recursive: true });
-    const artifacts = await artifactsOf(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true }));
-    const open = artifacts.flatMap((artifact) => (artifact.open as string[] | undefined) ?? []);
-    expect(open).toContain('Order from Customer.orderByCode_af175d40,Customer.orderByCode_faf217f6');
-    expect(open).toContain('Customer from Query.me');
-    roundTrip(artifacts);
-  }, compileLimit(5));
+  it(
+    'in the null-links fixture: a link with two arguments, under a list and under an interface',
+    async () => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-compact-')));
+      roots.push(root);
+      cpSync(join(import.meta.dirname, 'fixtures', 'null-links'), root, { recursive: true });
+      const artifacts = await artifactsOf(
+        resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true }),
+      );
+      const open = artifacts.flatMap((artifact) => (artifact.open as string[] | undefined) ?? []);
+      expect(open).toContain('Order from Customer.orderByCode_af175d40,Customer.orderByCode_faf217f6');
+      expect(open).toContain('Customer from Query.me');
+      roundTrip(artifacts);
+    },
+    compileLimit(5),
+  );
 });
 
 describe('an object of members in a nullable entry', () => {
@@ -196,7 +252,9 @@ describe('an object of members in a nullable entry', () => {
   });
 
   it('is told from an object the artifact holds with the key `|` alone: that field is written as it is', () => {
-    expect(compactArtifact({ name: 'Q', nullable: { a: { '|': [[['X'], 0]] }, 'b|T': { x: 0 } } }, new TypeLists(), 0)).toBeUndefined();
+    expect(
+      compactArtifact({ name: 'Q', nullable: { a: { '|': [[['X'], 0]] }, 'b|T': { x: 0 } } }, new TypeLists(), 0),
+    ).toBeUndefined();
   });
 });
 

@@ -30,7 +30,12 @@ function project(name: string, files: Record<string, string> = {}): string {
   cpSync(join(here, '..', '..', 'unplugin', 'test', 'fixture'), root, { recursive: true });
   linkRuntime(root);
   rmSync(join(root, 'src', 'broken.ts'));
-  for (const [file, text] of Object.entries({ 'route.ts': ROUTE, 'app.ts': `export { route } from './route';\n`, ...files })) writeFileSync(join(root, 'src', file), text);
+  for (const [file, text] of Object.entries({
+    'route.ts': ROUTE,
+    'app.ts': `export { route } from './route';\n`,
+    ...files,
+  }))
+    writeFileSync(join(root, 'src', file), text);
   return root;
 }
 
@@ -42,7 +47,12 @@ const splitter = (order?: 'pre'): Plugin => ({
     order,
     handler(code, id) {
       if (!/route\.ts(?:\?|$)/.test(id)) return;
-      return { code: id.includes('?part=') ? code.replace(/^export const route .*$/m, '') : code.slice(0, code.indexOf('export function Component')), map: null };
+      return {
+        code: id.includes('?part=')
+          ? code.replace(/^export const route .*$/m, '')
+          : code.slice(0, code.indexOf('export function Component')),
+        map: null,
+      };
     },
   },
 });
@@ -59,45 +69,81 @@ async function bundle(root: string, plugins: Plugin[], logger?: Logger): Promise
     configFile: false,
     ...(logger ? { customLogger: logger } : { logLevel: 'silent' as const }),
     plugins,
-    build: { outDir: 'dist', lib: { entry: 'src/app.ts', formats: ['es'], fileName: 'app' }, rollupOptions: { external: [/^@tactiql\/runtime/] } },
+    build: {
+      outDir: 'dist',
+      lib: { entry: 'src/app.ts', formats: ['es'], fileName: 'app' },
+      rollupOptions: { external: [/^@tactiql\/runtime/] },
+    },
   });
-  return readdirSync(join(root, 'dist')).filter((file) => file.endsWith('js')).map((file) => readFileSync(join(root, 'dist', file), 'utf8')).join('\n');
+  return readdirSync(join(root, 'dist'))
+    .filter((file) => file.endsWith('js'))
+    .map((file) => readFileSync(join(root, 'dist', file), 'utf8'))
+    .join('\n');
 }
 
 describe('a part of a file, taken out by another plugin', () => {
-  it.each(['first', 'last'] as const)('is compiled in a build with tactiql() %s in the plugins', async (order) => {
-    expect(await bundle(project(`build-${order}`), orders[order]())).toMatch(NAME);
-  }, compileLimit(3));
+  it.each(['first', 'last'] as const)(
+    'is compiled in a build with tactiql() %s in the plugins',
+    async (order) => {
+      expect(await bundle(project(`build-${order}`), orders[order]())).toMatch(NAME);
+    },
+    compileLimit(3),
+  );
 
-  it.each(['first', 'last'] as const)('is compiled again on an edit in dev, with tactiql() %s', async (order) => {
-    const root = project(`dev-${order}`);
-    const server = await createServer({
-      root, configFile: false, logLevel: 'silent', appType: 'custom', plugins: orders[order](),
-      server: { middlewareMode: true, ws: false, watch: viteWatch }, optimizeDeps: { noDiscovery: true, include: [] },
-    });
-    try {
-      const part = async () => (await server.environments.client.transformRequest('/src/route?part=component'))!.code;
-      expect(await part()).toMatch(NAME);
-      await server.environments.client.transformRequest('/src/route.ts');
-      writeFileSync(join(root, 'src', 'route.ts'), ROUTE.replace('return startQuery().viewer?.name', 'return startQuery().todos({ limit: 1 })[0]?.text'));
-      expect(await lookUntil(part, (code) => TEXT.test(code), { timeout: 60_000, every: 100 })).toMatch(TEXT);
-    } finally {
-      await server.close();
-    }
-  }, compileLimit(3));
+  it.each(['first', 'last'] as const)(
+    'is compiled again on an edit in dev, with tactiql() %s',
+    async (order) => {
+      const root = project(`dev-${order}`);
+      const server = await createServer({
+        root,
+        configFile: false,
+        logLevel: 'silent',
+        appType: 'custom',
+        plugins: orders[order](),
+        server: { middlewareMode: true, ws: false, watch: viteWatch },
+        optimizeDeps: { noDiscovery: true, include: [] },
+      });
+      try {
+        const part = async () => (await server.environments.client.transformRequest('/src/route?part=component'))!.code;
+        expect(await part()).toMatch(NAME);
+        await server.environments.client.transformRequest('/src/route.ts');
+        writeFileSync(
+          join(root, 'src', 'route.ts'),
+          ROUTE.replace('return startQuery().viewer?.name', 'return startQuery().todos({ limit: 1 })[0]?.text'),
+        );
+        expect(await lookUntil(part, (code) => TEXT.test(code), { timeout: 60_000, every: 100 })).toMatch(TEXT);
+      } finally {
+        await server.close();
+      }
+    },
+    compileLimit(3),
+  );
 
-  it('says so when it was cut before the compiler saw it', async () => {
-    const said: string[] = [];
-    const logger = createLogger('info');
-    for (const level of ['info', 'warn', 'warnOnce', 'error'] as const) logger[level] = (text) => void said.push(text);
-    await bundle(project('cut-before'), [splitter('pre'), tactiql({ config })], logger);
-    expect(said.join('\n')).toMatch(/route\.ts\?part=component: tactiql does not compile this part of the file.*startQuery\(\) throws when it runs/);
-  }, compileLimit(3));
+  it(
+    'says so when it was cut before the compiler saw it',
+    async () => {
+      const said: string[] = [];
+      const logger = createLogger('info');
+      for (const level of ['info', 'warn', 'warnOnce', 'error'] as const)
+        logger[level] = (text) => void said.push(text);
+      await bundle(project('cut-before'), [splitter('pre'), tactiql({ config })], logger);
+      expect(said.join('\n')).toMatch(
+        /route\.ts\?part=component: tactiql does not compile this part of the file.*startQuery\(\) throws when it runs/,
+      );
+    },
+    compileLimit(3),
+  );
 });
 
-it('leaves a file asked for as text as it is written', async () => {
-  const root = project('raw', { 'app.ts': `import text from './todo.ts?raw';\nimport url from './route.ts?url&no-inline';\nexport default [text, url];\n` });
-  const output = await bundle(root, [tactiql({ config })]);
-  expect(output).toContain('describeTodo(todo: Todo)');
-  expect(output).not.toContain('fragment ');
-}, compileLimit(3));
+it(
+  'leaves a file asked for as text as it is written',
+  async () => {
+    const root = project('raw', {
+      'app.ts': `import text from './todo.ts?raw';\nimport url from './route.ts?url&no-inline';\nexport default [text, url];\n`,
+    });
+    const output = await bundle(root, [tactiql({ config })]);
+    expect(output).toContain('describeTodo(todo: Todo)');
+    expect(output).not.toContain('fragment ');
+  },
+  compileLimit(3),
+);

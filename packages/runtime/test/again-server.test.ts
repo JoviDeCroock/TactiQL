@@ -33,7 +33,9 @@ vi.mock('@tactiql/runtime/insert-html', async () => {
   return { Inserting, useInsertHTML: () => useContext(Inserting) };
 });
 // @ts-expect-error: only the mock above has it.
-const { Inserting } = (await import('@tactiql/runtime/insert-html')) as { Inserting: import('react').Context<((render: () => unknown) => void) | undefined> };
+const { Inserting } = (await import('@tactiql/runtime/insert-html')) as {
+  Inserting: import('react').Context<((render: () => unknown) => void) | undefined>;
+};
 
 const app = `import { Later, startQuery, type Todo } from './graphql';
 
@@ -60,12 +62,23 @@ export function Page({ id }: { id: string }) {
 `;
 
 let built: Awaited<ReturnType<typeof build>> | undefined;
-const project = async () => (built ??= await build('again-server', 'react', sdl, { 'App.tsx': app }, 'App.tsx', { refetch: { Todo: 'todo' } }));
+const project = async () =>
+  (built ??= await build('again-server', 'react', sdl, { 'App.tsx': app }, 'App.tsx', { refetch: { Todo: 'todo' } }));
 
 const config: BrowserClientConfig = { url: '/graphql', serverUrl: 'http://localhost/graphql', preferGetMethod: false };
-const clientOf = (fetch: typeof globalThis.fetch): Client => connect({ url: 'http://localhost/graphql', fetch, preferGetMethod: false, exchanges: [cacheExchange, fetchExchange] }).client;
+const clientOf = (fetch: typeof globalThis.fetch): Client =>
+  connect({ url: 'http://localhost/graphql', fetch, preferGetMethod: false, exchanges: [cacheExchange, fetchExchange] })
+    .client;
 const boundary = (client: Client) =>
-  createElement(Provider, { value: client }, createElement(HydrateClient, { config, results: {}, sentAt: Date.now() }, createElement(Suspense, { fallback: 'loading' }, createElement(built!.exports.Page, { id: 't1' }))));
+  createElement(
+    Provider,
+    { value: client },
+    createElement(
+      HydrateClient,
+      { config, results: {}, sentAt: Date.now() },
+      createElement(Suspense, { fallback: 'loading' }, createElement(built!.exports.Page, { id: 't1' })),
+    ),
+  );
 
 /** Renders a tree as one request of a server: its HTML, and the scripts its inserted HTML sent (see hydrate-stream.test.ts). */
 function renderRequest(tree: ReactNode): Promise<{ html: string; scripts: string[] }> {
@@ -98,29 +111,41 @@ function renderRequest(tree: ReactNode): Promise<{ html: string; scripts: string
 const streamed: { html?: string; scripts?: string[] } = {};
 
 describe('on the server', () => {
-  it('compiles: the part is in the todo\'s own query, deferred', async () => {
-    const { compiled } = await project();
-    // The label's line break and escaped quotes are urql's sanitizeDocument, as sent (see later.test.ts).
-    expect(compiled['App.tsx']).toMatch(/query App_DetailsQuery\(\$id: ID!, \$keyed: Boolean!\) \{\\n {2}todo_\w+: todo\(id: \$id\) @include\(if: \$keyed\) \{(?:(?!query )[\s\S])*\.\.\.App_Comments_todo @defer\(label: (?:\\n)?\\"App_Details_Comments\\"\)/);
-  }, compileLimit(1));
+  it(
+    "compiles: the part is in the todo's own query, deferred",
+    async () => {
+      const { compiled } = await project();
+      // The label's line break and escaped quotes are urql's sanitizeDocument, as sent (see later.test.ts).
+      expect(compiled['App.tsx']).toMatch(
+        /query App_DetailsQuery\(\$id: ID!, \$keyed: Boolean!\) \{\\n {2}todo_\w+: todo\(id: \$id\) @include\(if: \$keyed\) \{(?:(?!query )[\s\S])*\.\.\.App_Comments_todo @defer\(label: (?:\\n)?\\"App_Details_Comments\\"\)/,
+      );
+    },
+    compileLimit(1),
+  );
 
-  it('the HTML pass renders the todo\'s own query complete (no pending), and its script sends that result', async () => {
-    await project();
-    const server = createDeferServer();
-    const comments = { release: () => {} };
-    server.hold = () => new Promise<void>((resolve) => (comments.release = resolve));
-    const rendered = renderRequest(boundary(clientOf(server.fetch)));
-    await until(() => expect(server.requests.map((request) => request.operation)).toEqual(['App_PageQuery', 'App_DetailsQuery']));
-    await until(() => expect(server.payloads[1]).toHaveLength(1));
-    comments.release();
-    const { html, scripts } = await rendered;
-    expect(html.replace(/<!--.*?-->/g, '')).toContain('<p>first: n1;</p><ul><li>hello</li></ul>');
-    expect(html).not.toContain('Loading comments');
-    expect(server.requests.map((request) => request.operation)).toEqual(['App_PageQuery', 'App_DetailsQuery']);
-    expect(scripts.join('\n')).toContain('hello');
-    expect(scripts.join('\n')).toContain('first');
-    Object.assign(streamed, { html, scripts });
-  }, compileLimit(1));
+  it(
+    "the HTML pass renders the todo's own query complete (no pending), and its script sends that result",
+    async () => {
+      await project();
+      const server = createDeferServer();
+      const comments = { release: () => {} };
+      server.hold = () => new Promise<void>((resolve) => (comments.release = resolve));
+      const rendered = renderRequest(boundary(clientOf(server.fetch)));
+      await until(() =>
+        expect(server.requests.map((request) => request.operation)).toEqual(['App_PageQuery', 'App_DetailsQuery']),
+      );
+      await until(() => expect(server.payloads[1]).toHaveLength(1));
+      comments.release();
+      const { html, scripts } = await rendered;
+      expect(html.replace(/<!--.*?-->/g, '')).toContain('<p>first: n1;</p><ul><li>hello</li></ul>');
+      expect(html).not.toContain('Loading comments');
+      expect(server.requests.map((request) => request.operation)).toEqual(['App_PageQuery', 'App_DetailsQuery']);
+      expect(scripts.join('\n')).toContain('hello');
+      expect(scripts.join('\n')).toContain('first');
+      Object.assign(streamed, { html, scripts });
+    },
+    compileLimit(1),
+  );
 });
 
 describe('in the browser', () => {
@@ -133,14 +158,18 @@ describe('in the browser', () => {
     const { Window } = await import('happy-dom');
     const window = new Window({ url: 'http://localhost/' });
     for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-      Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+      Object.defineProperty(globalThis, key, {
+        value: key === 'window' ? window : window[key],
+        configurable: true,
+        writable: true,
+      });
     }
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     React = await import('react');
     ReactDOM = await import('react-dom/client');
   });
 
-  it('hydrates the server\'s HTML from what it streamed: the todo and its comments at once, no request, no pending', async () => {
+  it("hydrates the server's HTML from what it streamed: the todo and its comments at once, no request, no pending", async () => {
     expect(streamed.scripts).toBeDefined();
     for (const script of streamed.scripts!) new Function(script)();
     const server = createDeferServer();
@@ -149,7 +178,9 @@ describe('in the browser', () => {
     const errors: unknown[] = [];
     let root!: ReturnType<typeof ReactDOM.hydrateRoot>;
     await React.act(async () => {
-      root = ReactDOM.hydrateRoot(container as unknown as Element, boundary(clientOf(server.fetch)), { onRecoverableError: (error) => errors.push(error) });
+      root = ReactDOM.hydrateRoot(container as unknown as Element, boundary(clientOf(server.fetch)), {
+        onRecoverableError: (error) => errors.push(error),
+      });
     });
     expect(container.textContent).toBe('first: n1;hello');
     await new Promise((resolve) => setTimeout(resolve, 20));

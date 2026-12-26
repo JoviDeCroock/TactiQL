@@ -8,18 +8,45 @@ import { expect } from 'vitest';
 import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import type { OperationArtifact, Pages } from '../../src/index.ts';
 import { requestLog } from '../../src/testing.ts';
-import { createServer, feedQuery, gate, listQuery, mirror, quiet, removeMutation, sleep, type Todo, until } from '../scenarios.ts';
+import {
+  createServer,
+  feedQuery,
+  gate,
+  listQuery,
+  mirror,
+  quiet,
+  removeMutation,
+  sleep,
+  type Todo,
+  until,
+} from '../scenarios.ts';
 import type { ScenariosSuite } from './suite.ts';
 
 const renameMutation: OperationArtifact = {
   kind: 'mutation',
   name: 'RenameMutation',
   id: 'rename',
-  document: 'mutation RenameMutation($id: ID!, $text: String!) { renameTodo(id: $id, text: $text) { __typename id text } }',
+  document:
+    'mutation RenameMutation($id: ID!, $text: String!) { renameTodo(id: $id, text: $text) { __typename id text } }',
 };
 
 export function feeds(suite: ScenariosSuite): void {
-  const { view, through, h, it, startPages, isStale, startMutation, refetch, pagesField, app, seen, Feed, List, start } = suite;
+  const {
+    view,
+    through,
+    h,
+    it,
+    startPages,
+    isStale,
+    startMutation,
+    refetch,
+    pagesField,
+    app,
+    seen,
+    Feed,
+    List,
+    start,
+  } = suite;
   it('the first page suspends; loadMore appends without a fallback and dedupes', async () => {
     const server = createServer();
     server.delay = () => 20;
@@ -110,25 +137,34 @@ export function feeds(suite: ScenariosSuite): void {
   for (const change of ['a renamed item', 'an item removed by the cache'] as const) {
     it(`a root feed whose page one Graphcache updates with ${change} ${change === 'a renamed item' ? 'asks for no page' : 'asks for the later pages again'}`, async () => {
       const server = createServer();
-      const client = server.client(graphcache({
-        keys: { TodoConnection: () => null, TodoEdge: () => null, PageInfo: () => null },
-        updates: {
-          Mutation: {
-            // The app's own update: the removed todo leaves every loaded page.
-            removeTodo(_result, args, cache) {
-              for (const field of cache.inspectFields('Query').filter((candidate) => candidate.fieldName === pagesField)) {
-                const connection = cache.resolve('Query', field.fieldKey) as string;
-                const edges = (cache.resolve(connection, 'edges') as string[]).filter((edge) => cache.resolve(cache.resolve(edge, 'node') as string, 'id') !== args.id);
-                cache.link(connection, 'edges', edges);
-              }
+      const client = server.client(
+        graphcache({
+          keys: { TodoConnection: () => null, TodoEdge: () => null, PageInfo: () => null },
+          updates: {
+            Mutation: {
+              // The app's own update: the removed todo leaves every loaded page.
+              removeTodo(_result, args, cache) {
+                for (const field of cache
+                  .inspectFields('Query')
+                  .filter((candidate) => candidate.fieldName === pagesField)) {
+                  const connection = cache.resolve('Query', field.fieldKey) as string;
+                  const edges = (cache.resolve(connection, 'edges') as string[]).filter(
+                    (edge) => cache.resolve(cache.resolve(edge, 'node') as string, 'id') !== args.id,
+                  );
+                  cache.link(connection, 'edges', edges);
+                }
+              },
             },
           },
-        },
-      }));
+        }),
+      );
       let mutate!: () => Promise<unknown>;
       function Mutator() {
         const mutation = startMutation();
-        mutate = () => (change === 'a renamed item' ? mutation(renameMutation, 'renameTodo', { id: 't1', text: 'renamed' }) : mutation(removeMutation, 'removeTodo', { id: 't1' }));
+        mutate = () =>
+          change === 'a renamed item'
+            ? mutation(renameMutation, 'renameTodo', { id: 't1', text: 'renamed' })
+            : mutation(removeMutation, 'removeTodo', { id: 't1' });
         return null;
       }
       view.render(app(client, [h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' })]));
@@ -142,7 +178,9 @@ export function feeds(suite: ScenariosSuite): void {
       await until(() => expect(view.text()).toBe(expected));
       await sleep(40);
       expect(view.text()).toBe(expected);
-      const sent = server.requests.slice(requests).map(({ operation, variables }) => `${operation}${variables.after ? `(${variables.after as string})` : ''}`);
+      const sent = server.requests
+        .slice(requests)
+        .map(({ operation, variables }) => `${operation}${variables.after ? `(${variables.after as string})` : ''}`);
       if (change === 'a renamed item') expect(sent).toEqual(['RenameMutation']);
       else expect(sent).toEqual(['RemoveMutation', 'Feed_feedPagesQuery(t2)', 'Feed_feedPagesQuery(t4)']);
     });
@@ -153,21 +191,27 @@ export function feeds(suite: ScenariosSuite): void {
   // to the same pages, and nothing is asked for again.
   it('a root feed whose page two Graphcache updates with an item removed by the cache asks for no page', async () => {
     const server = createServer();
-    const client = server.client(graphcache({
-      keys: { TodoConnection: () => null, TodoEdge: () => null, PageInfo: () => null },
-      updates: {
-        Mutation: {
-          // The app's own update: the removed todo leaves every loaded page (its pageInfo stays).
-          removeTodo(_result, args, cache) {
-            for (const field of cache.inspectFields('Query').filter((candidate) => candidate.fieldName === pagesField)) {
-              const connection = cache.resolve('Query', field.fieldKey) as string;
-              const edges = (cache.resolve(connection, 'edges') as string[]).filter((edge) => cache.resolve(cache.resolve(edge, 'node') as string, 'id') !== args.id);
-              cache.link(connection, 'edges', edges);
-            }
+    const client = server.client(
+      graphcache({
+        keys: { TodoConnection: () => null, TodoEdge: () => null, PageInfo: () => null },
+        updates: {
+          Mutation: {
+            // The app's own update: the removed todo leaves every loaded page (its pageInfo stays).
+            removeTodo(_result, args, cache) {
+              for (const field of cache
+                .inspectFields('Query')
+                .filter((candidate) => candidate.fieldName === pagesField)) {
+                const connection = cache.resolve('Query', field.fieldKey) as string;
+                const edges = (cache.resolve(connection, 'edges') as string[]).filter(
+                  (edge) => cache.resolve(cache.resolve(edge, 'node') as string, 'id') !== args.id,
+                );
+                cache.link(connection, 'edges', edges);
+              }
+            },
           },
         },
-      },
-    }));
+      }),
+    );
     let mutate!: () => Promise<unknown>;
     function Mutator() {
       const mutation = startMutation();
@@ -227,8 +271,12 @@ export function feeds(suite: ScenariosSuite): void {
     held.release();
     await done;
     await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4! +'));
-    expect(server.requests.map((request) => request.variables)).toEqual([{ first: 2, after: null }, { first: 2, after: 't2' }]);
-    for (const ids of seen.renders) expect(ids.every((id) => id.endsWith('!')) || ids.every((id) => !id.endsWith('!'))).toBe(true);
+    expect(server.requests.map((request) => request.variables)).toEqual([
+      { first: 2, after: null },
+      { first: 2, after: 't2' },
+    ]);
+    for (const ids of seen.renders)
+      expect(ids.every((id) => id.endsWith('!')) || ids.every((id) => !id.endsWith('!'))).toBe(true);
     server.fail = 1;
     await expect(refetch(seen.feed)).rejects.toMatchObject({ name: 'QueryError' });
     expect(view.text()).toBe('t1!,t2!,t3!,t4! +');
@@ -238,7 +286,7 @@ export function feeds(suite: ScenariosSuite): void {
   // pages in an effect after the commit, and the result can land in between. urql's document
   // cache lets go of the pages as it asks them again; they are asked once, for the mutation,
   // whether the result lands as the feed commits or once its pages are subscribed.
-  it('a feed that commits while a mutation\'s result is on its way asks its pages once for it, before urql subscribes or after', async () => {
+  it("a feed that commits while a mutation's result is on its way asks its pages once for it, before urql subscribes or after", async () => {
     const effects = view.effects!;
     const feedName = (through === 'previous' ? mirror(feedQuery) : feedQuery).name;
     let rename!: () => Promise<unknown>;
@@ -277,12 +325,23 @@ export function feeds(suite: ScenariosSuite): void {
       await until(() => expect(server.requests).toHaveLength(sent + 1));
       // The server answers 5 ms after a request arrives at the earliest: past that, the held answer goes as the gate lets it.
       await sleep(10);
-      view.render(app(client, [h(Feed, { key: 'again' }), h(Gate, { key: 'gate', window, release: result.release, order }), h(Renamer, { key: 'renamer' })]));
+      view.render(
+        app(client, [
+          h(Feed, { key: 'again' }),
+          h(Gate, { key: 'gate', window, release: result.release, order }),
+          h(Renamer, { key: 'renamer' }),
+        ]),
+      );
       await done;
       await until(() => expect(order).toContain('effects'));
       await until(() => expect(view.text()).toBe('renamed,t2 +'));
       await sleep(30);
-      const outcome = { order, text: view.text(), asked: server.requests.slice(sent + 1).map((request) => request.operation), sent: log.sent.map((line) => line.replace(/ after \d+$/, '')) };
+      const outcome = {
+        order,
+        text: view.text(),
+        asked: server.requests.slice(sent + 1).map((request) => request.operation),
+        sent: log.sent.map((line) => line.replace(/ after \d+$/, '')),
+      };
       log.stop();
       view.unmount();
       return outcome;
@@ -294,7 +353,11 @@ export function feeds(suite: ScenariosSuite): void {
     const { order: _early, ...inWindow } = early;
     const { order: _late, ...after } = late;
     expect(inWindow).toEqual(after);
-    expect(after).toEqual({ text: 'renamed,t2 +', asked: [feedName], sent: ['mutation renameTodo (call)', `page ${feedName} (mutation: renameTodo)`] });
+    expect(after).toEqual({
+      text: 'renamed,t2 +',
+      asked: [feedName],
+      sent: ['mutation renameTodo (call)', `page ${feedName} (mutation: renameTodo)`],
+    });
   });
 
   // A refresh's pages settle only with answers to requests sent after the client's last
@@ -368,7 +431,7 @@ export function feeds(suite: ScenariosSuite): void {
     await seen.feed!.loadMore();
     await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
     server.todos.unshift({ id: 't0', text: 't0' });
-    server.delay = (_number, vars) => vars.offset === 0 ? 2 : 80;
+    server.delay = (_number, vars) => (vars.offset === 0 ? 2 : 80);
     seen.renders = [];
     await refetch(seen.feed);
     await until(() => expect(view.text()).toBe('t0,t1,t2,t3 +'));
@@ -385,7 +448,10 @@ export function feeds(suite: ScenariosSuite): void {
     await seen.feed!.loadMore();
     await until(() => expect(view.text()).toBe('t0,t1,t2,t3 +'));
     // Offsets 2-3 brought t2 again: shown once, where page one has it, until the pages are in again.
-    expect([...new Set(seen.renders.map((ids) => ids.join(',')))].filter((ids) => ids !== 't1,t2')).toEqual(['t1,t2,t3', 't0,t1,t2,t3']);
+    expect([...new Set(seen.renders.map((ids) => ids.join(',')))].filter((ids) => ids !== 't1,t2')).toEqual([
+      't1,t2,t3',
+      't0,t1,t2,t3',
+    ]);
     expect(server.requests.map(({ variables }) => variables.offset)).toEqual([2, 0, 2]);
   });
 
@@ -426,7 +492,10 @@ export function feeds(suite: ScenariosSuite): void {
     seen.renders = [];
     await seen.feed!.loadMore();
     await until(() => expect(view.text()).toBe('t2,t1,t3,t4 +'));
-    expect([...new Set(seen.renders.map((ids) => ids.join(',')))].filter((ids) => ids !== 't1,t2')).toEqual(['t1,t2,t3', 't2,t1,t3,t4']);
+    expect([...new Set(seen.renders.map((ids) => ids.join(',')))].filter((ids) => ids !== 't1,t2')).toEqual([
+      't1,t2,t3',
+      't2,t1,t3,t4',
+    ]);
     expect(server.requests.map(({ variables }) => variables.after)).toEqual(['t2', null, 't1']);
   });
 
@@ -434,7 +503,7 @@ export function feeds(suite: ScenariosSuite): void {
     const server = createServer();
     start(server, h(Feed, null));
     await until(() => expect(view.text()).toBe('t1,t2 +'));
-    server.delay = (_number, vars) => vars.after === null ? 5 : 90;
+    server.delay = (_number, vars) => (vars.after === null ? 5 : 90);
     const more = seen.feed!.loadMore();
     await until(() => expect(view.text()).toBe('t1,t2 + …'));
     server.todos.length = 1;
@@ -464,9 +533,12 @@ export function feeds(suite: ScenariosSuite): void {
     await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
     server.todos.shift();
     server.requests.length = 0;
-    server.delay = (_number, vars) => vars.offset === 0 ? 5 : 80;
+    server.delay = (_number, vars) => (vars.offset === 0 ? 5 : 80);
     seen.renders = [];
-    const refreshed = refetch(seen.feed).then(() => undefined, (reason: CombinedError) => reason);
+    const refreshed = refetch(seen.feed).then(
+      () => undefined,
+      (reason: CombinedError) => reason,
+    );
     await until(() => expect(server.requests.some(({ variables }) => variables.offset === 2)).toBe(true));
     server.fail = 1;
     expect(await refreshed).toMatchObject({ name: 'QueryError' });
@@ -519,5 +591,4 @@ export function feeds(suite: ScenariosSuite): void {
     await refetch(seen.feed);
     await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4! +'));
   });
-
 }

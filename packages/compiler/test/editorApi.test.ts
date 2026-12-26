@@ -8,8 +8,19 @@ describe('the editor API list', () => {
     expect(new Set(names).size).toBe(names.length);
     for (const call of compiler.EDITOR_API) {
       expect(typeof (compiler as Record<string, unknown>)[call.name], call.name).toBe('function');
-      expect(call.shows && call.positions && call.wholeCheck && call.requests.cold && call.requests.held, call.name).toBeTruthy();
+      expect(
+        call.shows && call.positions && call.wholeCheck && call.requests.cold && call.requests.held,
+        call.name,
+      ).toBeTruthy();
     }
-    expect([...names].sort()).toEqual(['editCost', 'hoverAt', 'lensesIn', 'listHintsIn', 'readsAt', 'resolveLens', 'schemaAt']);
+    expect([...names].sort()).toEqual([
+      'editCost',
+      'hoverAt',
+      'lensesIn',
+      'listHintsIn',
+      'readsAt',
+      'resolveLens',
+      'schemaAt',
+    ]);
   });
 });

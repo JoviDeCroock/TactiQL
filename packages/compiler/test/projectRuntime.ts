@@ -29,8 +29,11 @@ export function copyRuntime(root: string): void {
   mkdirSync(target, { recursive: true });
   for (const name of ['package.json', 'dist']) cpSync(join(runtime, name), join(target, name), { recursive: true });
   const installed = join(runtime, 'node_modules');
-  const names = readdirSync(installed).filter((name) => !name.startsWith('.'))
-    .flatMap((name) => (name.startsWith('@') ? readdirSync(join(installed, name)).map((inner) => `${name}/${inner}`) : [name]));
+  const names = readdirSync(installed)
+    .filter((name) => !name.startsWith('.'))
+    .flatMap((name) =>
+      name.startsWith('@') ? readdirSync(join(installed, name)).map((inner) => `${name}/${inner}`) : [name],
+    );
   for (const name of names) {
     const link = join(root, 'node_modules', name);
     if (existsSync(link)) continue;

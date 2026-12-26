@@ -70,37 +70,55 @@ export function Ticket({ id }: { id: string }) {
 `,
 };
 
-describe.each<BackendName>(['typescript', 'tsrs'])('inserting into a connection whose nodes are a union, on %s', (backend) => {
-  let compiler: Compiler;
-  let root: string;
-  let diagnostics: Diagnostic[];
-  beforeAll(async () => {
-    root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-connections-')));
-    mkdirSync(join(root, 'src'));
-    writeFileSync(join(root, 'schema.graphql'), SDL);
-    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-      compilerOptions: {
-        target: 'es2023', module: 'esnext', jsx: 'preserve', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [],
-      },
-      include: ['src'],
-    }));
-    copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
-    for (const [name, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', name), text);
-    const config = resolveConfig({ root, schema: 'schema.graphql', backend });
-    compiler = await Compiler.create(config);
-    diagnostics = compiler.check().diagnostics;
-  });
-  afterAll(() => {
-    compiler?.close();
-    rmSync(root, { recursive: true, force: true });
-  });
+describe.each<BackendName>(['typescript', 'tsrs'])(
+  'inserting into a connection whose nodes are a union, on %s',
+  (backend) => {
+    let compiler: Compiler;
+    let root: string;
+    let diagnostics: Diagnostic[];
+    beforeAll(async () => {
+      root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-connections-')));
+      mkdirSync(join(root, 'src'));
+      writeFileSync(join(root, 'schema.graphql'), SDL);
+      writeFileSync(
+        join(root, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: {
+            target: 'es2023',
+            module: 'esnext',
+            jsx: 'preserve',
+            moduleResolution: 'bundler',
+            strict: true,
+            noEmit: true,
+            skipLibCheck: true,
+            types: [],
+          },
+          include: ['src'],
+        }),
+      );
+      copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
+      for (const [name, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', name), text);
+      const config = resolveConfig({ root, schema: 'schema.graphql', backend });
+      compiler = await Compiler.create(config);
+      diagnostics = compiler.check().diagnostics;
+    });
+    afterAll(() => {
+      compiler?.close();
+      rmSync(root, { recursive: true, force: true });
+    });
 
-  it('checks a value of a member type against what the items read on that type, for edges, nodes and a feed', () => {
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}: ${diagnostic.message.split(':')[0]}`)).toEqual([
-      '17 TACTIQL1129: The value reply() inserts into ticket!.activity({ first',
-      '18 TACTIQL1129: The value reply() inserts into ticket!.events({ first',
-      '19 TACTIQL1129: The value reply() inserts into feed has no "author", which Ticket_Item_entry (Ticket.tsx',
-    ]);
-    for (const diagnostic of diagnostics) expect(diagnostic.message).toContain('has no "author", which Ticket_Item_entry (Ticket.tsx:4) reads on each Reply of that list');
-  });
-});
+    it('checks a value of a member type against what the items read on that type, for edges, nodes and a feed', () => {
+      expect(
+        diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}: ${diagnostic.message.split(':')[0]}`),
+      ).toEqual([
+        '17 TACTIQL1129: The value reply() inserts into ticket!.activity({ first',
+        '18 TACTIQL1129: The value reply() inserts into ticket!.events({ first',
+        '19 TACTIQL1129: The value reply() inserts into feed has no "author", which Ticket_Item_entry (Ticket.tsx',
+      ]);
+      for (const diagnostic of diagnostics)
+        expect(diagnostic.message).toContain(
+          'has no "author", which Ticket_Item_entry (Ticket.tsx:4) reads on each Reply of that list',
+        );
+    });
+  },
+);

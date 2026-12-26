@@ -25,7 +25,9 @@ vi.mock('@tactiql/runtime/insert-html', async () => {
   return { Inserting, useInsertHTML: () => useContext(Inserting) };
 });
 // @ts-expect-error: only the mock above has it.
-const { Inserting } = (await import('@tactiql/runtime/insert-html')) as { Inserting: import('react').Context<((render: () => unknown) => void) | undefined> };
+const { Inserting } = (await import('@tactiql/runtime/insert-html')) as {
+  Inserting: import('react').Context<((render: () => unknown) => void) | undefined>;
+};
 
 /** The framework's render store and `after()`, as `@tactiql/next` gives them: set by each test's "request". */
 const framework = vi.hoisted(() => ({
@@ -46,7 +48,13 @@ vi.mock('@tactiql/runtime/request', () => ({
 
 const viewer: CompiledDefinition = {
   arity: 0,
-  artifact: { kind: 'query', name: 'Me_viewerQuery', id: 'viewer', document: 'query Me_viewerQuery { viewer { __typename id name } }', typenames: ['User'] },
+  artifact: {
+    kind: 'query',
+    name: 'Me_viewerQuery',
+    id: 'viewer',
+    document: 'query Me_viewerQuery { viewer { __typename id name } }',
+    typenames: ['User'],
+  },
   variables: () => [{}, undefined],
   read: (data) => (data as { viewer: { name: string } }).viewer,
 };
@@ -78,7 +86,11 @@ function Me() {
  * A server renders a query that failed as its Suspense fallback and leaves it to the browser
  * (React's onError gets the error), so an anonymous visitor's page holds "loading".
  */
-const page = createElement(QueryBoundary, { fallback: createElement('p', { id: 'me' }, 'not signed in') }, createElement(Suspense, { fallback: 'loading' }, createElement(Me)));
+const page = createElement(
+  QueryBoundary,
+  { fallback: createElement('p', { id: 'me' }, 'not signed in') },
+  createElement(Suspense, { fallback: 'loading' }, createElement(Me)),
+);
 
 /** Renders what `<Hydrate>` returned as the HTML pass of one request: its HTML, the scripts its inserted HTML sent, and the errors React left to the browser. */
 function htmlPass(tree: ReactNode): Promise<{ html: string; scripts: string[]; errors: string[] }> {
@@ -113,7 +125,13 @@ function htmlPass(tree: ReactNode): Promise<{ html: string; scripts: string[]; e
 
 /** A visitor's api, made per request from their token (as `cache(async () => connect(...))` reading cookies() does). */
 const visitorApi = (fetch: typeof globalThis.fetch, token: string, flag = true) =>
-  connect({ url: 'http://localhost/api/graphql', fetch, preferGetMethod: false, fetchOptions: { headers: { authorization: `Bearer ${token}` } }, ...(flag ? { clientComponentsAsVisitor: true } : {}) });
+  connect({
+    url: 'http://localhost/api/graphql',
+    fetch,
+    preferGetMethod: false,
+    fetchOptions: { headers: { authorization: `Bearer ${token}` } },
+    ...(flag ? { clientComponentsAsVisitor: true } : {}),
+  });
 
 let fetchBefore: typeof globalThis.fetch;
 beforeEach(() => {
@@ -128,24 +146,37 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-
 /** `<Hydrate api>` as a server component renders it, in a request. */
-async function hydrate(api: { client: import('@urql/core').Client }, children: ReactNode, kind: 'request' | 'prerender' = 'request') {
+async function hydrate(
+  api: { client: import('@urql/core').Client },
+  children: ReactNode,
+  kind: 'request' | 'prerender' = 'request',
+) {
   framework.scope = { kind };
   const element = await Hydrate({ api, url: '/api/graphql', children });
   framework.scope = undefined;
   return element as ReactNode;
 }
 const end = () => framework.released.splice(0).forEach((release) => release());
-const everything = (out: { html: string; scripts: string[] }, element: unknown) => out.html + out.scripts.join() + JSON.stringify(element, (key, value) => (key === '_owner' || key === '_store' || typeof value === 'function' || typeof value === 'symbol' ? undefined : value));
-
+const everything = (out: { html: string; scripts: string[] }, element: unknown) =>
+  out.html +
+  out.scripts.join() +
+  JSON.stringify(element, (key, value) =>
+    key === '_owner' || key === '_store' || typeof value === 'function' || typeof value === 'symbol'
+      ? undefined
+      : value,
+  );
 
 describe('a Provider client the server shares between requests', () => {
-  it('the second visitor\'s HTML holds the first visitor\'s data (her page preloads nothing; the client component reads the shared cache)', async () => {
+  it("the second visitor's HTML holds the first visitor's data (her page preloads nothing; the client component reads the shared cache)", async () => {
     const server = membersApi();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     // A 'use client' layout's module-level client: one for the server process.
-    const provided = connect({ url: 'http://localhost/api/graphql', fetch: server.fetch, preferGetMethod: false }).client;
+    const provided = connect({
+      url: 'http://localhost/api/graphql',
+      fetch: server.fetch,
+      preferGetMethod: false,
+    }).client;
     const adaApi = visitorApi(server.fetch, 'tok-ada');
     await adaApi.preload(viewer);
     const adaElement = await hydrate(adaApi, page);
@@ -162,10 +193,14 @@ describe('a Provider client the server shares between requests', () => {
     expect(everything(grace, graceElement)).not.toContain('Ada');
   });
 
-  it('both pages preload their own viewer, rendered interleaved (Grace\'s server components first, her HTML pass last): Grace\'s HTML holds Ada', async () => {
+  it("both pages preload their own viewer, rendered interleaved (Grace's server components first, her HTML pass last): Grace's HTML holds Ada", async () => {
     const server = membersApi();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const provided = connect({ url: 'http://localhost/api/graphql', fetch: server.fetch, preferGetMethod: false }).client;
+    const provided = connect({
+      url: 'http://localhost/api/graphql',
+      fetch: server.fetch,
+      preferGetMethod: false,
+    }).client;
     const graceApi = visitorApi(server.fetch, 'tok-grace');
     await graceApi.preload(viewer);
     const graceElement = await hydrate(graceApi, page);
@@ -184,8 +219,16 @@ describe('a Provider client the server shares between requests', () => {
   it('a Provider client made per request (each render its own) is the one the HTML pass uses, with nothing said', async () => {
     const server = membersApi();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    for (const [token, name] of [['tok-ada', 'Ada'], ['tok-grace', 'Grace']] as const) {
-      const own = connect({ url: 'http://localhost/api/graphql', fetch: server.fetch, preferGetMethod: false, fetchOptions: { headers: { authorization: `Bearer ${token}` } } });
+    for (const [token, name] of [
+      ['tok-ada', 'Ada'],
+      ['tok-grace', 'Grace'],
+    ] as const) {
+      const own = connect({
+        url: 'http://localhost/api/graphql',
+        fetch: server.fetch,
+        preferGetMethod: false,
+        fetchOptions: { headers: { authorization: `Bearer ${token}` } },
+      });
       const element = await hydrate(visitorApi(server.fetch, token, false), page);
       const out = await htmlPass(createElement(Provider, { value: own.client }, element));
       expect(out.html).toContain(`<p id="me">${name}</p>`);
@@ -194,10 +237,14 @@ describe('a Provider client the server shares between requests', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('apis without the flag (the Provider\'s client is the HTML pass\'s): from its second request on <Hydrate> renders from a client of its own, and says so once', async () => {
+  it("apis without the flag (the Provider's client is the HTML pass's): from its second request on <Hydrate> renders from a client of its own, and says so once", async () => {
     const server = membersApi();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const provided = connect({ url: 'http://localhost/api/graphql', fetch: server.fetch, preferGetMethod: false }).client;
+    const provided = connect({
+      url: 'http://localhost/api/graphql',
+      fetch: server.fetch,
+      preferGetMethod: false,
+    }).client;
     const adaApi = visitorApi(server.fetch, 'tok-ada', false);
     await adaApi.preload(viewer);
     const ada = await htmlPass(createElement(Provider, { value: provided }, await hydrate(adaApi, page)));
@@ -209,6 +256,10 @@ describe('a Provider client the server shares between requests', () => {
       expect(everything(out, element)).not.toContain('Ada');
     }
     end();
-    expect(warn.mock.calls.map((call) => String(call[0])).filter((said) => said.includes('serves more than one server request'))).toHaveLength(1);
+    expect(
+      warn.mock.calls
+        .map((call) => String(call[0]))
+        .filter((said) => said.includes('serves more than one server request')),
+    ).toHaveLength(1);
   });
 });

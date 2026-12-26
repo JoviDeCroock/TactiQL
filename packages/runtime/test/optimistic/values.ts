@@ -8,7 +8,16 @@ import { expect, it, vi } from 'vitest';
 import { connect } from '../../src/client.ts';
 import { normalizedCache as graphcache } from '../../src/graphcache.ts';
 import { toDocument, unguarded } from '../../src/index.ts';
-import { createServer, gate, mutation, setDoneMutation, sleep, type Todo, todosQuery, toggleMutation } from '../optimistic.ts';
+import {
+  createServer,
+  gate,
+  mutation,
+  setDoneMutation,
+  sleep,
+  type Todo,
+  todosQuery,
+  toggleMutation,
+} from '../optimistic.ts';
 import { until } from '../scenarios.ts';
 import type { OptimisticSuite } from './suite.ts';
 
@@ -26,7 +35,24 @@ const setDonePlain = mutation(
 );
 
 export function optimisticValues(suite: OptimisticSuite): void {
-  const { view, h, refetch, app, seen, Todos, First, One, Feed, Mutator, start, text, toggle, doneOf, plain, todosAfter } = suite;
+  const {
+    view,
+    h,
+    refetch,
+    app,
+    seen,
+    Todos,
+    First,
+    One,
+    Feed,
+    Mutator,
+    start,
+    text,
+    toggle,
+    doneOf,
+    plain,
+    todosAfter,
+  } = suite;
   it('hands out the very data urql gave when no overlay is in use', async () => {
     const server = createServer();
     const client = start(server.client(), h(Todos, { key: 'todos' }));
@@ -60,7 +86,12 @@ export function optimisticValues(suite: OptimisticSuite): void {
     server.delay = (request) => (request.operation === 'ToggleMutation' ? 20 : 5);
     const client = start(server.client(), h(Todos, { key: 'todos' }));
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
-    const done = connect(client).mutation(toggleMutation, 'toggleTodo', { id: 't2' }, { optimistic: { id: 't2', done: true } }) as Promise<unknown>;
+    const done = connect(client).mutation(
+      toggleMutation,
+      'toggleTodo',
+      { id: 't2' },
+      { optimistic: { id: 't2', done: true } },
+    ) as Promise<unknown>;
     await until(() => expect(text()).toBe('t1:o t2:x t3:o t4:o t5:o'));
     expect(server.answered).toBe(0);
     expect(unguarded(await done)).toEqual({ __typename: 'Todo', id: 't2', done: true });
@@ -78,7 +109,10 @@ export function optimisticValues(suite: OptimisticSuite): void {
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
     const done = toggle('t1', true);
     // Handled from the start: a failing step below reports itself, not this rejection.
-    const settled = done.then(() => undefined, (reason: CombinedError) => reason);
+    const settled = done.then(
+      () => undefined,
+      (reason: CombinedError) => reason,
+    );
     await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
     // Data that arrives meanwhile is patched too, and refetch knows the patched root: the
     // screen renders the refetch's answer (Preact after paint), patched.
@@ -190,11 +224,16 @@ export function optimisticValues(suite: OptimisticSuite): void {
     // The replies wait until the identities are checked: the overlays are still pending then, however slow the machine.
     const held = gate();
     server.hold = (request) => (request.operation.endsWith('Mutation') ? held.promise : undefined);
-    const client = start(server.client(), h(Todos, { key: 'todos' }), h(One, { key: 'one' }), h(Mutator, { key: 'mutator' }));
+    const client = start(
+      server.client(),
+      h(Todos, { key: 'todos' }),
+      h(One, { key: 'one' }),
+      h(Mutator, { key: 'mutator' }),
+    );
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:oone t2:o'));
     // Counted once mounting is over: Preact runs effects after paint (on a timer), where urql's
     // hook subscribes and renders once more. A timer set now fires after the ones set before.
-    for (let last = -1; last !== seen.renders.one; ) {
+    for (let last = -1; last !== seen.renders.one;) {
       last = seen.renders.one;
       await sleep(50);
     }
@@ -231,7 +270,8 @@ export function optimisticValues(suite: OptimisticSuite): void {
     await sleep(60);
     expect(text()).toBe('t1:x t2:o t3:x t4:o');
     expect(flashesBack(seen.texts, 't3:x', 't3:o')).toBe(false);
-    for (const shown of seen.texts) expect(shown.split(' ').length).toBe(new Set(shown.split(' ').map((item) => item.slice(0, 2))).size);
+    for (const shown of seen.texts)
+      expect(shown.split(' ').length).toBe(new Set(shown.split(' ').map((item) => item.slice(0, 2))).size);
   });
 
   it('patches the list a reloading feed keeps on screen, and takes the value back there when the mutation fails', async () => {
@@ -249,7 +289,12 @@ export function optimisticValues(suite: OptimisticSuite): void {
     await sleep(5);
     const done = toggle('t3', true);
     await until(() => expect(text()).toBe('t1:o t2:o t3:x t4:o'), 100);
-    expect(await done.then(() => 'resolved', () => 'rejected')).toBe('rejected');
+    expect(
+      await done.then(
+        () => 'resolved',
+        () => 'rejected',
+      ),
+    ).toBe('rejected');
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o'), 100);
     slow = false;
     await reloading;
@@ -267,7 +312,12 @@ export function optimisticValues(suite: OptimisticSuite): void {
     const before = server.requests.length;
     const done = toggle('t3', true);
     await until(() => expect(text()).toBe('t1:o t2:o t3:x t4:o'));
-    expect(await done.then(() => 'resolved', () => 'rejected')).toBe('rejected');
+    expect(
+      await done.then(
+        () => 'resolved',
+        () => 'rejected',
+      ),
+    ).toBe('rejected');
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o'));
     await until(() => expect(plain(client)).toBe(true));
     await sleep(30);
@@ -282,7 +332,12 @@ export function optimisticValues(suite: OptimisticSuite): void {
     start(server.client(graphcache()), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
     seen.texts = [];
-    const done = seen.mutate(setDoneMutation, 'setDone', { id: 't1', done: true }, { optimistic: { id: 't1', done: true } });
+    const done = seen.mutate(
+      setDoneMutation,
+      'setDone',
+      { id: 't1', done: true },
+      { optimistic: { id: 't1', done: true } },
+    );
     await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
     await done;
     await sleep(20);
@@ -290,7 +345,9 @@ export function optimisticValues(suite: OptimisticSuite): void {
     // The cache changes the value on its own (another mutation): the overlay does not mask it.
     await seen.mutate(setDonePlain, 'setDone', { id: 't1', done: false });
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
-    expect(flashesBack(seen.texts.slice(0, seen.texts.indexOf('t1:o t2:o t3:o t4:o t5:o', 1)), 't1:x', 't1:o')).toBe(false);
+    expect(flashesBack(seen.texts.slice(0, seen.texts.indexOf('t1:o t2:o t3:o t4:o t5:o', 1)), 't1:x', 't1:o')).toBe(
+      false,
+    );
   });
 
   it("coexists with Graphcache's own optimistic layer, and the server's answer stays", async () => {
@@ -305,7 +362,12 @@ export function optimisticValues(suite: OptimisticSuite): void {
     await seen.mutate(setDoneMutation, 'setDone', { id: 't1', done: true }, { optimistic: { id: 't1', done: true } });
     await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
     // The server answers something else than both optimistic values: its answer is what stays.
-    const done = seen.mutate(setDoneMutation, 'setDone', { id: 't2', done: true }, { optimistic: { id: 't2', done: true } });
+    const done = seen.mutate(
+      setDoneMutation,
+      'setDone',
+      { id: 't2', done: true },
+      { optimistic: { id: 't2', done: true } },
+    );
     await until(() => expect(text()).toBe('t1:x t2:x t3:o t4:o t5:o'));
     await done;
     await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
@@ -318,8 +380,15 @@ export function optimisticValues(suite: OptimisticSuite): void {
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      await seen.mutate(setDoneMutation, 'setDone', { id: 'new', done: true }, { optimistic: { id: 'new', done: true } });
-      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/SetDoneMutation matched nothing on screen \(Todo \{"id":"new"\}\)/));
+      await seen.mutate(
+        setDoneMutation,
+        'setDone',
+        { id: 'new', done: true },
+        { optimistic: { id: 'new', done: true } },
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(/SetDoneMutation matched nothing on screen \(Todo \{"id":"new"\}\)/),
+      );
     } finally {
       warn.mockRestore();
     }
@@ -329,9 +398,8 @@ export function optimisticValues(suite: OptimisticSuite): void {
     const server = createServer();
     start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
-    expect(() => seen.mutate(setDonePlain, 'setDone', { id: 't1', done: true }, { optimistic: { id: 't1', done: true } })).toThrow(
-      /SetDonePlain was called with an optimistic value the compiler did not see/,
-    );
+    expect(() =>
+      seen.mutate(setDonePlain, 'setDone', { id: 't1', done: true }, { optimistic: { id: 't1', done: true } }),
+    ).toThrow(/SetDonePlain was called with an optimistic value the compiler did not see/);
   });
-
 }

@@ -18,24 +18,33 @@ export function generate(root: string, features: number): void {
   mkdirSync(join(root, 'src'), { recursive: true });
   copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
   copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
-  for (const name of ['react.d.ts', 'jsx.d.ts', 'runtime.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
+  for (const name of ['react.d.ts', 'jsx.d.ts', 'runtime.d.ts'])
+    copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
   const write = (path: string, text: string) => {
     mkdirSync(dirname(join(root, 'src', path)), { recursive: true });
     writeFileSync(join(root, 'src', path), text);
   };
-  write('shared/Label.tsx', `import type { User } from '../graphql';
+  write(
+    'shared/Label.tsx',
+    `import type { User } from '../graphql';
 export function Label({ user }: { user: User }) {
   return <b>{user.name}</b>;
 }
-`);
+`,
+  );
   for (let i = 0; i < features; i++) {
-    write(`f${i}/Author${i}.tsx`, `import type { User } from '../graphql';
+    write(
+      `f${i}/Author${i}.tsx`,
+      `import type { User } from '../graphql';
 import { Label } from '../shared/Label';
 export function Author${i}({ user, large }: { user: User; large?: boolean }) {
   return <span title={user.id}><Label user={user} />{large && user.avatar({ size: 64 })}</span>;
 }
-`);
-    write(`f${i}/Item${i}.tsx`, `import type { Todo } from '../graphql';
+`,
+    );
+    write(
+      `f${i}/Item${i}.tsx`,
+      `import type { Todo } from '../graphql';
 import { Author${i} } from './Author${i}';
 import { format${i} } from './util${i}';
 export function Item${i}({ todo, details }: { todo: Todo; details: boolean }) {
@@ -48,8 +57,11 @@ export function Item${i}({ todo, details }: { todo: Todo; details: boolean }) {
     </li>
   );
 }
-`);
-    write(`f${i}/use${i}.ts`, `import { startQuery } from '../graphql';
+`,
+    );
+    write(
+      `f${i}/use${i}.ts`,
+      `import { startQuery } from '../graphql';
 export function useTodo${i}(id: string) {
   const query = startQuery();
   return query.todo({ id });
@@ -57,8 +69,11 @@ export function useTodo${i}(id: string) {
 export function useViewer${i}() {
   return startQuery().viewer;
 }
-`);
-    write(`f${i}/Page${i}.tsx`, `import { startQuery, startMutation } from '../graphql';
+`,
+    );
+    write(
+      `f${i}/Page${i}.tsx`,
+      `import { startQuery, startMutation } from '../graphql';
 import { Item${i} } from './Item${i}';
 import { useTodo${i}, useViewer${i} } from './use${i}';
 import { clamp${i} } from './util${i}';
@@ -81,16 +96,23 @@ export function Page${i}(props: { limit: number; details: boolean; id: string })
     </section>
   );
 }
-`);
-    const helpers = Array.from({ length: 20 }, (_, k) => `export function helper${i}_${k}(values: readonly number[], factor = ${k}): number[] {
+`,
+    );
+    const helpers = Array.from(
+      { length: 20 },
+      (_, k) => `export function helper${i}_${k}(values: readonly number[], factor = ${k}): number[] {
   const out: number[] = [];
   for (const value of values) out.push(value * factor + ${k});
   return out.filter((v) => v % 2 === 0).map((v) => Math.round(v / 3));
-}`);
-    write(`f${i}/util${i}.ts`, `export const format${i} = (text: string) => text.trim().slice(0, 80);
+}`,
+    );
+    write(
+      `f${i}/util${i}.ts`,
+      `export const format${i} = (text: string) => text.trim().slice(0, 80);
 export const clamp${i} = (n: number) => Math.max(1, Math.min(100, n));
 ${helpers.join('\n')}
-`);
+`,
+    );
   }
 }
 
@@ -103,14 +125,54 @@ export interface Edit {
 }
 
 export const EDITS = {
-  utility: { file: join('f0', 'util0.ts'), from: 'slice(0, 80)', to: 'slice(0, 81)', what: 'a utility module: no document changes' },
-  component: { file: join('f0', 'Item0.tsx'), from: '{format0(text)}', to: '{format0(text)} {todo.id}', what: 'a leaf component reads one more field, one its query already fetches for identity' },
-  leaf: { file: join('f0', 'Item0.tsx'), from: '{format0(text)}', to: "{format0(text)} {todo.note({ locale: 'en' })}", what: "a leaf component reads a field with arguments: its page's query changes" },
-  sharedField: { file: join('f0', 'Item0.tsx'), from: '{format0(text)}', to: '{format0(text)} {todo.tags.join()}', what: "a leaf component reads a field no query selected: its page's query; with Graphcache every mutation result of the type too (mutationResults: 'shared')" },
-  hook: { file: join('f0', 'use0.ts'), from: 'return startQuery().viewer;', to: 'return startQuery().viewer;\n  // edited', what: 'a module of hooks: no document changes' },
-  widelyMarkup: { file: join('shared', 'Label.tsx'), from: '<b>{user.name}</b>', to: '<b className="label">{user.name}</b>', what: 'a component every feature renders changes its markup: no document changes' },
-  widely: { file: join('shared', 'Label.tsx'), from: '{user.name}', to: '{user.name}{user.avatar({ size: 16 })}', what: 'a component every feature renders: every page query changes' },
-  global: { file: 'jsx.d.ts', from: '', to: '\n// edited\n', what: 'a global declaration file: every module may change' },
+  utility: {
+    file: join('f0', 'util0.ts'),
+    from: 'slice(0, 80)',
+    to: 'slice(0, 81)',
+    what: 'a utility module: no document changes',
+  },
+  component: {
+    file: join('f0', 'Item0.tsx'),
+    from: '{format0(text)}',
+    to: '{format0(text)} {todo.id}',
+    what: 'a leaf component reads one more field, one its query already fetches for identity',
+  },
+  leaf: {
+    file: join('f0', 'Item0.tsx'),
+    from: '{format0(text)}',
+    to: "{format0(text)} {todo.note({ locale: 'en' })}",
+    what: "a leaf component reads a field with arguments: its page's query changes",
+  },
+  sharedField: {
+    file: join('f0', 'Item0.tsx'),
+    from: '{format0(text)}',
+    to: '{format0(text)} {todo.tags.join()}',
+    what: "a leaf component reads a field no query selected: its page's query; with Graphcache every mutation result of the type too (mutationResults: 'shared')",
+  },
+  hook: {
+    file: join('f0', 'use0.ts'),
+    from: 'return startQuery().viewer;',
+    to: 'return startQuery().viewer;\n  // edited',
+    what: 'a module of hooks: no document changes',
+  },
+  widelyMarkup: {
+    file: join('shared', 'Label.tsx'),
+    from: '<b>{user.name}</b>',
+    to: '<b className="label">{user.name}</b>',
+    what: 'a component every feature renders changes its markup: no document changes',
+  },
+  widely: {
+    file: join('shared', 'Label.tsx'),
+    from: '{user.name}',
+    to: '{user.name}{user.avatar({ size: 16 })}',
+    what: 'a component every feature renders: every page query changes',
+  },
+  global: {
+    file: 'jsx.d.ts',
+    from: '',
+    to: '\n// edited\n',
+    what: 'a global declaration file: every module may change',
+  },
 } satisfies Record<string, Edit>;
 
 export function applyEdit(root: string, edit: Edit): () => void {
@@ -125,7 +187,9 @@ export function applyEdit(root: string, edit: Edit): () => void {
 export function countRequests(compiler: Compiler, { expandBatches = false } = {}): Map<string, number> {
   const counts = new Map<string, number>();
   const count = (method: string) => counts.set(method, (counts.get(method) ?? 0) + 1);
-  const transport = (compiler as unknown as { api: { client: { transport: Record<string, (...args: unknown[]) => unknown> } } }).api?.client?.transport;
+  const transport = (
+    compiler as unknown as { api: { client: { transport: Record<string, (...args: unknown[]) => unknown> } } }
+  ).api?.client?.transport;
   if (!transport) return counts;
   for (const name of ['requestSync', 'requestBinarySync']) {
     const send = transport[name]!.bind(transport);
@@ -142,10 +206,13 @@ export function countRequests(compiler: Compiler, { expandBatches = false } = {}
 
 /** CPU seconds the checker process has used so far (`ps`), undefined when it cannot be read. */
 export function checkerCpu(compiler: Compiler): number | undefined {
-  const pid = (compiler as unknown as { api: { client: { transport: { child?: { pid?: number } } } } }).api?.client?.transport?.child?.pid;
+  const pid = (compiler as unknown as { api: { client: { transport: { child?: { pid?: number } } } } }).api?.client
+    ?.transport?.child?.pid;
   if (!pid) return undefined;
   try {
-    const [minutes, seconds] = execFileSync('ps', ['-o', 'time=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(':');
+    const [minutes, seconds] = execFileSync('ps', ['-o', 'time=', '-p', String(pid)], { encoding: 'utf8' })
+      .trim()
+      .split(':');
     return Number(minutes) * 60 + Number(seconds);
   } catch {
     return undefined;
@@ -167,7 +234,13 @@ export interface EditCost {
  * edited module and those it reports are compiled again. Restore the original app
  * unless the caller is about to discard the session and its files.
  */
-export function measureEdit(session: BuildSession, root: string, edit: Edit, counts: Map<string, number>, { restore = true } = {}): EditCost {
+export function measureEdit(
+  session: BuildSession,
+  root: string,
+  edit: Edit,
+  counts: Map<string, number>,
+  { restore = true } = {},
+): EditCost {
   const compiler = session.compiler!;
   const path = join(root, 'src', edit.file);
   const sources = new Set(compiler.sourceFiles());
@@ -182,7 +255,8 @@ export function measureEdit(session: BuildSession, root: string, edit: Edit, cou
   const requests = [...counts.values()].reduce((sum, count) => sum + count, 0);
   if (restore) {
     undo();
-    for (const file of [path, ...session.changed([{ file: path, event: 'update' }])]) if (sources.has(file)) session.transform(file, readFileSync(file, 'utf8'));
+    for (const file of [path, ...session.changed([{ file: path, event: 'update' }])])
+      if (sources.has(file)) session.transform(file, readFileSync(file, 'utf8'));
   }
   return {
     requests,

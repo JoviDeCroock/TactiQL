@@ -92,7 +92,9 @@ export function values(suite: Suite): void {
       '25:45 TACTIQL1015',
     ]);
     const [collision, key, guard] = diagnostics.map((diagnostic) => diagnostic.message);
-    expect(collision).toContain('todos(limit: 67493) and todos(limit: 48275) get the same response key "todos_02babecf"');
+    expect(collision).toContain(
+      'todos(limit: 67493) and todos(limit: 48275) get the same response key "todos_02babecf"',
+    );
     expect(key).toContain('the key "props.key as any" is not a string literal');
     expect(guard).toContain('"p.opts.limit" is only safe to evaluate when "ready && p.opts" holds');
     // a/Row.ts and b/Row.ts used to both make Row_t (TACTIQL2001); their directories now name them.
@@ -101,15 +103,21 @@ export function values(suite: Suite): void {
   });
 
   it('names the two files of operations that share a name from the root, when the manifest is asked with one', () => {
-    const operation = (file: string, id: string) => ({ name: 'Same', file, id, persistedDocument: 'query Same { a }' }) as unknown as LinkedOperation;
-    expect(() => manifestText([operation('/app/src/a.ts', '1'), operation('/app/src/b.ts', '2')], '/app'))
-      .toThrow('two operations are named "Same" (src/a.ts and src/b.ts)');
+    const operation = (file: string, id: string) =>
+      ({ name: 'Same', file, id, persistedDocument: 'query Same { a }' }) as unknown as LinkedOperation;
+    expect(() => manifestText([operation('/app/src/a.ts', '1'), operation('/app/src/b.ts', '2')], '/app')).toThrow(
+      'two operations are named "Same" (src/a.ts and src/b.ts)',
+    );
   });
 
   it('explains a destructured read of a structurally typed value by where it is selected', () => {
     const at = (line: number, column: number) => {
       const result = why(compiler, file('whyDestructured.tsx'), line, column)!;
-      return [result.kind, result.read?.field, result.selectedAt.map((site) => `${site.line}:${site.column} ${site.on}.${site.field}`)];
+      return [
+        result.kind,
+        result.read?.field,
+        result.selectedAt.map((site) => `${site.line}:${site.column} ${site.on}.${site.field}`),
+      ];
     };
     // `{ name }`, `{ author: { name: who } }`, `[{ text }]`.
     expect(at(5, 16)).toEqual(['structural', 'name', ['20:36 User.name']]);
@@ -203,8 +211,11 @@ export function values(suite: Suite): void {
 
   it('reports schema data handed to places whose reads it cannot see', () => {
     const { diagnostics } = compiler.transform(file('sinkErrors.tsx'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
-      .toMatchInlineSnapshot(`
+    expect(
+      diagnostics.map(
+        (diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`,
+      ),
+    ).toMatchInlineSnapshot(`
         [
           "9:18 TACTIQL1007: Cannot see what reads the Todo data passed as "todo": "save" is declared without a body the compiler can see. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, '<field>'> (a callback prop: (value: Pick<Todo, '<field>'>) => void) with each field it reads in place of <field>, or pass the id.",
           "16:19 TACTIQL1007: Cannot see what reads the Todo data passed as "todo": "C" is a value of a function type, so the compiler cannot see which function runs. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, '<field>'> (a callback prop: (value: Pick<Todo, '<field>'>) => void) with each field it reads in place of <field>, or pass the id.",
@@ -269,7 +280,9 @@ export function values(suite: Suite): void {
       // A context made with createContext() at module level is followed (see context/): its reads go to its providers.
       '16:66 TACTIQL1001',
     ]);
-    expect(diagnostics[0]!.message).toMatchInlineSnapshot(`""selected" keeps a Todo across renders (useState), and "setSelected" is handed on at state.tsx:16:98 (\`setSelected\`), where what it sets is out of sight. State is followed when this component is the only place it is set, with data of a query it starts or of its props; then a read of "selected" is fetched like a read of that data. Set it only here, or keep the id instead (setSelected(todo.id)) and look the todo up in the query's current data: todos.find((todo) => todo.id === selectedId). It is read or set in 1 other place (listed as related), which this fixes too."`);
+    expect(diagnostics[0]!.message).toMatchInlineSnapshot(
+      `""selected" keeps a Todo across renders (useState), and "setSelected" is handed on at state.tsx:16:98 (\`setSelected\`), where what it sets is out of sight. State is followed when this component is the only place it is set, with data of a query it starts or of its props; then a read of "selected" is fetched like a read of that data. Set it only here, or keep the id instead (setSelected(todo.id)) and look the todo up in the query's current data: todos.find((todo) => todo.id === selectedId). It is read or set in 1 other place (listed as related), which this fixes too."`,
+    );
     expect(diagnostics.map((diagnostic) => /across renders \((use\w+)\)/.exec(diagnostic.message)?.[1])).toEqual([
       'useState',
       'useRef',

@@ -29,7 +29,11 @@ const EVENTS = ['insert', 'patch', 'remove'] as const;
 const MUTATIONS = ['optimistic', 'insert', 'remove', 'patch'] as const;
 const WHEN = ['before the call', 'while it runs', 'after the server ran it', 'after the answer'] as const;
 const OUTCOMES = ['ok', 'fail'] as const;
-const cases = EVENTS.flatMap((event) => MUTATIONS.flatMap((mutation) => WHEN.flatMap((when) => OUTCOMES.map((outcome) => [event, mutation, when, outcome] as const))));
+const cases = EVENTS.flatMap((event) =>
+  MUTATIONS.flatMap((mutation) =>
+    WHEN.flatMap((when) => OUTCOMES.map((outcome) => [event, mutation, when, outcome] as const)),
+  ),
+);
 
 describe.each<Framework>(['react', 'preact'])('%s', (framework) => {
   describe.each(CACHES)('%s', (cache) => {
@@ -41,7 +45,12 @@ describe.each<Framework>(['react', 'preact'])('%s', (framework) => {
         const api = run.api;
         const target = mutation === 'insert' && event === 'insert' ? 'y1' : 't1';
         const screen = () => run.shows('L')!.split(',').filter(Boolean).sort();
-        const server = () => api.todos().filter((todo) => todo.tags.includes('a')).map((todo) => `${todo.text}-`).sort();
+        const server = () =>
+          api
+            .todos()
+            .filter((todo) => todo.tags.includes('a'))
+            .map((todo) => `${todo.text}-`)
+            .sort();
         const emit = async () => {
           if (event === 'insert') {
             if (target === 'y1') return void (await api.emit('todoAdded', api.put('y1', 'ev')));
@@ -84,16 +93,33 @@ describe.each<Framework>(['react', 'preact'])('%s', (framework) => {
         }
         // Nothing is asked (refetch: false) but the list where the answer and an event that came while it ran differ on
         // `t1`'s text, and on Graphcache the lists an insert's row goes into (an insert's list is asked there).
-        const differ = event !== 'remove' && (mutation === 'optimistic' || mutation === 'patch') && outcome === 'ok' && (when === 'while it runs' || when === 'after the server ran it');
-        const asked = differ ? ['Q:List_ScreenQuery'] : cache === 'Graphcache' && mutation === 'insert' && outcome === 'ok' ? ['Q:List_ScreenQuery', 'Q:Live_ScreenQuery'] : [];
-        const queries = () => api.requests.slice(api.requests.findIndex((request) => request.startsWith('M:')) + 1).filter((request) => request.startsWith('Q:')).sort();
+        const differ =
+          event !== 'remove' &&
+          (mutation === 'optimistic' || mutation === 'patch') &&
+          outcome === 'ok' &&
+          (when === 'while it runs' || when === 'after the server ran it');
+        const asked = differ
+          ? ['Q:List_ScreenQuery']
+          : cache === 'Graphcache' && mutation === 'insert' && outcome === 'ok'
+            ? ['Q:List_ScreenQuery', 'Q:Live_ScreenQuery']
+            : [];
+        const queries = () =>
+          api.requests
+            .slice(api.requests.findIndex((request) => request.startsWith('M:')) + 1)
+            .filter((request) => request.startsWith('Q:'))
+            .sort();
         // The screen shows the server's list before the list is asked (the event's value stays meanwhile): what is
         // asked is waited for; that nothing more is, is checked once things are quiet.
         if (asked.length) await until(() => expect(queries(), run.trail()).toEqual(asked));
         await quiet();
         expect(queries(), run.trail()).toEqual(asked);
         // The request log says why: the mutation's answer, and the field the event said otherwise of.
-        if (differ) expect(log.filter((entry) => entry.kind === 'query' && entry.reason === 'mutation' && entry.outcome === 'network').map((entry) => entry.cause?.rule)).toEqual(['an event said otherwise of Todo.text']);
+        if (differ)
+          expect(
+            log
+              .filter((entry) => entry.kind === 'query' && entry.reason === 'mutation' && entry.outcome === 'network')
+              .map((entry) => entry.cause?.rule),
+          ).toEqual(['an event said otherwise of Todo.text']);
       } finally {
         log.stop();
         run.close();
@@ -121,13 +147,22 @@ describe.each<Framework>(['react', 'preact'])('%s', (framework) => {
         await run.api.answer('renameTodo');
         expect(await renamed).toMatch(/^ok /);
         await until(() => expect(run.shows('L'), run.trail()).toBe('RENAMED!-,one-,two-'));
-        expect(run.api.held.map((entry) => entry.vars), run.trail()).toEqual([{ tag: 'a', text: 'new' }, { id: 's1', text: 'renamed' }]);
+        expect(
+          run.api.held.map((entry) => entry.vars),
+          run.trail(),
+        ).toEqual([
+          { tag: 'a', text: 'new' },
+          { id: 's1', text: 'renamed' },
+        ]);
         expect(run.warnings.filter((warning) => /has no "/.test(warning))).toEqual([]);
         // The list was asked by the refetch, and tactiql asks nothing for the insert's answer, which has every field it reads.
         // Graphcache asks once itself: the refetch's answer, come while the mutation ran, waits in a layer of its own, so to
         // the cache no query holds the object the insert returns (its `it can hold Todo`).
         await quiet();
-        expect(run.api.requests.slice(read).filter((request) => request.startsWith('Q:')), run.trail()).toEqual(cache === 'Graphcache' ? ['Q:List_ScreenQuery', 'Q:List_ScreenQuery'] : ['Q:List_ScreenQuery']);
+        expect(
+          run.api.requests.slice(read).filter((request) => request.startsWith('Q:')),
+          run.trail(),
+        ).toEqual(cache === 'Graphcache' ? ['Q:List_ScreenQuery', 'Q:List_ScreenQuery'] : ['Q:List_ScreenQuery']);
       } finally {
         run.close();
       }
@@ -145,7 +180,10 @@ describe.each<Framework>(['react', 'preact'])('%s', (framework) => {
         await run.api.answer('removeTodo', 'fail');
         expect(await removed).toMatch(/^rejected /);
         await until(() => expect(run.shows('L'), run.trail()).toBe('accepted-,two-'));
-        expect(run.api.requests.filter((request) => request.startsWith('Q:')), run.trail()).toEqual(['Q:List_ScreenQuery']);
+        expect(
+          run.api.requests.filter((request) => request.startsWith('Q:')),
+          run.trail(),
+        ).toEqual(['Q:List_ScreenQuery']);
       } finally {
         run.close();
       }

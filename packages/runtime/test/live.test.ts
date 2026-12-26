@@ -34,7 +34,11 @@ describe('api.live()', () => {
     const server = createServer();
     const todo = connect(server.client()).live(todos, 2);
     const seen: (string | undefined)[] = [];
-    const stops = [effect(() => void seen.push(texts(todo.data.value))), effect(() => void todo.loading.value), effect(() => void todo.error.value)];
+    const stops = [
+      effect(() => void seen.push(texts(todo.data.value))),
+      effect(() => void todo.loading.value),
+      effect(() => void todo.error.value),
+    ];
     await until(() => expect(texts(todo.data.peek())).toBe('t1 t2'));
     expect(todo.loading.peek()).toBe(false);
     expect(server.requests.length).toBe(1);
@@ -175,7 +179,10 @@ describe('api.live()', () => {
     expect(strict.error.peek()!.message).toContain('queries_todosQuery failed at todos.0.text');
     await until(() => expect(partial.data.peek()).toBeDefined());
     expect(texts(partial.data.peek())).toBe(' t2 ');
-    expect(errorsOf(partial.data.peek()).map((error) => error.path)).toEqual([['todos', 0, 'text'], ['todos', 2, 'text']]);
+    expect(errorsOf(partial.data.peek()).map((error) => error.path)).toEqual([
+      ['todos', 0, 'text'],
+      ['todos', 2, 'text'],
+    ]);
     expect(errorsOf(partial)).toHaveLength(2);
     for (const stop of stops) stop();
   });
@@ -197,7 +204,7 @@ describe('api.live()', () => {
     stop();
   });
 
-  it('sends nothing for an argument that excludes every root field: not loading, the callback\'s value', async () => {
+  it("sends nothing for an argument that excludes every root field: not loading, the callback's value", async () => {
     const server = createServer();
     const api = connect(server.client());
     const limit = signal<number | null>(null);
@@ -217,7 +224,8 @@ describe('api.live()', () => {
     const labelled: CompiledDefinition = {
       ...maybe,
       variables: (label) => [{ limit: null, on: label === 'all' }, label],
-      read: (data, label) => (label === 'all' ? (data as { todos_1: Todo[] }).todos_1 : `No todos for ${label as string}`),
+      read: (data, label) =>
+        label === 'all' ? (data as { todos_1: Todo[] }).todos_1 : `No todos for ${label as string}`,
     };
     const server = createServer();
     const api = connect(server.client());
@@ -279,7 +287,9 @@ describe('api.live()', () => {
     const todo = api.live(todos, limit, { partial: true });
     const states: string[] = [];
     void api.preload(todos, 1);
-    const stop = effect(() => void states.push(`${texts(todo.data.value)}|${todo.loading.value}|${todo.error.value ? 'error' : ''}`));
+    const stop = effect(
+      () => void states.push(`${texts(todo.data.value)}|${todo.loading.value}|${todo.error.value ? 'error' : ''}`),
+    );
     expect(states).toEqual(['undefined|true|']);
     limit.value = 3;
     await until(() => expect(todo.data.peek()).toBeDefined());
@@ -413,7 +423,7 @@ describe('api.live(): variables that read signals', () => {
     stop();
   });
 
-  it('unwatched: reads the variables now, and keeps the argument\'s data stale while nothing is cached for them', async () => {
+  it("unwatched: reads the variables now, and keeps the argument's data stale while nothing is cached for them", async () => {
     details.value = false;
     size.value = 1;
     const server = createServer();
@@ -434,7 +444,10 @@ describe('api.live(): variables that read signals', () => {
     const server = createServer();
     // `comments({ first: current.data.value?.length })` in a reader of `current` (TACTIQL1149 at compile time).
     let self: ReturnType<ReturnType<typeof connect>['live']> | undefined;
-    const own: CompiledDefinition = { ...todos, variables: (limit) => [{ limit: (self?.data.value as Todo[] | undefined)?.length ?? limit }, limit] };
+    const own: CompiledDefinition = {
+      ...todos,
+      variables: (limit) => [{ limit: (self?.data.value as Todo[] | undefined)?.length ?? limit }, limit],
+    };
     self = connect(server.client()).live(own, 2);
     // Unwatched.
     expect(self.data.value).toBeUndefined();
@@ -484,25 +497,33 @@ describe('mockLive() of @tactiql/runtime/testing', () => {
     restoreLive();
     expect(todo.data.peek()).toBeUndefined();
     expect(todo.loading.peek()).toBe(true);
-    expect(() => mockLive({ data: signal(1), loading: signal(false), error: signal(undefined), dispose() {} } as never, 1)).toThrow('mockLive() takes what api.live() returns');
+    expect(() =>
+      mockLive({ data: signal(1), loading: signal(false), error: signal(undefined), dispose() {} } as never, 1),
+    ).toThrow('mockLive() takes what api.live() returns');
   });
 });
 
 describe('api.live(): the context option', () => {
-  it('goes with every request it makes (the first, a changed argument, refetch) and with the cache reads, with the definition\'s typenames', async () => {
+  it("goes with every request it makes (the first, a changed argument, refetch) and with the cache reads, with the definition's typenames", async () => {
     const server = createServer();
     const seen: { policy: string | undefined; url: string; typenames: readonly string[] | undefined }[] = [];
     const client = server.client(true, [
       mapExchange({
-        onOperation: (operation) => void (operation.kind === 'query' && seen.push({
-          policy: operation.context.requestPolicy,
-          url: (operation.context as { marker?: string }).marker ?? '',
-          typenames: operation.context.additionalTypenames,
-        })),
+        onOperation: (operation) =>
+          void (
+            operation.kind === 'query' &&
+            seen.push({
+              policy: operation.context.requestPolicy,
+              url: (operation.context as { marker?: string }).marker ?? '',
+              typenames: operation.context.additionalTypenames,
+            })
+          ),
       }),
     ]);
     const limit = signal(1);
-    const todo = connect(client).live(todos, limit, { context: { marker: 'live', additionalTypenames: ['User'] } as never });
+    const todo = connect(client).live(todos, limit, {
+      context: { marker: 'live', additionalTypenames: ['User'] } as never,
+    });
     expect(todo.data.peek()).toBeUndefined();
     const stop = effect(() => void todo.data.value);
     await until(() => expect(texts(todo.data.peek())).toBe('t1'));

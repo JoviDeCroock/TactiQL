@@ -13,7 +13,14 @@ import { buildSchema, graphql } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { normalizedCache as graphcache } from '../src/graphcache.ts';
-import { Compiler, resolveConfig, SchemaModel, schemaTable, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
+import {
+  Compiler,
+  resolveConfig,
+  SchemaModel,
+  schemaTable,
+  type BackendName,
+  type Diagnostic,
+} from '../../compiler/src/index.ts';
 import { fixtureTsconfig } from './compiled-project.ts';
 import { setRuntimeGuard } from '../src/index.ts';
 import { mockClientOf, mockLive, type SchemaTable } from '../src/testing.ts';
@@ -21,7 +28,11 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 
 const { effect } = await import('@preact/signals-core');
@@ -154,7 +165,12 @@ interface Todo {
 
 /** Seven todos, `todoPages` by cursor; it can hold or fail requests, and records them. */
 function server() {
-  const todos: Todo[] = Array.from({ length: 7 }, (_, index) => ({ id: `t${index + 1}`, text: `t${index + 1}`, done: index % 3 === 0, status: index % 2 ? 'DONE' : 'OPEN' }));
+  const todos: Todo[] = Array.from({ length: 7 }, (_, index) => ({
+    id: `t${index + 1}`,
+    text: `t${index + 1}`,
+    done: index % 3 === 0,
+    status: index % 2 ? 'DONE' : 'OPEN',
+  }));
   const sent: { operation: string; after?: string | null; status?: string | null }[] = [];
   const control = { fail: false, offline: false, hold: undefined as Promise<void> | undefined };
   let ids = todos.length;
@@ -179,11 +195,21 @@ function server() {
     },
   };
   const fetch = async (_url: unknown, init?: { body?: unknown }) => {
-    const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
+    const body = JSON.parse(String(init?.body)) as {
+      query: string;
+      operationName: string;
+      variables?: Record<string, unknown>;
+    };
     const variables = body.variables ?? {};
-    sent.push(body.operationName.endsWith('PagesQuery')
-      ? { operation: body.operationName, after: (variables.after as string | null | undefined) ?? null, status: (variables.status as string | null | undefined) ?? null }
-      : { operation: body.operationName });
+    sent.push(
+      body.operationName.endsWith('PagesQuery')
+        ? {
+            operation: body.operationName,
+            after: (variables.after as string | null | undefined) ?? null,
+            status: (variables.status as string | null | undefined) ?? null,
+          }
+        : { operation: body.operationName },
+    );
     await sleep(5);
     if (control.hold) await control.hold;
     if (control.offline) throw new TypeError('Failed to fetch');
@@ -191,7 +217,8 @@ function server() {
     return Response.json(await graphql({ schema, source: body.query, variableValues: variables, rootValue }));
   };
   /** The page requests, as `status after`. */
-  const pages = () => sent.filter((entry) => entry.after !== undefined).map((entry) => `${entry.status ?? '-'} ${entry.after ?? '-'}`);
+  const pages = () =>
+    sent.filter((entry) => entry.after !== undefined).map((entry) => `${entry.status ?? '-'} ${entry.after ?? '-'}`);
   return { fetch, sent, control, pages, todos };
 }
 
@@ -207,13 +234,23 @@ async function compile(backend: BackendName, verify: boolean): Promise<Built> {
   writeFileSync(join(root, 'schema.graphql'), SDL);
   writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig('preact'));
   for (const [file, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', file), text);
-  const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@tactiql/runtime/preact', signals: true });
+  const config = resolveConfig({
+    root,
+    schema: 'schema.graphql',
+    backend,
+    runtime: '@tactiql/runtime/preact',
+    signals: true,
+  });
   const compiler = await Compiler.create(config);
   const diagnostics = compiler.check().diagnostics;
   const code = new Map<string, string>();
   for (const file of ['graphql.ts', ...Object.keys(FILES)]) {
     const path = join(root, 'src', file);
-    code.set(file, (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify })?.code) ?? readFileSync(path, 'utf8'));
+    code.set(
+      file,
+      (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify })?.code) ??
+        readFileSync(path, 'utf8'),
+    );
   }
   compiler.close();
   return { diagnostics, code };
@@ -226,18 +263,22 @@ async function fresh(built: Built, verify: boolean, exchange?: 'graphcache') {
   const out = join(scratch, `out-${++builds}`);
   mkdirSync(out, { recursive: true });
   for (const [file, text] of built.code) {
-    const resolved = text.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) =>
-      `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
+    const resolved = text.replace(
+      /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
+      (_match, quote: string, entry: string | undefined) =>
+        `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
+    );
     writeFileSync(join(out, file), (file.endsWith('.tsx') ? '/** @jsxImportSource preact */\n' : '') + resolved);
   }
   const api = server();
   const g = globalThis as unknown as { __tactiqlExchange?: unknown; __tactiqlFetch: unknown };
-  g.__tactiqlExchange = exchange === 'graphcache'
-    ? graphcache({ keys: { TodoConnection: () => null, TodoEdge: () => null, PageInfo: () => null } })
-    : undefined;
+  g.__tactiqlExchange =
+    exchange === 'graphcache'
+      ? graphcache({ keys: { TodoConnection: () => null, TodoEdge: () => null, PageInfo: () => null } })
+      : undefined;
   g.__tactiqlFetch = api.fetch;
   setRuntimeGuard(verify);
-  const load = async <T,>(entry: string) => (await import(pathToFileURL(join(out, entry)).href)) as T;
+  const load = async <T>(entry: string) => (await import(pathToFileURL(join(out, entry)).href)) as T;
   return { ...api, load };
 }
 
@@ -272,14 +313,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live feeds, compiled (%s)', 
     [dev, prod] = [await compile(backend, true), await compile(backend, false)];
   }, compileLimit(60));
 
-  it('reports a live feed\'s argument read once, one made in a function, and one handed on (TACTIQL1146, 1145, 1148)', () => {
-    expect(dev.diagnostics.filter((diagnostic) => diagnostic.file.endsWith('/errors.ts')).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual([
-      '4 TACTIQL1146', '6 TACTIQL1145', '9 TACTIQL1148',
-    ]);
+  it("reports a live feed's argument read once, one made in a function, and one handed on (TACTIQL1146, 1145, 1148)", () => {
+    expect(
+      dev.diagnostics
+        .filter((diagnostic) => diagnostic.file.endsWith('/errors.ts'))
+        .map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`),
+    ).toEqual(['4 TACTIQL1146', '6 TACTIQL1145', '9 TACTIQL1148']);
   });
 
-  it('compiles without diagnostics: what every reader reads of the pages is in the definition\'s operation', () => {
-    expect(dev.diagnostics.filter((diagnostic) => !diagnostic.file.endsWith('/errors.ts')).map((diagnostic) => `${diagnostic.file.split('/').pop()}:${diagnostic.line} ${diagnostic.code} ${diagnostic.message}`)).toEqual([]);
+  it("compiles without diagnostics: what every reader reads of the pages is in the definition's operation", () => {
+    expect(
+      dev.diagnostics
+        .filter((diagnostic) => !diagnostic.file.endsWith('/errors.ts'))
+        .map(
+          (diagnostic) =>
+            `${diagnostic.file.split('/').pop()}:${diagnostic.line} ${diagnostic.code} ${diagnostic.message}`,
+        ),
+    ).toEqual([]);
     const queries = dev.code.get('queries.ts')!;
     // The page function's reads, view.ts's (text, done), List.tsx's (the id, and text through Row's fragment).
     const document = /queries_todoFeedPagesQuery[^"]*/.exec(queries)?.[0] ?? '';
@@ -288,28 +338,34 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live feeds, compiled (%s)', 
   });
 
   describe.each(['document cache', 'Graphcache'] as const)('with %s', (cache) => {
-    const exchange = cache === 'Graphcache' ? 'graphcache' as const : undefined;
+    const exchange = cache === 'Graphcache' ? ('graphcache' as const) : undefined;
 
-    it.each([['development', true], ['production', false]] as const)('is lazy: nothing is requested until something observes it, then page one (%s build)', async (_build, verify) => {
-      const run = await fresh(verify ? dev : prod, verify, exchange);
-      const { feed } = await run.load<Queries>('queries.ts');
-      const { texts } = await run.load<{ texts(): string[] }>('view.ts');
-      // Read with nothing observing: nothing yet, and nothing sent.
-      expect(feed.pages.value).toEqual([]);
-      expect(feed.loading.peek()).toBe(true);
-      await sleep(20);
-      expect(run.sent).toEqual([]);
-      const seen: string[][] = [];
-      const stop = effect(() => void seen.push(texts()));
-      await until(() => expect(seen.at(-1)).toEqual(['t1+', 't3']));
-      expect(feed.hasMore.peek()).toBe(true);
-      expect(feed.loading.peek()).toBe(false);
-      await feed.loadMore();
-      await until(() => expect(seen.at(-1)).toEqual(['t1+', 't3', 't5', 't7+']));
-      expect(feed.hasMore.peek()).toBe(false);
-      expect(run.pages()).toEqual(['OPEN -', 'OPEN t3']);
-      stop();
-    });
+    it.each([
+      ['development', true],
+      ['production', false],
+    ] as const)(
+      'is lazy: nothing is requested until something observes it, then page one (%s build)',
+      async (_build, verify) => {
+        const run = await fresh(verify ? dev : prod, verify, exchange);
+        const { feed } = await run.load<Queries>('queries.ts');
+        const { texts } = await run.load<{ texts(): string[] }>('view.ts');
+        // Read with nothing observing: nothing yet, and nothing sent.
+        expect(feed.pages.value).toEqual([]);
+        expect(feed.loading.peek()).toBe(true);
+        await sleep(20);
+        expect(run.sent).toEqual([]);
+        const seen: string[][] = [];
+        const stop = effect(() => void seen.push(texts()));
+        await until(() => expect(seen.at(-1)).toEqual(['t1+', 't3']));
+        expect(feed.hasMore.peek()).toBe(true);
+        expect(feed.loading.peek()).toBe(false);
+        await feed.loadMore();
+        await until(() => expect(seen.at(-1)).toEqual(['t1+', 't3', 't5', 't7+']));
+        expect(feed.hasMore.peek()).toBe(false);
+        expect(run.pages()).toEqual(['OPEN -', 'OPEN t3']);
+        stop();
+      },
+    );
 
     it('is shared: two subscribers, one chain of pages', async () => {
       const run = await fresh(dev, true, exchange);
@@ -395,23 +451,30 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live feeds, compiled (%s)', 
       stop();
     });
 
-    it.each(['a GraphQL error', 'a network error'] as const)('a first page that failed with %s shows in error with no pages, and retry() asks for it again', async (how) => {
-      const run = await fresh(dev, true, exchange);
-      const { feed } = await run.load<Queries>('queries.ts');
-      if (how === 'a network error') run.control.offline = true;
-      else run.control.fail = true;
-      const stop = effect(() => void feed.pages.value);
-      await until(() => expect(feed.error.peek()).toMatchObject({ message: expect.stringMatching(/The server is down|Failed to fetch/) }));
-      expect(feed.pages.peek()).toEqual([]);
-      expect(feed.loading.peek()).toBe(false);
-      run.control.fail = false;
-      run.control.offline = false;
-      await feed.retry();
-      await until(() => expect(feed.pages.peek()).toHaveLength(1));
-      expect(feed.error.peek()).toBeUndefined();
-      expect(run.pages()).toEqual(['OPEN -', 'OPEN -']);
-      stop();
-    });
+    it.each(['a GraphQL error', 'a network error'] as const)(
+      'a first page that failed with %s shows in error with no pages, and retry() asks for it again',
+      async (how) => {
+        const run = await fresh(dev, true, exchange);
+        const { feed } = await run.load<Queries>('queries.ts');
+        if (how === 'a network error') run.control.offline = true;
+        else run.control.fail = true;
+        const stop = effect(() => void feed.pages.value);
+        await until(() =>
+          expect(feed.error.peek()).toMatchObject({
+            message: expect.stringMatching(/The server is down|Failed to fetch/),
+          }),
+        );
+        expect(feed.pages.peek()).toEqual([]);
+        expect(feed.loading.peek()).toBe(false);
+        run.control.fail = false;
+        run.control.offline = false;
+        await feed.retry();
+        await until(() => expect(feed.pages.peek()).toHaveLength(1));
+        expect(feed.error.peek()).toBeUndefined();
+        expect(run.pages()).toEqual(['OPEN -', 'OPEN -']);
+        stop();
+      },
+    );
 
     it('a failed page shows in error, and retry() asks for it again', async () => {
       const run = await fresh(dev, true, exchange);
@@ -420,7 +483,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live feeds, compiled (%s)', 
       await until(() => expect(feed.pages.peek()).toHaveLength(1));
       run.control.fail = true;
       await feed.loadMore();
-      expect(feed.error.peek()).toMatchObject({ message: expect.stringContaining('The server is down'), during: 'page' });
+      expect(feed.error.peek()).toMatchObject({
+        message: expect.stringContaining('The server is down'),
+        during: 'page',
+      });
       expect(feed.pages.peek()).toHaveLength(1);
       run.control.fail = false;
       await feed.retry();
@@ -433,7 +499,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live feeds, compiled (%s)', 
       const run = await fresh(dev, true, exchange);
       const { feed } = await run.load<Queries>('queries.ts');
       const { texts } = await run.load<{ texts(): string[] }>('view.ts');
-      const { add, removeFirst } = await run.load<{ add(text: string): Promise<unknown>; removeFirst(): Promise<unknown> }>('edit.ts');
+      const { add, removeFirst } = await run.load<{
+        add(text: string): Promise<unknown>;
+        removeFirst(): Promise<unknown>;
+      }>('edit.ts');
       const seen: string[][] = [];
       const stop = effect(() => void seen.push(texts()));
       await until(() => expect(seen.at(-1)).toEqual(['t1+', 't3']));
@@ -501,7 +570,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live feeds, compiled (%s)', 
     const run = await fresh(dev, true);
     const { feed } = await run.load<Queries>('queries.ts');
     const { List } = await run.load<{ List: () => unknown }>('List.tsx');
-    const page = { edges: [{ cursor: 'a', node: { __typename: 'Todo', id: 'a', text: 'mocked' } }], pageInfo: { hasNextPage: false, endCursor: null } };
+    const page = {
+      edges: [{ cursor: 'a', node: { __typename: 'Todo', id: 'a', text: 'mocked' } }],
+      pageInfo: { hasNextPage: false, endCursor: null },
+    };
     const undo = mockLive(feed as never, [page] as never);
     const container = window.document.createElement('div');
     await act(() => render(h(List as never, null), container as never));
@@ -515,7 +587,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live feeds, compiled (%s)', 
   it('renders on a mockClient() fixture', async () => {
     const run = await fresh(dev, true);
     const table = schemaTable(SchemaModel.fromSDL(SDL)) as SchemaTable;
-    const fixture = { query: { todoPages: { edges: [{ cursor: 'c', node: { id: '1', text: 'from the fixture', done: false } }], pageInfo: { hasNextPage: false, endCursor: null } } } };
+    const fixture = {
+      query: {
+        todoPages: {
+          edges: [{ cursor: 'c', node: { id: '1', text: 'from the fixture', done: false } }],
+          pageInfo: { hasNextPage: false, endCursor: null },
+        },
+      },
+    };
     const mocked = mockClientOf(table, fixture as never);
     // The feed of a connect() on the mock client, as a test that replaces the app's client has.
     const { todoFeed } = await run.load<{ todoFeed: unknown }>('queries.ts');
@@ -529,4 +608,3 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live feeds, compiled (%s)', 
     live.dispose();
   });
 });
-

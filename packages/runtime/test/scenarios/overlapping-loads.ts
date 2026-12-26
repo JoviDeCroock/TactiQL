@@ -20,7 +20,7 @@ export function overlappingLoads(suite: ScenariosSuite): void {
     server.requests.length = 0;
     const earlier = gate();
     const before = server.responses;
-    server.hold = (_number, vars) => vars.offset === 4 ? undefined : earlier.promise;
+    server.hold = (_number, vars) => (vars.offset === 4 ? undefined : earlier.promise);
     seen.renders = [];
     const refreshed = refetch(seen.feed);
     await until(() => expect(server.requests).toHaveLength(1));
@@ -51,7 +51,10 @@ export function overlappingLoads(suite: ScenariosSuite): void {
     expect(view.text()).toBe('t1,t2');
   });
 
-  for (const [name, Component, key, first, third] of [['offset', List, 'offset', 0, 4], ['cursor', Feed, 'after', null, 't4']] as const) {
+  for (const [name, Component, key, first, third] of [
+    ['offset', List, 'offset', 0, 4],
+    ['cursor', Feed, 'after', null, 't4'],
+  ] as const) {
     it(`loadMore during a refetch resolves once its page is shown (${name} feed)`, async () => {
       const server = createServer();
       start(server, h(Component, null));
@@ -61,7 +64,7 @@ export function overlappingLoads(suite: ScenariosSuite): void {
       server.requests.length = 0;
       const earlier = gate();
       const before = server.responses;
-      server.hold = (_number, vars) => vars[key] === third ? undefined : earlier.promise;
+      server.hold = (_number, vars) => (vars[key] === third ? undefined : earlier.promise);
       const refreshed = refetch(seen.feed);
       await until(() => expect(server.requests.some(({ variables }) => variables[key] === first)).toBe(true));
       let shown: string | undefined;
@@ -89,9 +92,12 @@ export function overlappingLoads(suite: ScenariosSuite): void {
     await until(() => expect(view.text()).toBe('t1,t2 +'));
     const earlier = gate();
     const before = server.responses;
-    server.hold = (_number, vars) => vars.offset === 0 ? earlier.promise : undefined;
+    server.hold = (_number, vars) => (vars.offset === 0 ? earlier.promise : undefined);
     server.failIf = (vars) => vars.offset === 0;
-    const refreshed = refetch(seen.feed).then(() => 'resolved', () => 'rejected');
+    const refreshed = refetch(seen.feed).then(
+      () => 'resolved',
+      () => 'rejected',
+    );
     const more = seen.feed!.loadMore();
     try {
       await until(() => expect(server.responses).toBe(before + 1));
@@ -114,7 +120,10 @@ export function overlappingLoads(suite: ScenariosSuite): void {
     expect(view.text()).toBe('t1,t2,t3,t4 +');
     server.delay = () => 30;
     const more = seen.feed!.loadMore().then(() => 'settled');
-    const refreshed = refetch(seen.feed).then(() => 'resolved', () => 'rejected');
+    const refreshed = refetch(seen.feed).then(
+      () => 'resolved',
+      () => 'rejected',
+    );
     expect(await Promise.all([more, refreshed])).toEqual(['settled', 'rejected']);
     expect(view.text()).toMatch(/^t1,t2,t3,t4 \+/);
   });
@@ -122,8 +131,12 @@ export function overlappingLoads(suite: ScenariosSuite): void {
   // A page answered with neither data nor errors failed like any other: one request, the
   // list as it was, `feed.error`, and the next `loadMore()` or `refetch(feed)` asks again.
   for (const cacheName of ['document cache', 'Graphcache'] as const) {
-    const clientOf = (server: ReturnType<typeof createServer>) => server.client(cacheName === 'Graphcache' ? graphcache() : true);
-    const pageRequests = (server: ReturnType<typeof createServer>) => server.requests.filter(({ operation }) => operation === 'Feed_feedPagesQuery').map(({ variables }) => variables.after ?? null);
+    const clientOf = (server: ReturnType<typeof createServer>) =>
+      server.client(cacheName === 'Graphcache' ? graphcache() : true);
+    const pageRequests = (server: ReturnType<typeof createServer>) =>
+      server.requests
+        .filter(({ operation }) => operation === 'Feed_feedPagesQuery')
+        .map(({ variables }) => variables.after ?? null);
 
     it(`${cacheName}: a later page answered with neither data nor errors is asked once, shows feed.error, and loadMore() asks again`, async () => {
       const server = createServer();
@@ -153,12 +166,18 @@ export function overlappingLoads(suite: ScenariosSuite): void {
         await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
         const before = pageRequests(server).length;
         let empty = true;
-        server.emptyIf = (variables) => empty && (which === 'page one' ? variables.after == null : variables.after === 't2');
-        const refreshed = refetch(seen.feed).then(() => 'resolved', (error: Error) => error.message);
+        server.emptyIf = (variables) =>
+          empty && (which === 'page one' ? variables.after == null : variables.after === 't2');
+        const refreshed = refetch(seen.feed).then(
+          () => 'resolved',
+          (error: Error) => error.message,
+        );
         // During refetch(feed) its promise rejects instead of setting feed.error.
         expect(await refreshed).toContain('neither data nor errors');
         expect(view.text()).toBe('t1,t2,t3,t4 +');
-        await until(() => expect(pageRequests(server).slice(before)).toEqual(which === 'page one' ? [null] : [null, 't2']));
+        await until(() =>
+          expect(pageRequests(server).slice(before)).toEqual(which === 'page one' ? [null] : [null, 't2']),
+        );
         await sleep(30);
         // Asked once: the failure stops the chain until someone asks again.
         expect(pageRequests(server).slice(before)).toEqual(which === 'page one' ? [null] : [null, 't2']);
@@ -187,7 +206,14 @@ export function overlappingLoads(suite: ScenariosSuite): void {
             (page, offset) => ((page as Todo[]).length === 2 ? (offset as number) + 2 : undefined),
           );
           seen.feed = feed as Pages<unknown>;
-          return h('p', null, `${feed.pages.flat().map((todo) => todo.text).join(',')}${feed.error ? ` ! ${feed.error.message}` : ''}`);
+          return h(
+            'p',
+            null,
+            `${feed.pages
+              .flat()
+              .map((todo) => todo.text)
+              .join(',')}${feed.error ? ` ! ${feed.error.message}` : ''}`,
+          );
         }
         view.render(app(server.client(cacheName === 'Graphcache' ? graphcache() : true), h(Errored, null)));
         await until(() => expect(view.text()).toBe('t1,t2'));
@@ -196,7 +222,12 @@ export function overlappingLoads(suite: ScenariosSuite): void {
         failing = true;
         await seen.feed!.loadMore();
         await until(() => expect(isStale(seen.feed)).toBe(true));
-        const refreshed = joined ? refetch(seen.feed).then(() => 'resolved', (error: Error) => `rejected: ${error.message}`) : undefined;
+        const refreshed = joined
+          ? refetch(seen.feed).then(
+              () => 'resolved',
+              (error: Error) => `rejected: ${error.message}`,
+            )
+          : undefined;
         await until(() => expect(isStale(seen.feed)).toBe(false), 1000);
         await sleep(20);
         if (joined) {
@@ -224,13 +255,38 @@ export function overlappingLoads(suite: ScenariosSuite): void {
         'b: todoList(offset: $offset, limit: $limit) { __typename id text } }',
     );
     type Lists = { todoList: Todo[]; a: Todo[]; b: Todo[] };
-    const shapes: [name: string, query: OperationArtifact, page: (data: Lists, offset: number) => unknown, rows: (value: unknown) => Todo[][]][] = [
+    const shapes: [
+      name: string,
+      query: OperationArtifact,
+      page: (data: Lists, offset: number) => unknown,
+      rows: (value: unknown) => Todo[][],
+    ][] = [
       ['{ list }', listQuery, (data) => ({ list: data.todoList }), (value) => [(value as { list: Todo[] }).list]],
-      ['{ items, total }', listQuery, (data) => ({ items: data.todoList, total: data.todoList.length }), (value) => [(value as { items: Todo[] }).items]],
+      [
+        '{ items, total }',
+        listQuery,
+        (data) => ({ items: data.todoList, total: data.todoList.length }),
+        (value) => [(value as { items: Todo[] }).items],
+      ],
       ['a tuple', listQuery, (data, offset) => [data.todoList, offset], (value) => [(value as [Todo[], number])[0]]],
-      ['a list made of its items (filter)', listQuery, (data) => data.todoList.filter(() => true), (value) => [value as Todo[]]],
-      ['two lists', twoLists, (data) => ({ a: data.a, b: data.b }), (value) => [(value as { a: Todo[] }).a, (value as { b: Todo[] }).b]],
-      ['new objects (map), at the lists the compiler names', { ...listQuery, lists: [['todoList']] }, (data) => data.todoList.map((todo) => ({ ...todo })), (value) => [value as Todo[]]],
+      [
+        'a list made of its items (filter)',
+        listQuery,
+        (data) => data.todoList.filter(() => true),
+        (value) => [value as Todo[]],
+      ],
+      [
+        'two lists',
+        twoLists,
+        (data) => ({ a: data.a, b: data.b }),
+        (value) => [(value as { a: Todo[] }).a, (value as { b: Todo[] }).b],
+      ],
+      [
+        'new objects (map), at the lists the compiler names',
+        { ...listQuery, lists: [['todoList']] },
+        (data) => data.todoList.map((todo) => ({ ...todo })),
+        (value) => [value as Todo[]],
+      ],
     ];
     for (const cacheName of ['document cache', 'Graphcache'] as const) {
       for (const [shape, query, page, rows] of shapes) {
@@ -245,7 +301,14 @@ export function overlappingLoads(suite: ScenariosSuite): void {
             );
             seen.feed = feed as Pages<unknown>;
             const lists = feed.pages.map(rows);
-            const text = lists[0]?.map((_, index) => lists.flatMap((pageLists) => pageLists[index]!).map((todo) => todo.text).join(',')).join('|');
+            const text = lists[0]
+              ?.map((_, index) =>
+                lists
+                  .flatMap((pageLists) => pageLists[index]!)
+                  .map((todo) => todo.text)
+                  .join(','),
+              )
+              .join('|');
             return h('p', null, `${text ?? ''}${feed.hasMore ? ' +' : ''}`);
           }
           view.render(app(server.client(cacheName === 'Graphcache' ? graphcache() : true), h(Wrapped, null)));
@@ -255,7 +318,9 @@ export function overlappingLoads(suite: ScenariosSuite): void {
           server.todos.unshift({ id: 't0', text: 't0' });
           const before = server.requests.length;
           await seen.feed!.loadMore();
-          await until(() => expect(view.text()).toBe(query === twoLists ? 't0,t1,t2,t3|t0,t1,t2,t3 +' : 't0,t1,t2,t3 +'));
+          await until(() =>
+            expect(view.text()).toBe(query === twoLists ? 't0,t1,t2,t3|t0,t1,t2,t3 +' : 't0,t1,t2,t3 +'),
+          );
           expect(view.text()).not.toBe(both('t1,t2,t2,t3 +'));
           // Page two, then both pages again: the refresh of pages that overlap.
           expect(server.requests.slice(before).map(({ variables }) => variables.offset)).toEqual([2, 0, 2]);
@@ -263,5 +328,4 @@ export function overlappingLoads(suite: ScenariosSuite): void {
       }
     }
   }
-
 }

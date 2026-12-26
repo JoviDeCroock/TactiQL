@@ -21,11 +21,17 @@ try {
   execFileSync('gh', ['run', 'download', run, '--pattern', 'timings-*', '--dir', downloads], { stdio: 'inherit' });
   for (const name of readdirSync(downloads, { recursive: true, encoding: 'utf8' })) {
     if (!name.endsWith('.json')) continue;
-    for (const [file, { seconds, pieces = {} }] of Object.entries(JSON.parse(readFileSync(join(downloads, name), 'utf8')) as Timings)) {
+    for (const [file, { seconds, pieces = {} }] of Object.entries(
+      JSON.parse(readFileSync(join(downloads, name), 'utf8')) as Timings,
+    )) {
       // The parts of a cut file are one file again, whose time besides its pieces counts once.
       const rest = Math.max(0, seconds - Object.values(pieces).reduce((sum, each) => sum + each, 0));
       const before = measured[file];
-      measured[file] = { seconds: 0, pieces: { ...before?.pieces, ...pieces }, rest: Math.max(rest, before?.rest ?? 0) };
+      measured[file] = {
+        seconds: 0,
+        pieces: { ...before?.pieces, ...pieces },
+        rest: Math.max(rest, before?.rest ?? 0),
+      };
     }
   }
 } finally {
@@ -39,11 +45,15 @@ for (const [file, { pieces = {}, rest }] of Object.entries(measured)) {
   all[file] = { seconds: round(seconds) };
   // Only a file slow enough to be cut needs its pieces, and only the slow ones by name.
   if (seconds < 15) continue;
-  const named = Object.entries(pieces).filter(([, each]) => each >= 2).sort(([a], [b]) => (a < b ? -1 : 1));
+  const named = Object.entries(pieces)
+    .filter(([, each]) => each >= 2)
+    .sort(([a], [b]) => (a < b ? -1 : 1));
   const others = Object.values(pieces).filter((each) => each < 2);
   all[file].pieces = Object.fromEntries(named.map(([name, each]) => [name, round(each)]));
   if (others.length) all[file].others = { count: others.length, seconds: round(sum(others) / others.length) };
 }
-const lines = Object.entries(all).sort(([a], [b]) => (a < b ? -1 : 1)).map(([file, timing]) => `${JSON.stringify(file)}: ${JSON.stringify(timing)}`);
+const lines = Object.entries(all)
+  .sort(([a], [b]) => (a < b ? -1 : 1))
+  .map(([file, timing]) => `${JSON.stringify(file)}: ${JSON.stringify(timing)}`);
 writeFileSync(new URL('timings.json', import.meta.url), `{\n${lines.join(',\n')}\n}\n`);
 console.log(`Recorded ${Object.keys(measured).length} files of run ${run}`);

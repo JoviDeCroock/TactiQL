@@ -25,7 +25,11 @@ import { gate, until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -110,7 +114,13 @@ export function Watch() {
 `,
 };
 
-type Api = { client: Client; setDirectives(values: object): void; accept(result: unknown): void; watch(...args: unknown[]): (() => void) & { update(arg: unknown): void }; pages(...args: unknown[]): AsyncIterable<{ prices: string[] }> };
+type Api = {
+  client: Client;
+  setDirectives(values: object): void;
+  accept(result: unknown): void;
+  watch(...args: unknown[]): (() => void) & { update(arg: unknown): void };
+  pages(...args: unknown[]): AsyncIterable<{ prices: string[] }>;
+};
 type Change = {
   connect(options: object, given?: object): Api;
   product: unknown;
@@ -127,19 +137,39 @@ let prices: Prices;
 /** The project's directory: its sources and the generated module, as the app's type checker sees them. */
 let project: string;
 beforeAll(async () => {
-  const built = await build('operation-directives-change', 'react', SDL, FILES, 'change.ts', CONFIG, [], (_compiler, root) => void (project = root));
+  const built = await build(
+    'operation-directives-change',
+    'react',
+    SDL,
+    FILES,
+    'change.ts',
+    CONFIG,
+    [],
+    (_compiler, root) => void (project = root),
+  );
   change = built.exports as Change;
   prices = (await import(pathToFileURL(join(built.out, 'Prices.tsx')).href)) as Prices;
 }, compileLimit(5));
 
 const CANADA = { inContext: { country: 'CA' } };
-const canadaApi = (fetch: typeof globalThis.fetch) => change.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, directives: CANADA });
+const canadaApi = (fetch: typeof globalThis.fetch) =>
+  change.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, directives: CANADA });
 
 /** Renders the components under the client's Provider and a boundary. */
 const mount = async (client: Client, ...components: unknown[]) => {
   const view = await viewOf('react', window as never);
   const { Provider, QueryBoundary } = view.bindings;
-  view.render(h(Provider, { value: client }, h(QueryBoundary, { pending: 'loading', fallback: (error: Error) => `failed: ${error.message}` }, ...components.map((component) => h(component as never)))));
+  view.render(
+    h(
+      Provider,
+      { value: client },
+      h(
+        QueryBoundary,
+        { pending: 'loading', fallback: (error: Error) => `failed: ${error.message}` },
+        ...components.map((component) => h(component as never)),
+      ),
+    ),
+  );
   return view;
 };
 
@@ -149,16 +179,17 @@ const mount = async (client: Client, ...components: unknown[]) => {
  */
 const watching = (view: { text(): string }) => {
   const seen: string[][] = [];
-  const until_ = (check: (parts: string[]) => void) => until(() => {
-    const parts = view.text().split(';');
-    seen.push(parts);
-    check(parts);
-  });
+  const until_ = (check: (parts: string[]) => void) =>
+    until(() => {
+      const parts = view.text().split(';');
+      seen.push(parts);
+      check(parts);
+    });
   return { seen, until: until_ };
 };
 
 describe('isolation: an update in one set of values is written only into results asked in the same', () => {
-  it('a mutation\'s result, sent in the api\'s values: the result in the US is not written, it is asked again', async () => {
+  it("a mutation's result, sent in the api's values: the result in the US is not written, it is asked again", async () => {
     const { sent, fetch } = server();
     const api = canadaApi(fetch);
     const view = await mount(api.client, prices.Price, prices.PriceInUS);
@@ -199,9 +230,11 @@ describe('isolation: an update in one set of values is written only into results
     }
   });
 
-  it('an optimistic value: shown in the results of the mutation\'s values only while it runs', async () => {
+  it("an optimistic value: shown in the results of the mutation's values only while it runs", async () => {
     const held = gate();
-    const { fetch } = server({ hold: (_request, operation) => (operation.includes('rename') ? held.promise : undefined) });
+    const { fetch } = server({
+      hold: (_request, operation) => (operation.includes('rename') ? held.promise : undefined),
+    });
     const api = canadaApi(fetch);
     const view = await mount(api.client, prices.Price, prices.PriceInUS);
     const shown = watching(view);
@@ -218,62 +251,87 @@ describe('isolation: an update in one set of values is written only into results
     }
   });
 
-  it('under Graphcache, a US mutation (past the normalized cache) makes the Canadian result of its types older: mounted again, it asks once', async () => {
-    const { fetch, sent } = server();
-    const api = change.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, directives: CANADA, exchanges: [graphcache(), fetchExchange] });
-    const first = await mount(api.client, prices.Price);
-    try {
-      await until(() => expect(first.text()).toBe('Kettle CA 10;'));
-    } finally {
-      first.unmount();
-    }
-    expect(await change.renameInUS(api, 'p1', 'Kettle 2')).toBe('Kettle 2 US 10');
-    const again = await mount(api.client, prices.Price);
-    try {
-      await until(() => expect(again.text()).toBe('Kettle 2 CA 10;'));
-      await new Promise((settle) => setTimeout(settle, 50));
-      expect({ text: again.text(), sent: sent.map(({ operation, country }) => `${operation} ${country}`) }).toEqual({
-        text: 'Kettle 2 CA 10;',
-        sent: ['change_productQuery CA', 'change_renameInUS_renameMutation US', 'change_productQuery CA'],
+  it(
+    'under Graphcache, a US mutation (past the normalized cache) makes the Canadian result of its types older: mounted again, it asks once',
+    async () => {
+      const { fetch, sent } = server();
+      const api = change.connect({
+        url: 'http://127.0.0.1:9/graphql',
+        fetch,
+        preferGetMethod: false,
+        directives: CANADA,
+        exchanges: [graphcache(), fetchExchange],
       });
-    } finally {
-      again.unmount();
-    }
-  }, compileLimit(1));
+      const first = await mount(api.client, prices.Price);
+      try {
+        await until(() => expect(first.text()).toBe('Kettle CA 10;'));
+      } finally {
+        first.unmount();
+      }
+      expect(await change.renameInUS(api, 'p1', 'Kettle 2')).toBe('Kettle 2 US 10');
+      const again = await mount(api.client, prices.Price);
+      try {
+        await until(() => expect(again.text()).toBe('Kettle 2 CA 10;'));
+        await new Promise((settle) => setTimeout(settle, 50));
+        expect({ text: again.text(), sent: sent.map(({ operation, country }) => `${operation} ${country}`) }).toEqual({
+          text: 'Kettle 2 CA 10;',
+          sent: ['change_productQuery CA', 'change_renameInUS_renameMutation US', 'change_productQuery CA'],
+        });
+      } finally {
+        again.unmount();
+      }
+    },
+    compileLimit(1),
+  );
 
-  it('an explicit US mutation overlays only the US reader and refetches only the Canadian reader', async () => {
-    const held = gate();
-    const { fetch, sent } = server({ hold: (_request, operation) => operation.includes('rename') ? held.promise : undefined });
-    const api = canadaApi(fetch);
-    const view = await mount(api.client, prices.Price, prices.PriceInUS);
-    try {
-      await until(() => expect(view.text()).toBe('Kettle CA 10;Kettle US 10;'));
-      sent.length = 0;
-      const renamed = change.renameHopingInUS(api, 'p1', 'Soon', 'US soon');
-      await until(() => expect(view.text()).toBe('Kettle CA 10;Soon US soon;'));
-      expect(sent.map((each) => each.country)).toEqual(['US']);
-      held.release();
-      expect(await renamed).toBe('Soon US 10');
-      await until(() => expect(view.text()).toBe('Soon CA 10;Soon US 10;'));
-      expect(sent.map((each) => each.country)).toEqual(['US', 'CA']);
-    } finally {
-      held.release();
-      view.unmount();
-    }
-  }, compileLimit(1));
+  it(
+    'an explicit US mutation overlays only the US reader and refetches only the Canadian reader',
+    async () => {
+      const held = gate();
+      const { fetch, sent } = server({
+        hold: (_request, operation) => (operation.includes('rename') ? held.promise : undefined),
+      });
+      const api = canadaApi(fetch);
+      const view = await mount(api.client, prices.Price, prices.PriceInUS);
+      try {
+        await until(() => expect(view.text()).toBe('Kettle CA 10;Kettle US 10;'));
+        sent.length = 0;
+        const renamed = change.renameHopingInUS(api, 'p1', 'Soon', 'US soon');
+        await until(() => expect(view.text()).toBe('Kettle CA 10;Soon US soon;'));
+        expect(sent.map((each) => each.country)).toEqual(['US']);
+        held.release();
+        expect(await renamed).toBe('Soon US 10');
+        await until(() => expect(view.text()).toBe('Soon CA 10;Soon US 10;'));
+        expect(sent.map((each) => each.country)).toEqual(['US', 'CA']);
+      } finally {
+        held.release();
+        view.unmount();
+      }
+    },
+    compileLimit(1),
+  );
 
-  it('a subscription\'s event, in the api\'s values: written into the Canadian result, not the US one', async () => {
+  it("a subscription's event, in the api's values: written into the Canadian result, not the US one", async () => {
     const { fetch } = server();
     const streams = subscriptions({ priced: (country, id) => `${country ?? 'default'} ${id === 'p1' ? 11 : 21}` });
     // The app's exchanges given to connect: the US reader's own values are kept apart in a client TactiQL makes.
     const { client } = change.connect({
-      url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, directives: CANADA,
-      exchanges: [cacheExchange, subscriptionExchange({ forwardSubscription: streams.forwardSubscription as never }), fetchExchange],
+      url: 'http://127.0.0.1:9/graphql',
+      fetch,
+      preferGetMethod: false,
+      directives: CANADA,
+      exchanges: [
+        cacheExchange,
+        subscriptionExchange({ forwardSubscription: streams.forwardSubscription as never }),
+        fetchExchange,
+      ],
     });
     const view = await mount(client, prices.Price, prices.PriceInUS, prices.Watch);
     const shown = watching(view);
     try {
-      await shown.until(([canada, us, event]) => expect([canada, us, event]).toEqual(['Kettle CA 11', 'Kettle US 10', 'event CA 11']));
+      await shown.until(([canada, us, event]) =>
+        expect([canada, us, event]).toEqual(['Kettle CA 11', 'Kettle US 10', 'event CA 11']),
+      );
       for (const [, us = ''] of shown.seen) expect(us).not.toMatch(/CA/);
       expect(streams.sent.map((each) => each.country)).toEqual(['CA']);
     } finally {
@@ -281,7 +339,7 @@ describe('isolation: an update in one set of values is written only into results
     }
   });
 
-  it('api.accept() of a server action\'s result: taken to be in the api\'s values', async () => {
+  it("api.accept() of a server action's result: taken to be in the api's values", async () => {
     const { fetch } = server();
     const api = canadaApi(fetch);
     const view = await mount(api.client, prices.Price, prices.PriceInUS);
@@ -336,7 +394,7 @@ describe('api.setDirectives(): what is on screen asks again with the new values'
     }
   });
 
-  it('a change made in the commit that shows a query, before the query\'s effects run (a layout effect beside it): the query hears it', async () => {
+  it("a change made in the commit that shows a query, before the query's effects run (a layout effect beside it): the query hears it", async () => {
     const { sent, fetch } = server();
     const api = canadaApi(fetch);
     // In Price's boundary: committed with Price's result, it changes the values before Price's effects subscribe.
@@ -360,7 +418,9 @@ describe('api.setDirectives(): what is on screen asks again with the new values'
     const api = canadaApi(fetch);
     const shown: unknown[] = [];
     const log = requestLog(api.client);
-    const stop = api.watch(change.product, 'p1', (state: { data?: { price: string } }) => shown.push(state.data?.price));
+    const stop = api.watch(change.product, 'p1', (state: { data?: { price: string } }) =>
+      shown.push(state.data?.price),
+    );
     try {
       await until(() => expect(shown.at(-1)).toBe('CA 10'));
       log.clear();
@@ -385,49 +445,73 @@ describe('api.setDirectives(): what is on screen asks again with the new values'
 
   it('a shared api refuses it; connect(client, { directives }) with other values says to use it', () => {
     const { fetch } = server();
-    const shared = change.connect({ url: 'http://127.0.0.1:9/shared', fetch, preferGetMethod: false, shared: true, directives: CANADA });
+    const shared = change.connect({
+      url: 'http://127.0.0.1:9/shared',
+      fetch,
+      preferGetMethod: false,
+      shared: true,
+      directives: CANADA,
+    });
     expect(() => shared.setDirectives({ inContext: { country: 'US' } })).toThrow(
-      'tactiql: api.setDirectives() of a shared api (connect({ shared: true })) would change what every visitor\'s requests are sent with. ' +
-        'Its values are fixed at connect; give one call others with its directives option: startQuery({ directives: { inContext: { country } } }).');
+      "tactiql: api.setDirectives() of a shared api (connect({ shared: true })) would change what every visitor's requests are sent with. " +
+        'Its values are fixed at connect; give one call others with its directives option: startQuery({ directives: { inContext: { country } } }).',
+    );
     const own = new Client({ url: 'http://127.0.0.1:9/graphql', fetch, exchanges: [cacheExchange, fetchExchange] });
     change.connect(own, { directives: CANADA });
     expect(() => change.connect(own, { directives: { inContext: { country: 'US' } } })).toThrow(
-      'tactiql: connect(client, { directives }) gives a client other values of the config\'s operation directives than it sends already. ' +
-        'Change them with api.setDirectives(values): the queries on screen ask again with them.');
+      "tactiql: connect(client, { directives }) gives a client other values of the config's operation directives than it sends already. " +
+        'Change them with api.setDirectives(values): the queries on screen ask again with them.',
+    );
   });
 });
 
 describe('api.setDirectives() with signals (Preact): a live query asks again', () => {
-  it('in the new values, for the same argument', async () => {
-    const built = await build('operation-directives-change-live', 'preact', SDL, LIVE_FILES, 'live.ts', { ...CONFIG, signals: true });
-    const live = built.exports as { connect: Change['connect']; product: unknown; selected: { value: string } };
-    const { effect } = await import('@preact/signals-core');
-    const { sent, fetch } = server();
-    const api = live.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, directives: CANADA }) as Api & { live(...args: unknown[]): { data: { value: { price: string } | undefined }; dispose(): void } };
-    const log = requestLog(api.client);
-    const query = api.live(live.product, live.selected);
-    const stop = effect(() => void query.data.value);
-    try {
-      await until(() => expect(query.data.value?.price).toBe('CA 10'));
-      log.clear();
-      api.setDirectives({ inContext: { country: 'US' } });
-      await until(() => expect(query.data.value?.price).toBe('US 10'));
-      expect(sent.map((each) => each.country)).toEqual(['CA', 'US']);
-      expect(log.lines).toEqual(['query live_productQuery (directives)']);
-    } finally {
-      log.stop();
-      stop();
-      query.dispose();
-    }
-  }, compileLimit(5));
+  it(
+    'in the new values, for the same argument',
+    async () => {
+      const built = await build('operation-directives-change-live', 'preact', SDL, LIVE_FILES, 'live.ts', {
+        ...CONFIG,
+        signals: true,
+      });
+      const live = built.exports as { connect: Change['connect']; product: unknown; selected: { value: string } };
+      const { effect } = await import('@preact/signals-core');
+      const { sent, fetch } = server();
+      const api = live.connect({
+        url: 'http://127.0.0.1:9/graphql',
+        fetch,
+        preferGetMethod: false,
+        directives: CANADA,
+      }) as Api & { live(...args: unknown[]): { data: { value: { price: string } | undefined }; dispose(): void } };
+      const log = requestLog(api.client);
+      const query = api.live(live.product, live.selected);
+      const stop = effect(() => void query.data.value);
+      try {
+        await until(() => expect(query.data.value?.price).toBe('CA 10'));
+        log.clear();
+        api.setDirectives({ inContext: { country: 'US' } });
+        await until(() => expect(query.data.value?.price).toBe('US 10'));
+        expect(sent.map((each) => each.country)).toEqual(['CA', 'US']);
+        expect(log.lines).toEqual(['query live_productQuery (directives)']);
+      } finally {
+        log.stop();
+        stop();
+        query.dispose();
+      }
+    },
+    compileLimit(5),
+  );
 });
 
-describe('the types of a call\'s own values and of api.setDirectives()', () => {
-  it('take the config\'s directives with the schema\'s values, each argument optional; another directive or value does not compile', () => {
-    const here = dirname(fileURLToPath(import.meta.url));
-    const runtime = join(here, '..', 'src');
-    const reactTypes = join(here, '..', 'node_modules', '@types', 'react');
-    writeFileSync(join(project, 'src', 'Typed.ts'), `import { startQuery, type Api } from './graphql';
+describe("the types of a call's own values and of api.setDirectives()", () => {
+  it(
+    "take the config's directives with the schema's values, each argument optional; another directive or value does not compile",
+    () => {
+      const here = dirname(fileURLToPath(import.meta.url));
+      const runtime = join(here, '..', 'src');
+      const reactTypes = join(here, '..', 'node_modules', '@types', 'react');
+      writeFileSync(
+        join(project, 'src', 'Typed.ts'),
+        `import { startQuery, type Api } from './graphql';
 import { product } from './change';
 
 export function typed(api: Api) {
@@ -441,16 +525,36 @@ export function typed(api: Api) {
   // @ts-expect-error a value the schema does not have
   api.setDirectives({ inContext: { country: 'DE' } });
 }
-`);
-    writeFileSync(join(project, 'tsconfig.typed.json'), JSON.stringify({
-      compilerOptions: {
-        target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', jsx: 'react-jsx', moduleResolution: 'bundler', strict: true, noEmit: true, allowImportingTsExtensions: true, skipLibCheck: true, types: [],
-        paths: { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')], react: [join(reactTypes, 'index.d.ts')], 'react/*': [join(reactTypes, '*')] },
-      },
-      include: ['src'],
-    }));
-    const output = tscDiagnostics(project, ['-p', join(project, 'tsconfig.typed.json')]);
-    // The project's own modules (the mutation with its own values in change.ts too), not the runtime's sources it is mapped to.
-    expect(output.split('\n').filter((line) => /^src\/.*error TS\d+/.test(line))).toEqual([]);
-  }, compileLimit(12));
+`,
+      );
+      writeFileSync(
+        join(project, 'tsconfig.typed.json'),
+        JSON.stringify({
+          compilerOptions: {
+            target: 'es2023',
+            lib: ['es2023', 'dom'],
+            module: 'esnext',
+            jsx: 'react-jsx',
+            moduleResolution: 'bundler',
+            strict: true,
+            noEmit: true,
+            allowImportingTsExtensions: true,
+            skipLibCheck: true,
+            types: [],
+            paths: {
+              '@tactiql/runtime': [join(runtime, 'index.ts')],
+              '@tactiql/runtime/*': [join(runtime, '*.ts')],
+              react: [join(reactTypes, 'index.d.ts')],
+              'react/*': [join(reactTypes, '*')],
+            },
+          },
+          include: ['src'],
+        }),
+      );
+      const output = tscDiagnostics(project, ['-p', join(project, 'tsconfig.typed.json')]);
+      // The project's own modules (the mutation with its own values in change.ts too), not the runtime's sources it is mapped to.
+      expect(output.split('\n').filter((line) => /^src\/.*error TS\d+/.test(line))).toEqual([]);
+    },
+    compileLimit(12),
+  );
 });

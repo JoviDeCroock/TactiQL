@@ -13,11 +13,16 @@ export function presence(suite: Suite): void {
     expect(await value('InArguments')).toEqual(['todo 1', 'avatar-3']);
     expect(await value('InKeys', 'text')).toEqual([true, false]);
     expect(await value('InKeys', 'name')).toEqual([false, true]);
-    expect(await value('InMethods')).toEqual([[true, true, false, false], [false, false, true, true]]);
+    expect(await value('InMethods')).toEqual([
+      [true, true, false, false],
+      [false, false, true, true],
+    ]);
     expect(await value('InOne')).toEqual([true, false, true, true]);
     expect(await value('InOwn')).toEqual(['false todo 1', 'true mine']);
     // The field itself is not fetched for it.
-    expect(Object.values(documents('presenceTests.ts')).filter((document) => /\b(author|comments)\b/.test(document))).toEqual([]);
+    expect(
+      Object.values(documents('presenceTests.ts')).filter((document) => /\b(author|comments)\b/.test(document)),
+    ).toEqual([]);
   });
 
   it('refuses a test of a field by a key that may be any string', () => {

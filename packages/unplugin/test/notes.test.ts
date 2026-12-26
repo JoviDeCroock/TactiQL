@@ -21,17 +21,18 @@ const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-notes-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** A module whose guard the query cannot keep: `user.handle === 'ada'` is query data. */
-const guarded = (marker: string, extra = '') => [
-  "import type { Client } from '@urql/core';",
-  "import { badge } from './badge';",
-  "import { connect } from './graphql';",
-  `export const marker = '${marker}';`,
-  'export async function guarded(client: Client) {',
-  '  const user = await connect(client).query((query) => query.viewer);',
-  "  return user && user.handle === 'ada' ? badge(user) : '';",
-  '}',
-  extra,
-].join('\n');
+const guarded = (marker: string, extra = '') =>
+  [
+    "import type { Client } from '@urql/core';",
+    "import { badge } from './badge';",
+    "import { connect } from './graphql';",
+    `export const marker = '${marker}';`,
+    'export async function guarded(client: Client) {',
+    '  const user = await connect(client).query((query) => query.viewer);',
+    "  return user && user.handle === 'ada' ? badge(user) : '';",
+    '}',
+    extra,
+  ].join('\n');
 
 const second = [
   'export async function other(client: Client) {',
@@ -81,7 +82,10 @@ describe('notes in an incremental build', { timeout: compileLimit(1) }, () => {
     });
     const notes = async () => {
       const result = await context.rebuild();
-      return { code: result.outputFiles!.map((output) => output.text).join('\n'), notes: result.warnings.map((warning) => warning.text).filter((text) => text.includes('TACTIQL1342')) };
+      return {
+        code: result.outputFiles!.map((output) => output.text).join('\n'),
+        notes: result.warnings.map((warning) => warning.text).filter((text) => text.includes('TACTIQL1342')),
+      };
     };
     try {
       const first = await notes();

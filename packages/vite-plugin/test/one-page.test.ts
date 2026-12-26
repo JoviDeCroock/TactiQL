@@ -21,7 +21,8 @@ const scratch = join(here, '.scratch', `one-page-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** The documents a module's output embeds. */
-const documents = (code: string): string => [...code.matchAll(/"document":\s*"((?:[^"\\]|\\.)*)"/g)].map((match) => match[1]).join('\n');
+const documents = (code: string): string =>
+  [...code.matchAll(/"document":\s*"((?:[^"\\]|\\.)*)"/g)].map((match) => match[1]).join('\n');
 
 /**
  * A dev server on the bench's app of four features, with `pages` open as a browser loads them (the page, then every
@@ -38,8 +39,15 @@ async function serve(root: string, backend: BackendName, pages: readonly string[
   };
   const plugin = tactiql({ config: { schema: 'schema.graphql', backend } }) as Plugin;
   /** The modules analysed since the last update (an analysis is made on demand, and runs when it is asked something). */
-  const analysed = () => [...(session!.compiler as unknown as { analyses: Map<string, { ran?: boolean; file: string } | null> }).analyses.values()]
-    .filter((analysis) => analysis?.ran).map((analysis) => relative(join(root, 'src'), analysis!.file)).sort();
+  const analysed = () =>
+    [
+      ...(
+        session!.compiler as unknown as { analyses: Map<string, { ran?: boolean; file: string } | null> }
+      ).analyses.values(),
+    ]
+      .filter((analysis) => analysis?.ran)
+      .map((analysis) => relative(join(root, 'src'), analysis!.file))
+      .sort();
   const elsewhere = () => analysed().filter((file) => !file.startsWith('f0/') && file !== 'shared/Label.tsx');
   let heard = 0;
   let answeredAfter: string[] = [];
@@ -65,9 +73,15 @@ async function serve(root: string, backend: BackendName, pages: readonly string[
   });
   BuildSession.prototype.start = start;
   if (vitest) {
-    (plugin as unknown as { configureVitest(context: unknown): void }).configureVitest({ vitest: { watcher: { onFileChange: vitest } }, project: { vite: { watcher: server.watcher } } });
+    (plugin as unknown as { configureVitest(context: unknown): void }).configureVitest({
+      vitest: { watcher: { onFileChange: vitest } },
+      project: { vite: { watcher: server.watcher } },
+    });
   }
-  expect(await watched(server.watcher, projectFiles(root), 20_000), `not watched: ${unwatched(server.watcher, projectFiles(root)).join(', ')}`).toBe(true);
+  expect(
+    await watched(server.watcher, projectFiles(root), 20_000),
+    `not watched: ${unwatched(server.watcher, projectFiles(root)).join(', ')}`,
+  ).toBe(true);
   const client = server.environments.client;
   const served = new Set<string>();
   const open = async (url: string): Promise<void> => {
@@ -75,7 +89,11 @@ async function serve(root: string, backend: BackendName, pages: readonly string[
     served.add(url);
     await client.transformRequest(url);
     const module = await client.moduleGraph.getModuleByUrl(url);
-    await Promise.all([...(module?.importedModules ?? [])].filter((each) => each.file?.startsWith(join(root, 'src'))).map((each) => open(each.url)));
+    await Promise.all(
+      [...(module?.importedModules ?? [])]
+        .filter((each) => each.file?.startsWith(join(root, 'src')))
+        .map((each) => open(each.url)),
+    );
   };
   for (const page of pages) await open(page);
   const label = join(root, 'src', EDITS.widely.file);
@@ -91,53 +109,72 @@ async function serve(root: string, backend: BackendName, pages: readonly string[
       heard = 0;
       savedAt = Date.now();
       writeFileSync(label, text);
-      await lookUntil(() => heard, (count) => count > 0, { timeout: 60_000, every: 20 });
+      await lookUntil(
+        () => heard,
+        (count) => count > 0,
+        { timeout: 60_000, every: 20 },
+      );
       return answeredAfter;
     },
   };
 }
 
 // One backend: which modules are analysed is the session's bookkeeping, the same on either checker.
-it('answers an edit of a component every page renders from the open page\'s modules alone', { timeout: compileLimit(3) }, async () => {
-  const root = join(scratch, 'page');
-  mkdirSync(root, { recursive: true });
-  generate(root, 4);
-  const dev = await serve(realpathSync(root), 'typescript', ['/src/f0/Page0.tsx']);
-  try {
-    expect([...dev.served].sort()).toEqual(['/src/f0/Author0.tsx', '/src/f0/Item0.tsx', '/src/f0/Page0.tsx', '/src/f0/use0.ts', '/src/f0/util0.ts', '/src/graphql.ts', '/src/shared/Label.tsx']);
-    const text = readFileSync(dev.label, 'utf8');
-    // The documents the page's output embeds (Vite stamps its imports after a hot update).
-    const page = async () => documents((await dev.client.transformRequest('/src/f0/Page0.tsx'))!.code);
-    const first = await page();
-    expect(first).toContain('query Page0');
-    for (const [name, next, changes] of [
-      // Its markup: no document changes.
-      ['markup', text.replace(EDITS.widelyMarkup.from, EDITS.widelyMarkup.to), false],
-      // A field more: every page's document changes, the open one's too.
-      ['a read', text.replace(EDITS.widely.from, EDITS.widely.to), true],
-      ['undone', text, false],
-    ] as const) {
-      await dev.save(next);
-      await dev.client.transformRequest('/src/shared/Label.tsx');
-      expect((await page()) !== first, name).toBe(changes);
-      expect(dev.elsewhere(), name).toEqual([]);
+it(
+  "answers an edit of a component every page renders from the open page's modules alone",
+  { timeout: compileLimit(3) },
+  async () => {
+    const root = join(scratch, 'page');
+    mkdirSync(root, { recursive: true });
+    generate(root, 4);
+    const dev = await serve(realpathSync(root), 'typescript', ['/src/f0/Page0.tsx']);
+    try {
+      expect([...dev.served].sort()).toEqual([
+        '/src/f0/Author0.tsx',
+        '/src/f0/Item0.tsx',
+        '/src/f0/Page0.tsx',
+        '/src/f0/use0.ts',
+        '/src/f0/util0.ts',
+        '/src/graphql.ts',
+        '/src/shared/Label.tsx',
+      ]);
+      const text = readFileSync(dev.label, 'utf8');
+      // The documents the page's output embeds (Vite stamps its imports after a hot update).
+      const page = async () => documents((await dev.client.transformRequest('/src/f0/Page0.tsx'))!.code);
+      const first = await page();
+      expect(first).toContain('query Page0');
+      for (const [name, next, changes] of [
+        // Its markup: no document changes.
+        ['markup', text.replace(EDITS.widelyMarkup.from, EDITS.widelyMarkup.to), false],
+        // A field more: every page's document changes, the open one's too.
+        ['a read', text.replace(EDITS.widely.from, EDITS.widely.to), true],
+        ['undone', text, false],
+      ] as const) {
+        await dev.save(next);
+        await dev.client.transformRequest('/src/shared/Label.tsx');
+        expect((await page()) !== first, name).toBe(changes);
+        expect(dev.elsewhere(), name).toEqual([]);
+      }
+    } finally {
+      await dev.server.close();
     }
-  } finally {
-    await dev.server.close();
-  }
-});
+  },
+);
 
 /** The bench's app with `f0/Live0.tsx`, a page with a subscription: its path. */
 function withSubscription(root: string): string {
   generate(root, 4);
   const live = join(realpathSync(root), 'src', 'f0', 'Live0.tsx');
-  writeFileSync(live, `import { startSubscription } from '../graphql';
+  writeFileSync(
+    live,
+    `import { startSubscription } from '../graphql';
 import { Item0 } from './Item0';
 export function Live0(props: { authorId: string }) {
   const latest = startSubscription().todoAdded({ authorId: props.authorId });
   return <div>{latest && <Item0 todo={latest} details />}</div>;
 }
-`);
+`,
+  );
   return live;
 }
 
@@ -148,62 +185,81 @@ export function Live0(props: { authorId: string }) {
  * the module that comes is an incremental compile's.
  */
 describe.each<BackendName>(['typescript', 'tsrs'])('a page with a subscription on %s', (backend) => {
-  it("answers a save of Label from the open page's modules, then sends the subscription's module as a cold start compiles it", { timeout: compileLimit(4) }, async () => {
-    const root = join(scratch, `live-${backend}`);
-    mkdirSync(root, { recursive: true });
-    const live = withSubscription(root);
-    const dev = await serve(realpathSync(root), backend, ['/src/f0/Page0.tsx', '/src/f0/Live0.tsx']);
-    const reloaded: string[] = [];
-    const reloadModule = dev.client.reloadModule.bind(dev.client);
-    dev.client.reloadModule = (module) => {
-      reloaded.push(module.file!);
-      return reloadModule(module);
-    };
-    const subscription = async () => documents((await dev.client.transformRequest('/src/f0/Live0.tsx'))!.code);
-    const cold = async () => {
-      const fresh = new BuildSession({ config: { schema: 'schema.graphql', backend } });
-      await fresh.start(root, { serve: true, production: false, hot: true });
+  it(
+    "answers a save of Label from the open page's modules, then sends the subscription's module as a cold start compiles it",
+    { timeout: compileLimit(4) },
+    async () => {
+      const root = join(scratch, `live-${backend}`);
+      mkdirSync(root, { recursive: true });
+      const live = withSubscription(root);
+      const dev = await serve(realpathSync(root), backend, ['/src/f0/Page0.tsx', '/src/f0/Live0.tsx']);
+      const reloaded: string[] = [];
+      const reloadModule = dev.client.reloadModule.bind(dev.client);
+      dev.client.reloadModule = (module) => {
+        reloaded.push(module.file!);
+        return reloadModule(module);
+      };
+      const subscription = async () => documents((await dev.client.transformRequest('/src/f0/Live0.tsx'))!.code);
+      const cold = async () => {
+        const fresh = new BuildSession({ config: { schema: 'schema.graphql', backend } });
+        await fresh.start(root, { serve: true, production: false, hot: true });
+        try {
+          return documents(fresh.transform(live, readFileSync(live, 'utf8'))!.code!);
+        } finally {
+          fresh.close();
+        }
+      };
       try {
-        return documents(fresh.transform(live, readFileSync(live, 'utf8'))!.code!);
+        const text = readFileSync(dev.label, 'utf8');
+        const first = await subscription();
+        expect(first).toContain('subscription Live0');
+        for (const [name, next] of [
+          ['a read', text.replace(EDITS.widely.from, EDITS.widely.to)],
+          ['undone', text],
+        ] as const) {
+          reloaded.length = 0;
+          expect(await dev.save(next), name).toEqual([]);
+          // Then the subscription's module comes, compiled again with what every module reads now.
+          await lookUntil(
+            () => reloaded.length,
+            (count) => count > 0,
+            { timeout: 60_000, every: 20 },
+          );
+          expect(reloaded, name).toEqual([live]);
+          expect(dev.session().behindPending, name).toBe(false);
+          const now = await subscription();
+          expect(now.includes('avatar(size: 16)'), name).toBe(name === 'a read');
+          expect(now, name).toBe(await cold());
+        }
       } finally {
-        fresh.close();
+        await dev.server.close();
       }
-    };
-    try {
-      const text = readFileSync(dev.label, 'utf8');
-      const first = await subscription();
-      expect(first).toContain('subscription Live0');
-      for (const [name, next] of [['a read', text.replace(EDITS.widely.from, EDITS.widely.to)], ['undone', text]] as const) {
-        reloaded.length = 0;
-        expect(await dev.save(next), name).toEqual([]);
-        // Then the subscription's module comes, compiled again with what every module reads now.
-        await lookUntil(() => reloaded.length, (count) => count > 0, { timeout: 60_000, every: 20 });
-        expect(reloaded, name).toEqual([live]);
-        expect(dev.session().behindPending, name).toBe(false);
-        const now = await subscription();
-        expect(now.includes('avatar(size: 16)'), name).toBe(name === 'a read');
-        expect(now, name).toBe(await cold());
-      }
-    } finally {
-      await dev.server.close();
-    }
-  });
+    },
+  );
 });
 
 // One backend: what is checked is which modules the plugin hands Vitest, not what they compile to.
-it('under Vitest, hands Vitest the subscription\'s module with the save that changes it: Vitest hears of no module after', { timeout: compileLimit(3) }, async () => {
-  const root = join(scratch, 'vitest');
-  mkdirSync(root, { recursive: true });
-  const live = withSubscription(root);
-  const handed: string[] = [];
-  const dev = await serve(realpathSync(root), 'typescript', ['/src/f0/Live0.tsx'], (file) => handed.push(file));
-  try {
-    const text = readFileSync(dev.label, 'utf8');
-    await dev.save(text.replace(EDITS.widely.from, EDITS.widely.to));
-    await lookUntil(() => handed.includes(live), (found) => found, { timeout: 30_000, every: 20 });
-    expect(handed).toContain(live);
-    expect(dev.session().behindPending).toBe(false);
-  } finally {
-    await dev.server.close();
-  }
-});
+it(
+  "under Vitest, hands Vitest the subscription's module with the save that changes it: Vitest hears of no module after",
+  { timeout: compileLimit(3) },
+  async () => {
+    const root = join(scratch, 'vitest');
+    mkdirSync(root, { recursive: true });
+    const live = withSubscription(root);
+    const handed: string[] = [];
+    const dev = await serve(realpathSync(root), 'typescript', ['/src/f0/Live0.tsx'], (file) => handed.push(file));
+    try {
+      const text = readFileSync(dev.label, 'utf8');
+      await dev.save(text.replace(EDITS.widely.from, EDITS.widely.to));
+      await lookUntil(
+        () => handed.includes(live),
+        (found) => found,
+        { timeout: 30_000, every: 20 },
+      );
+      expect(handed).toContain(live);
+      expect(dev.session().behindPending).toBe(false);
+    } finally {
+      await dev.server.close();
+    }
+  },
+);

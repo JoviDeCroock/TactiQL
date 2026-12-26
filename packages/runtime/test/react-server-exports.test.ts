@@ -12,9 +12,18 @@ const generated = readFileSync(new URL('../../../examples/next/src/graphql.ts', 
 
 it('exports every name the generated module imports from @tactiql/runtime/react, isRefreshing too, which says it runs in a client component', () => {
   // Values only (`import { … }`, `export { … }`): an `import type` is gone once compiled.
-  const names = [...generated.matchAll(/^(?:import|export) \{([^}]*)\} from "@tactiql\/runtime\/react"/gm)].flatMap((match) =>
-    match[1]!.split(',').map((entry) => entry.trim().split(' as ')[0]!.trim()).filter(Boolean));
-  expect(names).toEqual(expect.arrayContaining(['startQuery', 'isStale', 'isRefreshing', 'QueryBoundary', 'temporaryId']));
+  const names = [...generated.matchAll(/^(?:import|export) \{([^}]*)\} from "@tactiql\/runtime\/react"/gm)].flatMap(
+    (match) =>
+      match[1]!
+        .split(',')
+        .map((entry) => entry.trim().split(' as ')[0]!.trim())
+        .filter(Boolean),
+  );
+  expect(names).toEqual(
+    expect.arrayContaining(['startQuery', 'isStale', 'isRefreshing', 'QueryBoundary', 'temporaryId']),
+  );
   expect(names.filter((name) => !(name in server))).toEqual([]);
-  expect(() => (server as unknown as { isRefreshing(target: object): boolean }).isRefreshing({})).toThrow(/runs in a client component/);
+  expect(() => (server as unknown as { isRefreshing(target: object): boolean }).isRefreshing({})).toThrow(
+    /runs in a client component/,
+  );
 });

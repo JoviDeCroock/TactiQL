@@ -33,7 +33,8 @@ export function rootValue() {
     // The author of todo 1 wrote todo 1: data nested in itself, for fragments spread at several depths.
     todos: () => (n === 1 ? [todo('1')] : []),
     // Three todos of each user, page by page: a list that belongs to its user.
-    todoPages: ({ first, after }: { first: number; after?: string | null }) => pagesOf([`${n}1`, `${n}2`, `${n}3`], first, after),
+    todoPages: ({ first, after }: { first: number; after?: string | null }) =>
+      pagesOf([`${n}1`, `${n}2`, `${n}3`], first, after),
   });
   const todo = (id: string) => ({
     id,
@@ -41,7 +42,11 @@ export function rootValue() {
     done: id === '2',
     author: user(Number(id) || 0),
     comments: ({ first }: { first?: number | null }) =>
-      Array.from({ length: first ?? 2 }, (_, index) => ({ id: `c${index}`, body: `comment ${index}`, author: user(9) })),
+      Array.from({ length: first ?? 2 }, (_, index) => ({
+        id: `c${index}`,
+        body: `comment ${index}`,
+        author: user(9),
+      })),
   });
   const pagesOf = (ids: string[], first: number, after: string | null | undefined) => {
     const start = after ? ids.indexOf(after) + 1 : 0;
@@ -50,8 +55,12 @@ export function rootValue() {
   };
   return {
     todo: ({ id }: { id: string }) => todo(id),
-    node: ({ id }: { id: string }) => (id.startsWith('u') ? { __typename: 'User', ...user(Number(id.slice(1))) } : { __typename: 'Todo', ...todo(id) }),
-    search: () => [{ __typename: 'Todo', ...todo('1') }, { __typename: 'User', ...user(2) }],
+    node: ({ id }: { id: string }) =>
+      id.startsWith('u') ? { __typename: 'User', ...user(Number(id.slice(1))) } : { __typename: 'Todo', ...todo(id) },
+    search: () => [
+      { __typename: 'Todo', ...todo('1') },
+      { __typename: 'User', ...user(2) },
+    ],
     todos: ({ limit, offset }: { limit?: number | null; offset?: number | null }) =>
       ['1', '2', '3'].slice(offset ?? 0, limit == null ? undefined : (offset ?? 0) + limit).map(todo),
     todoPages: ({ first, after }: { first: number; after?: string | null }) => pagesOf(['1', '2', '3'], first, after),

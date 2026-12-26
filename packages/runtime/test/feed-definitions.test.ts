@@ -13,7 +13,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Window } from 'happy-dom';
 import { buildSchema, graphql } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Compiler, resolveConfig, SchemaModel, schemaTable, screenFixtureOf, type BackendName } from '../../compiler/src/index.ts';
+import {
+  Compiler,
+  resolveConfig,
+  SchemaModel,
+  schemaTable,
+  screenFixtureOf,
+  type BackendName,
+} from '../../compiler/src/index.ts';
 import { fixtureTsconfig } from './compiled-project.ts';
 import { mockClientOf, type SchemaTable } from '../src/testing.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
@@ -21,7 +28,11 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -124,12 +135,21 @@ type Direction = 'next' | 'previous';
  */
 function mirrorFiles(files: Record<string, string>): Record<string, string> {
   const swaps: [string, string][] = [
-    ['query.todoPages({ first: SIZE, after, status: filter.status })', 'query.todoHistory({ last: SIZE, before: after, status: filter.status })'],
-    ['(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),', '{ previous: (page) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null) },'],
+    [
+      'query.todoPages({ first: SIZE, after, status: filter.status })',
+      'query.todoHistory({ last: SIZE, before: after, status: filter.status })',
+    ],
+    [
+      '(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),',
+      '{ previous: (page) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null) },',
+    ],
     ['feed.pages.flatMap((page) => page.edges)', 'feed.pages.toReversed().flatMap((page) => page.edges.toReversed())'],
     ['feed.hasMore', 'feed.hasPrevious'],
     ['feed.loadMore()', 'feed.loadPrevious()'],
-    ["value: { id: temporaryId(), text: 'new', done: false } } }", "value: { id: temporaryId(), text: 'new', done: false }, at: 'end' } }"],
+    [
+      "value: { id: temporaryId(), text: 'new', done: false } } }",
+      "value: { id: temporaryId(), text: 'new', done: false }, at: 'end' } }",
+    ],
     ['for (const edge of page.edges)', 'for (const edge of page.edges.toReversed())'],
   ];
   const out: Record<string, string> = {};
@@ -137,7 +157,8 @@ function mirrorFiles(files: Record<string, string>): Record<string, string> {
     out[file] = swaps.reduce((written, [from, to]) => written.replaceAll(from, to), text);
   }
   for (const [from] of swaps) {
-    if (!Object.values(files).some((text) => text.includes(from))) throw new Error(`mirrorFiles: no module writes ${from}`);
+    if (!Object.values(files).some((text) => text.includes(from)))
+      throw new Error(`mirrorFiles: no module writes ${from}`);
   }
   return out;
 }
@@ -157,7 +178,11 @@ async function compile(backend: BackendName, direction: Direction) {
   const code = new Map<string, string>();
   for (const file of ['graphql.ts', ...Object.keys(files)]) {
     const path = join(root, 'src', file);
-    code.set(file, (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8'));
+    code.set(
+      file,
+      (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
+        readFileSync(path, 'utf8'),
+    );
   }
   const documents = operations.map((operation) => operation.document ?? '');
   // What `tactiql print --fixture Feed` prints for the screen.
@@ -168,11 +193,14 @@ async function compile(backend: BackendName, direction: Direction) {
     const out = join(root, view);
     mkdirSync(out, { recursive: true });
     for (const [file, text] of code) {
-      const resolved = text.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) =>
-        `${quote}${join(sources, `${entry === 'react' ? view : (entry ?? 'index')}.ts`)}${quote}`);
+      const resolved = text.replace(
+        /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
+        (_match, quote: string, entry: string | undefined) =>
+          `${quote}${join(sources, `${entry === 'react' ? view : (entry ?? 'index')}.ts`)}${quote}`,
+      );
       writeFileSync(join(out, file), (file.endsWith('.tsx') ? `/** @jsxImportSource ${view} */\n` : '') + resolved);
     }
-    return async <T,>(entry: string) => (await import(pathToFileURL(join(out, entry)).href)) as T;
+    return async <T>(entry: string) => (await import(pathToFileURL(join(out, entry)).href)) as T;
   };
   return { diagnostics, documents, fixture, write };
 }
@@ -187,7 +215,12 @@ interface Todo {
 /** A server of seven todos whose `todoPages` pages by cursor; it can hold or fail requests, and counts them. */
 async function server() {
   const { Client, cacheExchange, fetchExchange } = await import('@urql/core');
-  const todos: Todo[] = Array.from({ length: 7 }, (_, index) => ({ id: `t${index + 1}`, text: `t${index + 1}`, done: index % 3 === 0, status: index % 2 ? 'DONE' : 'OPEN' }));
+  const todos: Todo[] = Array.from({ length: 7 }, (_, index) => ({
+    id: `t${index + 1}`,
+    text: `t${index + 1}`,
+    done: index % 3 === 0,
+    status: index % 2 ? 'DONE' : 'OPEN',
+  }));
   const sent: { after: string | null; status: string | null }[] = [];
   const control = { fail: false, hold: undefined as Promise<void> | undefined };
   const rootValue = {
@@ -206,7 +239,12 @@ async function server() {
       const nodes = matching.slice(start, start + first);
       return {
         edges: nodes.map((node) => ({ cursor: node.id, node })),
-        pageInfo: { hasNextPage: start + first < matching.length, endCursor: nodes.at(-1)?.id ?? null, hasPreviousPage: false, startCursor: null },
+        pageInfo: {
+          hasNextPage: start + first < matching.length,
+          endCursor: nodes.at(-1)?.id ?? null,
+          hasPreviousPage: false,
+          startCursor: null,
+        },
       };
     },
     // The mirror: the matching todos reversed, read from its end (page one is its last `last`).
@@ -217,18 +255,31 @@ async function server() {
       const nodes = list.slice(start, end);
       return {
         edges: nodes.map((node) => ({ cursor: node.id, node })),
-        pageInfo: { hasNextPage: false, endCursor: null, hasPreviousPage: start > 0, startCursor: nodes[0]?.id ?? null },
+        pageInfo: {
+          hasNextPage: false,
+          endCursor: null,
+          hasPreviousPage: start > 0,
+          startCursor: nodes[0]?.id ?? null,
+        },
       };
     },
   };
   const fetch = async (_url: unknown, init?: { body?: unknown; signal?: AbortSignal }) => {
     const body = JSON.parse(String(init?.body)) as { query: string; variables?: Record<string, unknown> };
-    sent.push({ after: (body.variables?.after as string | null | undefined) ?? null, status: (body.variables?.status as string | null | undefined) ?? null });
+    sent.push({
+      after: (body.variables?.after as string | null | undefined) ?? null,
+      status: (body.variables?.status as string | null | undefined) ?? null,
+    });
     if (control.hold) await control.hold;
     if (control.fail) return Response.json({ errors: [{ message: 'The server is down' }] });
     return Response.json(await graphql({ schema, source: body.query, variableValues: body.variables, rootValue }));
   };
-  const client = new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, fetchExchange], preferGetMethod: false, fetch: fetch as never });
+  const client = new Client({
+    url: 'http://localhost/graphql',
+    exchanges: [cacheExchange, fetchExchange],
+    preferGetMethod: false,
+    fetch: fetch as never,
+  });
   return { client, sent, control };
 }
 
@@ -241,7 +292,9 @@ interface Screen {
 }
 
 /** Renders with React or Preact, under a Provider, a Suspense boundary and an error boundary. */
-async function views(view: 'react' | 'preact'): Promise<(client: unknown, tree: (h: Create) => unknown) => Promise<Screen>> {
+async function views(
+  view: 'react' | 'preact',
+): Promise<(client: unknown, tree: (h: Create) => unknown) => Promise<Screen>> {
   if (view === 'react') {
     const React = await import('react');
     const { createRoot } = await import('react-dom/client');
@@ -252,17 +305,35 @@ async function views(view: 'react' | 'preact'): Promise<(client: unknown, tree: 
         return { error };
       }
       override render() {
-        return this.state.error ? React.createElement('p', null, `error: ${this.state.error.message}`) : (this.props.children as never);
+        return this.state.error
+          ? React.createElement('p', null, `error: ${this.state.error.message}`)
+          : (this.props.children as never);
       }
     }
     return async (client, tree) => {
       const container = window.document.createElement('div') as unknown as HTMLElement;
       const root = createRoot(container);
-      await React.act(async () => root.render(React.createElement(Provider, { value: client as never },
-        React.createElement(Boundary, null, React.createElement(React.Suspense, { fallback: React.createElement('p', null, 'Loading') }, tree(React.createElement as Create) as never)))));
+      await React.act(async () =>
+        root.render(
+          React.createElement(
+            Provider,
+            { value: client as never },
+            React.createElement(
+              Boundary,
+              null,
+              React.createElement(
+                React.Suspense,
+                { fallback: React.createElement('p', null, 'Loading') },
+                tree(React.createElement as Create) as never,
+              ),
+            ),
+          ),
+        ),
+      );
       return {
         text: () => container.textContent ?? '',
-        click: (selector: string) => React.act(async () => (container.querySelector(selector) as unknown as { click(): void }).click()),
+        click: (selector: string) =>
+          React.act(async () => (container.querySelector(selector) as unknown as { click(): void }).click()),
         unmount: () => React.act(async () => root.unmount()),
       };
     };
@@ -282,10 +353,20 @@ async function views(view: 'react' | 'preact'): Promise<(client: unknown, tree: 
   }
   return async (client, tree) => {
     const container = window.document.createElement('div');
-    await act(() => render(h(Provider as never, { value: client }, h(Boundary, null, h(Suspense as never, { fallback: h('p', null, 'Loading') }, tree(h as Create) as never))), container as never));
+    await act(() =>
+      render(
+        h(
+          Provider as never,
+          { value: client },
+          h(Boundary, null, h(Suspense as never, { fallback: h('p', null, 'Loading') }, tree(h as Create) as never)),
+        ),
+        container as never,
+      ),
+    );
     return {
       text: () => container.textContent ?? '',
-      click: async (selector: string) => void (await act(() => (container.querySelector(selector) as unknown as { click(): void }).click())),
+      click: async (selector: string) =>
+        void (await act(() => (container.querySelector(selector) as unknown as { click(): void }).click())),
       unmount: async () => void (await act(() => render(null, container as never))),
     };
   };
@@ -293,7 +374,12 @@ async function views(view: 'react' | 'preact'): Promise<(client: unknown, tree: 
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-describe.each<[BackendName, Direction]>([['typescript', 'next'], ['tsrs', 'next'], ['typescript', 'previous'], ['tsrs', 'previous']])('feed definitions, compiled (%s, %s)', (backend, direction) => {
+describe.each<[BackendName, Direction]>([
+  ['typescript', 'next'],
+  ['tsrs', 'next'],
+  ['typescript', 'previous'],
+  ['tsrs', 'previous'],
+])('feed definitions, compiled (%s, %s)', (backend, direction) => {
   const mirrored = direction === 'previous';
   let built: Awaited<ReturnType<typeof compile>>;
   beforeAll(async () => {
@@ -301,13 +387,25 @@ describe.each<[BackendName, Direction]>([['typescript', 'next'], ['tsrs', 'next'
   }, compileLimit(24));
 
   it('compiles without diagnostics, into one operation with what every reader reads, in any module', () => {
-    expect(built.diagnostics.map((diagnostic) => `${diagnostic.file.split('/').pop()}:${diagnostic.line} ${diagnostic.code} ${diagnostic.message}`)).toEqual([]);
+    expect(
+      built.diagnostics.map(
+        (diagnostic) =>
+          `${diagnostic.file.split('/').pop()}:${diagnostic.line} ${diagnostic.code} ${diagnostic.message}`,
+      ),
+    ).toEqual([]);
     const [document, ...others] = built.documents.filter((text) => text.includes('todoFeedPagesQuery'));
     expect(others).toEqual([]);
     // The page function's own reads (the cursor and pageInfo for the next page), the component's
     // (the edge's cursor), the row's (text, through its fragment) and the script's (done).
     expect(document).toMatch(/^query queries_todoFeedPagesQuery\(\$after: String, \$status: Status\) \{/);
-    for (const field of ['cursor', mirrored ? 'startCursor' : 'endCursor', mirrored ? 'hasPreviousPage' : 'hasNextPage', 'text', 'done']) expect(document).toContain(field);
+    for (const field of [
+      'cursor',
+      mirrored ? 'startCursor' : 'endCursor',
+      mirrored ? 'hasPreviousPage' : 'hasNextPage',
+      'text',
+      'done',
+    ])
+      expect(document).toContain(field);
     expect(document).toContain(mirrored ? 'todoHistory' : 'todoPages');
     expect(document).not.toMatch(/\bstatus\s*\n/);
   });
@@ -329,7 +427,10 @@ describe.each<[BackendName, Direction]>([['typescript', 'next'], ['tsrs', 'next'
       await until(() => expect(screen.text()).toBe('t1t3more'));
       await screen.click('#open-more');
       await until(() => expect(screen.text()).toBe('t1t3t5t7'));
-      expect(api.sent).toEqual([{ after: null, status: 'OPEN' }, { after: 't3', status: 'OPEN' }]);
+      expect(api.sent).toEqual([
+        { after: null, status: 'OPEN' },
+        { after: 't3', status: 'OPEN' },
+      ]);
       await screen.unmount();
     });
 
@@ -342,7 +443,10 @@ describe.each<[BackendName, Direction]>([['typescript', 'next'], ['tsrs', 'next'
         h(Feed as never, { key: 'c', status: 'DONE', id: 'c' }),
       ]);
       await until(() => expect(screen.text()).toBe('t1t3moret1t3moret2t4more'));
-      expect(api.sent).toEqual([{ after: null, status: 'OPEN' }, { after: null, status: 'DONE' }]);
+      expect(api.sent).toEqual([
+        { after: null, status: 'OPEN' },
+        { after: null, status: 'DONE' },
+      ]);
       await screen.unmount();
     });
 
@@ -380,7 +484,10 @@ describe.each<[BackendName, Direction]>([['typescript', 'next'], ['tsrs', 'next'
       api.control.fail = false;
       const screen = await mount(api.client, (h) => h(Feed as never, { status: 'OPEN', id: 'open' }));
       await until(() => expect(screen.text()).toBe('t1t3more'));
-      expect(api.sent).toEqual([{ after: null, status: 'OPEN' }, { after: null, status: 'OPEN' }]);
+      expect(api.sent).toEqual([
+        { after: null, status: 'OPEN' },
+        { after: null, status: 'OPEN' },
+      ]);
       await screen.unmount();
     });
 
@@ -388,7 +495,9 @@ describe.each<[BackendName, Direction]>([['typescript', 'next'], ['tsrs', 'next'
       const { Feed } = await load<{ Feed: Feed }>('Feed.tsx');
       expect(built.fixture).toContain(mirrored ? 'todoHistory' : 'todoPages');
       const table = schemaTable(SchemaModel.fromSDL(SDL)) as SchemaTable;
-      const client = new Function('mockClient', `return ${built.fixture};`)((fixture: object) => mockClientOf(table, fixture as never));
+      const client = new Function('mockClient', `return ${built.fixture};`)((fixture: object) =>
+        mockClientOf(table, fixture as never),
+      );
       const screen = await mount(client, (h) => h(Feed as never, { status: null, id: 'all' }));
       // The printed first page says a next one exists (the next has none): "more" shows.
       await until(() => expect(screen.text()).toBe('textmore'));
@@ -416,7 +525,10 @@ describe.each<[BackendName, Direction]>([['typescript', 'next'], ['tsrs', 'next'
           await until(() => expect(api.sent).toHaveLength(2));
           await new Promise((resolve) => setTimeout(resolve, 20));
           expect(screen.text()).toBe('newt1t3addremove');
-          expect(api.sent).toEqual([{ after: null, status: 'OPEN' }, { after: null, status: null }]);
+          expect(api.sent).toEqual([
+            { after: null, status: 'OPEN' },
+            { after: null, status: null },
+          ]);
         } else {
           // The server put it first: page one is it and t1 now.
           await until(() => expect(screen.text()).toBe('newt1addremove'));
@@ -459,7 +571,11 @@ describe.each<[BackendName, Direction]>([['typescript', 'next'], ['tsrs', 'next'
   });
 
   describe('api.pages(definition, arg)', () => {
-    type Texts = (client: unknown, status: string | null, options?: { stopAt?: number; signal?: AbortSignal }) => Promise<string[]>;
+    type Texts = (
+      client: unknown,
+      status: string | null,
+      options?: { stopAt?: number; signal?: AbortSignal },
+    ) => Promise<string[]>;
     let texts: Texts;
     beforeAll(async () => {
       texts = (await built.write('preact')<{ texts: Texts }>('script.ts')).texts;

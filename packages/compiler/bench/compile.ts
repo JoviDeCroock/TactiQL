@@ -31,7 +31,6 @@ const features = Number(values.features);
 const runs = Number(values.runs);
 const backend = values.backend as BackendName;
 
-
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-bench-')));
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1]!;
 try {
@@ -49,7 +48,8 @@ try {
       const result = compiler.check();
       cold.push(performance.now() - start);
       operations = result.operations.length;
-      if (result.diagnostics.length) throw new Error(`the generated app has diagnostics: ${result.diagnostics[0]!.message}`);
+      if (result.diagnostics.length)
+        throw new Error(`the generated app has diagnostics: ${result.diagnostics[0]!.message}`);
       requests = new Map(counts);
 
       // An edit of a leaf component, as a dev server sees it: the module and the page
@@ -96,13 +96,20 @@ try {
     operations,
     coldCheckMs: { min: Math.round(Math.min(...cold)), median: Math.round(median(cold)) },
     editMs: { min: Math.round(Math.min(...edit)), median: Math.round(median(edit)) },
-    sessionEdits: Object.fromEntries(Object.entries(sessionEdits).map(([name, costs]) => [name, {
-      requests: median(costs.map((cost) => cost.requests)),
-      cpuSeconds: Number(median(costs.map((cost) => cost.cpu)).toFixed(2)),
-      checkerCpuSeconds: costs.every((cost) => cost.checkerCpu !== undefined) ? Number(median(costs.map((cost) => cost.checkerCpu!)).toFixed(2)) : undefined,
-      affected: costs[0]!.affected.length,
-      ms: Math.round(median(sessionMs[name]!)),
-    }])),
+    sessionEdits: Object.fromEntries(
+      Object.entries(sessionEdits).map(([name, costs]) => [
+        name,
+        {
+          requests: median(costs.map((cost) => cost.requests)),
+          cpuSeconds: Number(median(costs.map((cost) => cost.cpu)).toFixed(2)),
+          checkerCpuSeconds: costs.every((cost) => cost.checkerCpu !== undefined)
+            ? Number(median(costs.map((cost) => cost.checkerCpu!)).toFixed(2))
+            : undefined,
+          affected: costs[0]!.affected.length,
+          ms: Math.round(median(sessionMs[name]!)),
+        },
+      ]),
+    ),
     checkerRequests: total,
     requestsByMethod: Object.fromEntries([...requests].sort((a, b) => b[1] - a[1])),
   };
@@ -113,10 +120,13 @@ try {
     console.log(`cold check   min ${report.coldCheckMs.min}ms  median ${report.coldCheckMs.median}ms`);
     console.log(`edit cycle   min ${report.editMs.min}ms  median ${report.editMs.median}ms`);
     for (const [name, cost] of Object.entries(report.sessionEdits)) {
-      console.log(`session edit: ${name.padEnd(11)} ${String(cost.requests).padStart(6)} checker requests  cpu ${cost.cpuSeconds}s + checker ${cost.checkerCpuSeconds ?? '?'}s  median ${cost.ms}ms  (${cost.affected} other module(s) reported)`);
+      console.log(
+        `session edit: ${name.padEnd(11)} ${String(cost.requests).padStart(6)} checker requests  cpu ${cost.cpuSeconds}s + checker ${cost.checkerCpuSeconds ?? '?'}s  median ${cost.ms}ms  (${cost.affected} other module(s) reported)`,
+      );
     }
     console.log(`checker requests in a cold check: ${total} (${(total / report.modules).toFixed(1)} per module)`);
-    for (const [method, count] of [...requests].sort((a, b) => b[1] - a[1]).slice(0, 8)) console.log(`  ${method.padEnd(32)} ${count}`);
+    for (const [method, count] of [...requests].sort((a, b) => b[1] - a[1]).slice(0, 8))
+      console.log(`  ${method.padEnd(32)} ${count}`);
   }
 } finally {
   rmSync(root, { recursive: true, force: true });

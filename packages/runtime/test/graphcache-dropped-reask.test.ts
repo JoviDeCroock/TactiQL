@@ -36,9 +36,14 @@ it("Graphcache's own ask of a query that misses in the pass of another query's a
   });
   // Copies: urql hands the same result object out again, marked stale in place.
   const results: Pick<OperationResult, 'stale' | 'data'>[] = [];
-  const reader = pipe(client.query(K, {}), subscribe((result) => results.push({ stale: result.stale, data: result.data })));
+  const reader = pipe(
+    client.query(K, {}),
+    subscribe((result) => results.push({ stale: result.stale, data: result.data })),
+  );
   while (!results.length) await new Promise((resolve) => setTimeout(resolve, 2));
-  expect(results.map((result) => [result.stale, result.data])).toEqual([[false, { viewer: { __typename: 'User', id: '1', name: 'Ada' } }]]);
+  expect(results.map((result) => [result.stale, result.data])).toEqual([
+    [false, { viewer: { __typename: 'User', id: '1', name: 'Ada' } }],
+  ]);
 
   await client.query(Q, {}, { requestPolicy: 'network-only' }).toPromise();
   // Nothing more comes (the time is only for the check that nothing does).

@@ -4,7 +4,22 @@ import { fileURLToPath } from 'node:url';
 import { buildSchema, type GraphQLSchema } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../src/index.ts';
-import { againCells, cells, componentCells, componentModules, copyCells, promiseCells, quiet, throughCells, type Cell, throwCells, throwing, untypedModules, writeCells, writes } from './oracleCells.ts';
+import {
+  againCells,
+  cells,
+  componentCells,
+  componentModules,
+  copyCells,
+  promiseCells,
+  quiet,
+  throughCells,
+  type Cell,
+  throwCells,
+  throwing,
+  untypedModules,
+  writeCells,
+  writes,
+} from './oracleCells.ts';
 import { judgeRuns } from './oracleJudge.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -12,11 +27,21 @@ const fixture = join(here, 'fixtures', 'soundness');
 
 const promises = promiseCells();
 const awaited = new Map(promises.map((cell) => [cell.name, cell.awaited]));
-const all = [...cells(), ...throughCells(), ...componentCells(), ...writeCells(), ...throwCells(), ...promises, ...againCells(), ...copyCells()];
+const all = [
+  ...cells(),
+  ...throughCells(),
+  ...componentCells(),
+  ...writeCells(),
+  ...throwCells(),
+  ...promises,
+  ...againCells(),
+  ...copyCells(),
+];
 // The large families repeat the same cases for each container or reader.
 
 const groups = Map.groupBy(all, ({ kind, name }) =>
-  ['reads', 'returns', 'writes', 'renders'].includes(kind.name) ? name.split('_', 2).join(' ') : kind.name);
+  ['reads', 'returns', 'writes', 'renders'].includes(kind.name) ? name.split('_', 2).join(' ') : kind.name,
+);
 
 describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backend) => {
   const root = join(here, '.scratch', `oracle-${backend}-${process.pid}`);
@@ -36,9 +61,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
     const unknown = names.filter((name) => name.startsWith('through_'));
     // Cells where every piece of code involved was visible to the compiler.
     const candidates = names.filter((name) => !unexplored.includes(name) && !unknown.includes(name));
-    return `${names.length} refused with every read selected (${unexplored.length} next()/iterator cells, not explored; ` +
+    return (
+      `${names.length} refused with every read selected (${unexplored.length} next()/iterator cells, not explored; ` +
       `${unknown.length} refused about code of unknown behaviour (the run's stub reads nothing): ${unknown.join(', ')}; ` +
-      `${candidates.length} false positive candidates${candidates.length ? `: ${candidates.join(', ')}` : ''})`;
+      `${candidates.length} false positive candidates${candidates.length ? `: ${candidates.join(', ')}` : ''})`
+    );
   };
   const ran = { programs: 0, loose: [] as string[], handed: 0, refusedAllSelected: [] as string[], threw: 0 };
 
@@ -47,7 +74,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
     rmSync(root, { recursive: true, force: true });
     mkdirSync(join(root, 'src', 'cells'), { recursive: true });
     for (const name of ['schema.graphql', 'tsconfig.json']) cpSync(join(fixture, name), join(root, name));
-    for (const name of readdirSync(join(fixture, 'src'))) if (name.endsWith('.ts')) cpSync(join(fixture, 'src', name), join(root, 'src', name));
+    for (const name of readdirSync(join(fixture, 'src')))
+      if (name.endsWith('.ts')) cpSync(join(fixture, 'src', name), join(root, 'src', name));
     for (const [name, text] of Object.entries(untypedModules)) writeFileSync(join(root, 'src', name), text);
     for (const [name, text] of Object.entries(componentModules)) writeFileSync(join(root, 'src', 'cells', name), text);
     for (const cell of all) writeFileSync(fileOf(cell), cell.source);
@@ -61,9 +89,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
     // The full matrix also guards against rejecting programs we used to follow.
     if (checked === all.length) expect(followed).toBeGreaterThanOrEqual(738);
     // A report, not a check (Vitest shows no console.log of a test that passed).
-    process.stdout.write(`oracle matrix on ${backend}: ${followed} of ${checked} followed; the second oracle: ${ran.programs} programs run; unjudged: ${ran.loose.length} with a read only near an error` +
-      `${ran.loose.length ? ` (${ran.loose.join(', ')})` : ''}, ${ran.handed} with reads of the data handed in; ${refused(ran.refusedAllSelected)}; ` +
-      `${ran.threw} refused that threw as written\n`);
+    process.stdout.write(
+      `oracle matrix on ${backend}: ${followed} of ${checked} followed; the second oracle: ${ran.programs} programs run; unjudged: ${ran.loose.length} with a read only near an error` +
+        `${ran.loose.length ? ` (${ran.loose.join(', ')})` : ''}, ${ran.handed} with reads of the data handed in; ${refused(ran.refusedAllSelected)}; ` +
+        `${ran.threw} refused that threw as written\n`,
+    );
   });
 
   it.each([...groups.keys()])('checks every way a value reaches the caller in %s', async (group) => {
@@ -88,7 +118,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
       }
       if (group === 'through') {
         const form = cell.name.split('_')[1]!;
-        const reason = { anyTyped: 'is a value of type any', unresolved: 'does not resolve', noExport: 'has no export', untypedPackage: 'declared without types', untypedNamespace: 'declared without types' }[form];
+        const reason = {
+          anyTyped: 'is a value of type any',
+          unresolved: 'does not resolve',
+          noExport: 'has no export',
+          untypedPackage: 'declared without types',
+          untypedNamespace: 'declared without types',
+        }[form];
         const untyped = errors.filter((error) => error.code === 'TACTIQL1160');
         if (reason && untyped.length) {
           if (untyped.every((error) => error.message.includes(reason))) named++;
@@ -97,15 +133,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
       }
       const isAwaited = awaited.get(cell.name);
       if (isAwaited !== undefined && (isAwaited ? errors.length > 0 : !codes.includes('TACTIQL1350'))) {
-        failures.push(`${cell.name}: ${errors.map((error) => `${error.code} ${error.message}`).join(' ') || 'no TACTIQL1350'}`);
+        failures.push(
+          `${cell.name}: ${errors.map((error) => `${error.code} ${error.message}`).join(' ') || 'no TACTIQL1350'}`,
+        );
       }
       // Each read of the run selected or refused on its way (oracleJudge.ts).
       ran.programs++;
-      const { failures: unjudged, verdicts, threw } = await judgeRuns(cell.name, fileOf(cell), schema, errors, result.operations);
+      const {
+        failures: unjudged,
+        verdicts,
+        threw,
+      } = await judgeRuns(cell.name, fileOf(cell), schema, errors, result.operations);
       failures.push(...unjudged);
       if (verdicts.has('element')) ran.loose.push(cell.name);
       if (verdicts.has('unjudged-root')) ran.handed++;
-      if (errors.length && verdicts.size && [...verdicts].every((verdict) => verdict === 'selected')) ran.refusedAllSelected.push(cell.name);
+      if (errors.length && verdicts.size && [...verdicts].every((verdict) => verdict === 'selected'))
+        ran.refusedAllSelected.push(cell.name);
       if (threw && errors.length) ran.threw++;
       if (errors.length) continue;
       const document = result.operations.map((operation) => operation.document).join('\n');

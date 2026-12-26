@@ -68,7 +68,10 @@ async function requestsOf(row: Row, backend: BackendName) {
     const file = join(config.root, row.module);
     const text = readFileSync(file, 'utf8');
     expect(text).toContain(row.body[0]);
-    const edits = { body: text.replace(row.body[0], row.body[1]), declaration: `${text}\nexport const extraDeclaration = 1;\n` };
+    const edits = {
+      body: text.replace(row.body[0], row.body[1]),
+      declaration: `${text}\nexport const extraDeclaration = 1;\n`,
+    };
     for (const [kind, edited] of Object.entries(edits)) {
       const before = total(counted);
       compiler.update({ overlay: { [file]: edited } });
@@ -79,9 +82,13 @@ async function requestsOf(row: Row, backend: BackendName) {
       compiler.update({ overlay: { [file]: text } });
       compiler.check();
     }
-    const share = (kind: string) => `${kind}: ${made[kind]} requests, ${Math.round((100 * made[kind]!) / made.cold!)}% of a cold check`;
+    const share = (kind: string) =>
+      `${kind}: ${made[kind]} requests, ${Math.round((100 * made[kind]!) / made.cold!)}% of a cold check`;
     for (const kind of ['cold', 'body', 'declaration'] as const) {
-      expect(made[kind], `${share(kind)}; recorded ${row.requests[kind]}: record it again when it goes up for a reason`).toBeLessThanOrEqual(Math.ceil(row.requests[kind] * 1.5));
+      expect(
+        made[kind],
+        `${share(kind)}; recorded ${row.requests[kind]}: record it again when it goes up for a reason`,
+      ).toBeLessThanOrEqual(Math.ceil(row.requests[kind] * 1.5));
     }
     return counted;
   } finally {
@@ -90,13 +97,21 @@ async function requestsOf(row: Row, backend: BackendName) {
 }
 
 describe.each(ROWS)('the requests of an edit in $project', (row) => {
-  it.each(row.backends)('on %s: a body edit and a declaration edit, each with the check after it', async (backend) => {
-    await requestsOf(row, backend);
-  }, compileLimit(40)); // the fixture app's; the todos example's is 6
+  it.each(row.backends)(
+    'on %s: a body edit and a declaration edit, each with the check after it',
+    async (backend) => {
+      await requestsOf(row, backend);
+    },
+    compileLimit(40),
+  ); // the fixture app's; the todos example's is 6
 });
 
 describe('the requests of an edit in the soundness fixture', () => {
-  it('on typescript: a body edit and a declaration edit, each with the check after it', async () => {
-    withinMeasure('editRequestsSoundness', await requestsOf(SOUNDNESS, 'typescript'));
-  }, compileLimit(MEASURES.editRequestsSoundness.cpu));
+  it(
+    'on typescript: a body edit and a declaration edit, each with the check after it',
+    async () => {
+      withinMeasure('editRequestsSoundness', await requestsOf(SOUNDNESS, 'typescript'));
+    },
+    compileLimit(MEASURES.editRequestsSoundness.cpu),
+  );
 });

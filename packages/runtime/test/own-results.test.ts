@@ -21,7 +21,11 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -65,13 +69,24 @@ function createServer() {
     held: () => !!answer,
     answer: () => answer?.(),
     fetch: async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
-      const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
+      const body = JSON.parse(String(init?.body)) as {
+        query: string;
+        operationName: string;
+        variables?: Record<string, unknown>;
+      };
       server.requests.push(/close/.test(body.operationName) ? 'close' : body.operationName);
       if (/close/.test(body.operationName)) {
-        await new Promise<void>((resume) => { answer = resume; });
+        await new Promise<void>((resume) => {
+          answer = resume;
+        });
         Object.assign(issue, { title: 'Fixed', state: 'CLOSED' });
       }
-      const result = await execute({ schema, document: parse(body.query), rootValue: { issue: () => ({ ...issue }), closeIssue: () => ({ ...issue }) }, variableValues: body.variables });
+      const result = await execute({
+        schema,
+        document: parse(body.query),
+        rootValue: { issue: () => ({ ...issue }), closeIssue: () => ({ ...issue }) },
+        variableValues: body.variables,
+      });
       return Response.json(JSON.parse(JSON.stringify(result)));
     },
   };
@@ -85,36 +100,77 @@ describe.each(['react', 'preact'] as const)('%s', (framework: Framework) => {
   describe.each(['document cache', 'Graphcache'] as const)('%s', (cache) => {
     it.each([
       ['plain', 'asks the page once and shows its answer', ['Flaky OPEN', 'Fixed CLOSED'], 1],
-      ['optimistic', 'keeps the optimistic value until the page is asked, never the old one in between', ['Flaky OPEN', 'Flaky CLOSED', 'Fixed CLOSED'], 1],
-      ['quiet', 'asks nothing with refetch: false: the page keeps what the result does not have', ['Flaky OPEN', 'Flaky CLOSED'], 0],
+      [
+        'optimistic',
+        'keeps the optimistic value until the page is asked, never the old one in between',
+        ['Flaky OPEN', 'Flaky CLOSED', 'Fixed CLOSED'],
+        1,
+      ],
+      [
+        'quiet',
+        'asks nothing with refetch: false: the page keeps what the result does not have',
+        ['Flaky OPEN', 'Flaky CLOSED'],
+        0,
+      ],
       ['reads', 'asks nothing when the call reads every field the page shows', ['Flaky OPEN', 'Fixed CLOSED'], 0],
-    ] as const)('%s: %s', async (call, _what, seen, asked) => {
-      const { exports } = await project();
-      exports.seen.length = 0;
-      const server = createServer();
-      const exchange = cache === 'Graphcache' ? graphcache({ ...exports.graphcache, logger: () => {} }) : documentCache;
-      const client = new Client({ url: 'http://127.0.0.1:9/graphql', exchanges: [exchange, afterCacheExchange(), fetchExchange], fetch: server.fetch as never, preferGetMethod: false });
-      const log = requestLog(client);
-      const view = await viewOf(framework, window as never);
-      const { Provider, QueryBoundary } = view.bindings;
-      view.render(view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading', fallback: (error: Error) => `failed: ${error.message}` }, view.h(exports.IssuePage, { id: 'i1' }))));
-      try {
-        await until(() => expect(view.text()).toBe('Flaky OPEN'));
-        const done = exports.handles[call]();
-        await until(() => expect(server.held()).toBe(true));
-        await until(() => expect(view.text()).toBe(call === 'optimistic' || call === 'quiet' ? 'Flaky CLOSED' : 'Flaky OPEN'));
-        server.answer();
-        await done;
-        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe(seen.at(-1)));
-        await until(() => expect(log.every((entry) => entry.outcome), JSON.stringify(log, null, 1)).toBe(true));
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        expect(exports.seen).toEqual(seen);
-        expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'close', ...Array(asked).fill('IssuePageQuery')]);
-      } finally {
-        server.answer();
-        log.stop();
-        view.unmount();
-      }
-    }, compileLimit(3));
+    ] as const)(
+      '%s: %s',
+      async (call, _what, seen, asked) => {
+        const { exports } = await project();
+        exports.seen.length = 0;
+        const server = createServer();
+        const exchange =
+          cache === 'Graphcache' ? graphcache({ ...exports.graphcache, logger: () => {} }) : documentCache;
+        const client = new Client({
+          url: 'http://127.0.0.1:9/graphql',
+          exchanges: [exchange, afterCacheExchange(), fetchExchange],
+          fetch: server.fetch as never,
+          preferGetMethod: false,
+        });
+        const log = requestLog(client);
+        const view = await viewOf(framework, window as never);
+        const { Provider, QueryBoundary } = view.bindings;
+        view.render(
+          view.h(
+            Provider,
+            { value: client },
+            view.h(
+              QueryBoundary,
+              { pending: 'loading', fallback: (error: Error) => `failed: ${error.message}` },
+              view.h(exports.IssuePage, { id: 'i1' }),
+            ),
+          ),
+        );
+        try {
+          await until(() => expect(view.text()).toBe('Flaky OPEN'));
+          const done = exports.handles[call]();
+          await until(() => expect(server.held()).toBe(true));
+          await until(() =>
+            expect(view.text()).toBe(call === 'optimistic' || call === 'quiet' ? 'Flaky CLOSED' : 'Flaky OPEN'),
+          );
+          server.answer();
+          await done;
+          await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe(seen.at(-1)));
+          await until(() =>
+            expect(
+              log.every((entry) => entry.outcome),
+              JSON.stringify(log, null, 1),
+            ).toBe(true),
+          );
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          expect(exports.seen).toEqual(seen);
+          expect(server.requests, JSON.stringify(log, null, 1)).toEqual([
+            'IssuePageQuery',
+            'close',
+            ...Array(asked).fill('IssuePageQuery'),
+          ]);
+        } finally {
+          server.answer();
+          log.stop();
+          view.unmount();
+        }
+      },
+      compileLimit(3),
+    );
   });
 });

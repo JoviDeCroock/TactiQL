@@ -26,7 +26,11 @@ const FUNCTION = /^(?:export )?(?:async )?function\*? ?([\w$]+)(?:<[^>]*>)?\(/;
 /** The primitives every site goes through: not rows. */
 const PRIMITIVES = new Set(['signatureOf', 'prefetchSignatures', 'calleeFunction']);
 
-interface Site { file: string; method: string; line: number }
+interface Site {
+  file: string;
+  method: string;
+  line: number;
+}
 
 /** Every site of a source file, with the method (or function) it is in. */
 function sitesOf(file: string): Site[] {
@@ -45,14 +49,23 @@ function sitesIn(file: string, source: string): Site[] {
   return out;
 }
 
-interface Row { file: string; method: string; sites: number; fixture: string; why: boolean }
+interface Row {
+  file: string;
+  method: string;
+  sites: number;
+  fixture: string;
+  why: boolean;
+}
 
 /** The table of SOUNDNESS.md: under a heading for each file of src with a site (`### \`analysis/places/aliases.ts\``). */
 function rows(): Row[] {
   const out: Row[] = [];
   // (The section "The table": other tables of the file are not rows.)
   const text = readFileSync(join(here, '..', 'SOUNDNESS.md'), 'utf8');
-  const section = text.slice(text.indexOf('\n## The table\n'), text.indexOf('\n## ', text.indexOf('\n## The table\n') + 1));
+  const section = text.slice(
+    text.indexOf('\n## The table\n'),
+    text.indexOf('\n## ', text.indexOf('\n## The table\n') + 1),
+  );
   let file: string | undefined;
   for (const line of section.split('\n')) {
     const heading = /^### `([\w./-]+\.ts)`$/.exec(line);
@@ -74,7 +87,8 @@ const table = rows();
 describe('SOUNDNESS.md', () => {
   it('has a row for each method that takes a function from the checker, with its number of sites, under its file', () => {
     const counted: Record<string, number> = {};
-    for (const site of sources.flatMap(sitesOf)) counted[`${site.file} ${site.method}`] = (counted[`${site.file} ${site.method}`] ?? 0) + 1;
+    for (const site of sources.flatMap(sitesOf))
+      counted[`${site.file} ${site.method}`] = (counted[`${site.file} ${site.method}`] ?? 0) + 1;
     const listed = Object.fromEntries(table.map((row) => [`${row.file} ${row.method}`, row.sites]));
     expect(counted).toEqual(listed);
   });
@@ -95,8 +109,13 @@ describe('SOUNDNESS.md', () => {
   it('names for each row a fixture that a test compiles', () => {
     // (The tests of `compiler.test.ts` and `soundness.test.ts` are a file per subject, in a folder.)
     const tests = [here, join(here, 'compiler'), join(here, 'soundness')].flatMap((folder) =>
-      readdirSync(folder).filter((file) => file.endsWith(folder === here ? '.test.ts' : '.ts') && file !== basename(fileURLToPath(import.meta.url)))
-        .map((file) => readFileSync(join(folder, file), 'utf8')));
+      readdirSync(folder)
+        .filter(
+          (file) =>
+            file.endsWith(folder === here ? '.test.ts' : '.ts') && file !== basename(fileURLToPath(import.meta.url)),
+        )
+        .map((file) => readFileSync(join(folder, file), 'utf8')),
+    );
     for (const row of table) {
       expect([row.method, existsSync(join(fixtures, row.fixture))]).toEqual([row.method, true]);
       const name = basename(row.fixture).replace(/\.tsx?$/, '');
@@ -109,7 +128,7 @@ describe('SOUNDNESS.md', () => {
   afterAll(() => rmSync(copy, { recursive: true, force: true }));
 
   // Each row's fixture of the soundness project compiled with an instrumented copy of src.
-  it('reaches each row\'s sites from its fixture', { timeout: compileLimit(MEASURES.soundnessSites.cpu) }, async () => {
+  it("reaches each row's sites from its fixture", { timeout: compileLimit(MEASURES.soundnessSites.cpu) }, async () => {
     rmSync(copy, { recursive: true, force: true });
     mkdirSync(dirname(copy), { recursive: true });
     cpSync(src, copy, { recursive: true });
@@ -118,15 +137,20 @@ describe('SOUNDNESS.md', () => {
     const reached = new Set<string>();
     /** The fixture compiling: what a site outside a `ModuleAnalysis` method (no `this.file`) reports. */
     let compiling = '';
-    (globalThis as { __tactiqlSite?: (file: string, method: string, analyzed: string | undefined) => void }).__tactiqlSite =
-      (file, method, analyzed) => reached.add(`${file} ${method} ${analyzed ?? compiling}`);
+    (
+      globalThis as { __tactiqlSite?: (file: string, method: string, analyzed: string | undefined) => void }
+    ).__tactiqlSite = (file, method, analyzed) => reached.add(`${file} ${method} ${analyzed ?? compiling}`);
     try {
-      const { Compiler, resolveConfig, whyFile } = await import(pathToFileURL(join(copy, 'index.ts')).href) as typeof import('../src/index.ts');
+      const { Compiler, resolveConfig, whyFile } = (await import(
+        pathToFileURL(join(copy, 'index.ts')).href
+      )) as typeof import('../src/index.ts');
       const projects = [...new Set(table.map((row) => row.fixture.split('/')[0]!))];
       const counted: Map<string, number>[] = [];
       for (const project of projects) {
         const root = join(fixtures, project);
-        const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
+        const compiler = await Compiler.create(
+          resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }),
+        );
         counted.push(countRequests(compiler as never));
         try {
           for (const row of table.filter((row) => row.fixture.startsWith(`${project}/`))) {
@@ -143,7 +167,9 @@ describe('SOUNDNESS.md', () => {
     } finally {
       delete (globalThis as { __tactiqlSite?: unknown }).__tactiqlSite;
     }
-    const missed = table.filter((row) => !reached.has(`${row.file} ${row.method} ${join(fixtures, row.fixture)}`)).map((row) => `${row.file} ${row.method}: ${row.fixture}`);
+    const missed = table
+      .filter((row) => !reached.has(`${row.file} ${row.method} ${join(fixtures, row.fixture)}`))
+      .map((row) => `${row.file} ${row.method}: ${row.fixture}`);
     expect(missed).toEqual([]);
   });
 });
@@ -168,7 +194,10 @@ function instrument(source: string, copy: string): void {
   lines.forEach((text, index) => {
     const indent = /^\s*/.exec(text)![0];
     const analyzed = "(typeof this === 'object' && this !== null && 'file' in this ? (this as any).file : undefined)";
-    for (const method of before.get(index) ?? []) out.push(`${indent}(globalThis as any).__tactiqlSite?.(${JSON.stringify(source)}, ${JSON.stringify(method)}, ${analyzed});`);
+    for (const method of before.get(index) ?? [])
+      out.push(
+        `${indent}(globalThis as any).__tactiqlSite?.(${JSON.stringify(source)}, ${JSON.stringify(method)}, ${analyzed});`,
+      );
     out.push(text);
   });
   writeFileSync(join(copy, source), out.join('\n'));

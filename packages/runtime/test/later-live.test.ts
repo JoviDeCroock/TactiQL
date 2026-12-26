@@ -19,7 +19,11 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 
 const { h, render } = await import('preact');
@@ -44,7 +48,8 @@ const todoById: CompiledDefinition = {
 const CACHES = {
   'document cache': (server: ReturnType<typeof createDeferServer>) => server.client(true),
   'no cache': (server: ReturnType<typeof createDeferServer>) => server.client(false),
-  Graphcache: (server: ReturnType<typeof createDeferServer>) => server.client(composeExchanges([graphcache(), afterCacheExchange()])),
+  Graphcache: (server: ReturnType<typeof createDeferServer>) =>
+    server.client(composeExchanges([graphcache(), afterCacheExchange()])),
 };
 
 let root: Element | undefined;
@@ -54,7 +59,11 @@ afterEach(async () => {
 });
 
 /** The page: the todo's text, its comments in a `<Later>`. `renders` lists each render's todo text, and whether its comments were in. */
-async function mount(live: { data: { value: unknown }; loading: { value: boolean }; error: { value: Error | undefined } }) {
+async function mount(live: {
+  data: { value: unknown };
+  loading: { value: boolean };
+  error: { value: Error | undefined };
+}) {
   function Comments({ todo }: { todo: Todo }) {
     return h('span', null, todo.comments.map((comment) => comment.body).join(','));
   }
@@ -73,7 +82,16 @@ async function mount(live: { data: { value: unknown }; loading: { value: boolean
         {
           pending: h('span', null, 'Loading comments…'),
           fallback: (error: Error, retry: () => void) => h('button', { onClick: retry }, `failed: ${error.message}`),
-          $parts: [{ label: 'TodoPage_Comments', of: todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }],
+          $parts: [
+            {
+              label: 'TodoPage_Comments',
+              of: todo,
+              has: [
+                ['comments', '*', 'body'],
+                ['comments', '*', 'id'],
+              ],
+            },
+          ],
         } as never,
         h(Comments, { todo }),
       ),
@@ -82,25 +100,36 @@ async function mount(live: { data: { value: unknown }; loading: { value: boolean
   root = document.createElement('div') as unknown as Element;
   document.body.appendChild(root as never);
   await act(() => render(h(Page, null), root as never));
-  return { renders, text: () => root!.textContent, click: () => (root!.querySelector('button') as unknown as { click(): void }).click() };
+  return {
+    renders,
+    text: () => root!.textContent,
+    click: () => (root!.querySelector('button') as unknown as { click(): void }).click(),
+  };
 }
 
 describe.each(Object.keys(CACHES) as (keyof typeof CACHES)[])('<Later> over api.live() data (%s)', (cache) => {
-  it.each(['incremental', 'event-stream'] as Format[])('a first load shows its first payload, then the part: one request (%s)', async (format) => {
-    const server = createDeferServer({ format });
-    const comments = gate();
-    server.hold = () => comments.promise;
-    const client = CACHES[cache](server);
-    const log = requestLog(client);
-    const live = connect(client).live(todoById, signal('t1'));
-    const page = await mount(live);
-    await until(() => expect(page.text()).toBe('first;Loading comments…'));
-    comments.release();
-    await until(() => expect(page.text()).toBe('first;hello'));
-    expect(server.requests).toHaveLength(1);
-    expect(log.parts).toEqual(['query TodoPageQuery: first part', 'query TodoPageQuery: TodoPage_Comments at todo', 'query TodoPageQuery: complete']);
-    log.stop();
-  });
+  it.each(['incremental', 'event-stream'] as Format[])(
+    'a first load shows its first payload, then the part: one request (%s)',
+    async (format) => {
+      const server = createDeferServer({ format });
+      const comments = gate();
+      server.hold = () => comments.promise;
+      const client = CACHES[cache](server);
+      const log = requestLog(client);
+      const live = connect(client).live(todoById, signal('t1'));
+      const page = await mount(live);
+      await until(() => expect(page.text()).toBe('first;Loading comments…'));
+      comments.release();
+      await until(() => expect(page.text()).toBe('first;hello'));
+      expect(server.requests).toHaveLength(1);
+      expect(log.parts).toEqual([
+        'query TodoPageQuery: first part',
+        'query TodoPageQuery: TodoPage_Comments at todo',
+        'query TodoPageQuery: complete',
+      ]);
+      log.stop();
+    },
+  );
 
   it('a refetch shows what it brings once complete: the comments on screen stay, no pending', async () => {
     const server = createDeferServer();
@@ -129,7 +158,9 @@ describe.each(Object.keys(CACHES) as (keyof typeof CACHES)[])('<Later> over api.
     const log = requestLog(client);
     const live = connect(client).live(todoById, signal('t1'));
     const page = await mount(live);
-    await until(() => expect(page.text()).toBe('first;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed'));
+    await until(() =>
+      expect(page.text()).toBe('first;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed'),
+    );
     page.click();
     await until(() => expect(page.text()).toBe('first;hello'));
     expect(server.requests).toHaveLength(2);

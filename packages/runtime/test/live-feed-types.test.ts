@@ -41,21 +41,39 @@ api.mutation.removeTodo({ id: todo.id }, { remove: { from: live, value: todo } }
 api.mutation.addTodo({ text: 'a' }, { insert: { into: { pages: { value: 1 }, loadMore: async () => {} }, value: { id: temporaryId(), text: 'a' } } });
 `;
 
-it.each(['react', 'preact'] as const)('a live feed is a list to insert into and remove from (%s)', (framework) => {
-  const dir = join(scratch, framework);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'graphql.ts'), generateSchemaModule(SchemaModel.fromSDL(SDL), { runtime: `@tactiql/runtime/${framework}`, signals: true }));
-  writeFileSync(join(dir, 'check.ts'), CHECK);
-  const path = (file: string) => [relative(dir, join(sources, file)).replaceAll('\\', '/')];
-  writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({
-    compilerOptions: {
-      strict: true, target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx',
-      noEmit: true, skipLibCheck: true, types: [], allowImportingTsExtensions: true,
-      paths: { '@tactiql/runtime': path('index.ts'), '@tactiql/runtime/*': path('*.ts') },
-    },
-    include: ['check.ts', 'graphql.ts'],
-  }));
-  const output = tscDiagnostics(dir, ['-p', join(dir, 'tsconfig.json')]);
-  // Ours only: the runtime's sources are checked by its own build.
-  expect(output.split('\n').filter((line) => /^(check|graphql)\.ts\(/.test(line))).toEqual([]);
-}, compileLimit(15));
+it.each(['react', 'preact'] as const)(
+  'a live feed is a list to insert into and remove from (%s)',
+  (framework) => {
+    const dir = join(scratch, framework);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'graphql.ts'),
+      generateSchemaModule(SchemaModel.fromSDL(SDL), { runtime: `@tactiql/runtime/${framework}`, signals: true }),
+    );
+    writeFileSync(join(dir, 'check.ts'), CHECK);
+    const path = (file: string) => [relative(dir, join(sources, file)).replaceAll('\\', '/')];
+    writeFileSync(
+      join(dir, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          target: 'es2023',
+          lib: ['es2023', 'dom'],
+          module: 'esnext',
+          moduleResolution: 'bundler',
+          jsx: 'react-jsx',
+          noEmit: true,
+          skipLibCheck: true,
+          types: [],
+          allowImportingTsExtensions: true,
+          paths: { '@tactiql/runtime': path('index.ts'), '@tactiql/runtime/*': path('*.ts') },
+        },
+        include: ['check.ts', 'graphql.ts'],
+      }),
+    );
+    const output = tscDiagnostics(dir, ['-p', join(dir, 'tsconfig.json')]);
+    // Ours only: the runtime's sources are checked by its own build.
+    expect(output.split('\n').filter((line) => /^(check|graphql)\.ts\(/.test(line))).toEqual([]);
+  },
+  compileLimit(15),
+);

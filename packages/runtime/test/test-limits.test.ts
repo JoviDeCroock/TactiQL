@@ -17,13 +17,13 @@ it('keeps workers within half the cores and limits their native tools', () => {
   expect(process.env.RAYON_NUM_THREADS).toBe('1');
 });
 
-it('until (lookUntil, which the plugins\' tests wait with too) keeps waiting through a stall of the whole process, and still fails when the check never passes', async () => {
+it("until (lookUntil, which the plugins' tests wait with too) keeps waiting through a stall of the whole process, and still fails when the check never passes", async () => {
   // What it waits for takes two turns of a 30 ms timer; before the first, the process stalls
   // 250 ms (a loaded machine), longer than the wait's 100 ms.
   let ready = false;
   setTimeout(() => setTimeout(() => (ready = true), 30), 30);
   setTimeout(() => {
-    for (const end = Date.now() + 250; Date.now() < end; );
+    for (const end = Date.now() + 250; Date.now() < end;);
   }, 1);
   await until(() => expect(ready).toBe(true), 100);
   const started = Date.now();
@@ -88,7 +88,8 @@ function rootName(node: Node): string | undefined {
 /** A number written in the file: a literal, `5 * 60_000`, or a constant of the file that holds one. */
 function isNumber(node: Node, constants: Set<string>): boolean {
   if (node.type === 'Literal') return typeof node.value === 'number';
-  if (node.type === 'BinaryExpression') return isNumber(node.left as Node, constants) && isNumber(node.right as Node, constants);
+  if (node.type === 'BinaryExpression')
+    return isNumber(node.left as Node, constants) && isNumber(node.right as Node, constants);
   if (node.type === 'Identifier') return constants.has(node.name as string);
   return false;
 }
@@ -118,7 +119,8 @@ function numberLimits(file: string): string[] {
       if (init.type === 'Literal' && typeof init.value === 'number') constants.add((current.id as Node).name as string);
     }
     if (current.type === 'CallExpression') calls.push(current);
-    for (const [key, value] of Object.entries(current)) if (key !== 'type' && key !== 'start' && key !== 'end') walk(value);
+    for (const [key, value] of Object.entries(current))
+      if (key !== 'type' && key !== 'start' && key !== 'end') walk(value);
   };
   walk(ast);
   const line = (node: Node) => code.slice(0, node.start).split('\n').length;
@@ -126,7 +128,8 @@ function numberLimits(file: string): string[] {
   for (const call of calls) {
     const args = call.arguments as Node[];
     const callee = call.callee as Node;
-    const waitFor = callee.type === 'MemberExpression' && rootName(callee) === 'vi' && (callee.property as Node).name === 'waitFor';
+    const waitFor =
+      callee.type === 'MemberExpression' && rootName(callee) === 'vi' && (callee.property as Node).name === 'waitFor';
     const registers = REGISTERS.has(rootName(callee) ?? '') && args.some(isFunction);
     if (!waitFor && !registers) continue;
     for (const [index, arg] of args.entries()) {
@@ -134,7 +137,12 @@ function numberLimits(file: string): string[] {
       const limit =
         isNumber(arg, constants) ||
         (arg.type === 'ObjectExpression' &&
-          (arg.properties as Node[]).some((property) => property.type === 'Property' && ((property.key as Node).name === 'timeout') && isNumber(property.value as Node, constants)));
+          (arg.properties as Node[]).some(
+            (property) =>
+              property.type === 'Property' &&
+              (property.key as Node).name === 'timeout' &&
+              isNumber(property.value as Node, constants),
+          ));
       if (limit) found.push(`${relative(root, file)}:${line(arg)}`);
     }
   }
@@ -142,17 +150,22 @@ function numberLimits(file: string): string[] {
 }
 
 it('uses compileLimit for test and hook timeouts', () => {
-  const found = testFolders().flatMap((folder) => files(folder)).flatMap(numberLimits);
+  const found = testFolders()
+    .flatMap((folder) => files(folder))
+    .flatMap(numberLimits);
   expect(found, 'use compileLimit(seconds alone on a quiet machine) from vitest.shared.ts').toEqual([]);
 });
 
 /** The `compileLimit(...)` a limit argument is: given alone, or as `{ timeout: compileLimit(...) }`. */
 function limitCall(arg: Node): Node | undefined {
-  const isLimit = (node: Node | undefined) => node?.type === 'CallExpression' && rootName(node.callee as Node) === 'compileLimit';
+  const isLimit = (node: Node | undefined) =>
+    node?.type === 'CallExpression' && rootName(node.callee as Node) === 'compileLimit';
   if (isLimit(arg)) return arg;
   if (arg.type !== 'ObjectExpression') return undefined;
-  const timeout = (arg.properties as Node[]).find((property) => property.type === 'Property' && (property.key as Node).name === 'timeout');
-  return isLimit(timeout?.value as Node | undefined) ? timeout!.value as Node : undefined;
+  const timeout = (arg.properties as Node[]).find(
+    (property) => property.type === 'Property' && (property.key as Node).name === 'timeout',
+  );
+  return isLimit(timeout?.value as Node | undefined) ? (timeout!.value as Node) : undefined;
 }
 
 /** `key` of `compileLimit(MEASURES.key.cpu)`. */
@@ -160,7 +173,9 @@ function measureKey(call: Node): string | undefined {
   const [argument] = call.arguments as Node[];
   if (argument?.type !== 'MemberExpression' || (argument.property as Node).name !== 'cpu') return undefined;
   const object = argument.object as Node;
-  return object.type === 'MemberExpression' && rootName(object) === 'MEASURES' ? (object.property as Node).name as string : undefined;
+  return object.type === 'MemberExpression' && rootName(object) === 'MEASURES'
+    ? ((object.property as Node).name as string)
+    : undefined;
 }
 
 /** What is wrong with the limits of the tests and hooks of a file that compile the soundness project, as `file:line: why`; and the MEASURES keys it uses. */
@@ -183,20 +198,28 @@ function measuredLimits(file: string): { problems: string[]; keys: string[] } {
           const key = measureKey(limit);
           if (key) keys.push(key);
           const at = `${relative(root, file)}:${line(limit)}`;
-          if (!key && /\bsoundness\b|\bSOUNDNESS\b/.test(body)) problems.push(`${at}: compiles the soundness project; its limit is compileLimit(MEASURES.<key>.cpu), with the key's measure recorded`);
+          if (!key && /\bsoundness\b|\bSOUNDNESS\b/.test(body))
+            problems.push(
+              `${at}: compiles the soundness project; its limit is compileLimit(MEASURES.<key>.cpu), with the key's measure recorded`,
+            );
           if (key && !(key in MEASURES)) problems.push(`${at}: MEASURES has no ${key}`);
-          if (within && key !== within) problems.push(`${at}: withinMeasure('${within}') with the limit of ${key ?? 'no measure'}`);
+          if (within && key !== within)
+            problems.push(`${at}: withinMeasure('${within}') with the limit of ${key ?? 'no measure'}`);
         }
       }
     }
-    for (const [key, value] of Object.entries(current)) if (key !== 'type' && key !== 'start' && key !== 'end') walk(value);
+    for (const [key, value] of Object.entries(current))
+      if (key !== 'type' && key !== 'start' && key !== 'end') walk(value);
   };
   walk(ast);
   return { problems, keys };
 }
 
 /** The modules of the soundness project: its TypeScript files but the generated ones. */
-function soundnessModules(directory = join(root, 'packages', 'compiler', 'test', 'fixtures', 'soundness', 'src'), found: string[] = []): string[] {
+function soundnessModules(
+  directory = join(root, 'packages', 'compiler', 'test', 'fixtures', 'soundness', 'src'),
+  found: string[] = [],
+): string[] {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) soundnessModules(path, found);
@@ -206,7 +229,9 @@ function soundnessModules(directory = join(root, 'packages', 'compiler', 'test',
 }
 
 it('holds the tests that compile the soundness project to the measures recorded for them', () => {
-  const measured = testFolders().flatMap((folder) => files(folder)).map(measuredLimits);
+  const measured = testFolders()
+    .flatMap((folder) => files(folder))
+    .map(measuredLimits);
   expect(measured.flatMap((each) => each.problems)).toEqual([]);
   // Each measure is some test's limit: one nobody uses is a number nobody keeps.
   const used = new Set(measured.flatMap((each) => each.keys));
@@ -215,7 +240,9 @@ it('holds the tests that compile the soundness project to the measures recorded 
   const modules = soundnessModules().length;
   for (const [key, measure] of Object.entries(MEASURES)) {
     if (!('modules' in measure)) continue;
-    expect(modules, `the soundness project has ${modules} modules, ${key} recorded ${measure.modules}: measure ${key} alone and record both numbers in MEASURES (vitest.shared.ts)`)
-      .toBeLessThanOrEqual(measure.modules * 1.25);
+    expect(
+      modules,
+      `the soundness project has ${modules} modules, ${key} recorded ${measure.modules}: measure ${key} alone and record both numbers in MEASURES (vitest.shared.ts)`,
+    ).toBeLessThanOrEqual(measure.modules * 1.25);
   }
 });

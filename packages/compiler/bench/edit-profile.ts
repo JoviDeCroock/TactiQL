@@ -29,7 +29,9 @@ const total = (counts: Map<string, number>) => [...counts.values()].reduce((sum,
 const root = mkdtempSync(join(tmpdir(), 'tactiql-profile-'));
 try {
   generate(root, features);
-  const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend, ...(values.own ? { mutationResults: 'own' as const } : {}) } });
+  const session = new BuildSession({
+    config: { root, schema: 'schema.graphql', backend, ...(values.own ? { mutationResults: 'own' as const } : {}) },
+  });
   await session.start(root, { serve: true, production: false });
   const compiler = session.compiler!;
   const sources = compiler.sourceFiles();
@@ -37,7 +39,11 @@ try {
   const counts = countRequests(compiler);
 
   // Why each handed module is a candidate, before the edit (what `affected` will find).
-  const handed = (session as unknown as { handed: Map<string, { depends: { files: readonly string[]; importersOf: readonly string[]; anything: boolean } }> }).handed;
+  const handed = (
+    session as unknown as {
+      handed: Map<string, { depends: { files: readonly string[]; importersOf: readonly string[]; anything: boolean } }>;
+    }
+  ).handed;
   const edit = EDITS[values.edit as keyof typeof EDITS];
   if (!edit) throw new Error(`--edit is one of ${Object.keys(EDITS).join(', ')}`);
   const path = join(root, 'src', edit.file);
@@ -63,16 +69,22 @@ try {
   const afterChanged = total(counts);
   const analysed = (compiler as unknown as { analyses: Map<string, unknown> }).analyses;
   const analysedByChanged = new Set([...analysed].filter(([, analysis]) => analysis).map(([file]) => file)).size;
-  for (const file of [path, ...affected]) if (sources.includes(file)) session.transform(file, readFileSync(file, 'utf8'));
+  for (const file of [path, ...affected])
+    if (sources.includes(file)) session.transform(file, readFileSync(file, 'utf8'));
   const all = total(counts);
 
   console.log(`${features * 5} modules, ${backend}, edit of a ${values.edit}: ${all} checker requests`);
   console.log(`  updating the program:            ${updateRequests}`);
-  console.log(`  finding what changes (changed):  ${afterChanged - updateRequests}  (${analysedByChanged} modules analysed)`);
+  console.log(
+    `  finding what changes (changed):  ${afterChanged - updateRequests}  (${analysedByChanged} modules analysed)`,
+  );
   console.log(`  compiling the edited module:     ${all - afterChanged}`);
-  console.log(`  candidates: ${reasons.files} list the file, ${reasons.anything} computed from the whole project, ${reasons.importers} searched importers it reaches; ${handed.size} handed out`);
+  console.log(
+    `  candidates: ${reasons.files} list the file, ${reasons.anything} computed from the whole project, ${reasons.importers} searched importers it reaches; ${handed.size} handed out`,
+  );
   console.log(`  reported changed: ${affected.length}`);
-  for (const [method, count] of [...counts].sort((a, b) => b[1] - a[1]).slice(0, 10)) console.log(`    ${method.padEnd(32)} ${count}`);
+  for (const [method, count] of [...counts].sort((a, b) => b[1] - a[1]).slice(0, 10))
+    console.log(`    ${method.padEnd(32)} ${count}`);
   undo();
   session.close();
 } finally {

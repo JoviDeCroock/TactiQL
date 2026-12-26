@@ -1,4 +1,16 @@
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -21,7 +33,11 @@ function project(name: string): string {
   return root;
 }
 
-async function bundle(root: string, plugin: TactiqlPluginOptions, options: { mode?: string; ssr?: boolean } = {}): Promise<string> {
+async function bundle(
+  root: string,
+  plugin: TactiqlPluginOptions,
+  options: { mode?: string; ssr?: boolean } = {},
+): Promise<string> {
   const previous = process.env.NODE_ENV;
   const config: InlineConfig = {
     root,
@@ -51,12 +67,17 @@ describe('vite plugin', () => {
   it('puts a manifest configured under public/ into the output of a clean build, client and SSR', async () => {
     for (const ssr of [false, true]) {
       const root = project(`public-${ssr ? 'ssr' : 'client'}`);
-      await bundle(root, { config: { schema: 'schema.graphql', persisted: { manifest: 'public/operations.json' } } }, { ssr });
+      await bundle(
+        root,
+        { config: { schema: 'schema.graphql', persisted: { manifest: 'public/operations.json' } } },
+        { ssr },
+      );
       const manifest = JSON.parse(readFileSync(join(root, 'dist', 'operations.json'), 'utf8'));
-      expect(Object.values(manifest).map((document) => /^query \w+/.exec(document as string)![0]).sort()).toEqual([
-        'query app_todoLinesQuery',
-        'query app_viewerNameQuery',
-      ]);
+      expect(
+        Object.values(manifest)
+          .map((document) => /^query \w+/.exec(document as string)![0])
+          .sort(),
+      ).toEqual(['query app_todoLinesQuery', 'query app_viewerNameQuery']);
       // Emitted into the output, not written into public/ (where the next build would copy a stale one from).
       expect(readdirSync(join(root, 'public'))).toEqual(['robots.txt']);
     }
@@ -64,7 +85,9 @@ describe('vite plugin', () => {
 
   it('emits a manifest inside the output directory, and writes one elsewhere to its path', async () => {
     const inside = project('inside');
-    await bundle(inside, { config: { schema: 'schema.graphql', persisted: { manifest: 'dist/persisted/operations.json' } } });
+    await bundle(inside, {
+      config: { schema: 'schema.graphql', persisted: { manifest: 'dist/persisted/operations.json' } },
+    });
     expect(existsSync(join(inside, 'dist', 'persisted', 'operations.json'))).toBe(true);
     const outside = project('outside');
     await bundle(outside, { config: { schema: 'schema.graphql', persisted: { manifest: 'server/operations.json' } } });
@@ -73,7 +96,9 @@ describe('vite plugin', () => {
 
   it("strips documents with stripDocuments: 'production' in production builds only, SSR ones included; with true in every build", async () => {
     const root = project('strip');
-    const strip = (stripDocuments: boolean | 'production') => ({ config: { schema: 'schema.graphql', persisted: { stripDocuments } } });
+    const strip = (stripDocuments: boolean | 'production') => ({
+      config: { schema: 'schema.graphql', persisted: { stripDocuments } },
+    });
     const documents = (code: string) => code.includes('"document"') || code.includes('document:');
     expect(documents(await bundle(root, strip('production'), { mode: 'production' }))).toBe(false);
     expect(documents(await bundle(root, strip('production'), { mode: 'production', ssr: true }))).toBe(false);
@@ -90,14 +115,23 @@ describe('vite plugin', () => {
       configFile: false,
       logLevel: 'silent',
       plugins: [tactiql({ config: { schema: 'schema.graphql' } })],
-      build: { write: false, lib: { entry: 'src/broken.ts', formats: ['es'], fileName: 'broken' }, rollupOptions: { external: [/^@tactiql\/runtime/] } },
+      build: {
+        write: false,
+        lib: { entry: 'src/broken.ts', formats: ['es'], fileName: 'broken' },
+        rollupOptions: { external: [/^@tactiql\/runtime/] },
+      },
     };
     type Failure = Error & { frame?: string; loc?: object; errors?: Failure[] };
     // Rolldown-based Vite reports the errors of a build together.
-    const failure = await build(config).then(() => undefined, (error: Failure) => error);
+    const failure = await build(config).then(
+      () => undefined,
+      (error: Failure) => error,
+    );
     const error = failure?.errors?.[0] ?? failure;
     expect(error?.message).toContain('TACTIQL1003: Arguments of "todos" must be an object literal');
-    expect(error?.frame).toContain('5 |   return query.todos(args).map((todo) => todo.text);\n  |                      ^^^^\nhelp: Write the arguments');
+    expect(error?.frame).toContain(
+      '5 |   return query.todos(args).map((todo) => todo.text);\n  |                      ^^^^\nhelp: Write the arguments',
+    );
     expect(error?.loc).toEqual({ file: join(root, 'src', 'broken.ts'), line: 5, column: 21 });
   });
 });
@@ -105,13 +139,19 @@ describe('vite plugin', () => {
 describe('reads that end in no query (TACTIQL1020), which only the whole project tells', () => {
   it('fail a production build, and are left to the runtime in development', async () => {
     const root = project('lost');
-    writeFileSync(join(root, 'src', 'app.ts'), "import { startQuery, type Todo } from './graphql';\n" +
-      'const later = <A extends unknown[]>(run: (...args: A) => string) => (...args: A) => run(...args);\n' +
-      'const line = later((todo: Todo) => `${todo.text}!`);\n' +
-      "export const lines = () => startQuery().todos({ limit: 1 }).map((todo) => line(todo));\n");
+    writeFileSync(
+      join(root, 'src', 'app.ts'),
+      "import { startQuery, type Todo } from './graphql';\n" +
+        'const later = <A extends unknown[]>(run: (...args: A) => string) => (...args: A) => run(...args);\n' +
+        'const line = later((todo: Todo) => `${todo.text}!`);\n' +
+        'export const lines = () => startQuery().todos({ limit: 1 }).map((todo) => line(todo));\n',
+    );
     const plugin = { config: { schema: 'schema.graphql' } };
     for (const ssr of [false, true]) {
-      const failure = await bundle(root, plugin, { ssr }).then(() => undefined, (error: Error & { errors?: Error[] }) => error.errors?.[0] ?? error);
+      const failure = await bundle(root, plugin, { ssr }).then(
+        () => undefined,
+        (error: Error & { errors?: Error[] }) => error.errors?.[0] ?? error,
+      );
       expect(failure?.message).toContain('TACTIQL1020');
     }
     expect(await bundle(root, plugin, { mode: 'development' })).toContain('startQuery');
@@ -125,7 +165,8 @@ describe('the cache key of a module', () => {
     await session.start(root, mode);
     return session;
   }
-  const source = (root: string, file: string) => [join(root, 'src', file), readFileSync(join(root, 'src', file), 'utf8')] as const;
+  const source = (root: string, file: string) =>
+    [join(root, 'src', file), readFileSync(join(root, 'src', file), 'utf8')] as const;
 
   it('is a digest of the compiled output: it changes with the modules the output depends on', async () => {
     const root = project('key');
@@ -136,7 +177,9 @@ describe('the cache key of a module', () => {
       expect(key).toMatch(/^tactiql:verify::[0-9a-f]{64}$/);
       // A module tactiql leaves as it is adds nothing; one with an error is not cached.
       expect(build.cacheKey(...source(root, 'todo.ts'))).toBeUndefined();
-      expect(build.cacheKey(join(root, 'src', 'graphql.ts'), readFileSync(join(root, 'src', 'graphql.ts'), 'utf8'))).toBeUndefined();
+      expect(
+        build.cacheKey(join(root, 'src', 'graphql.ts'), readFileSync(join(root, 'src', 'graphql.ts'), 'utf8')),
+      ).toBeUndefined();
       expect(build.cacheKey(...source(root, 'broken.ts'))).toBe(false);
       expect(build.cacheKey(app, code)).toBe(key);
 
@@ -181,8 +224,14 @@ describe('the cache key of a module', () => {
     const keys: unknown[] = [];
     for (const [options, mode] of [
       [{ config }, { serve: true, production: false }],
-      [{ config, verify: false }, { serve: true, production: false }],
-      [{ config, verify: false }, { serve: false, production: true }],
+      [
+        { config, verify: false },
+        { serve: true, production: false },
+      ],
+      [
+        { config, verify: false },
+        { serve: false, production: true },
+      ],
     ] as const) {
       const build = await session(root, options, mode);
       keys.push(build.cacheKey(app, code));
@@ -201,14 +250,19 @@ describe('a test module', () => {
     mkdirSync(join(root, 'src', '__tests__'));
     const test = join(root, 'src', '__tests__', 'app.test.ts');
     // Its own query, of a field the app does not read.
-    writeFileSync(test, [
-      "import { startQuery } from '../graphql';",
-      'export function doneOf() {',
-      '  return startQuery().todos({ limit: 1 }).map((todo) => todo.done);',
-      '}',
-      '',
-    ].join('\n'));
-    const session = new BuildSession({ config: { schema: 'schema.graphql', persisted: { manifest: 'operations.json' } } });
+    writeFileSync(
+      test,
+      [
+        "import { startQuery } from '../graphql';",
+        'export function doneOf() {',
+        '  return startQuery().todos({ limit: 1 }).map((todo) => todo.done);',
+        '}',
+        '',
+      ].join('\n'),
+    );
+    const session = new BuildSession({
+      config: { schema: 'schema.graphql', persisted: { manifest: 'operations.json' } },
+    });
     await session.start(root, { serve: true, production: false });
     try {
       const app = join(root, 'src', 'app.ts');
@@ -241,13 +295,14 @@ describe('a module the bundler hands over by its real path, the program knowing 
     'src/h.ts': [
       '/** A JSX factory that renders to a string: a component is called with its props. */',
       'export function h(type: unknown, props: Record<string, unknown> | null, ...children: string[]): string {',
-      '  if (typeof type === \'function\') return type({ ...props, children });',
+      "  if (typeof type === 'function') return type({ ...props, children });",
       '  const attributes = Object.entries(props ?? {}).map(([name, value]) => ` ${name}="${String(value)}"`).join(\'\');',
-      '  return `<${String(type)}${attributes}>${children.join(\'\')}</${String(type)}>`;',
+      "  return `<${String(type)}${attributes}>${children.join('')}</${String(type)}>`;",
       '}',
       '',
     ].join('\n'),
-    'src/jsx.d.ts': 'declare namespace JSX {\n  type Element = string;\n  interface IntrinsicElements {\n    div: object;\n    img: { src: string };\n  }\n}\n',
+    'src/jsx.d.ts':
+      'declare namespace JSX {\n  type Element = string;\n  interface IntrinsicElements {\n    div: object;\n    img: { src: string };\n  }\n}\n',
     'src/App.tsx': [
       "import { h } from '~/h';",
       "import { startQuery } from '~/graphql';",
@@ -293,10 +348,23 @@ describe('a module the bundler hands over by its real path, the program knowing 
     }
     copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     writeFileSync(join(root, 'schema.graphql'), SCHEMA);
-    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-      compilerOptions: { strict: true, target: 'esnext', module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', noEmit: true, skipLibCheck: true, types: [], paths: { '~/*': ['./src/*'] } },
-      include: ['src'],
-    }));
+    writeFileSync(
+      join(root, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          target: 'esnext',
+          module: 'esnext',
+          moduleResolution: 'bundler',
+          jsx: 'preserve',
+          noEmit: true,
+          skipLibCheck: true,
+          types: [],
+          paths: { '~/*': ['./src/*'] },
+        },
+        include: ['src'],
+      }),
+    );
     symlinkSync(join('..', 'vendor', 'shared'), join(root, 'src', 'shared'), 'dir');
     const previous = process.env.NODE_ENV;
     process.env.NODE_ENV = 'production';
@@ -309,7 +377,15 @@ describe('a module the bundler hands over by its real path, the program knowing 
         plugins: [tactiql({ config: { schema: 'schema.graphql' } })],
         resolve: { alias: { '~': join(root, 'src') } },
         oxc: { jsx: { runtime: 'classic', pragma: 'h' } },
-        build: { outDir: 'dist', emptyOutDir: true, ssr: true, rollupOptions: { input: { parent: join(root, 'src', 'shared', 'Parent.tsx') }, external: [/^@tactiql\/runtime/] } },
+        build: {
+          outDir: 'dist',
+          emptyOutDir: true,
+          ssr: true,
+          rollupOptions: {
+            input: { parent: join(root, 'src', 'shared', 'Parent.tsx') },
+            external: [/^@tactiql\/runtime/],
+          },
+        },
       });
     } finally {
       process.env.NODE_ENV = previous;
@@ -327,6 +403,8 @@ describe('a module the bundler hands over by its real path, the program knowing 
     expect(response.errors).toBeUndefined();
     const [output] = readdirSync(join(root, 'dist')).filter((file) => /^parent\.m?js$/.test(file));
     const { Parent } = await import(pathToFileURL(join(root, 'dist', output!)).href);
-    expect(Parent({ user: (response.data as { viewer: unknown }).viewer })).toBe('<div><img src="avatar-48.png"></img><img src="avatar-96.png"></img></div>');
+    expect(Parent({ user: (response.data as { viewer: unknown }).viewer })).toBe(
+      '<div><img src="avatar-48.png"></img><img src="avatar-96.png"></img></div>',
+    );
   });
 });

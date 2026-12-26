@@ -20,7 +20,11 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 const { h, render } = await import('preact');
 const { act } = await import('preact/test-utils');
@@ -74,7 +78,10 @@ const schema = buildSchema(SDL);
 
 /** The server's state, which each test starts from anew. */
 function serverState() {
-  const members = [{ id: 'm1', name: 'Mia' }, { id: 'm2', name: 'Max' }];
+  const members = [
+    { id: 'm1', name: 'Mia' },
+    { id: 'm2', name: 'Max' },
+  ];
   const state = {
     members,
     ticket: {
@@ -85,7 +92,13 @@ function serverState() {
       followers: [members[0], null, members[1]] as ({ id: string; name: string } | null)[],
       steps: [{ text: 'unplug' }, { text: 'spray' }],
       timeline: [
-        { __typename: 'CustomerMessage', id: 'c1', body: 'Help', author: { id: 'k1', name: 'Kim' }, attachments: [{ id: 'a1', filename: 'fire.jpg', size: 3 }] },
+        {
+          __typename: 'CustomerMessage',
+          id: 'c1',
+          body: 'Help',
+          author: { id: 'k1', name: 'Kim' },
+          attachments: [{ id: 'a1', filename: 'fire.jpg', size: 3 }],
+        },
         { __typename: 'SystemEvent', id: 'e1', text: 'opened' },
       ] as Record<string, unknown>[],
     },
@@ -119,12 +132,18 @@ async function project(backend: BackendName, files: Record<string, string>, brok
   mkdirSync(out, { recursive: true });
   for (const file of ['graphql.ts', ...Object.keys(files)]) {
     const path = join(root, 'src', file);
-    const code = (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8');
-    const resolved = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
+    const code =
+      (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ??
+      readFileSync(path, 'utf8');
+    const resolved = code.replace(
+      /(["'])@tactiql\/runtime(?:\/(\w+))?\1/g,
+      (_match, quote: string, entry: string | undefined) =>
+        `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`,
+    );
     writeFileSync(join(out, file), (file.endsWith('.tsx') ? '/** @jsxImportSource preact */\n' : '') + resolved);
   }
   compiler.close();
-  return { diagnostics, load: async <T,>(entry: string) => (await import(pathToFileURL(join(out, entry)).href)) as T };
+  return { diagnostics, load: async <T>(entry: string) => (await import(pathToFileURL(join(out, entry)).href)) as T };
 }
 
 /** A client of a server on `state` whose mutations answer when the test calls `release()` (or fail with `fail: true`). */
@@ -132,18 +151,27 @@ async function server(state: ReturnType<typeof serverState>) {
   const { Client, cacheExchange, fetchExchange } = await import('@urql/core');
   const held: { release: () => void; fail: boolean }[] = [];
   const rootValue = {
-    ticket: ({ id }: { id: string }) => (id === state.ticket.id ? {
-      ...state.ticket,
-      timeline: ({ first }: { first?: number | null }) => state.ticket.timeline.slice(0, first ?? undefined),
-      activity: ({ first }: { first?: number | null }) => {
-        const nodes = state.ticket.timeline.slice(0, first ?? undefined);
-        return { edges: nodes.map((node) => ({ cursor: node.id, node })), nodes };
-      },
-    } : null),
+    ticket: ({ id }: { id: string }) =>
+      id === state.ticket.id
+        ? {
+            ...state.ticket,
+            timeline: ({ first }: { first?: number | null }) => state.ticket.timeline.slice(0, first ?? undefined),
+            activity: ({ first }: { first?: number | null }) => {
+              const nodes = state.ticket.timeline.slice(0, first ?? undefined);
+              return { edges: nodes.map((node) => ({ cursor: node.id, node })), nodes };
+            },
+          }
+        : null,
     viewer: () => state.members[0],
     notifications: () => state.notifications,
     reply: ({ body, attachments }: { body: string; attachments?: { filename: string; size: number }[] | null }) => {
-      const reply = { __typename: 'AgentReply', id: `r${++state.replies}`, body, author: state.members[0], attachments: (attachments ?? []).map((file, index) => ({ id: `r${state.replies}a${index}`, ...file })) };
+      const reply = {
+        __typename: 'AgentReply',
+        id: `r${++state.replies}`,
+        body,
+        author: state.members[0],
+        attachments: (attachments ?? []).map((file, index) => ({ id: `r${state.replies}a${index}`, ...file })),
+      };
       state.ticket.timeline.push(reply);
       return reply;
     },
@@ -177,7 +205,12 @@ async function server(state: ReturnType<typeof serverState>) {
     }
     return Response.json(await graphql({ schema, source: body.query, variableValues: body.variables, rootValue }));
   };
-  const client = new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, fetchExchange], preferGetMethod: false, fetch: fetch as never });
+  const client = new Client({
+    url: 'http://localhost/graphql',
+    exchanges: [cacheExchange, fetchExchange],
+    preferGetMethod: false,
+    fetch: fetch as never,
+  });
   return {
     client,
     /** Lets the oldest held mutation answer (or fail). */
@@ -355,7 +388,10 @@ export function Followers({ id }: { id: string }) {
 
 // A connection whose nodes are a union, read by its edges and by its nodes: no reply is on screen
 // before one is inserted, so what a reply shows is what the query selects on AgentReply.
-for (const [file, list, items] of [['Edges', 'edges', '.edges.map((edge) => edge.node)'], ['Nodes', 'nodes', '.nodes']] as const) {
+for (const [file, list, items] of [
+  ['Edges', 'edges', '.edges.map((edge) => edge.node)'],
+  ['Nodes', 'nodes', '.nodes'],
+] as const) {
   FILES[`${file}.tsx`] = `import { startMutation, startQuery, temporaryId, type TimelineItem } from './graphql';
 
 function Entry({ item }: { item: TimelineItem }) {
@@ -462,25 +498,46 @@ describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled 
     const api = await server(state);
     const module = await built.load<Record<string, (props: unknown) => unknown>>(entry);
     const root = window.document.createElement('div');
-    await act(() => render(h(Provider, { value: api.client }, h(Suspense as never, { fallback: h('p', null, 'Loading') }, h(module[component] as never, props))), root as never));
+    await act(() =>
+      render(
+        h(
+          Provider,
+          { value: api.client },
+          h(Suspense as never, { fallback: h('p', null, 'Loading') }, h(module[component] as never, props)),
+        ),
+        root as never,
+      ),
+    );
     const text = (id: string) => root.querySelector(`#${id}`)?.textContent ?? '';
-    const click = (id: string) => act(() => void (root.querySelector(`#${id}`) as unknown as { click(): void }).click());
+    const click = (id: string) =>
+      act(() => void (root.querySelector(`#${id}`) as unknown as { click(): void }).click());
     return { state, api, root, text, click, unmount: () => act(() => render(null, root as never)) };
   }
 
   it('compiles the help desk without diagnostics', () => {
-    expect(built.diagnostics.filter((diagnostic) => !(diagnostic.file.split('/').pop()! in BROKEN)).map((diagnostic) => `${diagnostic.file.split('/').pop()}:${diagnostic.line} ${diagnostic.code} ${diagnostic.message}`)).toEqual([]);
+    expect(
+      built.diagnostics
+        .filter((diagnostic) => !(diagnostic.file.split('/').pop()! in BROKEN))
+        .map(
+          (diagnostic) =>
+            `${diagnostic.file.split('/').pop()}:${diagnostic.line} ${diagnostic.code} ${diagnostic.message}`,
+        ),
+    ).toEqual([]);
   });
 
-  it('shows an inserted reply with its list of attachments while the mutation runs, then the server\'s', async () => {
+  it("shows an inserted reply with its list of attachments while the mutation runs, then the server's", async () => {
     const view = await mount('Conversation.js', 'Conversation', { id: 't1' });
     await until(() => expect(view.text('timeline')).toBe('Kim: Help [fire.jpg 3]event opened'));
     await view.click('send');
     // Before the server answers: the reply, built to what the timeline reads of an AgentReply, with its two attachments.
-    await until(() => expect(view.text('timeline')).toBe('Kim: Help [fire.jpg 3]event openedMia: On it [log.txt 12] [shot.png 40]'));
+    await until(() =>
+      expect(view.text('timeline')).toBe('Kim: Help [fire.jpg 3]event openedMia: On it [log.txt 12] [shot.png 40]'),
+    );
     await view.api.answer();
     await until(() => expect(view.state.replies).toBe(1));
-    await until(() => expect(view.text('timeline')).toBe('Kim: Help [fire.jpg 3]event openedMia: On it [log.txt 12] [shot.png 40]'));
+    await until(() =>
+      expect(view.text('timeline')).toBe('Kim: Help [fire.jpg 3]event openedMia: On it [log.txt 12] [shot.png 40]'),
+    );
     // With no attachments: an empty list, shown at once too; taken back when the mutation fails.
     await view.click('plain');
     await until(() => expect(view.text('timeline')).toContain('Mia: Thanks'));
@@ -506,12 +563,28 @@ describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled 
   });
 
   it('reports a mutation call with its options where the arguments go, and runs the call written as the help says', async () => {
-    const wrong = { diagnostics: built.diagnostics.filter((diagnostic) => diagnostic.file.split('/').pop()! in BROKEN) };
-    expect(wrong.diagnostics.map((diagnostic) => [diagnostic.file.split('/').pop(), diagnostic.code, diagnostic.line, diagnostic.help?.split('\n')[0]])).toEqual([
-      ['Steps.tsx', 'TACTIQL1074', 6, 'Write the list as a list literal or xs.map((x) => ({ ... })): it replaces the list whole:'],
+    const wrong = {
+      diagnostics: built.diagnostics.filter((diagnostic) => diagnostic.file.split('/').pop()! in BROKEN),
+    };
+    expect(
+      wrong.diagnostics.map((diagnostic) => [
+        diagnostic.file.split('/').pop(),
+        diagnostic.code,
+        diagnostic.line,
+        diagnostic.help?.split('\n')[0],
+      ]),
+    ).toEqual([
+      [
+        'Steps.tsx',
+        'TACTIQL1074',
+        6,
+        'Write the list as a list literal or xs.map((x) => ({ ... })): it replaces the list whole:',
+      ],
       ['Wrong.tsx', 'TACTIQL1032', 7, 'Pass only the options to a mutation without arguments:'],
     ]);
-    expect(wrong.diagnostics.find((diagnostic) => diagnostic.code === 'TACTIQL1074')?.message).toMatch(/^Write "steps" in .* as a list the compiler can see the items of/);
+    expect(wrong.diagnostics.find((diagnostic) => diagnostic.code === 'TACTIQL1074')?.message).toMatch(
+      /^Write "steps" in .* as a list the compiler can see the items of/,
+    );
     // Bell calls it with its options only: the value shows before the server answers.
     const view = await mount('Bell.js', 'Bell', {});
     await until(() => expect(view.text('unread')).toBe('2 unread'));
@@ -537,21 +610,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled 
     await view.unmount();
   });
 
-  it.each(['Edges', 'Nodes'])('shows a reply inserted into a connection whose nodes are a union, read by its %s, with no reply on screen yet', async (file) => {
-    const list = file.toLowerCase();
-    const view = await mount(`${file}.js`, file, { id: 't1' });
-    await until(() => expect(view.text(list)).toBe('Kim: Helpevent opened'));
-    await view.click('send');
-    await until(() => expect(view.text(list)).toBe('Kim: Helpevent openedMia replied: On it (0)'));
-    await view.api.answer(true);
-    await until(() => expect(view.text(list)).toBe('Kim: Helpevent opened'));
-    await view.click('send');
-    await until(() => expect(view.text(list)).toBe('Kim: Helpevent openedMia replied: On it (0)'));
-    await view.api.answer();
-    await until(() => expect(view.state.replies).toBe(1));
-    await until(() => expect(view.text(list)).toBe('Kim: Helpevent openedMia replied: On it (0)'));
-    await view.unmount();
-  });
+  it.each(['Edges', 'Nodes'])(
+    'shows a reply inserted into a connection whose nodes are a union, read by its %s, with no reply on screen yet',
+    async (file) => {
+      const list = file.toLowerCase();
+      const view = await mount(`${file}.js`, file, { id: 't1' });
+      await until(() => expect(view.text(list)).toBe('Kim: Helpevent opened'));
+      await view.click('send');
+      await until(() => expect(view.text(list)).toBe('Kim: Helpevent openedMia replied: On it (0)'));
+      await view.api.answer(true);
+      await until(() => expect(view.text(list)).toBe('Kim: Helpevent opened'));
+      await view.click('send');
+      await until(() => expect(view.text(list)).toBe('Kim: Helpevent openedMia replied: On it (0)'));
+      await view.api.answer();
+      await until(() => expect(view.state.replies).toBe(1));
+      await until(() => expect(view.text(list)).toBe('Kim: Helpevent openedMia replied: On it (0)'));
+      await view.unmount();
+    },
+  );
 
   it('shows a list patched from itself, one removed or all reordered, in each query from its own items, and takes it back when the mutation fails', async () => {
     const view = await mount('Watchers.js', 'Watchers', { id: 't1' });
@@ -571,7 +647,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled 
   it('shows a list of nullable items written from itself, its nulls in their places, reversed, filtered, sliced or sorted', async () => {
     const view = await mount('Followers.js', 'Followers', { id: 't1' });
     await until(() => expect(view.text('followers')).toBe('Mia - Max'));
-    for (const [button, shown] of [['reverse', 'Max - Mia'], ['filter', '- Max'], ['slice', 'Mia -'], ['sort', '- Max Mia']] as const) {
+    for (const [button, shown] of [
+      ['reverse', 'Max - Mia'],
+      ['filter', '- Max'],
+      ['slice', 'Mia -'],
+      ['sort', '- Max Mia'],
+    ] as const) {
       await view.click(button);
       await until(() => expect(view.text('followers'), button).toBe(shown));
       // The server refuses: the list as it was.

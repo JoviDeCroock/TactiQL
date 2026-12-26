@@ -15,7 +15,11 @@ import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -94,83 +98,109 @@ function stream<T>() {
   };
 }
 
-describe.each<Framework>(['react', 'preact'])('a subscription\'s insert and remove, compiled, on the fixture client (%s)', (framework) => {
-  let built: Awaited<ReturnType<typeof build>> | undefined;
-  beforeAll(async () => {
-    built = await build('event-insert', framework, sdl, { 'App.tsx': app }, 'App.tsx');
-  });
-  const table = schemaTable(SchemaModel.fromSDL(sdl)) as SchemaTable;
-
-  it('puts each event\'s reply into the list with every field its rows read, shows the poster\'s own once, removes by ID, and asks nothing', async () => {
-    expect(built!.compiled['App.tsx']).toContain('insert: { into: { parent: thread');
-    const replies = [{ id: 'r1', body: 'first', author: { id: 'u2', name: 'Ada' } }];
-    const added = stream<object>();
-    const deleted = stream<string>();
-    const client = mockClientOf(table, {
-      query: { thread: ({ id }: { id: string }) => ({ id, title: 'T', replies: () => replies }) },
-      mutation: {
-        reply: ({ body }: { body: string }) => {
-          const reply = { id: `r${replies.length + 1}`, body, author: { id: 'u1', name: 'me' } };
-          replies.push(reply);
-          return reply;
-        },
-      },
-      subscription: { replyAdded: () => added.events(), replyDeleted: () => deleted.events() },
+describe.each<Framework>(['react', 'preact'])(
+  "a subscription's insert and remove, compiled, on the fixture client (%s)",
+  (framework) => {
+    let built: Awaited<ReturnType<typeof build>> | undefined;
+    beforeAll(async () => {
+      built = await build('event-insert', framework, sdl, { 'App.tsx': app }, 'App.tsx');
     });
-    const log = requestLog(client);
-    const view = await viewOf(framework, window as never);
-    const { Provider, QueryBoundary } = view.bindings;
-    view.render(view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading' }, view.h(built!.exports.ThreadPage, { id: 'th1' }))));
-    try {
-      await until(() => expect(view.text()).toBe('first (Ada);'));
-      // An event: its reply has the author's name the rows read, which the subscription selects.
-      added.push({ id: 'r9', body: 'live', author: { id: 'u3', name: 'Bo' } });
-      await until(() => expect(view.text()).toBe('first (Ada);live (Bo);'));
-      // The poster's own reply, then its event: one row.
-      await built!.exports.handles.reply('mine');
-      await until(() => expect(view.text()).toBe('first (Ada);live (Bo);mine (me);'));
-      added.push({ id: 'r2', body: 'mine', author: { id: 'u1', name: 'me' } });
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(view.text()).toBe('first (Ada);live (Bo);mine (me);');
-      // A reply deleted, by its ID.
-      deleted.push('r1');
-      await until(() => expect(view.text()).toBe('live (Bo);mine (me);'));
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(log.sent.filter((line) => line.startsWith('query'))).toEqual([expect.stringMatching(/^query \S+ \(mount\)$/)]);
-    } finally {
-      log.stop();
-      view.unmount();
-    }
-  });
+    const table = schemaTable(SchemaModel.fromSDL(sdl)) as SchemaTable;
 
-  it('puts each event\'s message at the end of a { previous } feed\'s page one, and asks nothing', async () => {
-    const messages = [{ id: 'm1', text: 'a' }, { id: 'm2', text: 'b' }, { id: 'm3', text: 'c' }];
-    const added = stream<object>();
-    const client = mockClientOf(table, {
-      query: {
-        messages: ({ last, before }: { last: number; before?: string | null }) => {
-          const end = before ? messages.findIndex((message) => message.id === before) : messages.length;
-          const page = messages.slice(Math.max(0, end - last), end);
-          return { edges: page.map((node) => ({ cursor: node.id, node })), pageInfo: { hasPreviousPage: end - last > 0, startCursor: page[0]?.id ?? null } };
+    it("puts each event's reply into the list with every field its rows read, shows the poster's own once, removes by ID, and asks nothing", async () => {
+      expect(built!.compiled['App.tsx']).toContain('insert: { into: { parent: thread');
+      const replies = [{ id: 'r1', body: 'first', author: { id: 'u2', name: 'Ada' } }];
+      const added = stream<object>();
+      const deleted = stream<string>();
+      const client = mockClientOf(table, {
+        query: { thread: ({ id }: { id: string }) => ({ id, title: 'T', replies: () => replies }) },
+        mutation: {
+          reply: ({ body }: { body: string }) => {
+            const reply = { id: `r${replies.length + 1}`, body, author: { id: 'u1', name: 'me' } };
+            replies.push(reply);
+            return reply;
+          },
         },
-      },
-      subscription: { messageAdded: () => added.events() },
+        subscription: { replyAdded: () => added.events(), replyDeleted: () => deleted.events() },
+      });
+      const log = requestLog(client);
+      const view = await viewOf(framework, window as never);
+      const { Provider, QueryBoundary } = view.bindings;
+      view.render(
+        view.h(
+          Provider,
+          { value: client },
+          view.h(QueryBoundary, { pending: 'loading' }, view.h(built!.exports.ThreadPage, { id: 'th1' })),
+        ),
+      );
+      try {
+        await until(() => expect(view.text()).toBe('first (Ada);'));
+        // An event: its reply has the author's name the rows read, which the subscription selects.
+        added.push({ id: 'r9', body: 'live', author: { id: 'u3', name: 'Bo' } });
+        await until(() => expect(view.text()).toBe('first (Ada);live (Bo);'));
+        // The poster's own reply, then its event: one row.
+        await built!.exports.handles.reply('mine');
+        await until(() => expect(view.text()).toBe('first (Ada);live (Bo);mine (me);'));
+        added.push({ id: 'r2', body: 'mine', author: { id: 'u1', name: 'me' } });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(view.text()).toBe('first (Ada);live (Bo);mine (me);');
+        // A reply deleted, by its ID.
+        deleted.push('r1');
+        await until(() => expect(view.text()).toBe('live (Bo);mine (me);'));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(log.sent.filter((line) => line.startsWith('query'))).toEqual([
+          expect.stringMatching(/^query \S+ \(mount\)$/),
+        ]);
+      } finally {
+        log.stop();
+        view.unmount();
+      }
     });
-    const log = requestLog(client);
-    const view = await viewOf(framework, window as never);
-    const { Provider, QueryBoundary } = view.bindings;
-    view.render(view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading' }, view.h(built!.exports.Chat, {}))));
-    try {
-      await until(() => expect(view.text()).toBe('b;c;'));
-      added.push({ id: 'm4', text: 'd' });
-      await until(() => expect(view.text()).toBe('b;c;d;'));
-      added.push({ id: 'm5', text: 'e' });
-      await until(() => expect(view.text()).toBe('b;c;d;e;'));
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(log.sent.filter((line) => !line.startsWith('subscription'))).toEqual([expect.stringMatching(/^page \S+ \(mount\)$/)]);
-    } finally {
-      log.stop();
-      view.unmount();
-    }
-  });
-});
+
+    it("puts each event's message at the end of a { previous } feed's page one, and asks nothing", async () => {
+      const messages = [
+        { id: 'm1', text: 'a' },
+        { id: 'm2', text: 'b' },
+        { id: 'm3', text: 'c' },
+      ];
+      const added = stream<object>();
+      const client = mockClientOf(table, {
+        query: {
+          messages: ({ last, before }: { last: number; before?: string | null }) => {
+            const end = before ? messages.findIndex((message) => message.id === before) : messages.length;
+            const page = messages.slice(Math.max(0, end - last), end);
+            return {
+              edges: page.map((node) => ({ cursor: node.id, node })),
+              pageInfo: { hasPreviousPage: end - last > 0, startCursor: page[0]?.id ?? null },
+            };
+          },
+        },
+        subscription: { messageAdded: () => added.events() },
+      });
+      const log = requestLog(client);
+      const view = await viewOf(framework, window as never);
+      const { Provider, QueryBoundary } = view.bindings;
+      view.render(
+        view.h(
+          Provider,
+          { value: client },
+          view.h(QueryBoundary, { pending: 'loading' }, view.h(built!.exports.Chat, {})),
+        ),
+      );
+      try {
+        await until(() => expect(view.text()).toBe('b;c;'));
+        added.push({ id: 'm4', text: 'd' });
+        await until(() => expect(view.text()).toBe('b;c;d;'));
+        added.push({ id: 'm5', text: 'e' });
+        await until(() => expect(view.text()).toBe('b;c;d;e;'));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(log.sent.filter((line) => !line.startsWith('subscription'))).toEqual([
+          expect.stringMatching(/^page \S+ \(mount\)$/),
+        ]);
+      } finally {
+        log.stop();
+        view.unmount();
+      }
+    });
+  },
+);

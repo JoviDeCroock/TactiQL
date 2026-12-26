@@ -46,7 +46,10 @@ it('releases abandoned sessions and signed-out clients while still recognizing a
   expect(replacedInSession(api.client!)).toBe(false);
 });
 
-const caches = [['document cache', (): true => true], ['Graphcache', (): Exchange => graphcache()]] as const;
+const caches = [
+  ['document cache', (): true => true],
+  ['Graphcache', (): Exchange => graphcache()],
+] as const;
 
 describe.each(caches)('the rest of a connect(signal) api: %s', (_name, cache) => {
   function signedIn(first: 'a' | null = 'a') {
@@ -56,7 +59,7 @@ describe.each(caches)('the rest of a connect(signal) api: %s', (_name, cache) =>
     return { a, b, session, api: connect(session) };
   }
 
-  it('is one api per signal, whose client is the signal\'s value', () => {
+  it("is one api per signal, whose client is the signal's value", () => {
     const { a, b, session, api } = signedIn();
     expect(connect(session)).toBe(api);
     expect(api.client).toBe(a.client);
@@ -70,9 +73,17 @@ describe.each(caches)('the rest of a connect(signal) api: %s', (_name, cache) =>
     const { a, session, api } = signedIn(null);
     await expect(api.preload(todos, 2)).resolves.toBeUndefined();
     await expect(api.fetch(todos, 2)).rejects.toThrow(/needs a client.*holds null/);
-    await expect(api.query(todos.artifact, () => [{ limit: 2 }, undefined], (data: unknown) => data)).rejects.toThrow(/needs a client/);
+    await expect(
+      api.query(
+        todos.artifact,
+        () => [{ limit: 2 }, undefined],
+        (data: unknown) => data,
+      ),
+    ).rejects.toThrow(/needs a client/);
     await expect(api.mutation(rename, 'renameTodo', { id: 't1', text: 'x' })).rejects.toThrow(/needs a client/);
-    await expect(api.subscription(tick, 'todoChanged')[Symbol.asyncIterator]().next()).rejects.toThrow(/needs a client/);
+    await expect(api.subscription(tick, 'todoChanged')[Symbol.asyncIterator]().next()).rejects.toThrow(
+      /needs a client/,
+    );
     session.value = a.client;
     await sleep(20);
     // Nothing was kept for the next client.
@@ -84,7 +95,9 @@ describe.each(caches)('the rest of a connect(signal) api: %s', (_name, cache) =>
     expect(texts(await api.fetch(todos, 2))).toBe('t1a t2a');
     session.value = b.client;
     expect(texts(await api.fetch(todos, 2))).toBe('t1b t2b');
-    await expect(api.mutation(rename, 'renameTodo', { id: 't1', text: 'renamed' })).resolves.toMatchObject({ text: 'renamed' });
+    await expect(api.mutation(rename, 'renameTodo', { id: 't1', text: 'renamed' })).resolves.toMatchObject({
+      text: 'renamed',
+    });
     expect(a.server.todos[0]!.text).toBe('t1a');
     expect(b.server.todos[0]!.text).toBe('renamed');
     await api.preload(todos, 3);
@@ -95,7 +108,11 @@ describe.each(caches)('the rest of a connect(signal) api: %s', (_name, cache) =>
     const { a, b, session, api } = signedIn();
     a.server.delay = () => 40;
     const fetched = api.fetch(todos, 2);
-    const queried = api.query(todos.artifact, () => [{ limit: 3 }, undefined], (data: unknown) => data);
+    const queried = api.query(
+      todos.artifact,
+      () => [{ limit: 3 }, undefined],
+      (data: unknown) => data,
+    );
     await until(() => expect(a.server.requests).toHaveLength(2));
     session.value = b.client;
     await expect(fetched).rejects.toMatchObject({ name: 'AbortError' });
@@ -108,7 +125,7 @@ describe.each(caches)('the rest of a connect(signal) api: %s', (_name, cache) =>
     expect(b.server.requests).toHaveLength(0);
   });
 
-  it('a caller\'s own signal still aborts', async () => {
+  it("a caller's own signal still aborts", async () => {
     const { a, api } = signedIn();
     a.server.delay = () => 40;
     const controller = new AbortController();
@@ -117,10 +134,12 @@ describe.each(caches)('the rest of a connect(signal) api: %s', (_name, cache) =>
     await expect(fetched).rejects.toMatchObject({ name: 'AbortError' });
   });
 
-  it('watch follows the client: its listener hears the new one start, never the last one\'s data', async () => {
+  it("watch follows the client: its listener hears the new one start, never the last one's data", async () => {
     const { b, session, api } = signedIn();
     const heard: string[] = [];
-    const stop = api.watch(todos, 2, (state: { data?: unknown; loading: boolean }) => heard.push(`${texts(state.data) ?? '-'}${state.loading ? ' (loading)' : ''}`));
+    const stop = api.watch(todos, 2, (state: { data?: unknown; loading: boolean }) =>
+      heard.push(`${texts(state.data) ?? '-'}${state.loading ? ' (loading)' : ''}`),
+    );
     await until(() => expect(heard.at(-1)).toBe('t1a t2a'));
     session.value = b.client;
     expect(heard.at(-1)).toBe('- (loading)');
@@ -138,7 +157,7 @@ describe.each(caches)('the rest of a connect(signal) api: %s', (_name, cache) =>
     expect(heard.at(-1)).toBe('t1b t2b t3b');
   });
 
-  it('a subscription ends at a switch: the last session\'s events reach nothing', async () => {
+  it("a subscription ends at a switch: the last session's events reach nothing", async () => {
     const a = subscribing('a', cache);
     const session = signal<Client | null>(a.client);
     const api = connect(session);
@@ -165,7 +184,10 @@ describe.each(caches)('the rest of a connect(signal) api: %s', (_name, cache) =>
       session.value = null;
       const closedAtSwitch = a.closed();
       const [next] = await Promise.allSettled([events.next()]);
-      expect({ closedAtSwitch, next }).toMatchObject({ closedAtSwitch: true, next: { status: 'rejected', reason: { name: 'AbortError' } } });
+      expect({ closedAtSwitch, next }).toMatchObject({
+        closedAtSwitch: true,
+        next: { status: 'rejected', reason: { name: 'AbortError' } },
+      });
       await expect(events.next()).rejects.toMatchObject({ name: 'AbortError' });
     } finally {
       await events.return?.();
@@ -189,8 +211,11 @@ describe.each(caches)('the rest of a connect(signal) api: %s', (_name, cache) =>
     expect(stopped).toBe(true);
     const after = heard.length;
     await sleep(30);
-    expect({ heardAfterStop: heard.slice(after), sentToB: b.server.requests.length, runningOnB: new Set(b.started).size - new Set(b.tornDown).size })
-      .toEqual({ heardAfterStop: [], sentToB: 0, runningOnB: 0 });
+    expect({
+      heardAfterStop: heard.slice(after),
+      sentToB: b.server.requests.length,
+      runningOnB: new Set(b.started).size - new Set(b.tornDown).size,
+    }).toEqual({ heardAfterStop: [], sentToB: 0, runningOnB: 0 });
     session.value = null;
     expect(heard.slice(after)).toEqual([]);
   });
@@ -198,10 +223,14 @@ describe.each(caches)('the rest of a connect(signal) api: %s', (_name, cache) =>
   it('watch: update() called by the listener when it hears the switch watches the new argument on the next client', async () => {
     const { b, session, api } = signedIn();
     const heard: string[] = [];
-    const watching: { (): void; update(arg: unknown): void } = api.watch(todos, 2, (state: { data?: unknown; loading: boolean }) => {
-      heard.push(texts(state.data) ?? (state.loading ? 'loading' : 'none'));
-      if (heard.includes('t1a t2a') && state.data === undefined && heard.at(-2) === 't1a t2a') watching.update(3);
-    });
+    const watching: { (): void; update(arg: unknown): void } = api.watch(
+      todos,
+      2,
+      (state: { data?: unknown; loading: boolean }) => {
+        heard.push(texts(state.data) ?? (state.loading ? 'loading' : 'none'));
+        if (heard.includes('t1a t2a') && state.data === undefined && heard.at(-2) === 't1a t2a') watching.update(3);
+      },
+    );
     await until(() => expect(heard.at(-1)).toBe('t1a t2a'));
     session.value = b.client;
     await until(() => expect(heard.at(-1)).toBe('t1b t2b t3b'));
@@ -215,7 +244,9 @@ describe.each(caches)('the rest of a connect(signal) api: %s', (_name, cache) =>
     let answer: (() => void) | undefined;
     a.server.hold = () => new Promise<void>((resolve) => (answer = resolve));
     const heard: string[] = [];
-    const stop = api.watch(todos, 2, (state: { data?: unknown; loading: boolean }) => heard.push(`${texts(state.data) ?? '-'}${state.loading ? ' (loading)' : ''}`));
+    const stop = api.watch(todos, 2, (state: { data?: unknown; loading: boolean }) =>
+      heard.push(`${texts(state.data) ?? '-'}${state.loading ? ' (loading)' : ''}`),
+    );
     await until(() => expect(answer).toBeDefined());
     session.value = b.client;
     answer!();
@@ -260,7 +291,10 @@ describe.each(caches)('why a live query sent each request: %s', (_name, cache) =
       'mutation renameTodo (call)',
       'query session_todosQuery (mutation: renameTodo) after 5',
     ]);
-    expect(logA.find((entry) => entry.reason === 'arguments')?.cause).toEqual({ name: 'session_todosQuery', variables: ['limit'] });
+    expect(logA.find((entry) => entry.reason === 'arguments')?.cause).toEqual({
+      name: 'session_todosQuery',
+      variables: ['limit'],
+    });
     // The new account's first request says why: the client changed.
     expect(sent(logB)).toEqual(['query session_todosQuery (client)']);
     // Printed and kept agree, line for line.
@@ -292,8 +326,12 @@ describe.each(caches)('why a live query sent each request: %s', (_name, cache) =
     session.value = b.client;
     await until(() => expect(heard.at(-1)).toBe('t1b t2b'));
     stop();
-    expect(logA.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual(['query session_todosQuery (client)']);
-    expect(logB.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual(['query session_todosQuery (client)']);
+    expect(logA.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
+      'query session_todosQuery (client)',
+    ]);
+    expect(logB.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
+      'query session_todosQuery (client)',
+    ]);
     logA.stop();
     logB.stop();
   });

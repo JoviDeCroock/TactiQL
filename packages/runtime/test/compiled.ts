@@ -46,7 +46,11 @@ export function rootValue() {
     tags: ['a'],
     note: ({ locale }: { locale?: string | null }) => `note ${id} ${locale ?? '-'}`,
     comments: ({ first }: { first?: number | null }) =>
-      Array.from({ length: first ?? 2 }, (_, index) => ({ id: `c${index}`, body: `comment ${index}`, author: user(9) })),
+      Array.from({ length: first ?? 2 }, (_, index) => ({
+        id: `c${index}`,
+        body: `comment ${index}`,
+        author: user(9),
+      })),
   });
   return {
     todo: ({ id }: { id: string }) => todo(id),
@@ -74,9 +78,13 @@ export function executorClient(sent: Sent[]): Client {
         Promise.resolve().then(() => {
           // An executor that throws must fail the render, not leave it waiting for good.
           try {
-            sink.next(execute({ schema, document: parse(query), rootValue: rootValue(), variableValues: variables }) as never);
+            sink.next(
+              execute({ schema, document: parse(query), rootValue: rootValue(), variableValues: variables }) as never,
+            );
           } catch (error) {
-            sink.next({ errors: [{ message: `the test's executor threw: ${String((error as Error)?.message ?? error)}` }] } as never);
+            sink.next({
+              errors: [{ message: `the test's executor threw: ${String((error as Error)?.message ?? error)}` }],
+            } as never);
           }
           sink.complete();
         });
@@ -110,12 +118,14 @@ export function compileFixtures(compiler: Compiler, dir: string, ...also: string
   const out = join(base, dir);
   rmSync(out, { recursive: true, force: true });
   const errors: Diagnostic[] = [];
-  const walk = (path: string): string[] => (statSync(path).isDirectory() ? readdirSync(path).flatMap((name) => walk(join(path, name))) : [path]);
+  const walk = (path: string): string[] =>
+    statSync(path).isDirectory() ? readdirSync(path).flatMap((name) => walk(join(path, name))) : [path];
   for (const path of [dir, ...also]) {
     for (const file of walk(join(src, path))) {
       if (!/\.tsx?$/.test(file) || file.endsWith('.d.ts')) continue;
       const result = compiler.transform(file, undefined, { verify: true });
-      if (path === dir) errors.push(...(result?.diagnostics ?? []).filter((diagnostic) => diagnostic.severity === 'error'));
+      if (path === dir)
+        errors.push(...(result?.diagnostics ?? []).filter((diagnostic) => diagnostic.severity === 'error'));
       const code = (result?.code ?? readFileSync(file, 'utf8'))
         .replace(/from\s*(['"])(?:\.\.\/)+graphql\1/g, `from ${JSON.stringify(join(here, 'compiledGraphql.ts'))}`)
         .replace(/from\s*"@tactiql\/runtime"/g, `from ${JSON.stringify(join(here, '../src/index.ts'))}`)

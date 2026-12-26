@@ -12,7 +12,13 @@ import { until } from './scenarios.ts';
 
 const greeting: CompiledDefinition = {
   arity: 0,
-  artifact: { kind: 'query', id: 'greeting', name: 'GreetingQuery', document: 'query GreetingQuery { greeting }', typenames: [] },
+  artifact: {
+    kind: 'query',
+    id: 'greeting',
+    name: 'GreetingQuery',
+    document: 'query GreetingQuery { greeting }',
+    typenames: [],
+  },
   variables: () => [{}, undefined],
   read: (data) => (data as { greeting: string }).greeting,
 };

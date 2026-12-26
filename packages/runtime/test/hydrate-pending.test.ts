@@ -17,7 +17,11 @@ import { rename, texts, todos } from './session.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
@@ -34,7 +38,8 @@ const feedQuery: OperationArtifact = {
   kind: 'query',
   name: 'PendingFeedQuery',
   id: 'pending-feed',
-  document: 'query PendingFeedQuery($offset: Int!, $limit: Int!) { todoList(offset: $offset, limit: $limit) { __typename id text } }',
+  document:
+    'query PendingFeedQuery($offset: Int!, $limit: Int!) { todoList(offset: $offset, limit: $limit) { __typename id text } }',
   typenames: ['Todo'],
 };
 
@@ -42,7 +47,12 @@ const feedQuery: OperationArtifact = {
 async function restored(fetched: (client: Client) => Promise<unknown>) {
   const server = createServer();
   const make = (ssr: ReturnType<typeof ssrExchange>) =>
-    new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, ssr, fetchExchange], fetch: server.fetch, preferGetMethod: false });
+    new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [cacheExchange, ssr, fetchExchange],
+      fetch: server.fetch,
+      preferGetMethod: false,
+    });
   const rendering = ssrExchange({ isClient: false });
   await fetched(make(rendering));
   const client = make(ssrExchange({ isClient: true, initialState: rendering.extractData() }));
@@ -57,9 +67,15 @@ const readers = {
 const read = (kind: keyof typeof readers) =>
   kind === 'query'
     ? texts(startQuery(todos, 2))!
-    : (startPages as unknown as (...args: unknown[]) => { pages: { text: string }[][] })(feedQuery, (offset = 0) => [{ offset, limit: 2 }, offset],
-        (query: unknown) => (query as { todoList: { text: string }[] }).todoList, (page: unknown[], offset = 0) => (page.length === 2 ? (offset as number) + 2 : null))
-        .pages.flat().map((row) => row.text).join(' ');
+    : (startPages as unknown as (...args: unknown[]) => { pages: { text: string }[][] })(
+        feedQuery,
+        (offset = 0) => [{ offset, limit: 2 }, offset],
+        (query: unknown) => (query as { todoList: { text: string }[] }).todoList,
+        (page: unknown[], offset = 0) => (page.length === 2 ? (offset as number) + 2 : null),
+      )
+        .pages.flat()
+        .map((row) => row.text)
+        .join(' ');
 
 describe.each(['query', 'feed'] as const)('a mutation called before the hydration rendered (React, a %s)', (kind) => {
   it('the hydrating render shows the HTML, the optimistic value the render after it, and nothing warns', async () => {
@@ -74,17 +90,33 @@ describe.each(['query', 'feed'] as const)('a mutation called before the hydratio
       renders.push(text);
       return react.createElement('p', null, text);
     }
-    const tree = react.createElement(Provider, { value: client }, react.createElement(react.Suspense, { fallback: 'Loading' }, react.createElement(List)));
+    const tree = react.createElement(
+      Provider,
+      { value: client },
+      react.createElement(react.Suspense, { fallback: 'Loading' }, react.createElement(List)),
+    );
     const container = document.createElement('div');
-    container.innerHTML = renderToString(react.createElement(react.Suspense, { fallback: 'Loading' }, react.createElement('p', null, 't1 t2')));
+    container.innerHTML = renderToString(
+      react.createElement(react.Suspense, { fallback: 'Loading' }, react.createElement('p', null, 't1 t2')),
+    );
     document.body.appendChild(container);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    clear.push(() => warn.mockRestore(), () => container.remove());
+    clear.push(
+      () => warn.mockRestore(),
+      () => container.remove(),
+    );
     const errors: unknown[] = [];
-    const root = reactDOM.hydrateRoot(container as unknown as Element, tree, { onRecoverableError: (error) => void errors.push(error) });
+    const root = reactDOM.hydrateRoot(container as unknown as Element, tree, {
+      onRecoverableError: (error) => void errors.push(error),
+    });
     clear.push(() => root.unmount());
     // The same task: React has rendered nothing yet.
-    const done = connect(client).mutation(rename, 'renameTodo', { id: 't1', text: 'renamed' }, { optimistic: { id: 't1', text: 'optimistic' }, refetch: false });
+    const done = connect(client).mutation(
+      rename,
+      'renameTodo',
+      { id: 't1', text: 'renamed' },
+      { optimistic: { id: 't1', text: 'optimistic' }, refetch: false },
+    );
     await until(() => expect(container.textContent).toBe('optimistic t2'));
     expect(renders[0]).toBe('t1 t2');
     answer.release();

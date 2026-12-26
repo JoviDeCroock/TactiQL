@@ -39,7 +39,10 @@ describe('positions', () => {
     // A character past the end of its line is the end of the line, before its ending.
     expect(index.offset({ line: 0, character: 9 })).toBe(1);
     expect(index.offset({ line: 9, character: 0 })).toBe(text.length);
-    expect(index.range(text.indexOf('🎉'), text.indexOf('c'))).toEqual({ start: { line: 1, character: 1 }, end: { line: 1, character: 3 } });
+    expect(index.range(text.indexOf('🎉'), text.indexOf('c'))).toEqual({
+      start: { line: 1, character: 1 },
+      end: { line: 1, character: 3 },
+    });
   });
 
   it('applies changes in order, each against the text the one before made', () => {
@@ -51,7 +54,11 @@ describe('positions', () => {
     ]);
     expect(out).toBe('// party\r\nconst c = 2;\r\n');
     // Each change's edit, in the text before it.
-    expect(edits).toEqual([{ start: 17, end: 19, length: 5, text: 'party' }, { start: 0, end: 14, length: 0, text: '' }, { start: 16, end: 17, length: 1, text: 'c' }]);
+    expect(edits).toEqual([
+      { start: 17, end: 19, length: 5, text: 'party' },
+      { start: 0, end: 14, length: 0, text: '' },
+      { start: 16, end: 17, length: 1, text: 'c' },
+    ]);
     expect(applyChanges(out, [{ text: 'whole' }]).text).toBe('whole');
   });
 
@@ -101,7 +108,16 @@ describe('positions', () => {
 });
 
 describe('stages', () => {
-  const diagnostic = (code: string, start: number): Diagnostic => ({ severity: 'error', code, message: code, file: '/p/a.ts', start, end: start + 1, line: 1, column: start + 1 });
+  const diagnostic = (code: string, start: number): Diagnostic => ({
+    severity: 'error',
+    code,
+    message: code,
+    file: '/p/a.ts',
+    start,
+    end: start + 1,
+    line: 1,
+    column: start + 1,
+  });
   const entry = (kind: Kind, code: string) => ({ kind, code });
 
   it('replace only the kinds each stage knows', () => {
@@ -114,9 +130,13 @@ describe('stages', () => {
     expect(merged(previous, [], 'module').map((each) => each.code)).toEqual(['F', 'P']);
     // One the whole check alone found, that a file stage now finds too: once, as the file stage has it.
     const code = (each: { code: string }) => each.code;
-    expect(merged([entry('project', 'X'), entry('file', 'F')], [entry('file', 'X')], 'file', code)).toEqual([entry('file', 'X')]);
+    expect(merged([entry('project', 'X'), entry('file', 'F')], [entry('file', 'X')], 'file', code)).toEqual([
+      entry('file', 'X'),
+    ]);
     // In a file the stage did not check: added, nothing cleared, nothing twice.
-    expect(added([entry('project', 'P'), entry('file', 'F')], [entry('file', 'F'), entry('file', 'G')], code).map(code)).toEqual(['P', 'F', 'G']);
+    expect(
+      added([entry('project', 'P'), entry('file', 'F')], [entry('file', 'F'), entry('file', 'G')], code).map(code),
+    ).toEqual(['P', 'F', 'G']);
   });
 
   it("tell a module's own diagnostic from one a check of its module finds, and from one only the whole check finds", () => {
@@ -135,7 +155,7 @@ describe('stages', () => {
 });
 
 describe('the publisher', () => {
-  it("places a related location in the text of the document checked now: another URI of the file, of other text, moves it there, or drops it where that text differs inside it (QA19 finding 3)", () => {
+  it('places a related location in the text of the document checked now: another URI of the file, of other text, moves it there, or drops it where that text differs inside it (QA19 finding 3)', () => {
     const owner = '/qa/Item.tsx';
     const caller = '/qa/Caller.tsx';
     const item = '<Avatar user={todo.author} />\n';
@@ -146,7 +166,17 @@ describe('the publisher', () => {
     const at = item.indexOf('Avatar');
     const wire: WireDiagnostic = {
       kind: 'file',
-      diagnostic: { severity: 'error', file: owner, code: 'TACTIQL1135', start: at, end: at + 6, line: 1, column: at + 1, message: 'A read', related: [{ file: caller, start, end, line: 1, column: start + 1, message: 'Caller' }] } as Diagnostic,
+      diagnostic: {
+        severity: 'error',
+        file: owner,
+        code: 'TACTIQL1135',
+        start: at,
+        end: at + 6,
+        line: 1,
+        column: at + 1,
+        message: 'A read',
+        related: [{ file: caller, start, end, line: 1, column: start + 1, message: 'Caller' }],
+      } as Diagnostic,
       range: new LineIndex(item).range(at, at + 6),
       related: [{ file: caller, range: new LineIndex(text).range(start, end), message: 'Caller' }],
       edits: [],
@@ -158,10 +188,23 @@ describe('the publisher', () => {
     ]);
     const opened = new Map([...documents].map(([path, document]) => [path, new Map([[document.uri, document]])]));
     const sent: { uri: string; diagnostics: LspDiagnostic[] }[] = [];
-    const host = { uriOf: (path: string) => pathToFileURL(path).href, publish: (uri: string, _version: number | undefined, diagnostics: LspDiagnostic[]) => sent.push({ uri, diagnostics }) } as unknown as ProjectHost;
+    const host = {
+      uriOf: (path: string) => pathToFileURL(path).href,
+      publish: (uri: string, _version: number | undefined, diagnostics: LspDiagnostic[]) =>
+        sent.push({ uri, diagnostics }),
+    } as unknown as ProjectHost;
     const files = new PublishedFiles(host, documents, opened, (said) => said);
-    const job = (stage: JobResult['stage'], covered: string[], diagnostics: WireDiagnostic[]): JobResult =>
-      ({ type: 'result', stage, generation: 1, covered, outside: [], scope: [owner, caller], projectChanged: false, diagnostics, ms: 0 });
+    const job = (stage: JobResult['stage'], covered: string[], diagnostics: WireDiagnostic[]): JobResult => ({
+      type: 'result',
+      stage,
+      generation: 1,
+      covered,
+      outside: [],
+      scope: [owner, caller],
+      projectChanged: false,
+      diagnostics,
+      ms: 0,
+    });
     files.publish(job('file', [caller, owner], [wire]));
 
     // A second URI of Caller.tsx, whose buffer has a line more, becomes the one checked.
@@ -173,7 +216,12 @@ describe('the publisher', () => {
     files.publish(job('module', [owner], []));
     const [diagnostic] = sent.filter((each) => each.uri === pathToFileURL(owner).href).at(-1)!.diagnostics;
     const shift = aliased.indexOf('user.avatar');
-    expect(diagnostic!.relatedInformation).toEqual([{ location: { uri: alias.uri, range: new LineIndex(aliased).range(shift, shift + 'user.avatar'.length) }, message: 'Caller' }]);
+    expect(diagnostic!.relatedInformation).toEqual([
+      {
+        location: { uri: alias.uri, range: new LineIndex(aliased).range(shift, shift + 'user.avatar'.length) },
+        message: 'Caller',
+      },
+    ]);
 
     // A third URI of the same text: nothing moves (the location is named by the URI checked now).
     const same: Document = { uri: 'file:///qa/Same.tsx', path: caller, version: 1, text: aliased, overlaid: true };
@@ -181,8 +229,14 @@ describe('the publisher', () => {
     documents.set(caller, same);
     files.activated(same, aliased);
     files.publish(job('module', [owner], []));
-    expect(sent.filter((each) => each.uri === pathToFileURL(owner).href).at(-1)!.diagnostics[0]!.relatedInformation)
-      .toEqual([{ ...diagnostic!.relatedInformation![0]!, location: { ...diagnostic!.relatedInformation![0]!.location, uri: same.uri } }]);
+    expect(
+      sent.filter((each) => each.uri === pathToFileURL(owner).href).at(-1)!.diagnostics[0]!.relatedInformation,
+    ).toEqual([
+      {
+        ...diagnostic!.relatedInformation![0]!,
+        location: { ...diagnostic!.relatedInformation![0]!.location, uri: same.uri },
+      },
+    ]);
 
     // A fourth whose text differs inside the related expression: it has no place there, and is dropped, the diagnostic kept.
     const inside = aliased.replace('user.avatar', 'user.av_atar');
@@ -202,7 +256,12 @@ describe('framing', () => {
     const input = new PassThrough();
     const output = new PassThrough();
     const read: Message[] = [];
-    new Connection(input, output, (message) => read.push(message), () => {});
+    new Connection(
+      input,
+      output,
+      (message) => read.push(message),
+      () => {},
+    );
     const frame = (body: string) => `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`;
     const one = frame(JSON.stringify({ jsonrpc: '2.0', method: 'a', params: { text: '🎉 é' } }));
     const two = frame(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'b' }));
@@ -211,9 +270,14 @@ describe('framing', () => {
     input.write(bytes.subarray(10, 40));
     expect(read).toEqual([]);
     input.write(bytes.subarray(40));
-    expect(read).toEqual([{ jsonrpc: '2.0', method: 'a', params: { text: '🎉 é' } }, { jsonrpc: '2.0', id: 1, method: 'b' }]);
+    expect(read).toEqual([
+      { jsonrpc: '2.0', method: 'a', params: { text: '🎉 é' } },
+      { jsonrpc: '2.0', id: 1, method: 'b' },
+    ]);
     const answer = output.read() as Buffer;
-    expect(answer.toString('utf8')).toMatch(/^Content-Length: \d+\r\n\r\n\{"jsonrpc":"2.0","id":null,"error":\{"code":-32700/);
+    expect(answer.toString('utf8')).toMatch(
+      /^Content-Length: \d+\r\n\r\n\{"jsonrpc":"2.0","id":null,"error":\{"code":-32700/,
+    );
   });
 });
 
@@ -229,11 +293,21 @@ describe('the protocol before and around initialize', () => {
       const exited = serve(input, output, '0.0.0');
       const read: Message[] = [];
       let wake = () => {};
-      new Connection(output, new PassThrough(), (message) => {
-        read.push(message);
-        wake();
-      }, () => {});
-      const client = new Connection(new PassThrough(), input, () => {}, () => {});
+      new Connection(
+        output,
+        new PassThrough(),
+        (message) => {
+          read.push(message);
+          wake();
+        },
+        () => {},
+      );
+      const client = new Connection(
+        new PassThrough(),
+        input,
+        () => {},
+        () => {},
+      );
       const reply = async (id: number) => {
         for (;;) {
           const found = read.find((message) => 'id' in message && message.id === id && !('method' in message));
@@ -241,14 +315,31 @@ describe('the protocol before and around initialize', () => {
           await new Promise<void>((resolve) => (wake = resolve));
         }
       };
-      const open = { textDocument: { uri: pathToFileURL(file).href, languageId: 'typescriptreact', version: 1, text: 'export {};\n' } };
+      const open = {
+        textDocument: {
+          uri: pathToFileURL(file).href,
+          languageId: 'typescriptreact',
+          version: 1,
+          text: 'export {};\n',
+        },
+      };
 
       client.notify('textDocument/didOpen', open);
       client.send({ jsonrpc: '2.0', id: 1, method: 'tactiql/status', params: null });
       expect((await reply(1)).error?.code).toBe(-32002);
-      client.send({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { processId: null, rootUri: null, capabilities: {} } });
+      client.send({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'initialize',
+        params: { processId: null, rootUri: null, capabilities: {} },
+      });
       expect((await reply(2)).result).toMatchObject({ capabilities: { positionEncoding: 'utf-16' } });
-      client.send({ jsonrpc: '2.0', id: 3, method: 'initialize', params: { processId: null, rootUri: null, capabilities: {} } });
+      client.send({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'initialize',
+        params: { processId: null, rootUri: null, capabilities: {} },
+      });
       expect((await reply(3)).error?.code).toBe(-32600);
       client.notify('initialized', {});
       client.notify('$/cancelRequest', { id: 3 });

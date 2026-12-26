@@ -22,7 +22,11 @@ import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -69,10 +73,19 @@ function createServer() {
     answers: [] as unknown[],
     release,
     fetch: async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
-      const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
+      const body = JSON.parse(String(init?.body)) as {
+        query: string;
+        operationName: string;
+        variables?: Record<string, unknown>;
+      };
       server.requests.push(body.operationName);
-      if (server.requests.some((name) => name.endsWith('Mutation')) && body.operationName === 'App_IssueQuery') await held;
-      const result = JSON.parse(JSON.stringify(await execute({ schema, document: parse(body.query), rootValue, variableValues: body.variables })));
+      if (server.requests.some((name) => name.endsWith('Mutation')) && body.operationName === 'App_IssueQuery')
+        await held;
+      const result = JSON.parse(
+        JSON.stringify(
+          await execute({ schema, document: parse(body.query), rootValue, variableValues: body.variables }),
+        ),
+      );
       server.answers.push(result.data);
       return Response.json(result);
     },
@@ -85,17 +98,29 @@ describe.each([
   ['every type keyed by id (the default)', undefined],
 ] as const)('%s', (_name, keys) => {
   let built: Awaited<ReturnType<typeof build>> | undefined;
-  const project = async () => (built ??= await build(`keyless-${keys ? 'bot' : 'default'}`, 'react', sdl, { 'App.tsx': app }, 'App.tsx', { graphcache: true, ...(keys ? { keys } : {}) }));
+  const project = async () =>
+    (built ??= await build(`keyless-${keys ? 'bot' : 'default'}`, 'react', sdl, { 'App.tsx': app }, 'App.tsx', {
+      graphcache: true,
+      ...(keys ? { keys } : {}),
+    }));
 
-  it(`selects the key of every Actor through Node; the mutation's entities and Graphcache's keys ${keys ? 'leave the Bot out' : 'have the Bot'}`, async () => {
-    const { exports, compiled } = await project();
-    expect(compiled['App.tsx']).toContain('author {\\n      __typename\\n      login\\n      ... on Node {\\n        __typename\\n        id\\n      }\\n    }');
-    const entities = /"entities":(\{.*?\}\})\}/.exec(compiled['App.tsx']!)![1]!;
-    expect(Object.keys(JSON.parse(entities)).sort()).toEqual(keys ? ['Organization', 'User'] : ['Bot', 'Organization', 'User']);
-    // Keyed by id, Graphcache's own default: no entry. Set to null: embedded, whatever it carries.
-    if (keys) expect(exports.graphcache.keys.Bot({ __typename: 'Bot', id: 'b1' })).toBeNull();
-    else expect(exports.graphcache.keys.Bot).toBeUndefined();
-  }, compileLimit(2));
+  it(
+    `selects the key of every Actor through Node; the mutation's entities and Graphcache's keys ${keys ? 'leave the Bot out' : 'have the Bot'}`,
+    async () => {
+      const { exports, compiled } = await project();
+      expect(compiled['App.tsx']).toContain(
+        'author {\\n      __typename\\n      login\\n      ... on Node {\\n        __typename\\n        id\\n      }\\n    }',
+      );
+      const entities = /"entities":(\{.*?\}\})\}/.exec(compiled['App.tsx']!)![1]!;
+      expect(Object.keys(JSON.parse(entities)).sort()).toEqual(
+        keys ? ['Organization', 'User'] : ['Bot', 'Organization', 'User'],
+      );
+      // Keyed by id, Graphcache's own default: no entry. Set to null: embedded, whatever it carries.
+      if (keys) expect(exports.graphcache.keys.Bot({ __typename: 'Bot', id: 'b1' })).toBeNull();
+      else expect(exports.graphcache.keys.Bot).toBeUndefined();
+    },
+    compileLimit(2),
+  );
 
   describe.each([
     ['document cache', '', false],
@@ -106,41 +131,96 @@ describe.each([
     // refetch: false asks nothing again, whatever the rule would have (docs: the mutations guide).
     const asked = keys && cache === 'document cache' && !only;
     const mutation = only ? 'App_renameOnly_renameActorMutation' : 'App_rename_renameActorMutation';
-    it(`a mutation's result for the Bot${only ? ', with refetch: false,' : ''} ${keys ? `patches nothing: the Bot, id and all, is not an object of its own${asked ? ' (urql asks the issue again)' : ''}` : 'updates the issue in place'}`, async () => {
-      const { exports } = await project();
-      const server = createServer();
-      // What Graphcache's own store holds as the entity Bot:b1 once the issue is written.
-      let stored: unknown;
-      const updates = { Mutation: { renameActor: (_result: unknown, _args: unknown, store: any) => void (stored = store.inspectFields({ __typename: 'Bot', id: 'b1' })) } };
-      const exchange = cache === 'Graphcache' ? graphcache({ ...exports.graphcache, updates, logger: () => {} }) : documentCache;
-      const client = new Client({ url: 'http://127.0.0.1:9/graphql', exchanges: [exchange, afterCacheExchange(), fetchExchange], fetch: server.fetch as never, preferGetMethod: false });
-      const log = requestLog(client);
-      const view = await viewOf('react', window as never);
-      const { Provider, QueryBoundary } = view.bindings;
-      view.render(view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading;', fallback: (error: Error) => `failed: ${error.message};` }, view.h(exports.Issue, { id: 'i1' }))));
-      try {
-        await until(() => expect(view.text()).toBe('Bump urql by dependabot;'));
-        // The Bot came with its id.
-        expect(JSON.stringify(server.answers[0])).toContain('"author":{"__typename":"Bot","login":"dependabot","id":"b1"}');
-        // The screen's query is subscribed: urql's useQuery does it in a passive effect after the commit, and its
-        // mount is answered from the cache. Before that, a mutation's result makes urql's document cache drop the
-        // issue, and the subscription asks it again (also with refetch: false); not what this file is about.
-        await until(() => expect(log.map((entry) => [entry.reason, entry.outcome])).toEqual([['mount', 'cache'], ['mount', 'network'], ['mount', 'cache']]));
-        expect(await exports.handles[only ? 'renameOnly' : 'rename']!('b1', 'renovate')).toBe('renovate');
-        // Every request the mutation leads to, once its result is handled: the issue asked again only where nothing was patched.
-        await until(() => expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['App_IssueQuery', mutation, ...(asked ? ['App_IssueQuery'] : [])]));
-        await until(() => expect(log.every((entry) => entry.outcome || entry.operation === 'App_IssueQuery')).toBe(true));
-        // Patched, or not: a query asked again is held, so it is not what shows.
-        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe(`Bump urql by ${keys ? 'dependabot' : 'renovate'};`));
-        // Why urql's document cache asked the issue again, or left it alone.
-        if (cache === 'document cache') expect(log.find((entry) => entry.kind === 'mutation')?.skipped?.map((one) => one.rule) ?? [], JSON.stringify(log, null, 1)).toEqual(asked ? [] : [only ? 'refetch: false' : 'patched']);
-        if (asked) expect(log.at(-1), JSON.stringify(log, null, 1)).toMatchObject({ operation: 'App_IssueQuery', reason: 'mutation', cause: { rule: 'it can hold Bot' } });
-        if (cache === 'Graphcache') expect(stored).toEqual(keys ? [] : expect.arrayContaining([expect.objectContaining({ fieldName: 'login' })]));
-      } finally {
-        server.release();
-        log.stop();
-        view.unmount();
-      }
-    }, compileLimit(2));
+    it(
+      `a mutation's result for the Bot${only ? ', with refetch: false,' : ''} ${keys ? `patches nothing: the Bot, id and all, is not an object of its own${asked ? ' (urql asks the issue again)' : ''}` : 'updates the issue in place'}`,
+      async () => {
+        const { exports } = await project();
+        const server = createServer();
+        // What Graphcache's own store holds as the entity Bot:b1 once the issue is written.
+        let stored: unknown;
+        const updates = {
+          Mutation: {
+            renameActor: (_result: unknown, _args: unknown, store: any) =>
+              void (stored = store.inspectFields({ __typename: 'Bot', id: 'b1' })),
+          },
+        };
+        const exchange =
+          cache === 'Graphcache' ? graphcache({ ...exports.graphcache, updates, logger: () => {} }) : documentCache;
+        const client = new Client({
+          url: 'http://127.0.0.1:9/graphql',
+          exchanges: [exchange, afterCacheExchange(), fetchExchange],
+          fetch: server.fetch as never,
+          preferGetMethod: false,
+        });
+        const log = requestLog(client);
+        const view = await viewOf('react', window as never);
+        const { Provider, QueryBoundary } = view.bindings;
+        view.render(
+          view.h(
+            Provider,
+            { value: client },
+            view.h(
+              QueryBoundary,
+              { pending: 'loading;', fallback: (error: Error) => `failed: ${error.message};` },
+              view.h(exports.Issue, { id: 'i1' }),
+            ),
+          ),
+        );
+        try {
+          await until(() => expect(view.text()).toBe('Bump urql by dependabot;'));
+          // The Bot came with its id.
+          expect(JSON.stringify(server.answers[0])).toContain(
+            '"author":{"__typename":"Bot","login":"dependabot","id":"b1"}',
+          );
+          // The screen's query is subscribed: urql's useQuery does it in a passive effect after the commit, and its
+          // mount is answered from the cache. Before that, a mutation's result makes urql's document cache drop the
+          // issue, and the subscription asks it again (also with refetch: false); not what this file is about.
+          await until(() =>
+            expect(log.map((entry) => [entry.reason, entry.outcome])).toEqual([
+              ['mount', 'cache'],
+              ['mount', 'network'],
+              ['mount', 'cache'],
+            ]),
+          );
+          expect(await exports.handles[only ? 'renameOnly' : 'rename']!('b1', 'renovate')).toBe('renovate');
+          // Every request the mutation leads to, once its result is handled: the issue asked again only where nothing was patched.
+          await until(() =>
+            expect(server.requests, JSON.stringify(log, null, 1)).toEqual([
+              'App_IssueQuery',
+              mutation,
+              ...(asked ? ['App_IssueQuery'] : []),
+            ]),
+          );
+          await until(() =>
+            expect(log.every((entry) => entry.outcome || entry.operation === 'App_IssueQuery')).toBe(true),
+          );
+          // Patched, or not: a query asked again is held, so it is not what shows.
+          await until(() =>
+            expect(view.text(), JSON.stringify(log, null, 1)).toBe(`Bump urql by ${keys ? 'dependabot' : 'renovate'};`),
+          );
+          // Why urql's document cache asked the issue again, or left it alone.
+          if (cache === 'document cache')
+            expect(
+              log.find((entry) => entry.kind === 'mutation')?.skipped?.map((one) => one.rule) ?? [],
+              JSON.stringify(log, null, 1),
+            ).toEqual(asked ? [] : [only ? 'refetch: false' : 'patched']);
+          if (asked)
+            expect(log.at(-1), JSON.stringify(log, null, 1)).toMatchObject({
+              operation: 'App_IssueQuery',
+              reason: 'mutation',
+              cause: { rule: 'it can hold Bot' },
+            });
+          if (cache === 'Graphcache')
+            expect(stored).toEqual(
+              keys ? [] : expect.arrayContaining([expect.objectContaining({ fieldName: 'login' })]),
+            );
+        } finally {
+          server.release();
+          log.stop();
+          view.unmount();
+        }
+      },
+      compileLimit(2),
+    );
   });
 });

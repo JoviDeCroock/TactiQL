@@ -17,7 +17,8 @@ export function components(suite: Suite): void {
     const result = compiler.transform(file('hoc/wrapped.tsx'))!;
     expect(result.diagnostics).toEqual([]);
     const document = result.operations[0]!.document;
-    for (const fragment of ['hoc_wrapped_Item_todo', 'hoc_wrapped_Done_todo', 'hoc_wrapped_Forwarded_todo']) expect(document).toContain(`...${fragment}`);
+    for (const fragment of ['hoc_wrapped_Item_todo', 'hoc_wrapped_Done_todo', 'hoc_wrapped_Forwarded_todo'])
+      expect(document).toContain(`...${fragment}`);
     // A wrapper that renders it with other props says what it is.
     const [diagnostic, ...rest] = compiler.transform(file('hoc/wrappedErrors.tsx'))!.diagnostics;
     expect(rest).toEqual([]);
@@ -44,13 +45,18 @@ export function components(suite: Suite): void {
     expect(grouped.operations.map((operation) => operation.document.split(' ')[0])).toEqual(['mutation']);
     // Directly, and through the fragment of a child the component renders.
     const { diagnostics } = compiler.transform(file('testing/fixtureErrors.tsx'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:15 TACTIQL1110', '9:16 TACTIQL1110']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '8:15 TACTIQL1110',
+      '9:16 TACTIQL1110',
+    ]);
     expect(diagnostics[0]!.message).toBe(
       'This object is passed to Card as Todo data, and it reads "comments" with arguments: compiled, it reads "comments_f42f3e5c", ' +
         'which a plain object does not have. Wrap it in mock<Todo>(...) from @tactiql/runtime/testing, which answers that read from ' +
         '"comments" (or a function of its arguments).',
     );
     expect(diagnostics[1]!.message).toContain('and Card_todo, which it spreads, reads "comments"');
-    expect(compiler.check([file('testing/fixtureErrors.tsx')]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1110', 'TACTIQL1110']);
+    expect(
+      compiler.check([file('testing/fixtureErrors.tsx')]).diagnostics.map((diagnostic) => diagnostic.code),
+    ).toEqual(['TACTIQL1110', 'TACTIQL1110']);
   });
 }

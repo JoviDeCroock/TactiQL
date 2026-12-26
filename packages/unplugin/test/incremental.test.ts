@@ -75,15 +75,20 @@ async function follows(root: string, build: () => Promise<string>, watch = false
   expect(documents(await build()).card).toContain('email');
 
   // A module that did not run the definition starts to: it was not a dependency of it yet.
-  edit(root, 'src/badge.ts', 'export function badge', [
-    "import type { Client } from '@urql/core';",
-    "import { connect } from './graphql';",
-    "import { viewer } from './queries';",
-    'export async function viewerHandle(client: Client) {',
-    '  return (await connect(client).fetch(viewer))?.handle;',
-    '}',
+  edit(
+    root,
+    'src/badge.ts',
     'export function badge',
-  ].join('\n'));
+    [
+      "import type { Client } from '@urql/core';",
+      "import { connect } from './graphql';",
+      "import { viewer } from './queries';",
+      'export async function viewerHandle(client: Client) {',
+      '  return (await connect(client).fetch(viewer))?.handle;',
+      '}',
+      'export function badge',
+    ].join('\n'),
+  );
   const fourth = documents(await build());
   expect(fourth.viewer).toContain('handle');
 
@@ -106,7 +111,10 @@ async function follows(root: string, build: () => Promise<string>, watch = false
 
 /** Watcher events of Rollup and Rolldown, enough to wait for the next build. */
 interface Watcher {
-  on(event: 'event', listener: (event: { code: string; error?: unknown; result?: { close(): Promise<void> | void } }) => void): unknown;
+  on(
+    event: 'event',
+    listener: (event: { code: string; error?: unknown; result?: { close(): Promise<void> | void } }) => void,
+  ): unknown;
   close(): Promise<void> | void;
 }
 
@@ -117,7 +125,9 @@ function capture() {
     plugin: {
       name: 'capture',
       generateBundle(_: unknown, bundle: Record<string, { type: string; code?: string }>) {
-        capture.code = Object.values(bundle).map((chunk) => chunk.code ?? '').join('\n');
+        capture.code = Object.values(bundle)
+          .map((chunk) => chunk.code ?? '')
+          .join('\n');
       },
     },
   };
@@ -207,7 +217,11 @@ describe('incremental builds', { timeout: compileLimit(6) }, () => {
       watch: rolldownPolling,
     }) as unknown as Watcher;
     try {
-      await follows(root, builds(watcher, () => output.code), true);
+      await follows(
+        root,
+        builds(watcher, () => output.code),
+        true,
+      );
     } finally {
       await watcher.close();
     }
@@ -224,7 +238,11 @@ describe('incremental builds', { timeout: compileLimit(6) }, () => {
       watch: rollupPolling,
     }) as unknown as Watcher;
     try {
-      await follows(root, builds(watcher, () => output.code), true);
+      await follows(
+        root,
+        builds(watcher, () => output.code),
+        true,
+      );
     } finally {
       await watcher.close();
     }

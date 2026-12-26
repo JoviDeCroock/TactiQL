@@ -35,12 +35,20 @@ function typescript(): RollupPlugin {
     resolveId(source, importer) {
       if (!importer || !source.startsWith('.')) return null;
       const base = join(dirname(importer), source);
-      const candidates = [...EXTENSIONS.filter((extension) => extension !== '.d.ts').map((extension) => base + extension), ...['.ts', '.tsx', '.js'].map((extension) => join(base, `index${extension}`))];
+      const candidates = [
+        ...EXTENSIONS.filter((extension) => extension !== '.d.ts').map((extension) => base + extension),
+        ...['.ts', '.tsx', '.js'].map((extension) => join(base, `index${extension}`)),
+      ];
       return candidates.find((file) => existsSync(file)) ?? null;
     },
     transform(code, id) {
       if (!/\.tsx?$/.test(id)) return null;
-      const result = esbuild.transformSync(code, { loader: id.endsWith('.tsx') ? 'tsx' : 'ts', jsx: 'automatic', format: 'esm', sourcemap: true });
+      const result = esbuild.transformSync(code, {
+        loader: id.endsWith('.tsx') ? 'tsx' : 'ts',
+        jsx: 'automatic',
+        format: 'esm',
+        sourcemap: true,
+      });
       return { code: result.code, map: result.map };
     },
   };
@@ -76,7 +84,9 @@ async function rollupLive(root: string): Promise<Live> {
   // A module tactiql reports an error for: the error is what is served of it (by the module
   // it compiled, not the file the diagnostic is in).
   const tactiql = tactiqlRollup({ root }) as RollupPlugin;
-  const hook = tactiql.transform as { handler: (this: unknown, code: string, id: string) => unknown } | ((this: unknown, code: string, id: string) => unknown);
+  const hook = tactiql.transform as
+    | { handler: (this: unknown, code: string, id: string) => unknown }
+    | ((this: unknown, code: string, id: string) => unknown);
   const handler = typeof hook === 'function' ? hook : hook.handler;
   const wrapped = async function (this: unknown, code: string, id: string) {
     try {
@@ -89,7 +99,9 @@ async function rollupLive(root: string): Promise<Live> {
       throw thrown;
     }
   };
-  tactiql.transform = (typeof hook === 'function' ? wrapped : { ...hook, handler: wrapped }) as RollupPlugin['transform'];
+  tactiql.transform = (
+    typeof hook === 'function' ? wrapped : { ...hook, handler: wrapped }
+  ) as RollupPlugin['transform'];
   const watcher = rollupWatch({
     input: join(root, 'src', 'main.tsx'),
     external: (id) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0'),
@@ -119,7 +131,12 @@ async function rollupLive(root: string): Promise<Live> {
     reported.add(relative(root, id));
   });
   /** Whether a build starts within `ms` and `ms / 100` looks (lookUntil's rule). */
-  const starts = (since: number, ms: number) => lookUntil(() => builds !== since, (started) => started, { timeout: ms, every: 100 });
+  const starts = (since: number, ms: number) =>
+    lookUntil(
+      () => builds !== since,
+      (started) => started,
+      { timeout: ms, every: 100 },
+    );
   let before = 0;
   return {
     async served() {
@@ -147,7 +164,12 @@ async function rollupLive(root: string): Promise<Live> {
     // for a file tactiql does not have watched, which stays unseen.
     async after(files) {
       const paths = files.flatMap((file) => [join(root, file), dirname(join(root, file))]);
-      for (let round = 0; round < 20 && !files.some((file) => reported.has(file)) && !(await starts(before, 250)); round++) touch(paths);
+      for (
+        let round = 0;
+        round < 20 && !files.some((file) => reported.has(file)) && !(await starts(before, 250));
+        round++
+      )
+        touch(paths);
     },
     async close() {
       await watcher.close();
@@ -162,23 +184,36 @@ async function esbuildLive(root: string): Promise<Live> {
   const plugin = tactiqlEsbuild();
   const setup = plugin.setup.bind(plugin);
   // What tactiql's `onLoad` hands esbuild is what it compiled.
-  plugin.setup = (build) => setup(new Proxy(build, {
-    get(target, key) {
-      if (key !== 'onLoad') return Reflect.get(target, key);
-      return (options: esbuild.OnLoadOptions, callback: (args: esbuild.OnLoadArgs) => Promise<esbuild.OnLoadResult | null | undefined>) =>
-        target.onLoad(options, async (args) => {
-          const result = await callback(args);
-          if (args.path.startsWith(`${root}/`) && !args.path.includes('/node_modules/')) {
-            const file = relative(root, args.path);
-            loaded.add(file);
-            if (result?.errors?.length) compiled.set(file, errorText(result.errors.map((error) => error.text).join('\n')));
-            // unplugin appends the source map to the code.
-            else compiled.set(file, result?.contents !== undefined ? String(result.contents).replace(/\n\/\/# sourceMappingURL=\S+$/, '') : readFileSync(args.path, 'utf8'));
-          }
-          return result;
-        });
-    },
-  }));
+  plugin.setup = (build) =>
+    setup(
+      new Proxy(build, {
+        get(target, key) {
+          if (key !== 'onLoad') return Reflect.get(target, key);
+          return (
+            options: esbuild.OnLoadOptions,
+            callback: (args: esbuild.OnLoadArgs) => Promise<esbuild.OnLoadResult | null | undefined>,
+          ) =>
+            target.onLoad(options, async (args) => {
+              const result = await callback(args);
+              if (args.path.startsWith(`${root}/`) && !args.path.includes('/node_modules/')) {
+                const file = relative(root, args.path);
+                loaded.add(file);
+                if (result?.errors?.length)
+                  compiled.set(file, errorText(result.errors.map((error) => error.text).join('\n')));
+                // unplugin appends the source map to the code.
+                else
+                  compiled.set(
+                    file,
+                    result?.contents !== undefined
+                      ? String(result.contents).replace(/\n\/\/# sourceMappingURL=\S+$/, '')
+                      : readFileSync(args.path, 'utf8'),
+                  );
+              }
+              return result;
+            });
+        },
+      }),
+    );
   const context = await esbuild.context({
     absWorkingDir: root,
     entryPoints: ['src/main.tsx'],
@@ -206,7 +241,8 @@ async function esbuildLive(root: string): Promise<Live> {
   return {
     async served() {
       // After an error, what it compiled (an error of tactiql's included, by the module it compiled).
-      if ('error' in state) return new Map([...loaded].flatMap((file) => (compiled.has(file) ? [[file, compiled.get(file)!]] : [])));
+      if ('error' in state)
+        return new Map([...loaded].flatMap((file) => (compiled.has(file) ? [[file, compiled.get(file)!]] : [])));
       const served: Map<string, string> = new Map();
       for (const file of state.modules) if (compiled.has(file)) served.set(file, compiled.get(file)!);
       return served;
@@ -245,7 +281,17 @@ async function webpackLive(root: string): Promise<Live> {
   };
   const taps = new Map<string, () => void>();
   const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
-  plugin.webpack({ context: root, watchMode: true, options: { mode: 'development' }, hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchRun: hook('watchRun'), watchClose: hook('watchClose') } });
+  plugin.webpack({
+    context: root,
+    watchMode: true,
+    options: { mode: 'development' },
+    hooks: {
+      afterEmit: hook('afterEmit'),
+      done: hook('done'),
+      watchRun: hook('watchRun'),
+      watchClose: hook('watchClose'),
+    },
+  });
   const stampOf = (file: string) => {
     try {
       const stat = statSync(file);
@@ -265,7 +311,10 @@ async function webpackLive(root: string): Promise<Live> {
     let cacheable = true;
     const context = {
       addWatchFile: (dependency: string) => void stamps.set(dependency, stampOf(dependency)),
-      getNativeBuildContext: () => ({ framework: 'webpack', loaderContext: { cacheable: (flag: boolean) => void (cacheable = flag) } }),
+      getNativeBuildContext: () => ({
+        framework: 'webpack',
+        loaderContext: { cacheable: (flag: boolean) => void (cacheable = flag) },
+      }),
       error: (error: unknown) => {
         throw error;
       },
@@ -286,7 +335,8 @@ async function webpackLive(root: string): Promise<Live> {
         const file = relative(root, args.path);
         const code = readFileSync(args.path, 'utf8');
         let built = cache.get(args.path);
-        const changed = !built || !built.cacheable || [...built.stamps].some(([dependency, stamp]) => stampOf(dependency) !== stamp);
+        const changed =
+          !built || !built.cacheable || [...built.stamps].some(([dependency, stamp]) => stampOf(dependency) !== stamp);
         if (changed) {
           built = compile(args.path, code);
           cache.set(args.path, built);
@@ -328,7 +378,11 @@ async function webpackLive(root: string): Promise<Live> {
       // An import that resolves nowhere: webpack's build fails, and emits nothing.
       resolves = false;
     }
-    watched = new Map([...served.keys()].flatMap((file) => [...cache.get(join(root, file))!.stamps.keys()].map((dependency) => [dependency, stampOf(dependency)] as const)));
+    watched = new Map(
+      [...served.keys()].flatMap((file) =>
+        [...cache.get(join(root, file))!.stamps.keys()].map((dependency) => [dependency, stampOf(dependency)] as const),
+      ),
+    );
     if (resolves && !failed) taps.get('afterEmit')?.();
   };
   await build();
@@ -345,13 +399,21 @@ async function webpackLive(root: string): Promise<Live> {
   };
 }
 
-const tools: Record<Exclude<Tool, 'vite'>, (root: string) => Promise<Live>> = { rollup: rollupLive, esbuild: esbuildLive, webpack: webpackLive };
+const tools: Record<Exclude<Tool, 'vite'>, (root: string) => Promise<Live>> = {
+  rollup: rollupLive,
+  esbuild: esbuildLive,
+  webpack: webpackLive,
+};
 
 // Each scenario runs once on each tool, on the backend `backendFor` gives it: the three tools
 // share one per scenario (and so its cold builds), the Vite dev server (vite-plugin's
 // served.test.ts) takes the other.
 describe.each(Object.keys(tools) as (keyof typeof tools)[])('what a watching bundler serves: %s', (tool) => {
-  it.each(scenarios.filter((scenario) => !scenario.tools || scenario.tools.includes(tool)).map((scenario) => [scenario.name, backendFor(scenario, tool), scenario] as const))(
+  it.each(
+    scenarios
+      .filter((scenario) => !scenario.tools || scenario.tools.includes(tool))
+      .map((scenario) => [scenario.name, backendFor(scenario, tool), scenario] as const),
+  )(
     '%s, on %s',
     // At most 13 s each, three runs of the file on a busy machine (load 6 to 22).
     { timeout: compileLimit(13) },

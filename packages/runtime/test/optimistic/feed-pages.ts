@@ -14,10 +14,16 @@ import type { OptimisticSuite } from './suite.ts';
 export function feedPages(suite: OptimisticSuite): void {
   const { view, bindings, h, startPages, startPagesWith, app, seen, Mutator, text } = suite;
   describe('a feed keeping its pages on screen', () => {
-    const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+    const caches = [
+      ['document cache', () => cacheExchange],
+      ['Graphcache', () => graphcache()],
+    ] as const;
     const strict = (tree: unknown) => (view.StrictMode ? h(view.StrictMode, null, tree) : tree);
     const addTodo: OperationArtifact = {
-      ...mutation('AddTodoMutation', 'mutation AddTodoMutation($text: String!) { addTodo(text: $text) { __typename id done } }'),
+      ...mutation(
+        'AddTodoMutation',
+        'mutation AddTodoMutation($text: String!) { addTodo(text: $text) { __typename id done } }',
+      ),
       entities: { Todo: { keys: ['id'], fields: ['done'] } },
     };
     const deleteTodo: OperationArtifact = {
@@ -40,7 +46,8 @@ export function feedPages(suite: OptimisticSuite): void {
       kept = feed;
       return h('p', null, `${ids(feed).join(',')}${isStale(feed) ? ' (stale)' : ''}`);
     }
-    const keptApp = (client: Client, first: number) => strict(app(client, [h(Kept, { key: 'kept', first }), h(Mutator, { key: 'mutator' })]));
+    const keptApp = (client: Client, first: number) =>
+      strict(app(client, [h(Kept, { key: 'kept', first }), h(Mutator, { key: 'mutator' })]));
 
     // A page function that returns an object holding the list: an insert, a remove from
     // the feed and an optimistic value show in it as in the list itself.
@@ -50,7 +57,10 @@ export function feedPages(suite: OptimisticSuite): void {
         { ...feedQuery, keys: { Todo: ['id'] } },
         (after = null) => [{ first: 2, after }, after],
         (data) => ({ list: (data as { todoPages: Connection }).todoPages }),
-        (page) => ((page as { list: Connection }).list.pageInfo.hasNextPage ? (page as { list: Connection }).list.pageInfo.endCursor : null),
+        (page) =>
+          (page as { list: Connection }).list.pageInfo.hasNextPage
+            ? (page as { list: Connection }).list.pageInfo.endCursor
+            : null,
       );
       wrapped = feed;
       return h('p', null, show(feed.pages.flatMap((page) => page.list.edges.map((edge) => edge.node))));
@@ -61,15 +71,51 @@ export function feedPages(suite: OptimisticSuite): void {
         const answers = gate();
         server.hold = ({ operation }) => (operation.endsWith('Mutation') ? answers.promise : undefined);
         const client = server.client(exchange());
-        const setDone: OperationArtifact = { ...setDoneMutation, entities: { Todo: { keys: ['id'], fields: ['done'] } } };
+        const setDone: OperationArtifact = {
+          ...setDoneMutation,
+          entities: { Todo: { keys: ['id'], fields: ['done'] } },
+        };
         const id = temporaryId();
         const calls: Promise<unknown>[] = [];
         try {
           view.render(strict(app(client, [h(Wrapped, { key: 'wrapped' }), h(Mutator, { key: 'mutator' })])));
           await until(() => expect(text()).toBe('t1:o t2:o'));
-          calls.push(seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { feed: wrapped, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id, done: false } }, refetch: false }));
-          calls.push(seen.mutate(deleteTodo, 'deleteTodo', { id: 't2' }, { remove: { from: { feed: wrapped, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id: 't2' } }, refetch: false }));
-          calls.push(seen.mutate(setDone, 'setDone', { id: 't1', done: true }, { optimistic: { id: 't1', done: true }, refetch: false }));
+          calls.push(
+            seen.mutate(
+              addTodo,
+              'addTodo',
+              { text: 'new' },
+              {
+                insert: {
+                  into: { feed: wrapped, type: 'Todo', edge: 'TodoEdge' },
+                  value: { __typename: 'Todo', id, done: false },
+                },
+                refetch: false,
+              },
+            ),
+          );
+          calls.push(
+            seen.mutate(
+              deleteTodo,
+              'deleteTodo',
+              { id: 't2' },
+              {
+                remove: {
+                  from: { feed: wrapped, type: 'Todo', edge: 'TodoEdge' },
+                  value: { __typename: 'Todo', id: 't2' },
+                },
+                refetch: false,
+              },
+            ),
+          );
+          calls.push(
+            seen.mutate(
+              setDone,
+              'setDone',
+              { id: 't1', done: true },
+              { optimistic: { id: 't1', done: true }, refetch: false },
+            ),
+          );
           await until(() => expect(text()).toBe(`${id}:o t1:x`));
           answers.release();
           await Promise.all(calls);
@@ -87,15 +133,30 @@ export function feedPages(suite: OptimisticSuite): void {
           const server = createServer();
           const answer = gate();
           const next = gate();
-          server.hold = ({ operation, variables }) => (operation === 'AddTodoMutation' ? answer.promise : variables.first === 2 ? next.promise : undefined);
+          server.hold = ({ operation, variables }) =>
+            operation === 'AddTodoMutation' ? answer.promise : variables.first === 2 ? next.promise : undefined;
           server.fail = ({ operation }) => outcome === 'fails' && operation === 'AddTodoMutation';
           const client = server.client(exchange());
           const id = temporaryId();
           try {
             view.render(keptApp(client, 1));
             await until(() => expect(text()).toBe('t1'));
-            const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { feed: kept, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id, done: false } } })
-              .then(() => 'resolved', () => 'rejected');
+            const added = seen
+              .mutate(
+                addTodo,
+                'addTodo',
+                { text: 'new' },
+                {
+                  insert: {
+                    into: { feed: kept, type: 'Todo', edge: 'TodoEdge' },
+                    value: { __typename: 'Todo', id, done: false },
+                  },
+                },
+              )
+              .then(
+                () => 'resolved',
+                () => 'rejected',
+              );
             await until(() => expect(text()).toBe(`${id},t1`));
             view.render(keptApp(client, 2));
             await until(() => expect(text()).toBe(`${id},t1 (stale)`));
@@ -119,13 +180,19 @@ export function feedPages(suite: OptimisticSuite): void {
         const server = createServer();
         const answer = gate();
         const next = gate();
-        server.hold = ({ operation, variables }) => (operation === 'DeleteTodoMutation' ? answer.promise : variables.first === 3 ? next.promise : undefined);
+        server.hold = ({ operation, variables }) =>
+          operation === 'DeleteTodoMutation' ? answer.promise : variables.first === 3 ? next.promise : undefined;
         server.fail = ({ operation }) => operation === 'DeleteTodoMutation';
         const client = server.client(exchange());
         try {
           view.render(keptApp(client, 2));
           await until(() => expect(text()).toBe('t1,t2'));
-          const removed = seen.mutate(deleteTodo, 'deleteTodo', { id: 't1' }, { remove: { __typename: 'Todo', id: 't1' } }).then(() => 'resolved', () => 'rejected');
+          const removed = seen
+            .mutate(deleteTodo, 'deleteTodo', { id: 't1' }, { remove: { __typename: 'Todo', id: 't1' } })
+            .then(
+              () => 'resolved',
+              () => 'rejected',
+            );
           await until(() => expect(text()).toBe('t2'));
           view.render(keptApp(client, 3));
           await until(() => expect(text()).toBe('t2 (stale)'));

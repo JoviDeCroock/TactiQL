@@ -80,7 +80,11 @@ export interface Connection {
 
 export function createServer() {
   const server = {
-    todos: Array.from({ length: 5 }, (_, index): Todo => ({ id: `t${index + 1}`, text: `todo ${index + 1}`, done: false })),
+    todos: Array.from({ length: 5 }, (_, index): Todo => ({
+      id: `t${index + 1}`,
+      text: `todo ${index + 1}`,
+      done: false,
+    })),
     requests: [] as Request[],
     /** What \`mentions\` lists: Users and Teams. */
     mentions: [] as Record<string, unknown>[],
@@ -103,24 +107,42 @@ export function createServer() {
     /** The request policy of the clients it makes. */
     requestPolicy: 'cache-first' as RequestPolicy,
     client(exchange = cacheExchange, ...more: Exchange[]): Client {
-      return new Client({ url: 'http://localhost/graphql', exchanges: [exchange, ...more, fetchExchange], requestPolicy: server.requestPolicy, fetch, preferGetMethod: false });
+      return new Client({
+        url: 'http://localhost/graphql',
+        exchanges: [exchange, ...more, fetchExchange],
+        requestPolicy: server.requestPolicy,
+        fetch,
+        preferGetMethod: false,
+      });
     },
   };
   const find = (id: string) => server.todos.find((todo) => todo.id === id) ?? null;
   // `note(locale)`: a field with arguments, derived from the todo.
-  const note = (todo: Todo) => ({ ...todo, links: todo.links ?? [], note: ({ locale }: { locale: string }) => `${locale}:${todo.done}` });
+  const note = (todo: Todo) => ({
+    ...todo,
+    links: todo.links ?? [],
+    note: ({ locale }: { locale: string }) => `${locale}:${todo.done}`,
+  });
   const rootValue = {
     todos: ({ limit }: { limit?: number | null }) => server.todos.slice(0, limit ?? undefined).map(note),
     todo: ({ id }: { id: string }) => find(id),
     mentions: ({ first }: { first?: number | null }) => server.mentions.slice(0, first ?? undefined),
     // A list whose items may be null: a null after the first todo.
-    maybeTodos: ({ limit }: { limit?: number | null }) => server.todos.slice(0, limit ?? undefined).flatMap((todo, index) => (index === 0 ? [note(todo), null] : [note(todo)])),
+    maybeTodos: ({ limit }: { limit?: number | null }) =>
+      server.todos
+        .slice(0, limit ?? undefined)
+        .flatMap((todo, index) => (index === 0 ? [note(todo), null] : [note(todo)])),
     todoPages: ({ first, after }: { first: number; after?: string | null }) => {
       const start = after ? server.todos.findIndex((todo) => todo.id === after) + 1 : 0;
       const slice = server.todos.slice(start, start + first);
       return {
         edges: slice.map((node) => ({ cursor: node.id, node })),
-        pageInfo: { hasNextPage: start + first < server.todos.length, endCursor: slice.at(-1)?.id ?? null, hasPreviousPage: start > 0, startCursor: slice[0]?.id ?? null },
+        pageInfo: {
+          hasNextPage: start + first < server.todos.length,
+          endCursor: slice.at(-1)?.id ?? null,
+          hasPreviousPage: start > 0,
+          startCursor: slice[0]?.id ?? null,
+        },
       };
     },
     // The mirrored list (see mirror.ts): the todos reversed, read from its end. A `{ previous }`
@@ -133,7 +155,12 @@ export function createServer() {
       const slice = list.slice(start, end);
       return {
         edges: slice.map((node) => ({ cursor: node.id, node })),
-        pageInfo: { hasNextPage: false, endCursor: slice.at(-1)?.id ?? null, hasPreviousPage: start > 0, startCursor: slice[0]?.id ?? null },
+        pageInfo: {
+          hasNextPage: false,
+          endCursor: slice.at(-1)?.id ?? null,
+          hasPreviousPage: start > 0,
+          startCursor: slice[0]?.id ?? null,
+        },
       };
     },
     rename: ({ id, text }: { id: string; text: string }) => {
@@ -188,7 +215,11 @@ export function createServer() {
       return found ?? null;
     },
     // A comment on a todo, by a user the server names: no todo changes.
-    comment: ({ body, author }: { todo: string; body: string; author: string }) => ({ id: `c${++server.serial}`, body, author: { id: author, name: `user ${author}` } }),
+    comment: ({ body, author }: { todo: string; body: string; author: string }) => ({
+      id: `c${++server.serial}`,
+      body,
+      author: { id: author, name: `user ${author}` },
+    }),
     // A create the server refuses with errors in its payload: an empty text makes no todo.
     createTodo: ({ text }: { text: string }) => {
       if (!text.trim()) return { todo: null, errors: ['text is empty'] };
@@ -219,7 +250,11 @@ export function createServer() {
     },
   };
   const fetch = async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
-    const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
+    const body = JSON.parse(String(init?.body)) as {
+      query: string;
+      operationName: string;
+      variables?: Record<string, unknown>;
+    };
     const request: Request = { operation: body.operationName, variables: body.variables ?? {}, after: server.answered };
     const number = server.requests.push(request);
     const mutation = body.query.trimStart().startsWith('mutation');
@@ -231,8 +266,12 @@ export function createServer() {
     const result = server.empty(request)
       ? { data: null }
       : failed
-      ? { errors: [{ message: 'The server is down' }] }
-      : JSON.parse(JSON.stringify(await execute({ schema, document: parse(body.query), rootValue, variableValues: request.variables })));
+        ? { errors: [{ message: 'The server is down' }] }
+        : JSON.parse(
+            JSON.stringify(
+              await execute({ schema, document: parse(body.query), rootValue, variableValues: request.variables }),
+            ),
+          );
     await new Promise((resolve) => setTimeout(resolve, server.delay(request, number)));
     await hold;
     if (mutation) server.answered++;
@@ -241,13 +280,22 @@ export function createServer() {
   return server;
 }
 
-export const query = (name: string, document: string): OperationArtifact => ({ kind: 'query', name, id: name, document, typenames: ['Todo'] });
+export const query = (name: string, document: string): OperationArtifact => ({
+  kind: 'query',
+  name,
+  id: name,
+  document,
+  typenames: ['Todo'],
+});
 
 /**
  * `startQuery().todos({ limit })`, reading `id` and `done`. Each test passes its own
  * limit: @urql/preact keeps suspended queries by request key across clients.
  */
-export const todosQuery = query('TodosQuery', 'query TodosQuery($limit: Int) { todos(limit: $limit) { __typename id done } }');
+export const todosQuery = query(
+  'TodosQuery',
+  'query TodosQuery($limit: Int) { todos(limit: $limit) { __typename id done } }',
+);
 /** `startQuery().todo({ id })`. */
 export const todoQuery = query('TodoQuery', 'query TodoQuery($id: ID!) { todo(id: $id) { __typename id done } }');
 export const feedQuery = query(
@@ -266,17 +314,26 @@ export const mutation = (name: string, document: string, optimistic = true): Ope
 });
 
 /** What the compiler makes of `mutation.toggleTodo({ id }, { optimistic: { id, done } })`. */
-export const toggleMutation = mutation('ToggleMutation', 'mutation ToggleMutation($id: ID!) { toggleTodo(id: $id) { __typename id done } }');
+export const toggleMutation = mutation(
+  'ToggleMutation',
+  'mutation ToggleMutation($id: ID!) { toggleTodo(id: $id) { __typename id done } }',
+);
 export const setDoneMutation = mutation(
   'SetDoneMutation',
   'mutation SetDoneMutation($id: ID!, $done: Boolean!) { setDone(id: $id, done: $done) { __typename id done } }',
 );
 
-export type Mutate = (artifact: OperationArtifact, field: string, variables: object, options?: object) => Promise<unknown>;
+export type Mutate = (
+  artifact: OperationArtifact,
+  field: string,
+  variables: object,
+  options?: object,
+) => Promise<unknown>;
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export const show = (todos: readonly { id: string; done: boolean }[]) => todos.map((todo) => `${todo.id}:${todo.done ? 'x' : 'o'}`).join(' ');
+export const show = (todos: readonly { id: string; done: boolean }[]) =>
+  todos.map((todo) => `${todo.id}:${todo.done ? 'x' : 'o'}`).join(' ');
 
 /** A promise the test resolves: holds a server answer until `release()`. */
 export function gate() {

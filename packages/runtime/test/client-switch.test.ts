@@ -15,7 +15,11 @@ import { createServer, until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
-  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
 }
 const react = await import('react');
 const reactDOM = await import('react-dom/client');
@@ -45,7 +49,12 @@ const feedQuery: OperationArtifact = {
   typenames: ['Todo'],
 };
 
-const tick: OperationArtifact = { kind: 'subscription', name: 'SwitchTickSubscription', id: 'switch-tick', document: 'subscription SwitchTickSubscription { tick }' };
+const tick: OperationArtifact = {
+  kind: 'subscription',
+  name: 'SwitchTickSubscription',
+  id: 'switch-tick',
+  document: 'subscription SwitchTickSubscription { tick }',
+};
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const clear: (() => void)[] = [];
@@ -72,13 +81,27 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       container.remove();
     });
     const render = (client: Client, component: any, props: Record<string, unknown> = {}) =>
-      commit(jsx(bindings.Provider, { value: client },
-        jsx(bindings.QueryBoundary, { pending: jsx('p', null, 'Loading'), fallback: (error: Error) => jsx('p', null, `Error: ${error.message}`) },
-          jsx(Suspense, { fallback: jsx('p', null, 'Loading') }, jsx(component, props)))));
+      commit(
+        jsx(
+          bindings.Provider,
+          { value: client },
+          jsx(
+            bindings.QueryBoundary,
+            {
+              pending: jsx('p', null, 'Loading'),
+              fallback: (error: Error) => jsx('p', null, `Error: ${error.message}`),
+            },
+            jsx(Suspense, { fallback: jsx('p', null, 'Loading') }, jsx(component, props)),
+          ),
+        ),
+      );
     return { bindings, render, text: () => container.textContent };
   }
 
-  describe.each([['document cache', (): true => true], ['Graphcache', () => graphcache()]] as const)('%s', (_cache, cache) => {
+  describe.each([
+    ['document cache', (): true => true],
+    ['Graphcache', () => graphcache()],
+  ] as const)('%s', (_cache, cache) => {
     /** Two servers: `b`'s todos read `t1 (b)`, so what is on screen tells which client it came from. */
     function servers() {
       const a = createServer(3);
@@ -89,46 +112,58 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
 
     const rows = (list: Row[]) => list.map((row) => row.text).join(',');
 
-    it.each([['a plain query', false], ['a definition', true]] as const)('%s shows the new client\'s first-load failure, not the old client\'s data', async (_name, viaDefinition) => {
-      const { bindings, render, text } = await mount();
-      const { a, b, clientA, clientB } = servers();
-      b.failIf = () => true;
-      const limit = ++id;
-      function List() {
-        const list = viaDefinition
-          ? (bindings.startQuery(definition, limit) as Row[])
-          : (bindings.startQuery(todos, { limit }) as { todos: Row[] }).todos;
-        return jsx('p', null, rows(list));
-      }
-      render(clientA, List);
-      await until(() => expect(text()).toBe('t1,t2,t3'));
-      render(clientB, List);
-      await until(() => expect(text()).toMatch(/^Error: \w+ failed: The server is down$/));
-      expect(a.requests).toHaveLength(1);
-    });
+    it.each([
+      ['a plain query', false],
+      ['a definition', true],
+    ] as const)(
+      "%s shows the new client's first-load failure, not the old client's data",
+      async (_name, viaDefinition) => {
+        const { bindings, render, text } = await mount();
+        const { a, b, clientA, clientB } = servers();
+        b.failIf = () => true;
+        const limit = ++id;
+        function List() {
+          const list = viaDefinition
+            ? (bindings.startQuery(definition, limit) as Row[])
+            : (bindings.startQuery(todos, { limit }) as { todos: Row[] }).todos;
+          return jsx('p', null, rows(list));
+        }
+        render(clientA, List);
+        await until(() => expect(text()).toBe('t1,t2,t3'));
+        render(clientB, List);
+        await until(() => expect(text()).toMatch(/^Error: \w+ failed: The server is down$/));
+        expect(a.requests).toHaveLength(1);
+      },
+    );
 
-    it.each([['a plain query', false], ['a definition', true]] as const)('%s waits for the new client\'s data instead of showing the old client\'s', async (_name, viaDefinition) => {
-      const { bindings, render, text } = await mount();
-      const { a, b, clientA, clientB } = servers();
-      b.delay = () => 60;
-      const limit = ++id;
-      const seen: string[] = [];
-      function List() {
-        const list = viaDefinition
-          ? (bindings.startQuery(definition, limit) as Row[])
-          : (bindings.startQuery(todos, { limit }) as { todos: Row[] }).todos;
-        seen.push(rows(list));
-        return jsx('p', null, rows(list));
-      }
-      render(clientA, List);
-      await until(() => expect(text()).toBe('t1,t2,t3'));
-      seen.length = 0;
-      render(clientB, List);
-      await until(() => expect(text()).toBe('t1 (b),t2 (b),t3 (b)'));
-      expect(seen.filter((shown) => !shown.includes('(b)'))).toEqual([]);
-      expect(a.requests).toHaveLength(1);
-      expect(b.requests).toHaveLength(1);
-    });
+    it.each([
+      ['a plain query', false],
+      ['a definition', true],
+    ] as const)(
+      "%s waits for the new client's data instead of showing the old client's",
+      async (_name, viaDefinition) => {
+        const { bindings, render, text } = await mount();
+        const { a, b, clientA, clientB } = servers();
+        b.delay = () => 60;
+        const limit = ++id;
+        const seen: string[] = [];
+        function List() {
+          const list = viaDefinition
+            ? (bindings.startQuery(definition, limit) as Row[])
+            : (bindings.startQuery(todos, { limit }) as { todos: Row[] }).todos;
+          seen.push(rows(list));
+          return jsx('p', null, rows(list));
+        }
+        render(clientA, List);
+        await until(() => expect(text()).toBe('t1,t2,t3'));
+        seen.length = 0;
+        render(clientB, List);
+        await until(() => expect(text()).toBe('t1 (b),t2 (b),t3 (b)'));
+        expect(seen.filter((shown) => !shown.includes('(b)'))).toEqual([]);
+        expect(a.requests).toHaveLength(1);
+        expect(b.requests).toHaveLength(1);
+      },
+    );
 
     it('keepPrevious keeps nothing of the old client', async () => {
       const { bindings, render, text } = await mount();
@@ -208,54 +243,65 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       [true, false],
       [false, true],
       [true, true],
-    ])('a feed with two pages loaded starts over on the new client (keepPrevious: %s, the new client fails: %s)', async (keepPrevious, fails) => {
-      const { bindings, render, text } = await mount();
-      const { a, b, clientA, clientB } = servers();
-      b.failIf = () => fails;
-      b.delay = () => 40;
-      let feed: Pages<unknown> | undefined;
-      const seen: string[] = [];
-      function List() {
-        feed = bindings.startPages(feedQuery, (offset = 0) => [{ offset }, offset],
-          (query: unknown) => (query as { todoList: Row[] }).todoList,
-          (_page: unknown, offset: unknown) => ((offset as number) < 2 ? (offset as number) + 1 : null), { keepPrevious });
-        const shown = rows((feed.pages as Row[][]).flat());
-        seen.push(shown);
-        return jsx('p', null, shown);
-      }
-      render(clientA, List);
-      await until(() => expect(text()).toBe('t1'));
-      await feed!.loadMore();
-      await until(() => expect(text()).toBe('t1,t2'));
-      const sentToA = a.requests.length;
-      seen.length = 0;
-      render(clientB, List);
-      if (fails) {
-        await until(() => expect(text()).toMatch(/^Error: \w+ failed: The server is down$/));
-      } else {
-        await until(() => expect(text()).toBe('t1 (b)'));
+    ])(
+      'a feed with two pages loaded starts over on the new client (keepPrevious: %s, the new client fails: %s)',
+      async (keepPrevious, fails) => {
+        const { bindings, render, text } = await mount();
+        const { a, b, clientA, clientB } = servers();
+        b.failIf = () => fails;
+        b.delay = () => 40;
+        let feed: Pages<unknown> | undefined;
+        const seen: string[] = [];
+        function List() {
+          feed = bindings.startPages(
+            feedQuery,
+            (offset = 0) => [{ offset }, offset],
+            (query: unknown) => (query as { todoList: Row[] }).todoList,
+            (_page: unknown, offset: unknown) => ((offset as number) < 2 ? (offset as number) + 1 : null),
+            { keepPrevious },
+          );
+          const shown = rows((feed.pages as Row[][]).flat());
+          seen.push(shown);
+          return jsx('p', null, shown);
+        }
+        render(clientA, List);
+        await until(() => expect(text()).toBe('t1'));
         await feed!.loadMore();
-        await until(() => expect(text()).toBe('t1 (b),t2 (b)'));
-      }
-      expect(seen.filter((shown) => !shown.includes('(b)'))).toEqual([]);
-      expect(a.requests).toHaveLength(sentToA);
-    });
+        await until(() => expect(text()).toBe('t1,t2'));
+        const sentToA = a.requests.length;
+        seen.length = 0;
+        render(clientB, List);
+        if (fails) {
+          await until(() => expect(text()).toMatch(/^Error: \w+ failed: The server is down$/));
+        } else {
+          await until(() => expect(text()).toBe('t1 (b)'));
+          await feed!.loadMore();
+          await until(() => expect(text()).toBe('t1 (b),t2 (b)'));
+        }
+        expect(seen.filter((shown) => !shown.includes('(b)'))).toEqual([]);
+        expect(a.requests).toHaveLength(sentToA);
+      },
+    );
 
-    it('a subscription drops the old client\'s events and stream', async () => {
+    it("a subscription drops the old client's events and stream", async () => {
       const { bindings, render, text } = await mount();
       const streams = new Map<string, { next(result: ExecutionResult): void; closed: boolean }>();
-      const subscribing = (name: string) => new Client({
-        url: `http://localhost/${name}`,
-        exchanges: [cache() === true ? cacheExchange : graphcache(), subscriptionExchange({
-          forwardSubscription: () => ({
-            subscribe(sink) {
-              const stream = { next: (result: ExecutionResult) => sink.next(result), closed: false };
-              streams.set(name, stream);
-              return { unsubscribe: () => void (stream.closed = true) };
-            },
-          }),
-        })],
-      });
+      const subscribing = (name: string) =>
+        new Client({
+          url: `http://localhost/${name}`,
+          exchanges: [
+            cache() === true ? cacheExchange : graphcache(),
+            subscriptionExchange({
+              forwardSubscription: () => ({
+                subscribe(sink) {
+                  const stream = { next: (result: ExecutionResult) => sink.next(result), closed: false };
+                  streams.set(name, stream);
+                  return { unsubscribe: () => void (stream.closed = true) };
+                },
+              }),
+            }),
+          ],
+        });
       const clientA = subscribing('a');
       const clientB = subscribing('b');
       function Ticks() {

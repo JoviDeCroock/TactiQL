@@ -9,14 +9,26 @@ const args = process.argv.slice(2);
 const list = args.includes('--list');
 const base = args.find((arg) => !arg.startsWith('--')) ?? 'origin/main';
 /** `--changed=a,b`: these files in place of git's (what the script's own test gives it). */
-const given = args.find((arg) => arg.startsWith('--changed='))?.slice('--changed='.length).split(',').filter(Boolean);
+const given = args
+  .find((arg) => arg.startsWith('--changed='))
+  ?.slice('--changed='.length)
+  .split(',')
+  .filter(Boolean);
 
 /** Always run: the CLI's commands and the config, which any compiler change can move. */
-const CONTRACT = [...['agents', 'cli', 'project-setup', 'transform'].map((name) => `packages/cli/test/${name}.test.ts`), 'packages/compiler/test/config.test.ts'];
+const CONTRACT = [
+  ...['agents', 'cli', 'project-setup', 'transform'].map((name) => `packages/cli/test/${name}.test.ts`),
+  'packages/compiler/test/config.test.ts',
+];
 
 const git = (...rest) => execFileSync('git', rest, { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
 // A deleted file counts too: the tests that read a fixture's module that is gone.
-const changed = given ?? [...new Set([...git('diff', '--name-only', '--no-renames', base), ...git('ls-files', '--others', '--exclude-standard')])];
+const changed = given ?? [
+  ...new Set([
+    ...git('diff', '--name-only', '--no-renames', base),
+    ...git('ls-files', '--others', '--exclude-standard'),
+  ]),
+];
 const exists = (file) => existsSync(join(root, file));
 
 /**
@@ -26,7 +38,12 @@ const exists = (file) => existsSync(join(root, file));
  */
 const isOwnConfig = (file) => /^(packages|examples)\/[^/]+\/vitest[^/]*\.ts$/.test(file);
 /** How tests run: the root vitest configs and vitest.shared.ts, a package's manifest or tsconfig (`pnpm test` type-checks first), the lockfile, the workspace. */
-const isSetup = (file) => !/\/test\//.test(file) && !isOwnConfig(file) && /(^|\/)vitest[^/]*\.ts$|^(packages\/[^/]+\/)?package\.json$|^pnpm-(lock|workspace)\.yaml$|^(packages\/[^/]+\/)?tsconfig[^/]*\.json$/.test(file);
+const isSetup = (file) =>
+  !/\/test\//.test(file) &&
+  !isOwnConfig(file) &&
+  /(^|\/)vitest[^/]*\.ts$|^(packages\/[^/]+\/)?package\.json$|^pnpm-(lock|workspace)\.yaml$|^(packages\/[^/]+\/)?tsconfig[^/]*\.json$/.test(
+    file,
+  );
 const isTest = (file) => /^(packages|examples)\/[^/]+\/test\/.*\.test\.ts$/.test(file);
 const testFiles = () => {
   const out = [];
@@ -37,7 +54,8 @@ const testFiles = () => {
       const walk = (at) => {
         for (const entry of readdirSync(at, { withFileTypes: true })) {
           if (entry.isDirectory()) {
-            if (entry.name !== 'fixtures' && entry.name !== 'node_modules' && entry.name !== '.scratch') walk(join(at, entry.name));
+            if (entry.name !== 'fixtures' && entry.name !== 'node_modules' && entry.name !== '.scratch')
+              walk(join(at, entry.name));
           } else if (entry.name.endsWith('.test.ts')) out.push(relative(root, join(at, entry.name)));
         }
       };
@@ -58,8 +76,15 @@ function ownConfigTests(file) {
   const text = exists(file) ? readFileSync(join(root, file), 'utf8') : '';
   const listed = /\binclude:\s*\[([^\]]*)\]/.exec(text)?.[1];
   const patterns = listed ? [...listed.matchAll(/['"]([^'"]+)['"]/g)].map(([, pattern]) => pattern) : ['**/*.test.ts'];
-  const starts = patterns.map((pattern) => pattern.split('/').filter((part, index, parts) => !/[*?{[]/.test(part) && index < parts.length - 1).join('/'));
-  const tests = testFiles().filter((test) => starts.some((start) => test.startsWith(`${start ? `${dir}/${start}` : dir}/`)));
+  const starts = patterns.map((pattern) =>
+    pattern
+      .split('/')
+      .filter((part, index, parts) => !/[*?{[]/.test(part) && index < parts.length - 1)
+      .join('/'),
+  );
+  const tests = testFiles().filter((test) =>
+    starts.some((start) => test.startsWith(`${start ? `${dir}/${start}` : dir}/`)),
+  );
   return { patterns, tests };
 }
 
@@ -85,7 +110,9 @@ function textOf(test) {
     parts.push(text);
     for (const [, specifier] of text.matchAll(/(?:from|import\()\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
       const base = relative(root, join(root, dirname(file), specifier));
-      const found = [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts')].find((path) => existsSync(join(root, path)) && isModule(path));
+      const found = [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts')].find(
+        (path) => existsSync(join(root, path)) && isModule(path),
+      );
       // A helper of the tests, not a module of the packages (vitest related follows those) or of a fixture.
       if (found && /^(packages|examples)\/[^/]+\/test\//.test(found) && !found.includes('/fixtures/')) visit(found);
     }
@@ -98,23 +125,47 @@ function textOf(test) {
 
 // Match paths the import graph misses, including names passed to a fixture helper.
 function readersOf(file) {
-  const named = (names, among = all) => among.filter((test) => names.some((name) => (typeof name === 'string' ? textOf(test).includes(name) : name(textOf(test)))));
+  const named = (names, among = all) =>
+    among.filter((test) =>
+      names.some((name) => (typeof name === 'string' ? textOf(test).includes(name) : name(textOf(test)))),
+    );
   const fixture = /^(packages|examples)\/([^/]+)\/test\/fixtures\/([^/]+)/.exec(file);
   if (fixture) {
     const name = fixture[3];
-    return named([`fixtures', '${name}'`, `fixtures/${name}`, (text) => text.includes(`'${name}'`) && text.includes("'fixtures'")]);
+    return named([
+      `fixtures', '${name}'`,
+      `fixtures/${name}`,
+      (text) => text.includes(`'${name}'`) && text.includes("'fixtures'"),
+    ]);
   }
   const example = /^examples\/([^/]+)\//.exec(file);
-  if (example) return [...new Set([...all.filter((test) => test.startsWith(`examples/${example[1]}/test/`)), ...named([`examples', '${example[1]}'`, `examples/${example[1]}`, 'readdirSync(examples'])])];
+  if (example)
+    return [
+      ...new Set([
+        ...all.filter((test) => test.startsWith(`examples/${example[1]}/test/`)),
+        ...named([`examples', '${example[1]}'`, `examples/${example[1]}`, 'readdirSync(examples']),
+      ]),
+    ];
   const inTest = /^(packages\/([^/]+)\/test)\/(.+)$/.exec(file);
   if (inTest) {
     const [, dir, pkg, rest] = inTest;
-    if (!rest.includes('/')) return isModule(file) ? undefined : named([rest], all.filter((test) => test.startsWith(`${dir}/`)));
+    if (!rest.includes('/'))
+      return isModule(file)
+        ? undefined
+        : named(
+            [rest],
+            all.filter((test) => test.startsWith(`${dir}/`)),
+          );
     const seg = rest.slice(0, rest.indexOf('/'));
     const own = all.filter((test) => test.startsWith(`${dir}/`));
     const snapshot = seg === '__snapshots__' && /^__snapshots__\/([^/]+)\.snap$/.exec(rest);
     if (snapshot) return own.filter((test) => test === `${dir}/${snapshot[1]}`);
-    return [...new Set([...named([`'${seg}'`, `${seg}/`], own), ...named([`'${pkg}', 'test', '${seg}'`, `${pkg}/test/${seg}`])])];
+    return [
+      ...new Set([
+        ...named([`'${seg}'`, `${seg}/`], own),
+        ...named([`'${pkg}', 'test', '${seg}'`, `${pkg}/test/${seg}`]),
+      ]),
+    ];
   }
   if (isModule(file) || isSetup(file)) return undefined;
   if (file === 'README.md') return named(["'README.md'"]);
@@ -138,8 +189,14 @@ function pathReadersOf(file) {
   const source = /^packages\/([^/]+)\/src\/(.+)$/.exec(file);
   if (!source || !isModule(file)) return [];
   const [, pkg, rest] = source;
-  return all.filter((test) => test.startsWith(`packages/${pkg}/test/`) && /join\([^)]*'\.\.', 'src'\)/.test(textOf(test)) &&
-    (textOf(test).includes(`'${rest}'`) || (rest.includes('/') && textOf(test).includes(`chainOf('${rest.split('/')[0]}/`)) || textOf(test).includes('readdirSync(src, { recursive: true }')));
+  return all.filter(
+    (test) =>
+      test.startsWith(`packages/${pkg}/test/`) &&
+      /join\([^)]*'\.\.', 'src'\)/.test(textOf(test)) &&
+      (textOf(test).includes(`'${rest}'`) ||
+        (rest.includes('/') && textOf(test).includes(`chainOf('${rest.split('/')[0]}/`)) ||
+        textOf(test).includes('readdirSync(src, { recursive: true }')),
+  );
 }
 
 /**
@@ -160,7 +217,8 @@ function buildOf(pkg) {
     for (const specifier of headImports(readFileSync(join(root, file), 'utf8'))) {
       const workspace = /^@tactiql\/([^/]+)(\/.+)?$/.exec(specifier);
       if (workspace) {
-        if (exists(`packages/${workspace[1]}/package.json`)) for (const entry of entriesOf(workspace[1], workspace[2] ? `.${workspace[2]}` : '.')) visit(entry);
+        if (exists(`packages/${workspace[1]}/package.json`))
+          for (const entry of entriesOf(workspace[1], workspace[2] ? `.${workspace[2]}` : '.')) visit(entry);
       } else if (specifier.startsWith('.')) visit(sourceAt(relative(root, join(root, dirname(file), specifier))));
     }
   };
@@ -172,15 +230,20 @@ function buildOf(pkg) {
 function entriesOf(pkg, only) {
   const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
   const targets = [];
-  const collect = (value) => (typeof value === 'string' ? targets.push(value) : value && typeof value === 'object' && Object.values(value).forEach(collect));
-  for (const [path, value] of Object.entries(manifest.exports ?? {})) if (only === undefined || path === only) collect(value);
+  const collect = (value) =>
+    typeof value === 'string'
+      ? targets.push(value)
+      : value && typeof value === 'object' && Object.values(value).forEach(collect);
+  for (const [path, value] of Object.entries(manifest.exports ?? {}))
+    if (only === undefined || path === only) collect(value);
   if (only === undefined) collect(manifest.bin);
   const entries = new Set();
   for (const target of targets) {
     const file = `packages/${pkg}/${target.replace(/^\.\//, '')}`;
     if (file.startsWith(`packages/${pkg}/bin/`)) {
       entries.add(file);
-      for (const specifier of headImports(readFileSync(join(root, file), 'utf8'))) if (specifier.startsWith('.')) entries.add(sourceAt(relative(root, join(root, dirname(file), specifier))));
+      for (const specifier of headImports(readFileSync(join(root, file), 'utf8')))
+        if (specifier.startsWith('.')) entries.add(sourceAt(relative(root, join(root, dirname(file), specifier))));
     } else entries.add(sourceAt(file.replace(`packages/${pkg}/dist/`, `packages/${pkg}/src/`)));
   }
   return [...entries].filter(Boolean);
@@ -189,7 +252,9 @@ function entriesOf(pkg, only) {
 /** The source module a path names: `x.js` of `dist` or `src` as `x.ts`/`x.tsx`, a directory as its index. */
 function sourceAt(path) {
   const bare = path.replace(/\.d\.ts$|\.(js|mjs|ts|tsx)$/, '');
-  return [path, `${bare}.ts`, `${bare}.tsx`, `${bare}.mjs`, `${bare}.js`, join(bare, 'index.ts')].find((candidate) => !candidate.endsWith('.d.ts') && isModule(candidate) && exists(candidate));
+  return [path, `${bare}.ts`, `${bare}.tsx`, `${bare}.mjs`, `${bare}.js`, join(bare, 'index.ts')].find(
+    (candidate) => !candidate.endsWith('.d.ts') && isModule(candidate) && exists(candidate),
+  );
 }
 
 /** The specifiers of the `import` and `export ... from` statements a module starts with (comments between them). */
@@ -203,7 +268,8 @@ function headImports(text) {
     if (!/^(import|export)\b/.test(text.slice(at))) break;
     const end = text.indexOf(';', at);
     const statement = text.slice(at, end < 0 ? undefined : end);
-    const specifier = /\bfrom\s*['"]([^'"]+)['"]\s*$/.exec(statement)?.[1] ?? /^import\s*['"]([^'"]+)['"]/.exec(statement)?.[1];
+    const specifier =
+      /\bfrom\s*['"]([^'"]+)['"]\s*$/.exec(statement)?.[1] ?? /^import\s*['"]([^'"]+)['"]/.exec(statement)?.[1];
     if (!specifier) break;
     out.push(specifier);
     at = end < 0 ? text.length : end + 1;
@@ -225,7 +291,9 @@ function builtFor(test) {
   if (/bin\/tactiql\.js|'bin', 'tactiql\.js'/.test(text)) reach('cli', 'runs bin/tactiql.js');
   const own = /^packages\/([^/]+)\/test\//.exec(test)?.[1];
   if (own && /['"]\.\.\/dist\//.test(text)) reach(own, `imports ../dist`);
-  for (const [, pkg] of text.matchAll(/'\.\.', '([\w-]+)'\)/g)) if (text.includes("'dist'")) reach(pkg, `copies packages/${pkg}/dist, compiles against packages/${pkg}'s built declarations`);
+  for (const [, pkg] of text.matchAll(/'\.\.', '([\w-]+)'\)/g))
+    if (text.includes("'dist'"))
+      reach(pkg, `copies packages/${pkg}/dist, compiles against packages/${pkg}'s built declarations`);
   for (const file of helpers.get(test)) {
     for (const specifier of headImports(readFileSync(join(root, file), 'utf8'))) {
       const pkg = /^@tactiql\/([^/]+)/.exec(specifier)?.[1];
@@ -251,8 +319,12 @@ function builtFor(test) {
   }
   // Fail safe: a package named any other way (in a string, a template, a spawn's argument, a config
   // the test names) is one the test may run as built, by a way the rules above do not follow.
-  const names = [...text.matchAll(/@tactiql\/([\w-]+)|\bpackages\/([\w-]+)|'\.\.', '([\w-]+)'/g)].map((match) => match[1] ?? match[2] ?? match[3]);
-  for (const pkg of names) if (reach(pkg, `names ${pkg} in a way the script does not follow`)) unfollowed.set(test, [...(unfollowed.get(test) ?? []), pkg]);
+  const names = [...text.matchAll(/@tactiql\/([\w-]+)|\bpackages\/([\w-]+)|'\.\.', '([\w-]+)'/g)].map(
+    (match) => match[1] ?? match[2] ?? match[3],
+  );
+  for (const pkg of names)
+    if (reach(pkg, `names ${pkg} in a way the script does not follow`))
+      unfollowed.set(test, [...(unfollowed.get(test) ?? []), pkg]);
   return out;
 }
 
@@ -267,7 +339,8 @@ function projectsOf(pkg) {
     for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
       const path = `${dir}/${entry.name}`;
-      if (readdirSync(join(root, path)).some((file) => /^(vite|vitest|next)\.config\.[cm]?[jt]s$/.test(file))) dirs.push(path);
+      if (readdirSync(join(root, path)).some((file) => /^(vite|vitest|next)\.config\.[cm]?[jt]s$/.test(file)))
+        dirs.push(path);
     }
   };
   look(`packages/${pkg}/test`);
@@ -285,7 +358,8 @@ function loadsOf(project) {
     for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
       const path = `${dir}/${entry.name}`;
       if (entry.isDirectory()) {
-        if (!['node_modules', 'dist', 'test', '.next', 'out'].includes(entry.name) && !entry.name.startsWith('.')) walk(path);
+        if (!['node_modules', 'dist', 'test', '.next', 'out'].includes(entry.name) && !entry.name.startsWith('.'))
+          walk(path);
       } else if (isModule(path)) {
         for (const specifier of headImports(readFileSync(join(root, path), 'utf8'))) {
           const pkg = /^@tactiql\/([^/]+)/.exec(specifier)?.[1];
@@ -318,12 +392,18 @@ function buildRunnersOf(file) {
  * compiler's dependency code (a change to a file of `compiler/` whose lines or functions name it), a
  * plugin's code, or the matrix itself.
  */
-const DEPENDENCY_CODE = /\b(dependsOf|dependencyOf|changes|affected|hostFor|analysisUses|linkUses|newUses|writesMember|filesSpelling|reachedFrom|serverChanges|importClosure|unresolvedImports)\b/;
+const DEPENDENCY_CODE =
+  /\b(dependsOf|dependencyOf|changes|affected|hostFor|analysisUses|linkUses|newUses|writesMember|filesSpelling|reachedFrom|serverChanges|importClosure|unresolvedImports)\b/;
 function matrixReason(file) {
   if (/^packages\/compiler\/src\/build(?:\.ts|\/)/.test(file) || file === 'vitest.matrix.config.ts') return file;
   if (/^packages\/(unplugin|vite-plugin|next)\/src\//.test(file)) return `${file} (a plugin)`;
-  if (/^packages\/compiler\/test\/(editMatrix(?:Test)?\.ts|[^/]+\.matrix\.ts)$/.test(file)) return `${file} (the matrix)`;
-  if (/^packages\/compiler\/src\/compiler\//.test(file) && DEPENDENCY_CODE.test(git('diff', '-U0', base, '--', file).join('\n'))) return `${file} (its dependency code)`;
+  if (/^packages\/compiler\/test\/(editMatrix(?:Test)?\.ts|[^/]+\.matrix\.ts)$/.test(file))
+    return `${file} (the matrix)`;
+  if (
+    /^packages\/compiler\/src\/compiler\//.test(file) &&
+    DEPENDENCY_CODE.test(git('diff', '-U0', base, '--', file).join('\n'))
+  )
+    return `${file} (its dependency code)`;
   return undefined;
 }
 const matrixReasons = changed.map(matrixReason).filter(Boolean);
@@ -337,7 +417,9 @@ const all = testFiles();
 if (args.includes('--audit')) {
   // Every file of the repository a change to which would run no test: read by none, or by a
   // test through a path the rules above cannot see. Each is worth a look.
-  const unread = git('ls-files').filter((file) => !isTest(file) && !file.startsWith('scripts/') && !isSetup(file) && readersOf(file)?.length === 0);
+  const unread = git('ls-files').filter(
+    (file) => !isTest(file) && !file.startsWith('scripts/') && !isSetup(file) && readersOf(file)?.length === 0,
+  );
   for (const file of unread) console.log(file);
   console.log(`${unread.length} file(s) no test reads by a name the rules know.`);
   process.exit(0);
@@ -372,7 +454,8 @@ for (const file of changed) {
   for (const [test, why] of buildRunnersOf(file)) add(test, why);
   const readers = readersOf(file);
   // The README and the guide link to headings and files across the repository.
-  if (file.endsWith('.md') || file.startsWith('skills/')) add('packages/cli/test/guide-links.test.ts', `links to ${file}`);
+  if (file.endsWith('.md') || file.startsWith('skills/'))
+    add('packages/cli/test/guide-links.test.ts', `links to ${file}`);
   // A helper module of the tests is both imported and, through textOf, read.
   if (isModule(file) && exists(file) && (!readers || /\/test\/[^/]+$/.test(file))) sources.push(file);
   if (!readers) continue;
@@ -380,20 +463,31 @@ for (const file of changed) {
   for (const test of readers) add(test, `reads ${file}`);
 }
 
-console.log(`Changed ${given ? '(--changed)' : `since ${base}`}: ${changed.length} file(s), ${sources.length} source module(s).`);
-if (setup.length) console.log(`  ${setup.join(', ')} changed: that concerns every test, run pnpm test:ci (or pnpm test).`);
-if (apart.length) console.log(`  ${apart.join(', ')} changed: its tests are not in pnpm test, run them with that config.`);
+console.log(
+  `Changed ${given ? '(--changed)' : `since ${base}`}: ${changed.length} file(s), ${sources.length} source module(s).`,
+);
+if (setup.length)
+  console.log(`  ${setup.join(', ')} changed: that concerns every test, run pnpm test:ci (or pnpm test).`);
+if (apart.length)
+  console.log(`  ${apart.join(', ')} changed: its tests are not in pnpm test, run them with that config.`);
 for (const [test, why] of reasons) console.log(`  ${test}  (${why})`);
 if (sources.length) console.log(`  and the tests importing: ${sources.join(', ')}`);
 if (unread.length) console.log(`  read by no test: ${unread.join(', ')}`);
 for (const test of all) builtFor(test);
-if (unfollowed.size) console.log(`  ${unfollowed.size} test(s) name a package in a way the script does not follow, and run for any change of its build (--unfollowed lists them).`);
-if (args.includes('--unfollowed')) for (const [test, packages] of unfollowed) console.log(`    ${test}: ${packages.join(', ')}`);
-if (matrixReasons.length) console.log(`  and the edit matrix (pnpm test:matrix:ci, on GitHub; not run here), for: ${matrixReasons.join(', ')}`);
+if (unfollowed.size)
+  console.log(
+    `  ${unfollowed.size} test(s) name a package in a way the script does not follow, and run for any change of its build (--unfollowed lists them).`,
+  );
+if (args.includes('--unfollowed'))
+  for (const [test, packages] of unfollowed) console.log(`    ${test}: ${packages.join(', ')}`);
+if (matrixReasons.length)
+  console.log(`  and the edit matrix (pnpm test:matrix:ci, on GitHub; not run here), for: ${matrixReasons.join(', ')}`);
 // After --list the script ends by itself: process.exit() drops what the reader of a pipe has not taken yet, on Linux the end of a long list.
 if (!list) {
   // TACTIQL_TESTS=changed: a test may run less of itself here than in pnpm test (the library oracle, one backend).
-  const run = (command, rest) => spawnSync(command, rest, { cwd: root, stdio: 'inherit', env: { ...process.env, TACTIQL_TESTS: 'changed' } }).status ?? 1;
+  const run = (command, rest) =>
+    spawnSync(command, rest, { cwd: root, stdio: 'inherit', env: { ...process.env, TACTIQL_TESTS: 'changed' } })
+      .status ?? 1;
   const build = run('pnpm', ['build']);
   if (build !== 0) process.exit(build);
 
@@ -401,5 +495,13 @@ if (!list) {
   const tests = [...reasons.keys()];
   process.env.TACTIQL_EDITED = changed.filter(isTest).join(',');
   const config = args.includes('--all') ? [] : ['--config', 'vitest.changed.config.ts'];
-  process.exit(run('pnpm', ['exec', 'vitest', ...(sources.length ? ['related', '--run', ...sources] : ['run']), ...tests, ...config]));
+  process.exit(
+    run('pnpm', [
+      'exec',
+      'vitest',
+      ...(sources.length ? ['related', '--run', ...sources] : ['run']),
+      ...tests,
+      ...config,
+    ]),
+  );
 }

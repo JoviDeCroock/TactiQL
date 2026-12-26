@@ -34,59 +34,84 @@ function controlled(cache: () => Exchange, honor = true) {
     url: 'http://localhost/graphql',
     exchanges: [cache(), fetchExchange],
     preferGetMethod: false,
-    fetch: (_url, init) => new Promise<Response>((resolve, reject) => {
-      const signal = init?.signal ?? undefined;
-      const mutation = String(init?.body).includes('mutation');
-      if (honor) signal?.addEventListener('abort', () => reject(new DOMException('request aborted', 'AbortError')), { once: true });
-      sent.push({
-        signal,
-        finish: () => resolve(Response.json({
-          data: mutation ? { removeViewer: { __typename: 'User', id: 'u1' } } : { viewer: { __typename: 'User', id: 'u1', name: 'Ada' } },
-        })),
-      });
-    }),
+    fetch: (_url, init) =>
+      new Promise<Response>((resolve, reject) => {
+        const signal = init?.signal ?? undefined;
+        const mutation = String(init?.body).includes('mutation');
+        if (honor)
+          signal?.addEventListener('abort', () => reject(new DOMException('request aborted', 'AbortError')), {
+            once: true,
+          });
+        sent.push({
+          signal,
+          finish: () =>
+            resolve(
+              Response.json({
+                data: mutation
+                  ? { removeViewer: { __typename: 'User', id: 'u1' } }
+                  : { viewer: { __typename: 'User', id: 'u1', name: 'Ada' } },
+              }),
+            ),
+        });
+      }),
   });
   return { client, sent };
 }
 
-const outcomeOf = (promise: Promise<unknown>) => promise.then(
-  (value) => ({ value }),
-  (error: unknown) => ({ error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) }),
-);
+const outcomeOf = (promise: Promise<unknown>) =>
+  promise.then(
+    (value) => ({ value }),
+    (error: unknown) => ({ error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) }),
+  );
 
 const run = {
   fetch: (api: ReturnType<typeof connectCore>, options: object) => api.fetch(definition, options),
-  query: (api: ReturnType<typeof connectCore>, options: object) => api.query(definition.artifact, definition.variables, definition.read, options),
+  query: (api: ReturnType<typeof connectCore>, options: object) =>
+    api.query(definition.artifact, definition.variables, definition.read, options),
   preload: (api: ReturnType<typeof connectCore>, options: object) => api.preload(definition, options),
 };
 
-describe.each([['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const)('%s', (_cache, cache) => {
-  describe.each([['connect', connectCore], ['the signals entry\'s connect', connectSignals]] as const)('%s', (_entry, connect) => {
-    it.each(['fetch', 'query', 'preload'] as const)('api.%s rejects with the signal\'s reason at once and aborts the transport', async (method) => {
-      const { client, sent } = controlled(cache);
-      const api = connect(client);
-      const controller = new AbortController();
-      const outcome = outcomeOf(run[method](api, { signal: controller.signal }));
-      await until(() => expect(sent).toHaveLength(1));
-      controller.abort();
-      expect(await outcome).toEqual({ error: 'AbortError: This operation was aborted' });
-      await until(() => expect(sent[0]!.signal?.aborted).toBe(true));
-    });
+describe.each([
+  ['document cache', () => cacheExchange],
+  ['Graphcache', () => graphcache()],
+] as const)('%s', (_cache, cache) => {
+  describe.each([
+    ['connect', connectCore],
+    ["the signals entry's connect", connectSignals],
+  ] as const)('%s', (_entry, connect) => {
+    it.each(['fetch', 'query', 'preload'] as const)(
+      "api.%s rejects with the signal's reason at once and aborts the transport",
+      async (method) => {
+        const { client, sent } = controlled(cache);
+        const api = connect(client);
+        const controller = new AbortController();
+        const outcome = outcomeOf(run[method](api, { signal: controller.signal }));
+        await until(() => expect(sent).toHaveLength(1));
+        controller.abort();
+        expect(await outcome).toEqual({ error: 'AbortError: This operation was aborted' });
+        await until(() => expect(sent[0]!.signal?.aborted).toBe(true));
+      },
+    );
 
-    it.each(['fetch', 'query', 'preload'] as const)('api.%s with a signal already aborted sends nothing', async (method) => {
-      const { client, sent } = controlled(cache);
-      const reason = new Error('navigated away');
-      const outcome = await outcomeOf(run[method](connect(client), { signal: AbortSignal.abort(reason) }));
-      expect(outcome).toEqual({ error: 'Error: navigated away' });
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(sent).toHaveLength(0);
-    });
+    it.each(['fetch', 'query', 'preload'] as const)(
+      'api.%s with a signal already aborted sends nothing',
+      async (method) => {
+        const { client, sent } = controlled(cache);
+        const reason = new Error('navigated away');
+        const outcome = await outcomeOf(run[method](connect(client), { signal: AbortSignal.abort(reason) }));
+        expect(outcome).toEqual({ error: 'Error: navigated away' });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(sent).toHaveLength(0);
+      },
+    );
   });
 
-  it.each(['fetch', 'query'] as const)('api.%s takes urql\'s context.fetchOptions.signal too', async (method) => {
+  it.each(['fetch', 'query'] as const)("api.%s takes urql's context.fetchOptions.signal too", async (method) => {
     const { client, sent } = controlled(cache);
     const controller = new AbortController();
-    const outcome = outcomeOf(run[method](connectCore(client), { context: { fetchOptions: { signal: controller.signal } } }));
+    const outcome = outcomeOf(
+      run[method](connectCore(client), { context: { fetchOptions: { signal: controller.signal } } }),
+    );
     await until(() => expect(sent).toHaveLength(1));
     controller.abort();
     expect(await outcome).toEqual({ error: 'AbortError: This operation was aborted' });

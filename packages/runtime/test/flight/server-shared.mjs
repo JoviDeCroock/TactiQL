@@ -19,10 +19,20 @@ const adaPart = gate();
 server.hold = (_request, todo) => (todo === 't1' ? adaPart.promise : undefined);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const api = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false, stream: true, shared: true });
+const api = connect({
+  url: 'http://localhost/graphql',
+  fetch: server.fetch,
+  preferGetMethod: false,
+  stream: true,
+  shared: true,
+});
 
 function Comments({ todo }) {
-  return createElement('ul', null, ...todo.comments.map((comment) => createElement('li', { key: comment.id }, comment.body)));
+  return createElement(
+    'ul',
+    null,
+    ...todo.comments.map((comment) => createElement('li', { key: comment.id }, comment.body)),
+  );
 }
 
 async function AdaPage() {
@@ -37,7 +47,16 @@ async function AdaPage() {
     createElement(Later, {
       pending: createElement('p', null, 'Loading comments…'),
       fallback: createElement('p', null, 'Could not load the comments.'),
-      $parts: [{ label: 'TodoPage_Comments', of: data.todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }],
+      $parts: [
+        {
+          label: 'TodoPage_Comments',
+          of: data.todo,
+          has: [
+            ['comments', '*', 'body'],
+            ['comments', '*', 'id'],
+          ],
+        },
+      ],
       children: createElement(Comments, { todo: data.todo }),
     }),
   );
@@ -61,7 +80,10 @@ async function GracePage() {
   );
 }
 
-const manifest = new Proxy({}, { get: (_, id) => ({ id: String(id).split('#')[0], chunks: [], name: String(id).split('#')[1] }) });
+const manifest = new Proxy(
+  {},
+  { get: (_, id) => ({ id: String(id).split('#')[0], chunks: [], name: String(id).split('#')[1] }) },
+);
 let open = 2;
 function render(page, Page) {
   const out = new Writable({

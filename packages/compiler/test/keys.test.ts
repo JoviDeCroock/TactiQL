@@ -22,7 +22,9 @@ const COLD_START = compileLimit(12);
 describe('key fields and typenames', () => {
   let compiler: Compiler;
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', mutationResults: 'shared' }));
+    compiler = await Compiler.create(
+      resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', mutationResults: 'shared' }),
+    );
     // A mutation's transform analyzes the queries of the whole project.
     compiler.transform(file('mutations.tsx'));
   }, COLD_START);
@@ -70,8 +72,14 @@ describe('key fields and typenames', () => {
 
   it('adds id to inline fragments only when the enclosing type does not have it; a fragment that would only repeat its key is left out', () => {
     // describeNode reads node.id of a Comment: the Node's own `id` fetches it, and the artifact still lists Comment (typenames, reads).
-    expect(operations('abstract.ts').find((operation) => operation.name === 'abstract_describeNodeQuery')!.typenames).toEqual(['Comment', 'Todo', 'User']);
-    expect(operations('abstract.ts').map((operation) => operation.document).join('\n')).toMatchInlineSnapshot(`
+    expect(
+      operations('abstract.ts').find((operation) => operation.name === 'abstract_describeNodeQuery')!.typenames,
+    ).toEqual(['Comment', 'Todo', 'User']);
+    expect(
+      operations('abstract.ts')
+        .map((operation) => operation.document)
+        .join('\n'),
+    ).toMatchInlineSnapshot(`
       "query abstract_describeNodeQuery($id: ID!) {
         node_ddac779b: node(id: $id) {
           __typename
@@ -145,7 +153,10 @@ describe('key fields and typenames', () => {
   });
 
   it('declares no variable for a guard of a key field only, which the id it selects anyway leaves unused', () => {
-    const { operations: [, deferred], diagnostics } = compiler.transform(file('conditions.tsx'))!;
+    const {
+      operations: [, deferred],
+      diagnostics,
+    } = compiler.transform(file('conditions.tsx'))!;
     expect(diagnostics).toEqual([]);
     expect(deferred!.variables).toEqual([]);
     expect(deferred!.document).toMatchInlineSnapshot(`
@@ -161,7 +172,11 @@ describe('key fields and typenames', () => {
   });
 
   it('gives mutations an id to update a normalized cache with', () => {
-    expect(operations('mutations.tsx').map((operation) => operation.document).join('\n')).toMatchInlineSnapshot(`
+    expect(
+      operations('mutations.tsx')
+        .map((operation) => operation.document)
+        .join('\n'),
+    ).toMatchInlineSnapshot(`
       "mutation mutations_onSubmit_addTodoMutation($text: String!, $first: Int) {
         addTodo(done: false, text: $text) {
           __typename

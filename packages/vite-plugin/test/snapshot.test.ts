@@ -27,7 +27,13 @@ function project(name: string): string {
   mkdirSync(scratch, { recursive: true });
   cpSync(join(here, 'vitest-fixture'), root, { recursive: true });
   const config = join(root, 'tactiql.config.ts');
-  writeFileSync(config, readFileSync(config, 'utf8').replace("runtime: '@tactiql/runtime',", "runtime: '@tactiql/runtime',\n  snapshot: true,"));
+  writeFileSync(
+    config,
+    readFileSync(config, 'utf8').replace(
+      "runtime: '@tactiql/runtime',",
+      "runtime: '@tactiql/runtime',\n  snapshot: true,",
+    ),
+  );
   return root;
 }
 
@@ -41,7 +47,11 @@ function edit(root: string, file: string, from: string, to: string): void {
 /** Waits for the snapshot file to hold a text (written after changes settle). */
 function until(root: string, includes: string): Promise<string> {
   const file = join(root, SNAPSHOT);
-  return lookUntil(() => (existsSync(file) ? readFileSync(file, 'utf8') : ''), (text) => text.includes(includes), { timeout: 60_000, every: 50 });
+  return lookUntil(
+    () => (existsSync(file) ? readFileSync(file, 'utf8') : ''),
+    (text) => text.includes(includes),
+    { timeout: 60_000, every: 50 },
+  );
 }
 
 function serve(root: string): Promise<ViteDevServer> {
@@ -84,7 +94,11 @@ describe('the operations snapshot in development', { timeout: compileLimit(1) },
       await server.transformRequest('/src/queries.ts');
       // A request while the first write is under way (a hold of the test's own keeps it under way until the request
       // comes): the plugin holds the write from then until the answer, so no step runs in between.
-      await lookUntil(() => session!.snapshotSlices, (slices) => slices > 0 && session!.snapshotPending, { timeout: 60_000, every: 1 });
+      await lookUntil(
+        () => session!.snapshotSlices,
+        (slices) => slices > 0 && session!.snapshotPending,
+        { timeout: 60_000, every: 1 },
+      );
       arrived = session!.hold();
       const response = await fetch(`http://127.0.0.1:${(http.address() as AddressInfo).port}/src/contact.ts?during`);
       expect(response.status).toBe(200);
@@ -116,7 +130,9 @@ describe('the operations snapshot in development', { timeout: compileLimit(1) },
     await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
     const page = new AbortController();
     try {
-      const events = await fetch(`http://127.0.0.1:${(http.address() as AddressInfo).port}/events`, { signal: page.signal });
+      const events = await fetch(`http://127.0.0.1:${(http.address() as AddressInfo).port}/events`, {
+        signal: page.signal,
+      });
       expect(events.status).toBe(200);
       await server.transformRequest('/src/queries.ts');
       expect(await until(root, '# queries_viewerQuery')).toContain('# queries_viewerQuery');
@@ -160,7 +176,11 @@ describe('the operations snapshot in development', { timeout: compileLimit(1) },
       configFile: false,
       logLevel: 'silent',
       plugins: [tactiql()],
-      build: { write: false, lib: { entry: join(root, 'src', 'queries.ts'), formats: ['es'] }, rollupOptions: { external: [/^@tactiql\//, /^@urql\//] } },
+      build: {
+        write: false,
+        lib: { entry: join(root, 'src', 'queries.ts'), formats: ['es'] },
+        rollupOptions: { external: [/^@tactiql\//, /^@urql\//] },
+      },
     });
     expect(existsSync(join(root, SNAPSHOT))).toBe(false);
   });

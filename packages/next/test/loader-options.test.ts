@@ -5,7 +5,17 @@
  * option sets. The loader runs with withTactiql's current options whatever a call carries, and a
  * worker holds one session per project.
  */
-import { appendFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +23,14 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { compileLimit, lookUntil } from '../../../vitest.shared.ts';
 import { BuildSession } from '@tactiql/compiler';
 import { withTactiql } from '../src/index.ts';
-import tactiqlLoader, { isCall, optionsVariable, sessionCount, wroteAfterScheduling, type LoaderOptions, type Traced } from '../src/loader.ts';
+import tactiqlLoader, {
+  isCall,
+  optionsVariable,
+  sessionCount,
+  wroteAfterScheduling,
+  type LoaderOptions,
+  type Traced,
+} from '../src/loader.ts';
 import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
 // Sessions in this process, where the test sees them: the shared compiler process has its own test (shared-compiler.test.ts).
@@ -41,14 +58,21 @@ function project(name: string): string {
   return root;
 }
 
-const snapshot = (root: string) => (existsSync(join(root, SNAPSHOT)) ? readFileSync(join(root, SNAPSHOT), 'utf8') : undefined);
+const snapshot = (root: string) =>
+  existsSync(join(root, SNAPSHOT)) ? readFileSync(join(root, SNAPSHOT), 'utf8') : undefined;
 // For a snapshot that must not be written: the session writes 300 ms after its last compile (scheduleSnapshot's
 // delay), so 800 ms covers the timer and the write on a quiet machine; a stall only delays a write, so it can make
 // such a check pass, never fail a right answer. A write that must come is looked for with lookUntil instead.
 const settle = () => new Promise((resolve) => setTimeout(resolve, 800));
 
 /** The loader of a `next dev` worker, called for every module of the project with `options` (or for `files`). */
-async function compile(root: string, options: LoaderOptions, files = readdirSync(join(root, 'src')).filter((name) => name.endsWith('.ts') && !name.includes('.spec.')).map((name) => join(root, 'src', name))): Promise<void> {
+async function compile(
+  root: string,
+  options: LoaderOptions,
+  files = readdirSync(join(root, 'src'))
+    .filter((name) => name.endsWith('.ts') && !name.includes('.spec.'))
+    .map((name) => join(root, 'src', name)),
+): Promise<void> {
   for (const resourcePath of files) {
     await new Promise<void>((resolve, reject) => {
       tactiqlLoader.call(
@@ -69,7 +93,10 @@ async function compile(root: string, options: LoaderOptions, files = readdirSync
 
 /** The options withTactiql gives Turbopack's rule (and puts where the loader finds them). */
 function ruleOptions(root: string, options: { snapshot?: boolean }): LoaderOptions {
-  const rules = withTactiql({}, { root, config, ...options }).turbopack!.rules as Record<string, { loaders: { options: LoaderOptions }[] }>;
+  const rules = withTactiql({}, { root, config, ...options }).turbopack!.rules as Record<
+    string,
+    { loaders: { options: LoaderOptions }[] }
+  >;
   return Object.values(rules)[0]!.loaders[0]!.options;
 }
 
@@ -92,9 +119,15 @@ describe("Turbopack's loader, called with options of an earlier config", { timeo
     expect(sessionCount(root)).toBe(1);
     expect(snapshot(root)).toBeUndefined();
     // TACTIQL_NEXT_LOADER_TRACE: each call, the options it carried and those it ran with.
-    const calls = readFileSync(traced, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Traced).filter(isCall);
+    const calls = readFileSync(traced, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Traced)
+      .filter(isCall);
     // The stale calls carried snapshot: true (the default); every call ran with snapshot: false.
-    expect(new Set(calls.map(({ given, used, current }) => JSON.stringify([given, used, current])))).toEqual(new Set(['[true,false,true]', '[false,false,true]']));
+    expect(new Set(calls.map(({ given, used, current }) => JSON.stringify([given, used, current])))).toEqual(
+      new Set(['[true,false,true]', '[false,false,true]']),
+    );
     expect(calls.filter((call) => call.given).length).toBeGreaterThan(calls.filter((call) => !call.given).length);
   });
 
@@ -113,7 +146,11 @@ describe("Turbopack's loader, called with options of an earlier config", { timeo
     await compile(root, before);
     expect(start).toHaveBeenCalledTimes(2);
     expect(sessionCount(root)).toBe(1);
-    await lookUntil(() => snapshot(root), (written) => written !== undefined, { timeout: 30_000, every: 100 });
+    await lookUntil(
+      () => snapshot(root),
+      (written) => written !== undefined,
+      { timeout: 30_000, every: 100 },
+    );
     expect(snapshot(root)).toContain('# queries_viewerQuery · query');
     // The replaced session is closed and nothing of the process holds it: its listener for the process's end is gone.
     expect(process.listenerCount('exit')).toBe(exits);
@@ -132,7 +169,11 @@ describe("Turbopack's loader, called with options of an earlier config", { timeo
 });
 
 describe("the loader's trace of next dev's snapshot writes", { timeout: compileLimit(2) }, () => {
-  const lines = (file: string) => readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Traced);
+  const lines = (file: string) =>
+    readFileSync(file, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Traced);
 
   it('says of each call whether it scheduled a write: a module of the project does, a file the project does not compile does not', async () => {
     const root = project('scheduled');
@@ -147,14 +188,31 @@ describe("the loader's trace of next dev's snapshot writes", { timeout: compileL
     const calls = lines(traced).filter(isCall);
     expect(calls.filter((call) => call.file === outside).map((call) => call.scheduled)).toEqual([false]);
     expect(calls.filter((call) => call.file !== outside).every((call) => call.scheduled)).toBe(true);
-    await lookUntil(() => wroteAfterScheduling(lines(traced)), (wrote) => wrote, { timeout: 30_000, every: 100 });
+    await lookUntil(
+      () => wroteAfterScheduling(lines(traced)),
+      (wrote) => wrote,
+      { timeout: 30_000, every: 100 },
+    );
     expect(wroteAfterScheduling(lines(traced))).toBe(true);
   });
 
   it('waits only for workers whose calls scheduled a write: one whose only call compiled nothing has none to wait for', () => {
-    const call = (pid: number, file: string, scheduled: boolean): Traced => ({ pid, file, given: true, used: true, current: true, scheduled });
+    const call = (pid: number, file: string, scheduled: boolean): Traced => ({
+      pid,
+      file,
+      given: true,
+      used: true,
+      current: true,
+      scheduled,
+    });
     // A failed run's trace, in short: two workers wrote after their last compile; one was handed only the generated module.
-    const kept: Traced[] = [call(1, '/app/src/app/page.tsx', true), call(2, '/app/src/queries.ts', true), { pid: 1, snapshot: false }, { pid: 2, snapshot: true }, call(3, '/app/src/graphql.ts', false)];
+    const kept: Traced[] = [
+      call(1, '/app/src/app/page.tsx', true),
+      call(2, '/app/src/queries.ts', true),
+      { pid: 1, snapshot: false },
+      { pid: 2, snapshot: true },
+      call(3, '/app/src/graphql.ts', false),
+    ];
     expect(wroteAfterScheduling(kept)).toBe(true);
     // A worker that compiled after its last write has one still to come.
     expect(wroteAfterScheduling([...kept, call(2, '/app/src/app/layout.tsx', true)])).toBe(false);
@@ -175,7 +233,10 @@ describe("withTactiql's stamp, which the bundlers' persistent caches are keyed b
   it("changes with withTactiql's options and with the project's config file, which no module names as a dependency", () => {
     const root = project('stamp');
     const stampOf = (options: { verify?: boolean } = {}) => {
-      const rules = withTactiql({}, { root, ...options }).turbopack!.rules as Record<string, { loaders: { options: LoaderOptions }[] }>;
+      const rules = withTactiql({}, { root, ...options }).turbopack!.rules as Record<
+        string,
+        { loaders: { options: LoaderOptions }[] }
+      >;
       return Object.values(rules)[0]!.loaders[0]!.options.stamp;
     };
     const first = stampOf();
@@ -188,4 +249,3 @@ describe("withTactiql's stamp, which the bundlers' persistent caches are keyed b
     expect(webpackVersion(root)).not.toBe(`next|tactiql:${first}`);
   });
 });
-

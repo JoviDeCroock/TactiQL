@@ -80,9 +80,12 @@ afterAll(() => {
 });
 
 /** The generated `graphcache` options, run. */
-async function graphcacheOf(config: Parameters<typeof resolveConfig>[0]): Promise<{ keys: Record<string, (data: Record<string, unknown>) => string | null> }> {
+async function graphcacheOf(
+  config: Parameters<typeof resolveConfig>[0],
+): Promise<{ keys: Record<string, (data: Record<string, unknown>) => string | null> }> {
   const code = generatedFiles(resolveConfig(config)).find((file) => file.path.endsWith('graphql.cache.ts'))!.code;
-  return (await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`)).graphcache;
+  return (await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`))
+    .graphcache;
 }
 
 describe('keys under an interface or union', () => {
@@ -133,50 +136,80 @@ describe('keys under an interface or union', () => {
     `);
   });
 
-  it('notes the selected types without a key once, in a project with Graphcache', async () => {
-    const { operations } = compiler.check();
-    // Without Graphcache: no note (the document cache stores no object by its key).
-    expect(compiler.keylessNote(operations)).toBeUndefined();
-    const withGraphcache = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true }));
-    try {
-      expect(withGraphcache.keylessNote(operations)).toBe(
-        'Mannequin, Team have no key (no id, and no keys in the config): Graphcache keeps each inside the object that holds it, and ' +
-          'startQuery(object) cannot read one again. Two ways to end this note: where a field tells the objects of a type apart from every ' +
-          'other one of its type anywhere in the data (not only from those beside it in the object that holds it), give the type that key, ' +
-          "keys: { Mannequin: ['<field>'] }; where they are embedded on purpose, set embedKeyless: true in the config, which ends it for every " +
-          'type without a field of type ID. Not Team (teamId): a field of type ID is likely its key; give it the one that tells its objects ' +
-          "apart from every other one of its type anywhere in the data, keys: { Team: ['teamId'] }, or say it has none, keys: { Team: null }.");
-      // A mutation's result or a subscription's event is written under it, never read again by a key: only queries count.
-      expect(withGraphcache.keylessNote(operations.map((operation) => ({ ...operation, kind: 'mutation' as const })))).toBeUndefined();
-      expect(withGraphcache.keylessNote(operations.map((operation) => ({ ...operation, kind: 'subscription' as const })))).toBeUndefined();
-    } finally {
-      withGraphcache.close();
-    }
-  }, COLD_START);
+  it(
+    'notes the selected types without a key once, in a project with Graphcache',
+    async () => {
+      const { operations } = compiler.check();
+      // Without Graphcache: no note (the document cache stores no object by its key).
+      expect(compiler.keylessNote(operations)).toBeUndefined();
+      const withGraphcache = await Compiler.create(
+        resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true }),
+      );
+      try {
+        expect(withGraphcache.keylessNote(operations)).toBe(
+          'Mannequin, Team have no key (no id, and no keys in the config): Graphcache keeps each inside the object that holds it, and ' +
+            'startQuery(object) cannot read one again. Two ways to end this note: where a field tells the objects of a type apart from every ' +
+            'other one of its type anywhere in the data (not only from those beside it in the object that holds it), give the type that key, ' +
+            "keys: { Mannequin: ['<field>'] }; where they are embedded on purpose, set embedKeyless: true in the config, which ends it for every " +
+            'type without a field of type ID. Not Team (teamId): a field of type ID is likely its key; give it the one that tells its objects ' +
+            "apart from every other one of its type anywhere in the data, keys: { Team: ['teamId'] }, or say it has none, keys: { Team: null }.",
+        );
+        // A mutation's result or a subscription's event is written under it, never read again by a key: only queries count.
+        expect(
+          withGraphcache.keylessNote(operations.map((operation) => ({ ...operation, kind: 'mutation' as const }))),
+        ).toBeUndefined();
+        expect(
+          withGraphcache.keylessNote(operations.map((operation) => ({ ...operation, kind: 'subscription' as const }))),
+        ).toBeUndefined();
+      } finally {
+        withGraphcache.close();
+      }
+    },
+    COLD_START,
+  );
 
-  it('with embedKeyless, names only a type with a field of type ID, which the option leaves to the config', async () => {
-    const embedded = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true, embedKeyless: true }));
-    try {
-      const { operations } = embedded.check();
-      expect(embedded.keylessNote(operations)).toBe(
-        'Team (teamId) has no key (no id, and no keys in the config), and embedKeyless leaves it to you: a field of type ID is likely its key; ' +
-          "give it the one that tells its objects apart from every other one of its type anywhere in the data, keys: { Team: ['teamId'] }, or " +
-          'say it has none, keys: { Team: null }.');
-    } finally {
-      embedded.close();
-    }
-    const settled = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true, embedKeyless: true, keys: { Team: null } }));
-    try {
-      expect(settled.keylessNote(settled.check().operations)).toBeUndefined();
-    } finally {
-      settled.close();
-    }
-    expect(() => resolveConfig({ root, schema: 'schema.graphql', embedKeyless: 'yes' as never })).toThrow(
-      'tactiql: "embedKeyless" is "yes". It is true when the types without key fields are embedded on purpose, else false (the default).');
-  }, COLD_START);
+  it(
+    'with embedKeyless, names only a type with a field of type ID, which the option leaves to the config',
+    async () => {
+      const embedded = await Compiler.create(
+        resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true, embedKeyless: true }),
+      );
+      try {
+        const { operations } = embedded.check();
+        expect(embedded.keylessNote(operations)).toBe(
+          'Team (teamId) has no key (no id, and no keys in the config), and embedKeyless leaves it to you: a field of type ID is likely its key; ' +
+            "give it the one that tells its objects apart from every other one of its type anywhere in the data, keys: { Team: ['teamId'] }, or " +
+            'say it has none, keys: { Team: null }.',
+        );
+      } finally {
+        embedded.close();
+      }
+      const settled = await Compiler.create(
+        resolveConfig({
+          root,
+          schema: 'schema.graphql',
+          backend: 'typescript',
+          graphcache: true,
+          embedKeyless: true,
+          keys: { Team: null },
+        }),
+      );
+      try {
+        expect(settled.keylessNote(settled.check().operations)).toBeUndefined();
+      } finally {
+        settled.close();
+      }
+      expect(() => resolveConfig({ root, schema: 'schema.graphql', embedKeyless: 'yes' as never })).toThrow(
+        'tactiql: "embedKeyless" is "yes". It is true when the types without key fields are embedded on purpose, else false (the default).',
+      );
+    },
+    COLD_START,
+  );
 
   it('groups the types by an interface that declares their key fields, when every type of the selection with it has them', () => {
-    expect(compiler.keyFragmentsOf('Actor')).toEqual([{ on: 'Node', keys: ['id'], types: ['Bot', 'Organization', 'User'] }]);
+    expect(compiler.keyFragmentsOf('Actor')).toEqual([
+      { on: 'Node', keys: ['id'], types: ['Bot', 'Organization', 'User'] },
+    ]);
     expect(compiler.keyFragmentsOf('Assignee')).toEqual([{ on: 'Node', keys: ['id'], types: ['Bot', 'User'] }]);
     // Node declares id: what it selects covers every type it can be.
     expect(compiler.keyFragmentsOf('Node')).toEqual([]);
@@ -226,18 +259,27 @@ describe("the config's keys", () => {
       }
       "
     `);
-    expect(compiler.keyFragmentsOf('Actor')).toEqual([{ on: 'Organization', keys: ['login'], types: ['Organization'] }, { on: 'User', keys: ['id'], types: ['User'] }]);
+    expect(compiler.keyFragmentsOf('Actor')).toEqual([
+      { on: 'Organization', keys: ['login'], types: ['Organization'] },
+      { on: 'User', keys: ['id'], types: ['User'] },
+    ]);
   });
 
-  it('a type set to null still shares the interface its siblings are keyed through: its id is an extra field, not a key', async () => {
-    const own = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', keys: { Bot: null } }));
-    try {
-      expect(own.keyFragmentsOf('Actor')).toEqual([{ on: 'Node', keys: ['id'], types: ['Organization', 'User'] }]);
-      expect(own.keyFieldsOf('Bot')).toEqual([]);
-    } finally {
-      own.close();
-    }
-  }, COLD_START);
+  it(
+    'a type set to null still shares the interface its siblings are keyed through: its id is an extra field, not a key',
+    async () => {
+      const own = await Compiler.create(
+        resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', keys: { Bot: null } }),
+      );
+      try {
+        expect(own.keyFragmentsOf('Actor')).toEqual([{ on: 'Node', keys: ['id'], types: ['Organization', 'User'] }]);
+        expect(own.keyFieldsOf('Bot')).toEqual([]);
+      } finally {
+        own.close();
+      }
+    },
+    COLD_START,
+  );
 
   it('startQuery(object) of a type without a key is TACTIQL1348', () => {
     const result = compiler.transform(join(root, 'src', 'BotCard.tsx'))!;
@@ -247,26 +289,48 @@ describe("the config's keys", () => {
     ]);
   });
 
-  it('a type it names, with key fields or null, is no longer noted', async () => {
-    const withGraphcache = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true, keys: { ...keys, Mannequin: null } }));
-    try {
-      expect(withGraphcache.keylessNote(withGraphcache.check().operations)).toContain('Team has no key');
-      expect(withGraphcache.keylessNote(withGraphcache.check().operations)).not.toContain('Mannequin');
-    } finally {
-      withGraphcache.close();
-    }
-  }, COLD_START);
+  it(
+    'a type it names, with key fields or null, is no longer noted',
+    async () => {
+      const withGraphcache = await Compiler.create(
+        resolveConfig({
+          root,
+          schema: 'schema.graphql',
+          backend: 'typescript',
+          graphcache: true,
+          keys: { ...keys, Mannequin: null },
+        }),
+      );
+      try {
+        expect(withGraphcache.keylessNote(withGraphcache.check().operations)).toContain('Team has no key');
+        expect(withGraphcache.keylessNote(withGraphcache.check().operations)).not.toContain('Mannequin');
+      } finally {
+        withGraphcache.close();
+      }
+    },
+    COLD_START,
+  );
 
   it('gives Graphcache the same keys', async () => {
     const graphcache = await graphcacheOf({ root, schema: 'schema.graphql', graphcache: true, keys });
     expect(Object.keys(graphcache.keys).sort()).toEqual(['Bot', 'Mannequin', 'Organization', 'Repository', 'Team']);
     expect(graphcache.keys.Bot!({ __typename: 'Bot', id: 'b1' })).toBeNull();
-    expect(graphcache.keys.Organization!({ __typename: 'Organization', id: 'o1', login: 'urql-graphql' })).toBe('urql-graphql');
-    expect(graphcache.keys.Repository!({ __typename: 'Repository', id: 'r1', nameWithOwner: 'urql-graphql/urql' })).toBe('urql-graphql/urql');
+    expect(graphcache.keys.Organization!({ __typename: 'Organization', id: 'o1', login: 'urql-graphql' })).toBe(
+      'urql-graphql',
+    );
+    expect(
+      graphcache.keys.Repository!({ __typename: 'Repository', id: 'r1', nameWithOwner: 'urql-graphql/urql' }),
+    ).toBe('urql-graphql/urql');
   });
 
-  it("with keyFields: false, keys only the types it names", async () => {
-    const graphcache = await graphcacheOf({ root, schema: 'schema.graphql', graphcache: true, keyFields: false, keys: { Repository: ['nameWithOwner'] } });
+  it('with keyFields: false, keys only the types it names', async () => {
+    const graphcache = await graphcacheOf({
+      root,
+      schema: 'schema.graphql',
+      graphcache: true,
+      keyFields: false,
+      keys: { Repository: ['nameWithOwner'] },
+    });
     expect(Object.keys(graphcache.keys)).toEqual(['Repository']);
   });
 });
@@ -285,14 +349,19 @@ describe("the config's keys must fit the schema", () => {
   it('names object types, and scalar fields of them without arguments', () => {
     expect(problem({ Repository: ['owner', 'name'] })).toBe(
       "tactiql: the config's keys do not fit the schema. keys: { Repository: [...] }: Repository.owner is Actor!, an object; a key field holds a " +
-        'value (a scalar or an enum) of Repository itself.');
+        'value (a scalar or an enum) of Repository itself.',
+    );
     expect(problem({ Actor: ['login'] })).toBe(
       "tactiql: the config's keys do not fit the schema. keys: { Actor: ... }: Actor is not an object type; keys are an object type's. Name each " +
-        'type it can be (Bot, Mannequin, Organization, ...).');
+        'type it can be (Bot, Mannequin, Organization, ...).',
+    );
     // A type name a type's name starts with (or the other way round), case aside: that type named.
     expect(problem({ Repo: null })).toBe(
-      "tactiql: the config's keys do not fit the schema. keys: { Repo: ... }: there is no type Repo in the schema (the nearest is \"Repository\").");
-    expect(problem({ Widget: null })).toBe("tactiql: the config's keys do not fit the schema. keys: { Widget: ... }: there is no type Widget in the schema.");
+      'tactiql: the config\'s keys do not fit the schema. keys: { Repo: ... }: there is no type Repo in the schema (the nearest is "Repository").',
+    );
+    expect(problem({ Widget: null })).toBe(
+      "tactiql: the config's keys do not fit the schema. keys: { Widget: ... }: there is no type Widget in the schema.",
+    );
     expect(problem({ Repository: ['issue'] })).toContain('Repository.issue takes arguments; a key field takes none.');
     expect(problem({ Team: ['handle'] })).toContain('Team has no field "handle".');
     // A name a letter or two off a field without arguments: that field named.
@@ -302,9 +371,15 @@ describe("the config's keys must fit the schema", () => {
 
   it("names the nearest type and the nearest Query field that returns the type in the config's refetch", () => {
     const model = SchemaModel.fromSDL(ACTOR_SDL);
-    expect(refetchProblem(model, 'repository', 'repository')).toBe('there is no type repository in the schema (the nearest is "Repository").');
-    expect(refetchProblem(model, 'Repo', 'repository')).toBe('there is no type Repo in the schema (the nearest is "Repository").');
-    expect(refetchProblem(model, 'Repository', 'repositry')).toBe('Query has no field "repositry" (the nearest is "repository").');
+    expect(refetchProblem(model, 'repository', 'repository')).toBe(
+      'there is no type repository in the schema (the nearest is "Repository").',
+    );
+    expect(refetchProblem(model, 'Repo', 'repository')).toBe(
+      'there is no type Repo in the schema (the nearest is "Repository").',
+    );
+    expect(refetchProblem(model, 'Repository', 'repositry')).toBe(
+      'Query has no field "repositry" (the nearest is "repository").',
+    );
     // Only a field that returns one Repository is near: node returns a Node, which a Repository is.
     expect(refetchProblem(model, 'Repository', 'nod')).toBe('Query has no field "nod" (the nearest is "node").');
     expect(refetchProblem(model, 'Team', 'repositry')).toBe('Query has no field "repositry".');
@@ -312,7 +387,10 @@ describe("the config's keys must fit the schema", () => {
 
   it('each a list of field names, or null', () => {
     expect(() => resolveConfig({ root, schema: 'schema.graphql', keys: { Team: [] } })).toThrow(
-      'tactiql: "keys" gives Team []. Give a type its key fields, keys: { Team: [\'id\'] }, or null when it has none: keys: { Team: null }.');
-    expect(() => resolveConfig({ root, schema: 'schema.graphql', keys: ['Team'] as never })).toThrow('tactiql: "keys" is ["Team"].');
+      'tactiql: "keys" gives Team []. Give a type its key fields, keys: { Team: [\'id\'] }, or null when it has none: keys: { Team: null }.',
+    );
+    expect(() => resolveConfig({ root, schema: 'schema.graphql', keys: ['Team'] as never })).toThrow(
+      'tactiql: "keys" is ["Team"].',
+    );
   });
 });

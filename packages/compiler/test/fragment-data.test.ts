@@ -103,59 +103,79 @@ export function NamedMembers() {
 `,
 };
 
-describe.each<BackendName>(['typescript', 'tsrs'])('query data a component receives, inside an inserted value, on %s', (backend) => {
-  let compiler: Compiler;
-  let root: string;
-  let diagnostics: Diagnostic[];
-  let unsent: string[];
-  beforeAll(async () => {
-    root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-fragment-data-')));
-    mkdirSync(join(root, 'src'));
-    writeFileSync(join(root, 'schema.graphql'), SDL);
-    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-      compilerOptions: {
-        target: 'es2023', module: 'esnext', jsx: 'preserve', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [],
-      },
-      include: ['src'],
-    }));
-    copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
-    for (const [name, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', name), text);
-    const config = resolveConfig({ root, schema: 'schema.graphql', backend });
-    compiler = await Compiler.create(config);
-    const result = compiler.check();
-    diagnostics = result.diagnostics;
-    unsent = result.unsent.map((operation) => operation.name);
-  });
-  afterAll(() => {
-    compiler?.close();
-    rmSync(root, { recursive: true, force: true });
-  });
+describe.each<BackendName>(['typescript', 'tsrs'])(
+  'query data a component receives, inside an inserted value, on %s',
+  (backend) => {
+    let compiler: Compiler;
+    let root: string;
+    let diagnostics: Diagnostic[];
+    let unsent: string[];
+    beforeAll(async () => {
+      root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-fragment-data-')));
+      mkdirSync(join(root, 'src'));
+      writeFileSync(join(root, 'schema.graphql'), SDL);
+      writeFileSync(
+        join(root, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: {
+            target: 'es2023',
+            module: 'esnext',
+            jsx: 'preserve',
+            moduleResolution: 'bundler',
+            strict: true,
+            noEmit: true,
+            skipLibCheck: true,
+            types: [],
+          },
+          include: ['src'],
+        }),
+      );
+      copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
+      for (const [name, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', name), text);
+      const config = resolveConfig({ root, schema: 'schema.graphql', backend });
+      compiler = await Compiler.create(config);
+      const result = compiler.check();
+      diagnostics = result.diagnostics;
+      unsent = result.unsent.map((operation) => operation.name);
+    });
+    afterAll(() => {
+      compiler?.close();
+      rmSync(root, { recursive: true, force: true });
+    });
 
-  const of = (file: string) => diagnostics.filter((diagnostic) => diagnostic.file.endsWith(`/${file}`))
-    .map((diagnostic) => `${diagnostic.line} ${diagnostic.severity} ${diagnostic.code}: ${diagnostic.message}`);
+    const of = (file: string) =>
+      diagnostics
+        .filter((diagnostic) => diagnostic.file.endsWith(`/${file}`))
+        .map((diagnostic) => `${diagnostic.line} ${diagnostic.severity} ${diagnostic.code}: ${diagnostic.message}`);
 
+    it('says what a value with data a component receives was checked against, where other readers add what the list needs', () => {
+      expect(of('Copy.tsx')).toEqual([
+        expect.stringMatching(
+          /^6 error TACTIQL1129: author: viewer in the value addTodo\(\) inserts into query\.todos\(\{ limit: 10 \}\) is query data without "name", .*\(Checked against what Copy_viewer \(Copy\.tsx:3\) selects of viewer, the component's own reads: what other components read of the same object, in the queries that render it, is not counted, as it may not be there in each of them\.\)$/,
+        ),
+      ]);
+    });
 
-  it('says what a value with data a component receives was checked against, where other readers add what the list needs', () => {
-    expect(of('Copy.tsx')).toEqual([
-      expect.stringMatching(/^6 error TACTIQL1129: author: viewer in the value addTodo\(\) inserts into query\.todos\(\{ limit: 10 \}\) is query data without "name", .*\(Checked against what Copy_viewer \(Copy\.tsx:3\) selects of viewer, the component's own reads: what other components read of the same object, in the queries that render it, is not counted, as it may not be there in each of them\.\)$/),
-    ]);
-  });
+    it('does not count a field the data selects only under a condition', () => {
+      expect(of('Guarded.tsx')).toEqual([
+        expect.stringMatching(
+          /^6 error TACTIQL1129: author: viewer in the value addTodo\(\) inserts into query\.todos\(\{ limit: 10 \}\) is query data that has "name" only when show is true, which List_Line_todo \(List\.tsx:6\) reads on the author of each item of that list.* Read viewer\.name where viewer comes from, where no condition is around the read/,
+        ),
+      ]);
+    });
 
-  it('does not count a field the data selects only under a condition', () => {
-    expect(of('Guarded.tsx')).toEqual([
-      expect.stringMatching(/^6 error TACTIQL1129: author: viewer in the value addTodo\(\) inserts into query\.todos\(\{ limit: 10 \}\) is query data that has "name" only when show is true, which List_Line_todo \(List\.tsx:6\) reads on the author of each item of that list.* Read viewer\.name where viewer comes from, where no condition is around the read/),
-    ]);
-  });
+    it('checks an item of a feed read again by the path against what its pages select', () => {
+      // Twice: page one, in the component's query, and later pages, under the team in the pages operation.
+      expect(of('Members.tsx').filter((line) => line.includes('TACTIQL1129'))).toEqual([
+        expect.stringMatching(
+          /^10 error TACTIQL1129: author: user in the value addTodo\(\) inserts into query\.todos\(\{ limit: 10 \}\) is query data without "name", which List_Line_todo \(List\.tsx:6\) reads on the author of each item of that list/,
+        ),
+      ]);
+      expect(unsent).toEqual(expect.arrayContaining(['Members_feedPagesQuery', 'Members_NamedMembers_feedPagesQuery']));
+    });
 
-  it('checks an item of a feed read again by the path against what its pages select', () => {
-    // Twice: page one, in the component's query, and later pages, under the team in the pages operation.
-    expect(of('Members.tsx').filter((line) => line.includes('TACTIQL1129'))).toEqual([
-      expect.stringMatching(/^10 error TACTIQL1129: author: user in the value addTodo\(\) inserts into query\.todos\(\{ limit: 10 \}\) is query data without "name", which List_Line_todo \(List\.tsx:6\) reads on the author of each item of that list/),
-    ]);
-    expect(unsent).toEqual(expect.arrayContaining(['Members_feedPagesQuery', 'Members_NamedMembers_feedPagesQuery']));
-  });
-
-  it('says nothing of the component that only renders', () => {
-    expect(of('List.tsx')).toEqual([]);
-  });
-});
+    it('says nothing of the component that only renders', () => {
+      expect(of('List.tsx')).toEqual([]);
+    });
+  },
+);
