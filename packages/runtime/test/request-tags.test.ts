@@ -193,7 +193,7 @@ describe('the request log names the requests that went out', () => {
   });
 });
 
-// The log hears a request went out from `afterCacheExchange()` (see reasons.ts, `afterCache`):
+// The log hears a request went out from `afterCacheExchange()` (see reasons/after-cache.ts, `afterCache`):
 // nothing of what the app put on an operation's context is replaced for it.
 describe("an operation's context keeps the app's fetch", () => {
   const document = gql('query TodoQuery { todo { __typename id } }');
