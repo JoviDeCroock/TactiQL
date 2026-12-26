@@ -1,8 +1,5 @@
 // Generated combinations: each form of registries.ts with one feature. Every export runs against the executor.
-import { startMutation, startPages, startQuery, useAction, type Todo, type User } from '../graphql'; import { createContext } from 'react';
-
-const SIZES = { avatar: 40 as number };
-export const Theme = createContext({ size: 24 });
+import { startPages, startQuery, type Todo, type User } from '../graphql';
 
 const columns: { title: string; cell: (todo: Todo) => unknown }[] = [
   { title: 'Text', cell: (todo: Todo) => todo.text },

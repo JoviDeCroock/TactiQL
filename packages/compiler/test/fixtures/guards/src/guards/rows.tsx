@@ -1,5 +1,5 @@
 import { startQuery } from '../graphql';
-import { Details, OwnState, Toggled, summary, useNote } from './Details';
+import { Details, OwnState, Toggled, summary } from './Details';
 
 declare function isAdmin(): boolean;
 
@@ -90,7 +90,7 @@ export function FragmentState() {
   return todo && <OwnState todo={todo} />;
 }
 
-// A hook and a function given the object, under a guard of query data.
+// A function given the object, under a guard of query data.
 export function HookAndFunction() {
   const query = startQuery();
   return (

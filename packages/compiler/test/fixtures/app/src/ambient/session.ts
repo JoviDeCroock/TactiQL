@@ -4,6 +4,3 @@ import { signal } from '@preact/signals';
 export const locale = signal('en');
 export const sizes = { avatar: 48 as number };
 export const LocaleContext = createContext({ locale: 'en', detailed: false });
-// Not exported: a query started in another module cannot read it.
-const hidden = signal(false);
-export const usesHidden = () => hidden.value;

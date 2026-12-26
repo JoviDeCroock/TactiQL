@@ -60,7 +60,6 @@ export function RestElement() {
 
 // 6. `arguments`.
 function Args({ active }: Props) {
-  // eslint-disable-next-line prefer-rest-params
   return active ? <p>{String(arguments[0])}</p> : null;
 }
 export function UsesArguments() {

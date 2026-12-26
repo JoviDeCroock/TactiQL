@@ -177,7 +177,7 @@ describe('one mistake, one diagnostic', () => {
     // A value from useState read four times, through a nested object and a callback of map().
     const diagnostics = compiler.transform(file('cascade/context.tsx'))!.diagnostics;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '15:12 TACTIQL1001',
+      '8:12 TACTIQL1001',
     ]);
     const [diagnostic] = diagnostics;
     expect(diagnostic!.message).toContain('"todo" keeps a Todo across renders (useState)');
@@ -185,11 +185,11 @@ describe('one mistake, one diagnostic', () => {
       'It is read or set in 5 other places (listed as related), which this fixes too.',
     );
     expect(diagnostic!.related!.map((related) => `${related.line}:${related.column} ${related.message}`)).toEqual([
-      '16:39 also read here, from the same data: "todo"',
-      '17:14 also read here, from the same data: "todo"',
-      '17:14 also read here, from the same data: "todo.author"',
-      '18:8 also read here, from the same data: "todo"',
-      '18:57 also read here, from the same data: "comment"',
+      '9:39 also read here, from the same data: "todo"',
+      '10:14 also read here, from the same data: "todo"',
+      '10:14 also read here, from the same data: "todo.author"',
+      '11:8 also read here, from the same data: "todo"',
+      '11:57 also read here, from the same data: "comment"',
     ]);
   });
 

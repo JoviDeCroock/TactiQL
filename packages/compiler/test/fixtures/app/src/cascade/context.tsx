@@ -1,11 +1,4 @@
-import { startQuery, type Todo } from '../graphql';
-
-const TodoContext = createContext<Todo | null>(null);
-
-export function Provider() {
-  const todo = startQuery().todo({ id: '1' });
-  return <div data-value="todo">{todo?.id}</div>;
-}
+import type { Todo } from '../graphql';
 
 export function Consumer() {
   const [todo] = useState<Todo | null>(null);
