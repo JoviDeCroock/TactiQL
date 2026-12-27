@@ -630,6 +630,7 @@ function heldCallbackPathsUncached(mod: ModuleAnalysis, type: Sync.Type, depth: 
   if (depth === 0) return [];
   if (mod.facts.callSignaturesOf(base).length) return fixedDataParameters(mod, base).length ? [[]] : [];
   const properties = mod.facts.mayHold(mod.checker.getPropertiesOfType(base));
+  mod.facts.prefetchPropertyTypes(properties, base);
   return properties.flatMap((property) => {
     const held = mod.facts.propertyType(base, property.name);
     return held ? heldCallbackPaths(mod, held, depth + 1).map((path) => [property.name, ...path]) : [];

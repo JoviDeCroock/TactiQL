@@ -88,7 +88,7 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
   const { TypeFlags } = mod.host.backend.sync;
   const queue = fns.filter((fn) => !!fn.body && !isExternalPath(fn.getSourceFile().fileName));
   if (!queue.length && !kept) return { widened: undefined, returned: false };
-  const { propertiesOf, held, types, names, loose, hold, holds, isLoose, partOf, placesIn, takesOne, handedOnOf, parameterOf, fill, valuesOf, membersOf, plain, namesOf, hasAny, hasFunction, runsWithHeld, otherType } = heldTypes(mod);
+  const { propertiesOf, held, types, names, loose, hold, holds, askHeld, isLoose, partOf, placesIn, takesOne, handedOnOf, parameterOf, fill, valuesOf, membersOf, plain, namesOf, hasAny, hasFunction, runsWithHeld, otherType } = heldTypes(mod);
   hold(type, 0);
   if (!held.size) return { widened: undefined, returned: false };
   const out = new Map<number, Set<LetOut>>();
@@ -203,8 +203,9 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
         }
         if (depth >= DEPTH) continue;
         const own = names.get(given.id) ?? namesOf(given);
-        for (const property of at) {
-          if (!own.has(property.name) || over.has(property.name)) continue;
+        const both = at.filter((property) => own.has(property.name) && !over.has(property.name));
+        mod.facts.prefetchPropertyTypes(both, given, place);
+        for (const property of both) {
           const has = mod.facts.propertyType(given, property.name);
           const wants = mod.facts.propertyType(place, property.name);
           if (!has || !wants || has.id === wants.id) continue;
@@ -284,6 +285,7 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
       for (const fn of mod.host.functionsNaming(each.fn)) originate(fn);
     }
     for (const fn of [...reached]) {
+      askHeld(handedOnOf(fn).filter((each) => each.parameter === undefined).map((each) => each.from));
       for (const each of handedOnOf(fn)) {
         if (each.parameter !== undefined) continue;
         const functions = mod.facts.callSignaturesOf(withoutNullish(mod, each.from)).length > 0;

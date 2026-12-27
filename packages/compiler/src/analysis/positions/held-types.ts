@@ -104,6 +104,51 @@ export function heldTypes(mod: ModuleAnalysis) {
     typenames.set(given.id, names);
     return names;
   };
+  /** The types whose members were asked for, at the least depth they were met at. */
+  const asked = new Map<number, number>();
+  /**
+   * What `holds` and `below` ask of the types below these, a level at a time: a few round trips for each level, not a few
+   * for each type. It decides nothing. `into` picks the members of a level it goes below: none where the answer is there.
+   */
+  const askEach = (roots: readonly Sync.Type[], from: number, into: (members: readonly Sync.Type[], level: readonly Sync.Type[]) => readonly Sync.Type[]): void => {
+    let level = roots;
+    for (let depth = from; level.length && depth <= DEPTH; depth++) {
+      const next: Sync.Type[] = [];
+      // (The items of a list are on its own level.)
+      for (let lists = 0, each = level; each.length && lists <= DEPTH; lists++) {
+        mod.facts.prefetchConstraints(each);
+        const unions = each.map((type) => constraintOf(mod, type)).filter((type) => type.flags & TypeFlags.Union) as Sync.UnionOrIntersectionType[];
+        if (unions.length > 1) mod.host.batch(unions.map((type) => type.getTypes.gen()));
+        const met = [...new Map(each.flatMap(membersOf).map((member) => [member.id, member])).values()].filter((member) => (asked.get(member.id) ?? Infinity) > depth);
+        mod.facts.prefetchInputs(met);
+        const members = into(met, each);
+        if (met.length && !members.length) return;
+        for (const member of members) asked.set(member.id, depth);
+        const inside = members.filter((member) => !mod.facts.direct(member).length);
+        const items = inside.filter((member) => mod.facts.isList(member));
+        mod.facts.prefetchArguments(items);
+        const objects = inside.filter((member) => !mod.facts.isList(member) && !mod.facts.callSignaturesOf(member).length);
+        if (objects.length) {
+          const properties = mod.facts.propertiesOfTypes(objects);
+          const named = objects.filter((_, index) => properties[index]!.some((property) => property.name === '__typename'));
+          mod.facts.prefetchMember(named, '__typename');
+          const holding = objects.filter((member) => depth < (typenamesOf(member) ? DATA_DEPTH : DEPTH)).flatMap((member) => propertiesOf(member).filter((property) => !(property.flags & SymbolFlags.Method)));
+          if (holding.length) next.push(...mod.facts.typesOfSymbols(holding));
+        }
+        each = items.flatMap((member) => listItemTypes(mod, member));
+      }
+      level = next;
+    }
+  };
+  /** For one type, as far as the level with one the question is answered by (`ends`). */
+  const askBelow = (root: Sync.Type, depth: number, ends: (type: Sync.Type) => boolean): void => {
+    if ((asked.get(root.id) ?? Infinity) <= depth) return;
+    askEach([root], depth, (members, level) => (members.some((member) => member !== root && ends(member)) || level.some((type) => type.flags & TypeFlags.Any && ends(type)) ? [] : members));
+  };
+  /** What `holds` will ask of each of these values, for all of them together. */
+  const askHeld = (given: readonly Sync.Type[]): void => {
+    if (given.length > 1) askEach(given, 0, (members) => members.filter((member) => !held.has(member.id)));
+  };
   /** What `holds` found, for as long as no type is held that was not. */
   const found = new Map<string, boolean>();
   let foundOf = 0;
@@ -119,7 +164,10 @@ export function heldTypes(mod: ModuleAnalysis) {
       if (held.has(member.id)) return true;
       const id = `${member.id}:${depth}:${lists}`;
       let known = found.get(id);
-      if (known === undefined) found.set(id, (known = holdsBelow(member, depth, lists)));
+      if (known === undefined) {
+        askBelow(member, depth, (each) => held.has(each.id));
+        found.set(id, (known = holdsBelow(member, depth, lists)));
+      }
       return known;
     });
   };
@@ -131,9 +179,7 @@ export function heldTypes(mod: ModuleAnalysis) {
     if (depth >= (typenamesOf(member) ? DATA_DEPTH : DEPTH) || mod.facts.callSignaturesOf(member).length) return false;
     const properties = propertiesOf(member).filter((property) => !(property.flags & SymbolFlags.Method));
     if (!properties.length) return false;
-    const types = mod.facts.typesOfSymbols(properties);
-    if (types.length > 1) mod.facts.prefetchInputs(types);
-    return types.some((each) => holds(each, depth + 1));
+    return mod.facts.typesOfSymbols(properties).some((each) => holds(each, depth + 1));
   };
   /** Whether a type, or one below it down to `DEPTH`, is of a kind: found once for a type at each depth. */
   const below = (is: (given: Sync.Type) => boolean, methods: boolean): (given: Sync.Type, depth: number) => boolean => {
@@ -147,15 +193,14 @@ export function heldTypes(mod: ModuleAnalysis) {
         known.set(id, false);
         answer = membersOf(given).some((member) => {
           if (is(member)) return true;
+          askBelow(member, depth, is);
           if (mod.facts.isList(member)) return listItemTypes(mod, member).some((item) => ask(item, depth + 1));
           if (mod.facts.direct(member).length || mod.facts.callSignaturesOf(member).length) return false;
           const all = propertiesOf(member);
           const properties = all.filter((property) => !(property.flags & SymbolFlags.Method));
           if (properties.length < all.length && methods) return true;
           if (!properties.length) return false;
-          const types = mod.facts.typesOfSymbols(properties);
-          if (types.length > 1) mod.facts.prefetchInputs(types);
-          return types.some((each) => ask(each, depth + 1));
+          return mod.facts.typesOfSymbols(properties).some((each) => ask(each, depth + 1));
         });
         known.set(id, answer);
       }
@@ -201,5 +246,5 @@ export function heldTypes(mod: ModuleAnalysis) {
     const takes = prop === undefined ? own.from : mod.facts.propertyType(withoutNullish(mod, own.from), prop);
     return !takes || !membersOf(takes).length || !!parameterOf(takes) || values.some((each) => mod.checker.isTypeAssignableTo(each, takes) || mod.checker.isTypeAssignableTo(takes, each));
   });
-  return { handedOnOf, partOf, placesIn, takesOne, propertiesOf, held, types, names, loose, hold, holds, isLoose, parameterOf, fill, valuesOf, membersOf, plain, namesOf, hasAny, hasFunction, runsWithHeld, otherType };
+  return { handedOnOf, partOf, placesIn, takesOne, propertiesOf, held, types, names, loose, hold, holds, askHeld, isLoose, parameterOf, fill, valuesOf, membersOf, plain, namesOf, hasAny, hasFunction, runsWithHeld, otherType };
 }

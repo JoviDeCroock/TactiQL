@@ -243,6 +243,22 @@ export class TypeFacts {
     return this.api.batch(...types.map((type) => this.checker.getPropertiesOfType.gen(type)));
   }
 
+  /** The type of the member of a name of each type, in one round trip (`propertyType` then answers). */
+  prefetchMember(types: readonly Sync.Type[], name: string): void {
+    const missing = types.filter((type) => !this.propertyTypes.has(`${type.id}:${name}`));
+    if (missing.length < 2) return;
+    const members = this.api.batch(...missing.map((type) => this.checker.getTypeOfPropertyOfType.gen(type, name)));
+    missing.forEach((type, index) => this.propertyTypes.set(`${type.id}:${name}`, members[index]));
+  }
+
+  /** The type arguments of the references among these, in one round trip (`typeArguments` then answers). */
+  prefetchArguments(types: readonly Sync.Type[]): void {
+    const missing = types.filter((type) => type.isTypeReference() && !this.argumentsByType.has(type.id));
+    if (missing.length < 2) return;
+    const all = this.api.batch(...missing.map((type) => this.checker.getTypeArguments.gen(type as Sync.TypeReference)));
+    missing.forEach((type, index) => this.argumentsByType.set(type.id, all[index]!));
+  }
+
   private *prefetchNonNullable(type: Sync.Type) {
     this.nonNullables.set(type.id, yield* this.checker.getNonNullableType.gen(type));
   }
@@ -327,8 +343,11 @@ export class TypeFacts {
     const known = this.callSignatures.get(type.id);
     if (known) return known;
     const { TypeFlags, SignatureKind } = this.backend.sync;
-    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
-    const signatures = members.flatMap((member) => this.checker.getSignaturesOfType(member, SignatureKind.Call));
+    // (No literal, null or undefined is called: the checker is not asked about them.)
+    const never = TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BooleanLike | TypeFlags.BigIntLike | TypeFlags.ESSymbolLike | TypeFlags.Void | TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Never;
+    const members = (type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type]).filter((member) => !(member.flags & never));
+    const signatures = members.length < 2 ? members.flatMap((member) => this.checker.getSignaturesOfType(member, SignatureKind.Call))
+      : this.api.batch(...members.map((member) => this.checker.getSignaturesOfType.gen(member, SignatureKind.Call))).flat();
     this.callSignatures.set(type.id, signatures);
     return signatures;
   }
@@ -671,6 +690,8 @@ export class TypeFacts {
     let names = this.carriedNames.get(type.id);
     if (!names) {
       const { TypeFlags, ObjectFlags } = this.backend.sync;
+      // (All it asks at once: a list asks for its symbol, whether it is one and its items.)
+      if (depth === 0 && (type.flags & (TypeFlags.Union | TypeFlags.Intersection) || type.isTypeReference())) this.prefetchCarried([type]);
       const set = new Set<string>(this.direct(type));
       if (depth < 4) {
         if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
@@ -727,11 +748,13 @@ export class TypeFacts {
     if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
       inside = yield* (type as Sync.UnionOrIntersectionType).getTypes.gen();
     } else if (type.flags & TypeFlags.Object) {
-      yield* type.getSymbol.gen();
+      const reference = !!((type as Sync.ObjectType).objectFlags & ObjectFlags.Reference);
+      const asks: Asking[] = [this.fetchSymbol(type)];
+      if (reference && !this.arrays.has(type.id)) asks.push(this.prefetchArray(type));
+      if (type.isTypeReference() && !this.argumentsByType.has(type.id)) asks.push(this.fetchArguments(type));
+      yield* all(...asks);
       if (type.isMappedType()) yield* this.fetchMappedOver(type);
-      if (!((type as Sync.ObjectType).objectFlags & ObjectFlags.Reference)) return;
-      if (!this.arrays.has(type.id)) yield* this.prefetchArray(type);
-      if (type.isTypeReference() && !this.argumentsByType.has(type.id)) this.argumentsByType.set(type.id, yield* this.checker.getTypeArguments.gen(type));
+      if (!reference) return;
       inside = this.argumentsByType.get(type.id) ?? [];
     } else if (type.flags & TypeFlags.TypeParameter) {
       // (`direct` answers for a type parameter by what it extends.)
@@ -740,6 +763,14 @@ export class TypeFacts {
       if (constraint.flags & TypeFlags.Object) yield* constraint.getSymbol.gen();
     }
     if (depth < 4 && inside.length) yield* all(...inside.map((each) => this.fetchCarried(each, depth + 1, met)));
+  }
+
+  private *fetchSymbol(type: Sync.Type): Asking {
+    yield* type.getSymbol.gen();
+  }
+
+  private *fetchArguments(type: Sync.TypeReference): Asking {
+    this.argumentsByType.set(type.id, yield* this.checker.getTypeArguments.gen(type));
   }
 
   /** What `mappedOver` asks of a mapped type, as far as the type it is mapped over. */
@@ -767,6 +798,8 @@ export class TypeFacts {
     let level: Sync.Type[] = [type];
     try {
       for (let at = 0; level.length; at++) {
+        const unions = level.filter((each) => each.flags & TypeFlags.Union) as Sync.UnionOrIntersectionType[];
+        if (unions.length > 1) this.api.batch(...unions.map((each) => each.getTypes.gen()));
         // The members of a union are on its own level.
         for (let index = 0; index < level.length; index++) {
           const each = level[index]!;
@@ -926,7 +959,9 @@ export class TypeFacts {
         any = true;
         break;
       }
-      const own = this.namesOf(queue.pop()!);
+      const next = queue.pop()!;
+      if (queue.length && !this.ownNames.has(next.id)) this.prefetchNames([next, ...queue]);
+      const own = this.namesOf(next);
       for (const name of own.names) names.add(name);
       index ||= own.index;
       any ||= own.any;
@@ -939,6 +974,24 @@ export class TypeFacts {
     const out: PropertyNames = { names, ...(index ? { index } : {}), ...(any ? { any } : {}) };
     this.deepNamesOf.set(type.id, out);
     return out;
+  }
+
+  /** What `namesOf` asks of each of these types, in a few round trips for all of them. It decides nothing. */
+  private prefetchNames(types: readonly Sync.Type[]): void {
+    const { TypeFlags } = this.backend.sync;
+    const missing = types.filter((type) => !this.ownNames.has(type.id));
+    const mixed = missing.filter((type) => type.flags & (TypeFlags.Union | TypeFlags.Intersection)) as Sync.UnionOrIntersectionType[];
+    if (mixed.length > 1) this.api.batch(...mixed.map((type) => type.getTypes.gen()));
+    const objects = missing.filter((type) => type.flags & TypeFlags.Object);
+    if (objects.length < 2) return;
+    const unknown = objects.filter((type) => !this.arrays.has(type.id));
+    if (unknown.length > 1) this.api.batch(...unknown.map((type) => this.prefetchArray(type)));
+    this.prefetchArguments(objects.filter((type) => this.isList(type)));
+    const records = objects.filter((type) => !this.isList(type));
+    if (records.length < 2) return;
+    this.api.batch(...records.map((type) => this.checker.getIndexInfosOfType.gen(type)));
+    const closed = records.filter((type) => !this.checker.getIndexInfosOfType(type).length);
+    if (closed.length) this.typesOfSymbols(this.propertiesOfTypes(closed).flat());
   }
 
   private namesOf(type: Sync.Type): OwnNames {
