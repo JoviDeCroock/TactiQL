@@ -1,7 +1,7 @@
 import { sortBy } from 'lodash';
 import fp from 'lodash/fp';
 import { startQuery, type Todo } from '../graphql';
-import { keyTuple_a, cmpTuple_a, keyTuple_b, cmpTuple_b, keyTuple_c, cmpTuple_c, keyTuple_d, cmpTuple_d, keyTuple_e, cmpTuple_e, keyTuple_f, cmpTuple_f, keyTuple_u, cmpTuple_u, keyTuple_h, cmpTuple_h } from './byReferenceRowsLib';
+import { keyTuple_a, cmpTuple_a, keyTuple_b, cmpTuple_b, keyTuple_c, cmpTuple_c, keyTuple_d, cmpTuple_d, keyTuple_e, cmpTuple_e, keyTuple_f, cmpTuple_f, keyTuple_u, cmpTuple_u, keyTuple_h, cmpTuple_h } from './byReferenceRowsTupleLib';
 
 // Rows that are a tuple holding the data, handed by name to a function of the project: followed as if called with the row.
 type Row = readonly [Todo, number];

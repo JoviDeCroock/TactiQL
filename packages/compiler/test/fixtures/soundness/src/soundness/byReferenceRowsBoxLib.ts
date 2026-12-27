@@ -1,0 +1,21 @@
+import type { Todo } from '../graphql';
+const readText = (x: { text: string }) => x.text;
+
+export const keyBox_a = (t: { todo: { text: string } }): string => t.todo.text;
+export const cmpBox_a = (a: { todo: { text: string } }, b: { todo: { text: string } }): number => a.todo.text.localeCompare(b.todo.text);
+export const keyBox_b = <U extends { text: string }>(t: { todo: U }): string => t.todo.text;
+export const cmpBox_b = <U extends { text: string }>(a: { todo: U }, b: { todo: U }): number => a.todo.text.localeCompare(b.todo.text);
+export const keyBox_c = (t: { todo: Pick<Todo, 'text'> }): string => t.todo.text;
+export const cmpBox_c = (a: { todo: Pick<Todo, 'text'> }, b: { todo: Pick<Todo, 'text'> }): number => a.todo.text.localeCompare(b.todo.text);
+export const keyBox_d = (t: { todo: Todo }): string => t.todo.text;
+export const cmpBox_d = (a: { todo: Todo }, b: { todo: Todo }): number => a.todo.text.localeCompare(b.todo.text);
+type KeyBox_eFn = (t: { todo: { text: string } }) => string;
+export const keyBox_e: KeyBox_eFn = (t) => t.todo.text;
+type CmpBox_eFn = (a: { todo: { text: string } }, b: { todo: { text: string } }) => number;
+export const cmpBox_e: CmpBox_eFn = (a, b) => a.todo.text.localeCompare(b.todo.text);
+export const keyBox_f = (t: { todo: any }): string => t.todo.text;
+export const cmpBox_f = (a: { todo: any }, b: { todo: any }): number => a.todo.text.localeCompare(b.todo.text);
+export const keyBox_u = (t: { todo: unknown }): string => (t.todo as { text: string }).text;
+export const cmpBox_u = (a: { todo: unknown }, b: { todo: unknown }): number => (a.todo as { text: string }).text.localeCompare((b.todo as { text: string }).text);
+export const keyBox_h = (t: { todo: { text: string } }): string => readText(t.todo);
+export const cmpBox_h = (a: { todo: { text: string } }, b: { todo: { text: string } }): number => readText(a.todo).localeCompare(readText(b.todo));
