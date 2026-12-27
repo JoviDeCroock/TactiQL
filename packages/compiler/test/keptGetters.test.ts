@@ -24,6 +24,8 @@ const KEPT: Record<string, readonly [made: string, put: string, called: string]>
   map: ['const held = new Map<string, F>();', "held.set('a', get);", "held.get('a')!()"],
   set: ['const held = new Set<F>();', 'held.add(get);', '[...held][0]!()'],
   record: ['const held: Record<string, F> = {};', 'held.a = get;', 'held.a!()'],
+  inline: ['const held: F[] = [];', 'held.push(get);', 'held.map((one) => one())[0]'],
+  inlineOfSet: ['const held = new Set<F>();', 'held.add(get);', '[...held].map((one) => one())[0]'],
   mapped: ['const held: F[] = [];', 'held.push(get);', '[1].map(held[0]!)[0]'],
 };
 /** Hooks that call the function they are given, and return its result. */
@@ -50,6 +52,25 @@ for (const [name, called] of Object.entries(HOOKS)) {
   helpers[`quiet_${name}`] = module(LOOSE, `${called} === undefined ? 'none' : 'one'`);
 }
 
+// Called for what they do, though each returns data: subscribers, tasks waited for.
+for (const [name, body] of Object.entries({
+  forEach: 'held.forEach((run) => run());',
+  forEachBlock: 'held.forEach((run) => { run(); });',
+  loop: 'for (const run of held) run();',
+  mapIgnored: 'held.map((run) => run());',
+  all: 'void Promise.all(held.map((run) => run()));',
+  allWaited:
+    'void (async () => { await Promise.all(held.map(async (run) => { await run(); })); await Promise.all(held.map((run) => run())); })();',
+  allThen: 'void Promise.all(held.map((run) => run())).then(() => {});',
+})) {
+  helpers[`quiet_${name}`] =
+    `type F = () => unknown; const held: F[] = []; export function add(get: F) { held.push(get); } export const Show = () => { ${body} return null; };`;
+}
+// Read after a cast of what each returns, or in the function given.
+helpers.said_castEach = `type F = () => unknown; const held: F[] = []; export function add(get: F) { held.push(get); } export const Show = () => <i>{held.map((one) => one() as ${HONEST})[0]!.imageUrl}</i>;`;
+helpers.said_allEach = `type F = () => unknown; const held: F[] = []; export function add(get: F) { held.push(get); } export const Show = () => null; export const load = async () => ((await Promise.all(held.map((one) => one())))[0] as ${HONEST}).imageUrl;`;
+helpers.said_readEach = `type F = () => unknown; const held: F[] = []; export function add(get: F) { held.push(get); } export const Show = () => <i>{held.map((one) => (one() as ${HONEST}).imageUrl)}</i>;`;
+
 const modules: Record<string, string> = {};
 for (const [name, helper] of Object.entries(helpers)) {
   const hook = name.split('_')[1]! in HOOKS;
@@ -70,17 +91,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a kept function that returns
       .filter((each) => each.severity === 'error' && new RegExp(`/${name}(\\.helper)?\\.tsx$`).test(each.file))
       .map((each) => each.code);
   const asked = (name: string) => result.operations.find((each) => each.name.startsWith(`${name}_`))?.document;
-  const names = [...Object.keys(KEPT), ...Object.keys(HOOKS)];
+  const named = (kind: string) =>
+    Object.keys(helpers)
+      .filter((name) => name.startsWith(`${kind}_`))
+      .map((name) => name.slice(kind.length + 1));
 
-  it.each(names)('%s: a read by a cast is an error', (name) => {
+  it.each(named('said'))('%s: a read by a cast is an error', (name) => {
     expect(codes(`said_${name}`)).toEqual(['TACTIQL1056']);
   });
   // (Not a record: a member called by its name is refused whatever its type, though the query has the field.)
-  it.each(names.filter((name) => name !== 'record'))('%s: a type that names the field has it in the query', (name) => {
-    expect(codes(`asked_${name}`)).toEqual([]);
-    expect(asked(`asked_${name}`)).toContain('imageUrl');
-  });
-  it.each(names)('%s: a call whose result is not read says nothing', (name) => {
+  it.each(named('asked').filter((name) => name !== 'record'))(
+    '%s: a type that names the field has it in the query',
+    (name) => {
+      expect(codes(`asked_${name}`)).toEqual([]);
+      expect(asked(`asked_${name}`)).toContain('imageUrl');
+    },
+  );
+  it.each(named('quiet'))('%s: a call whose result is not read says nothing', (name) => {
     expect(codes(`quiet_${name}`)).toEqual([]);
     expect(asked(`quiet_${name}`)).toBeDefined();
   });
