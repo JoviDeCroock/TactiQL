@@ -16,14 +16,22 @@ export const DATA_DEPTH = 2;
 
 /** The types held, none at first, with what adds one (`hold`) and what asks. */
 export function heldTypes(mod: ModuleAnalysis) {
-  const { TypeFlags } = mod.host.backend.sync;
+  const { TypeFlags, SymbolFlags } = mod.host.backend.sync;
   const membersOf = (given: Sync.Type): Sync.Type[] => {
     const bare = withoutNullish(mod, constraintOf(mod, given));
     const each = bare.flags & TypeFlags.Union ? [...(bare as Sync.UnionOrIntersectionType).getTypes()] : [bare];
     return each.filter((member) => !!(member.flags & (TypeFlags.Object | TypeFlags.Intersection)));
   };
   const plain = (member: Sync.Type) => !mod.facts.isList(member) && !mod.facts.direct(member).length && !mod.facts.callSignaturesOf(member).length;
-  /** The properties of a type of the project's that can hold data. */
+  /**
+   * The properties of a type data may be in: of one with many (props that extend an element's), those the project declares.
+   * None of an object of a library, an element or a map, with members by the dozen: no props or options object of the project.
+   */
+  const propertiesOf = (member: Sync.Type): readonly Sync.Symbol[] => {
+    const properties = mod.facts.mayHold(mod.checker.getPropertiesOfType(member));
+    return properties.length > 60 ? [] : properties;
+  };
+  /** The names of a type's properties. */
   const namesOf = (member: Sync.Type) => new Set(mod.checker.getPropertiesOfType(member).map((property) => property.name));
 
   // The types whose values may be the data, or a part of it, each with those its values come from: itself, and what was
@@ -62,7 +70,8 @@ export function heldTypes(mod: ModuleAnalysis) {
   /** The names of the schema's types a type says it is one of (`__typename?: 'User' | 'Bot'`). */
   const typenamesOf = (given: Sync.Type): ReadonlySet<unknown> | undefined => {
     if (typenames.has(given.id)) return typenames.get(given.id);
-    const typename = mod.facts.propertyType(given, '__typename');
+    // (Most types have none: seen in their properties, which are known, before the checker is asked for its type.)
+    const typename = mod.checker.getPropertiesOfType(given).some((property) => property.name === '__typename') ? mod.facts.propertyType(given, '__typename') : undefined;
     const own = typename && withoutNullish(mod, typename);
     const each = !own ? [] : own.flags & TypeFlags.Union ? (own as Sync.UnionOrIntersectionType).getTypes() : [own];
     const names = each.length && each.every((name) => !!(name.flags & TypeFlags.StringLiteral)) ? new Set(each.map((name) => (name as Sync.LiteralType).value)) : undefined;
@@ -93,15 +102,14 @@ export function heldTypes(mod: ModuleAnalysis) {
     if (mod.facts.isList(member)) return lists < DEPTH && listItemTypes(mod, member).some((item) => holds(item, depth, lists + 1));
     // (An object of the schema, `{ __typename: 'Expense', payee: { account } }`, is data of its own, not one made to hand this on.)
     if (depth >= (typenamesOf(member) ? DATA_DEPTH : DEPTH) || mod.facts.callSignaturesOf(member).length) return false;
-    const properties = mod.checker.getPropertiesOfType(member);
-    // (An object of a library, an element or a map, with members by the dozen: no props or options object of the project.)
-    if (!properties.length || properties.length > 60) return false;
+    const properties = propertiesOf(member).filter((property) => !(property.flags & SymbolFlags.Method));
+    if (!properties.length) return false;
     const types = mod.facts.typesOfSymbols(properties);
     if (types.length > 1) mod.facts.prefetchInputs(types);
     return types.some((each) => holds(each, depth + 1));
   };
   /** Whether a type, or one below it down to `DEPTH`, is of a kind: found once for a type at each depth. */
-  const below = (is: (given: Sync.Type) => boolean): (given: Sync.Type, depth: number) => boolean => {
+  const below = (is: (given: Sync.Type) => boolean, methods: boolean): (given: Sync.Type, depth: number) => boolean => {
     const known = new Map<string, boolean>();
     const ask = (given: Sync.Type, depth: number): boolean => {
       if (is(given)) return true;
@@ -114,8 +122,13 @@ export function heldTypes(mod: ModuleAnalysis) {
           if (is(member)) return true;
           if (mod.facts.isList(member)) return listItemTypes(mod, member).some((item) => ask(item, depth + 1));
           if (mod.facts.direct(member).length || mod.facts.callSignaturesOf(member).length) return false;
-          const properties = mod.checker.getPropertiesOfType(member);
-          return properties.length <= 60 && mod.facts.typesOfSymbols(properties).some((each) => ask(each, depth + 1));
+          const all = propertiesOf(member);
+          const properties = all.filter((property) => !(property.flags & SymbolFlags.Method));
+          if (properties.length < all.length && methods) return true;
+          if (!properties.length) return false;
+          const types = mod.facts.typesOfSymbols(properties);
+          if (types.length > 1) mod.facts.prefetchInputs(types);
+          return types.some((each) => ask(each, depth + 1));
         });
         known.set(id, answer);
       }
@@ -123,12 +136,12 @@ export function heldTypes(mod: ModuleAnalysis) {
     };
     return ask;
   };
-  const hasAny = below((given) => !!(given.flags & TypeFlags.Any));
-  const hasFunction = below((given) => mod.facts.callSignaturesOf(given).length > 0);
+  const hasAny = below((given) => !!(given.flags & TypeFlags.Any), false);
+  const hasFunction = below((given) => mod.facts.callSignaturesOf(given).length > 0, true);
   /** Whether two members of unions are of other types of the schema: no value is both. */
   const otherType = (given: Sync.Type, place: Sync.Type): boolean => {
     const [one, other] = [typenamesOf(given), typenamesOf(place)];
     return !!one && !!other && ![...one].some((name) => other.has(name));
   };
-  return { held, types, names, loose, hold, holds, isLoose, membersOf, plain, namesOf, hasAny, hasFunction, otherType };
+  return { propertiesOf, held, types, names, loose, hold, holds, isLoose, membersOf, plain, namesOf, hasAny, hasFunction, otherType };
 }

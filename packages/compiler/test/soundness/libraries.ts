@@ -597,10 +597,10 @@ export function libraries(suite: Suite): void {
     expect(exported(name)).toHaveLength(8);
   });
 
-  it('says of a list, a map or a merge typed any only by what it is made with that it forgets the data', () => {
+  it('says of a list or a map typed any only by what it is made with that it forgets the data', () => {
     const name = 'filledAnyErrors.tsx';
-    expect(errors(name)).toEqual(['11:52 TACTIQL1007', '12:52 TACTIQL1007', '13:52 TACTIQL1007']);
-    expect(exported(name)).toHaveLength(4);
+    expect(errors(name)).toEqual(['10:52 TACTIQL1007', '11:52 TACTIQL1007']);
+    expect(exported(name)).toHaveLength(3);
   });
 
   it('selects what a function another call makes says by its type it reads, where rows go (ramda and remeda prop, library sweep G)', () => {

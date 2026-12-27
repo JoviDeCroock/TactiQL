@@ -82,6 +82,8 @@ function sayLetOut(mod: ModuleAnalysis, { out, handed }: Widened, id: number, ta
   const found = out.get(id) ?? [];
   if (!found.length) return;
   const typenames = [...new Set(targets.map((target) => target.set.type))];
+  // (An object that holds the data whole, `{ todo: Todo }`, names none of its fields: followed as the data, and said there.)
+  if (!mod.checker.getPropertiesOfType(withoutNullish(mod, type)).some(({ name }) => typenames.some((typename) => mod.schema.field(typename, name)))) return;
   const typeText = mod.checker.typeToString(type);
   // The data itself is a read of its own (`f(query.todo)`): what is read of it is noted where it is handed on.
   const holder = skipOuterUp(mod, site.parent);

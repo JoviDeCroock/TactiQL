@@ -103,6 +103,13 @@ function image(account: Known) { return <Slot of={account} />; }`,
 
 /** An error says that the field, or some field, is lost. */
 const SAID: Record<string, readonly [string, string]> = {
+  // Props that extend an element's have hundreds of members: those of the project are looked at.
+  elementProps: [
+    'TACTIQL1007',
+    `const read = (props: { account?: any }) => props.account.imageUrl;
+function Box(props: React.ComponentProps<'div'> & { account?: Known }) { return <div>{read(props)}</div>; }
+function image(account: Known) { return <Box account={account} title="a" />; }`,
+  ],
   keyConst: [
     'TACTIQL1013',
     `function image(account: Known) { const key = 'imageUrl' as keyof Known; return account[key]; }`,

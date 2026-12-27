@@ -73,7 +73,7 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
   const { TypeFlags } = mod.host.backend.sync;
   const queue = fns.filter((fn) => !!fn.body && !isExternalPath(fn.getSourceFile().fileName));
   if (!queue.length && !kept) return { widened: undefined, returned: false };
-  const { held, types, names, loose, hold, holds, isLoose, membersOf, plain, namesOf, hasAny, hasFunction, otherType } = heldTypes(mod);
+  const { propertiesOf, held, types, names, loose, hold, holds, isLoose, membersOf, plain, namesOf, hasAny, hasFunction, otherType } = heldTypes(mod);
   hold(type, 0);
   if (!held.size) return { widened: undefined, returned: false };
   const out = new Map<number, Set<LetOut>>();
@@ -87,8 +87,7 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
       if (path.length >= 2 * DEPTH) return [];
       if (mod.facts.isList(member)) return listItemTypes(mod, member).flatMap((item) => placesIn(item, items ? [...path, ELEMENT] : path, true));
       if (items) return placesIn(member, [...path, ELEMENT], false);
-      const properties = mod.checker.getPropertiesOfType(member);
-      if (properties.length > 60) return [];
+      const properties = propertiesOf(member);
       const types = mod.facts.typesOfSymbols(properties);
       return properties.flatMap((property, index) => (types[index] && holds(types[index], Math.min(path.length, DEPTH)) ? placesIn(types[index], [...path, property.name], false) : []));
     });
@@ -181,7 +180,7 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
           continue;
         }
         if (!plain(given) || !plain(place)) continue;
-        const at = mod.checker.getPropertiesOfType(place);
+        const at = propertiesOf(place);
         const from = held.get(given.id);
         if (from) {
           hold(place, 0);
@@ -196,7 +195,7 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
             grown = true;
           }
         }
-        if (depth >= DEPTH || at.length > 60) continue;
+        if (depth >= DEPTH) continue;
         const own = names.get(given.id) ?? namesOf(given);
         for (const property of at) {
           if (!own.has(property.name) || over.has(property.name)) continue;
