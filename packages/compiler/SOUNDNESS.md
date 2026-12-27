@@ -1134,6 +1134,7 @@ analysis.
 | `listOfObjects` | 1 | path |  |
 | `indexHolds` | 1 | path |  |
 | `madeFunction` | 1 | own |  |
+| `constValue` | 1 | own | the initializer of a const a function returns, checked to be in this module |
 | `dispatchedMethods` | 1 | identity |  |
 | `calledFunctions` | 6 | nodes | a const's initializer and a function's body |
 | `directCallee` | 1 | nodes | a variable's initializer, or the declaration itself |

@@ -206,13 +206,19 @@ export function returnedName(mod: ModuleAnalysis, fn: FnNode): string | undefine
 function functionsIn(mod: ModuleAnalysis, returned: Ast.Node, depth = 0): Ast.Node[] {
   const value = skipOuter(mod, returned);
   if (isFunctionLiteral(mod, value)) return [value];
-  if (value.kind !== mod.kind.CallExpression || depth > 4) return [];
-  const { expression, arguments: [made] } = value as Ast.CallExpression;
+  const kept = depth > 4 ? undefined : keptByHook(mod, value);
+  return kept ? returnedLeaves(mod, kept).flatMap((leaf) => functionsIn(mod, leaf, depth + 1)) : [];
+}
+
+/** What React's own `useCallback(fn, deps)` and `useMemo(() => value, deps)` give back, as written there: `fn`, and each `value`. */
+export function keptByHook(mod: ModuleAnalysis, value: Ast.Node): readonly Ast.Node[] | undefined {
+  const node = skipOuter(mod, value);
+  if (node.kind !== mod.kind.CallExpression) return undefined;
+  const { expression, arguments: [made] } = node as Ast.CallExpression;
   const hook = made && hookName(mod, expression);
-  if (hook === 'useCallback') return returnedLeaves(mod, [made!]).flatMap((leaf) => functionsIn(mod, leaf, depth + 1));
+  if (hook === 'useCallback') return [made!];
   const compute = hook === 'useMemo' ? skipOuter(mod, made!) : undefined;
-  const results = compute && isFunctionLiteral(mod, compute) ? returnedExpressions(mod, compute) : undefined;
-  return results ? returnedLeaves(mod, results).flatMap((leaf) => functionsIn(mod, leaf, depth + 1)) : [];
+  return compute && isFunctionLiteral(mod, compute) ? returnedExpressions(mod, compute) : undefined;
 }
 
 /**

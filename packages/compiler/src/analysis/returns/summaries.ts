@@ -15,7 +15,7 @@ import { withoutNullish } from '../callbacks/expected-types.ts';
 import { listItemTypes } from '../packages/row-types.ts';
 import { recordSlots } from '../owners/record-slots.ts';
 import { projectedSlots } from '../owners/comparators.ts';
-import { functionName } from '../module-syntax.ts';
+import { functionName, keptByHook } from '../module-syntax.ts';
 import { prepare } from '../module/drive.ts';
 import { returnsOf } from '../resolution/lost-reads.ts';
 import { declarationOf, prefetchSymbols, prefetchTypes, primitiveOnly, typeAt } from '../checker-access.ts';
@@ -29,6 +29,7 @@ import { carriedAt, holdsGenericData } from '../owners/parameter-types.ts';
 import { isNullish } from '../contexts/context-readers.ts';
 import { shortText } from '../provenance.ts';
 import { returned } from './returned-values.ts';
+import { isConstName } from '../bindings/assignments.ts';
 
 /**
  * The schema types a type is a copy of (`TypeFacts.copyOf`: `{ ...todo, extra: 1 }`, what a helper or a `map` callback
@@ -130,6 +131,15 @@ function madeFunction(mod: ModuleAnalysis, fn: FnNode, node: Ast.Node): FnNode |
   return made && !same(made, fn) && made.getSourceFile().fileName === mod.file && within(made, fn) ? made : undefined;
 }
 
+/** What a local `const` of this module is initialized with, or the expression itself. */
+function constValue(mod: ModuleAnalysis, node: Ast.Node): Ast.Node {
+  const named = skipOuter(mod, node);
+  const declaration = named.kind === mod.kind.Identifier ? declarationOf(mod, named) : undefined;
+  if (declaration?.kind !== mod.kind.VariableDeclaration || declaration.getSourceFile().fileName !== mod.file) return node;
+  const { name, initializer } = declaration as Ast.VariableDeclaration;
+  return initializer && isConstName(mod, name) ? initializer : node;
+}
+
 /** Fills in the type each member path of the function's own query data is on. */
 function withQueryTypes(mod: ModuleAnalysis, fn: FnNode, name: string, items: readonly Returned[], path: readonly string[]): Returned[] {
   return items.flatMap((item): Returned[] => {
@@ -170,6 +180,15 @@ export function summarize(mod: ModuleAnalysis, fn: FnNode, name: string, nodes: 
       const whole = resolve(mod, node);
       if (!whole.targets.length && !whole.param && !whole.members && !whole.lazy && !whole.feed) {
         out.push(...summarize(mod, fn, name, branches, path, depth + 1));
+        continue;
+      }
+    }
+    // What React's hook keeps (`return useCallback(() => q.user, [q])`), where it is no data already traced as itself.
+    const kept = depth < 4 ? keptByHook(mod, constValue(mod, node)) : undefined;
+    if (kept?.length) {
+      const whole = resolve(mod, node);
+      if (!whole.targets.length && !whole.param && !whole.feed) {
+        out.push(...summarize(mod, fn, name, kept.filter((each) => !primitiveOnly(mod, each)), path, depth + 1));
         continue;
       }
     }

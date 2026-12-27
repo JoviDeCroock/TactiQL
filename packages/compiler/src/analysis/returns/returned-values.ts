@@ -14,7 +14,7 @@ import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { entryOf } from '../owners/entries.ts';
 import { calleeMember, isFnNode, isFunctionLiteral, skipOuter, textOf } from '../syntax-helpers.ts';
 import { shortText } from '../provenance.ts';
-import { functionName, nameOfProperty } from '../module-syntax.ts';
+import { functionName, keptByHook, nameOfProperty } from '../module-syntax.ts';
 import { withWritten, writtenAnew } from '../resolution/object-members.ts';
 import { declarationOf, prefetchTypes, primitiveOnly, typeAt } from '../checker-access.ts';
 import { summarize, typeHolds } from './summaries.ts';
@@ -39,6 +39,7 @@ import { memberOf } from '../resolution/member-types.ts';
 import { selectField } from '../selections.ts';
 import { isConstName } from '../bindings/assignments.ts';
 import { calleeTarget } from './settled-bindings.ts';
+import { isNullish } from '../contexts/context-readers.ts';
 import { fieldSitesIn, namedBy, overlap } from '../places/field-sites.ts';
 import { scopeNode } from '../places/run-order.ts';
 import { differs } from '../places/aliases.ts';
@@ -312,8 +313,15 @@ export function fromReturned(mod: ModuleAnalysis,
       const consumer = consumerFragment(mod, call, fn, path, returned.on, returned.split);
       if (consumer && returned.whole) mod.wholeResults.add(consumer);
       if (consumer) return { targets: [{ set: consumer.set, root: consumer }] };
-      const name = functionName(mod, fn) ?? 'the function';
+      const name = functionName(mod, fn);
       const elsewhere = calleeMember(mod, calleeOf(mod, call)) && fn.getSourceFile() !== mod.sourceFile;
+      if (name === undefined) {
+        return {
+          targets: EMPTY.targets,
+          why: `"${shortText(mod, calleeOf(mod, call))}" may run a function without a name (${mod.host.position(fn)}), which returns data of its own query, and only calls ` +
+            'the compiler can follow to it get their reads added to that query: keep the function in a const (const read = () => ...) and call it by that name (read())',
+        };
+      }
       return {
         targets: EMPTY.targets,
         why: `"${textOf(mod, calleeOf(mod, call))}" may run "${name}" (or any function of its type), which returns data of its own query, and only calls the compiler can follow ` +
@@ -418,7 +426,7 @@ export function callsFunction(mod: ModuleAnalysis, call: Ast.CallExpression | As
  * The functions a callee runs, followed through bindings that cannot change: a `const`
  * initialized with one (`const useData = useViewer`), a property of a `const` object
  * literal the module does not write (`const hooks = { useViewer }`, `hooks.useViewer`),
- * and both branches of a conditional. Undefined when any of them cannot be followed.
+ * the function `useCallback` or `useMemo` keeps, and both branches of a conditional. Undefined when any of them cannot be followed.
  * Only syntax the hook's module follows back from the function is accepted, so both
  * agree on which calls read its data.
  */
@@ -427,11 +435,19 @@ export function calledFunctions(mod: ModuleAnalysis, expression: Ast.Node, depth
   const k = mod.kind;
   const node = skipOuter(mod, expression);
   if (isFunctionLiteral(mod, node)) return [node];
+  // (`ready ? () => q.user : undefined`: a call of it runs the one function, or none.)
+  if (depth && isNullish(mod, node)) return [];
   if (node.kind === k.ConditionalExpression) {
     const conditional = node as Ast.ConditionalExpression;
     const whenTrue = calledFunctions(mod, conditional.whenTrue, depth + 1);
     const whenFalse = whenTrue && calledFunctions(mod, conditional.whenFalse, depth + 1);
     return whenTrue && whenFalse && [...whenTrue, ...whenFalse.filter((fn) => !whenTrue.some((other) => same(other, fn)))];
+  }
+  // `useCallback(() => q.user, [q])` is the function given to it, `useMemo(() => () => q.user, [q])` the one made there.
+  if (node.kind === k.CallExpression) {
+    const each = keptByHook(mod, node)?.map((kept) => calledFunctions(mod, kept, depth + 1));
+    if (!each?.length || each.includes(undefined)) return undefined;
+    return each.flatMap((fns) => fns!).filter((fn, index, every) => every.findIndex((other) => same(other, fn)) === index);
   }
   const fromDeclaration = (declaration: Ast.Node | undefined): FnNode[] | undefined => {
     if (!declaration) return undefined;
@@ -465,7 +481,9 @@ export function calledFunctions(mod: ModuleAnalysis, expression: Ast.Node, depth
   const declaration = object.kind === k.Identifier ? declarationOf(mod, object) : undefined;
   if (!declaration || declaration.kind !== k.VariableDeclaration) return undefined;
   const variable = declaration as Ast.VariableDeclaration;
-  const literal = variable.initializer && skipOuter(mod, variable.initializer);
+  // (`const api = useMemo(() => ({ get: () => q.user }), [q])` holds the one literal written there.)
+  const kept = variable.initializer && keptByHook(mod, variable.initializer);
+  const literal = kept?.length === 1 ? skipOuter(mod, kept[0]!) : variable.initializer && skipOuter(mod, variable.initializer);
   if (variable.name.kind !== k.Identifier || !isConstName(mod, variable.name) || literal?.kind !== k.ObjectLiteralExpression) return undefined;
   let value: Ast.Node | undefined;
   for (const property of (literal as Ast.ObjectLiteralExpression).properties) {

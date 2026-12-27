@@ -53,9 +53,12 @@ export abstract class Readers extends CompilerState {
       // A function literal, through what `calledFunctions` looks through.
       let child: Ast.Node = fn;
       let node = fn.parent;
+      const own = this.analysisOf(fn.getSourceFile().fileName);
       while (
         node &&
         (isWrapperOf(k, node) ||
+          // `useCallback(fn, deps)` is `fn`: called by the name of what holds it.
+          (node.kind === k.CallExpression && same((node as Ast.CallExpression).arguments[0], child) && !!own?.calledFunctions(node)?.some((each) => same(each, fn))) ||
           (node.kind === k.ConditionalExpression && child !== (node as Ast.ConditionalExpression).condition))
       ) {
         child = node;
@@ -63,7 +66,7 @@ export abstract class Readers extends CompilerState {
       }
       // A definition's callback: found by the name of the definition (`issue` in `const issue = defineQuery(...)`).
       // A module-level `computed(fn)`: by the name of the signal, which other modules read.
-      if (node?.kind === k.CallExpression && (same(this.analysisOf(fn.getSourceFile().fileName)?.definitionOf(node), fn) || this.isComputedOf(node, fn))) {
+      if (node?.kind === k.CallExpression && (same(own?.definitionOf(node), fn) || this.isComputedOf(node, fn))) {
         node = node.parent;
         while (node && isWrapperOf(k, node)) node = node.parent;
       }
