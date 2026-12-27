@@ -109,7 +109,7 @@ export function checkPages(mod: ModuleAnalysis, operation: OperationIR): void {
           'Pass what the server takes to find the data, such as an id.');
   }
   const returns = returnsOf(mod, meta.page);
-  if (!escaped && !returns.some((node) => carriedAt(mod, node).length || typeHolds(mod, typeAt(mod, node)) || readsFromRoot(mod, node, meta))) {
+  if (!escaped && !returns.some((node) => carriedAt(mod, node).length || typeHolds(mod, typeAt(mod, node))) && !(returns.length && readsRoot(mod, meta))) {
     reportAt(mod, 'error', codes.pageReadsNothing, meta.page,
       meta.kind === 'pages'
         ? `The page function of ${START_PAGES}() returns nothing read from its query, so there is nothing to fetch per page. ` +
@@ -202,33 +202,21 @@ function constantDefault(mod: ModuleAnalysis, param: Ast.ParameterDeclaration): 
 }
 
 /**
- * Whether an expression a definition returns reads a field of its query (a scalar:
- * `query.viewer.name`), directly, through locals of the callback computed from it
- * (`const name = query.viewer?.name; return name`), or from a destructured root.
+ * Whether a page function or a definition reads a field of its query, wherever in its body: what it returns may be made
+ * of it in a local (`let out = ''; for (const todo of query.todos()) out += todo.text; return out`).
  */
-function readsFromRoot(mod: ModuleAnalysis, node: Ast.Node, meta: PagesMeta): boolean {
-  if (meta.kind === 'pages') return false;
-  const k = mod.kind;
+function readsRoot(mod: ModuleAnalysis, meta: PagesMeta): boolean {
   const root = meta.page.parameters[0];
-  if (!root) return false;
-  const seen = new Set<string>();
+  if (!root || !meta.page.body) return false;
   let found = false;
-  const visit = (child: Ast.Node) => {
+  const visit = (node: Ast.Node) => {
     if (found) return;
-    if (child.kind === k.Identifier && isValueReference(mod, child)) {
-      const declaration = declarationOf(mod, child);
+    if (node.kind === mod.kind.Identifier && isValueReference(mod, node)) {
+      const declaration = declarationOf(mod, node);
       if (declaration && within(declaration, root)) found = true;
-      else if (declaration && within(declaration, meta.page) && !seen.has(keyOf(declaration))) {
-        seen.add(keyOf(declaration));
-        // A local of the callback: what it was computed from.
-        let holder: Ast.Node | undefined = declaration;
-        while (holder && holder.kind !== k.VariableDeclaration && holder.kind !== k.Parameter && within(holder, meta.page)) holder = holder.parent;
-        const initializer = holder?.kind === k.VariableDeclaration ? (holder as Ast.VariableDeclaration).initializer : undefined;
-        if (initializer) visit(initializer);
-      }
-    } else child.forEachChild(visit);
+    } else node.forEachChild(visit);
   };
-  visit(node);
+  visit(meta.page.body);
   return found;
 }
 

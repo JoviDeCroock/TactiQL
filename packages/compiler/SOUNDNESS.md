@@ -1155,7 +1155,7 @@ analysis.
 | `lossInner` | 1 | own |  |
 | `checkPages` | 1 | identity |  |
 | `foreignDataIn` | 1 | identity |  |
-| `readsFromRoot` | 1 | identity |  |
+| `readsRoot` | 1 | identity |  |
 | `projectResult` | 3 | nodes | the body of the function a call runs, and a declaration's kind |
 | `resolveMember` | 3 | mixed | whether a member named `current` or `value` is declared in a package or a declaration file (React's `RefObject`): a property of that name of the project's own type is no ref (path); the declaration of the name a `current` is read of, a ref followed only where it is this module's own (`heldRef`), or checked for a change in place (`refChangedInPlace`); the declaration of a `let` whose value the checker narrows to null, for whether it starts as null and for the type it is declared with (`takenForNull`) |
 | `listOfObjects` | 1 | path |  |

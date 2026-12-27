@@ -166,6 +166,14 @@ export function feeds(suite: Suite): void {
     expect((await run('pages.ts', 'OffsetFeed', false)).value).toEqual(['todo 1', 'todo 2', 'todo 3']);
   });
 
+  it('fetches what a page function and a definition make a value of in a local, page by page', async () => {
+    const joined = await run('madePages.ts', 'JoinedPages', 2);
+    expect(joined.value).toEqual(['todo 1 user 1', 'todo 2 user 2', 'todo 3 user 3']);
+    expect(joined.sent.map((sent) => sent.variables!.offset)).toEqual([0, 2]);
+    expect((await run('madePages.ts', 'MappedPages', 2)).value).toEqual([false, true, false]);
+    expect((await run('madePages.ts', 'JoinedDefinition', 2)).value).toBe('todo 1;todo 2;');
+  });
+
   it('makes a guard read with peek() of a module-level signal an @include computed where the query starts, like .value', async () => {
     expect(compile('peekGuards.ts').diagnostics).toEqual([]);
     const { peekGuards_ShownQuery: peeked, peekGuards_ValuedQuery: valued } = documents('peekGuards.ts');
