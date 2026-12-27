@@ -701,9 +701,6 @@ async function coldBuild(
 /** Where a group's project holds the module `anchorModule` writes. */
 const ANCHOR = join('src', 'matrixAnchor.ts');
 
-/** A fixture project's schema. */
-export const schemaOf = (fixture: string) => buildSchema(readFileSync(join(fixture, 'schema.graphql'), 'utf8'));
-
 export function anchorModule(
   schema: ReturnType<typeof buildSchema>,
   fieldsOf: (type: string) => readonly string[],

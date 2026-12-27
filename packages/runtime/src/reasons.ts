@@ -25,7 +25,7 @@ import { leaves, reads } from './reasons/readers.ts';
 import { inPartsMaybe, markPartErrors, mayComeInParts, restComing, told } from './reasons/server-parts.ts';
 import { dropped, handedOut, observing, unfollowed } from './reasons/after-cache.ts';
 
-export { afterCacheExchange, afterCacheOf, withAfterCache, seesForwards, holdsAfterCache, isAfterCache, ownGraphcache } from './reasons/after-cache.ts';
+export { afterCacheExchange, afterCacheOf, withAfterCache, seesForwards, holdsAfterCache } from './reasons/after-cache.ts';
 export { isPartError, markPartError, markRestoredPart, markRestComing, restComing, markSentByServer, isSentByServer, isRestoredPart, tellPayload, mayComeInParts } from './reasons/server-parts.ts';
 export { readingNow, sentAfterMutation, requestOnItsWay, refreshing, restoredBySsr, watchRefreshing, answerOnItsWay, answerOrAsk, whenRead } from './reasons/readers.ts';
 

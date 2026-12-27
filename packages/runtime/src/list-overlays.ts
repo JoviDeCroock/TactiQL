@@ -15,7 +15,7 @@ import { eventInsert, eventRemove } from './list-overlays/events.ts';
 import { carries, follow, insertsNothing, leftByRemove, reconciled } from './list-overlays/results.ts';
 import { holdKeys } from './list-overlays/temporary-keys.ts';
 
-export { type Pass, insertKeysComputed, insertItemsCopied, insertsLookedAt } from './list-overlays/pass.ts';
+export { insertKeysComputed, insertItemsCopied, insertsLookedAt } from './list-overlays/pass.ts';
 export { serverKeyCount } from './list-overlays/temporary-keys.ts';
 
 declare const process: { env: { NODE_ENV?: string } };

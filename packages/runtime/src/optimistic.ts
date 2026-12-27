@@ -66,12 +66,12 @@ import { event, start } from './optimistic/mutations.ts';
 export { type OptimisticShape, type OptimisticValue, type EntityFields, type NullableShape, type Shapes, Ref, Written, Refs, writtenAt, type Entity, type Inserted, type Scoped, type Overlay, type Store, deciding, type FieldNode, type ValueNode, type Alias } from './optimistic/model.ts';
 export { nameOfDocument, unshaped, storeOf, typenamesIn } from './optimistic/operations.ts';
 export { isObject, ALIAS, UNCARRIED, valueAt, entityKey, keyOf, rebuildTypenames } from './optimistic/entities.ts';
-export { type Merged, equal, entityOf, byMember, memberOf, type FeedOrigin, type GivenTarget, type FeedTarget, fieldsNamed, valueOf, type ListAt, contains, writesShown, sameContext, memos, overlayCount, aliasCount } from './optimistic/patching.ts';
+export { type Merged, equal, entityOf, byMember, memberOf, type FeedOrigin, type FeedTarget, fieldsNamed, valueOf, type ListAt, contains, writesShown, sameContext, memos, overlayCount, aliasCount } from './optimistic/patching.ts';
 export { patched } from './optimistic/staleness.ts';
 export { type Received } from './optimistic/answers.ts';
 export { update } from './optimistic/review.ts';
 export { type Pending, type Request, asArray, overlayFor, verdictFor, type EventLists } from './optimistic/mutations.ts';
-export { confirm, coming, over } from './optimistic/settle.ts';
+export { confirm, coming } from './optimistic/settle.ts';
 
 /** The store, as `installMutations()` puts it in the runtime's slot (see views.ts, which hands over to it). */
 export const store: Omit<MutationStore, 'accept'> = {

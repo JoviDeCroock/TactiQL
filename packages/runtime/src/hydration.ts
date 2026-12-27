@@ -35,7 +35,7 @@ import { hasStreamed, type Patch } from './hydration/streamed.ts';
 
 export { trackDefinition, streams, hydrates, settled, takeHydration, restOfHydration } from './hydration/server.ts';
 export { followRest } from './hydration/rest.ts';
-export { restore, ownsPayload, flush, answerWith, canAnswer, changedHere } from './hydration/restore.ts';
+export { restore, flush, changedHere } from './hydration/restore.ts';
 export { tabId, tabClient, VISITOR_TTL, fileVisitor, visitorsFiled, refuseInSharedCache, isVisitorClient, isSharedClient, serverOnlyOptions, htmlPassClient, visitorClient, sharedRender, servesThisRequest, forgetBoundaries, mountBoundary, nameTab } from './hydration/tabs.ts';
 export { openStream, streamedScript } from './hydration/streamed.ts';
 

@@ -23,10 +23,10 @@ import { abortReason, answerOf, cachePartial, firstPartResult, firstResult, netw
 import { consumePreload, notWhileRendering, recordPreload, rememberPreload } from './client/preloads.ts';
 import { carried, completes, eventOf, missedElsewhere, networkErrors, observe, readCache, requestPolicyOf } from './client/answers.ts';
 
-export { untilAborted, cachePartial, answerOf, emptyFailure, finalAnswer, othersCacheHit, networkAnswer, completeResult, firstPart, firstResult, abortableResult } from './client/first-answer.ts';
-export { addRenderCheck, notWhileRendering, preloaded, consumePreload, warnPreloadMismatch, onPreload } from './client/preloads.ts';
+export { untilAborted, cachePartial, answerOf, emptyFailure, networkAnswer, completeResult, firstPart, abortableResult } from './client/first-answer.ts';
+export { addRenderCheck, preloaded, consumePreload, warnPreloadMismatch, onPreload } from './client/preloads.ts';
 export { registerSession, replacedInSession, checkSessionClient } from './client/sessions.ts';
-export { type Target, registerTarget, targetOf, sameShape, fromNetwork, cachelessFrom, onNetworkAnswer, onAnswer, failureOf, eventOf, carried, failedWith, readCache, missedElsewhere, requestPolicyOf, completes } from './client/answers.ts';
+export { type Target, registerTarget, targetOf, sameShape, fromNetwork, cachelessFrom, onNetworkAnswer, onAnswer, eventOf, carried, failedWith, readCache, missedElsewhere, requestPolicyOf, completes } from './client/answers.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 

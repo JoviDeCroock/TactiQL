@@ -11,7 +11,6 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -34,10 +33,6 @@ export function replace(root: string, file: string, from: string, to: string): v
   write(root, file, text.replace(from, to));
 }
 export const remove = (root: string, file: string) => rmSync(join(root, file), { recursive: true, force: true });
-export function rename(root: string, from: string, to: string): void {
-  mkdirSync(dirname(join(root, to)), { recursive: true });
-  renameSync(join(root, from), join(root, to));
-}
 
 /** The source modules of a project (from its root), the generated module and declaration files aside. */
 export function sources(root: string): string[] {

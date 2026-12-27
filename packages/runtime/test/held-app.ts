@@ -317,7 +317,6 @@ export function server() {
     answerEmpty: (which: typeof empty) => void (empty = which),
   };
 }
-export type Server = ReturnType<typeof server>;
 
 export const CACHES = ['document cache', 'Graphcache'] as const;
 export type Cache = (typeof CACHES)[number];
