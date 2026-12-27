@@ -176,6 +176,8 @@ export function isListType(mod: ModuleAnalysis, type: Sync.Type): boolean {
 
 /** A type without `null` and `undefined`, memoized. */
 export function withoutNullishType(mod: ModuleAnalysis, type: Sync.Type): Sync.Type {
+  // (An object type is itself without them.)
+  if (type.flags & mod.host.backend.sync.TypeFlags.Object) return type;
   const key = `nonnull:${type.id}`;
   let found = mod.receiverTypes.get(key);
   if (!found) {

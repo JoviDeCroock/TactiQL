@@ -295,7 +295,8 @@ export function returnedToAnything(mod: ModuleAnalysis, node: CallLike, inputs: 
     const value = skipOuter(mod, input.expression);
     if (value.kind === k.CallExpression && !mod.facts.callSignaturesOf(withoutNullish(mod, typeAt(mod, value))).length) continue;
     const fns = isFunctionLiteral(mod, value) || value.kind === k.MethodDeclaration ? [value as FnNode] : followedFunctions(mod, value);
-    if (!fns?.length) continue;
+    // (One that returns nothing, `describe('todos', () => { ... })`, hands nothing on.)
+    if (!fns?.some((fn) => returnsOf(mod, fn).length)) continue;
     // (As the checker types the function where it stands: a prop's type with the element's type arguments, `(info) => any`.)
     const expected = value.kind === k.MethodDeclaration ? methodExpected(mod, value as Ast.MethodDeclaration)
       : mod.checker.getContextualType(input.expression as Ast.Expression) ?? expectedAt(mod, context, input.index, input.name, input.expression);

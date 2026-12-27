@@ -389,15 +389,17 @@ export function enumeratesArgument(mod: ModuleAnalysis, call: Ast.CallExpression
     // (Through a type parameter's constraint too: `prop<K extends keyof U, U>(key: K, obj: U)`.)
     if (filled.some((parameter) => typeMentions(mod, type, parameter, 0))) return false;
   }
-  // (A function made of it, `fn.bind(todo)`: what it reads is in the function's body.)
-  if (mod.facts.callSignaturesOf(withoutNullish(mod, mod.checker.getReturnTypeOfSignature(signature))).length) return false;
-  if (iterated) return true;
+  // (A function made of it, `fn.bind(todo)`: what it reads is in the function's body. Asked last: what the declaration
+  // says is the same for every call of it.)
+  const makesFunction = () => mod.facts.callSignaturesOf(withoutNullish(mod, mod.checker.getReturnTypeOfSignature(signature))).length > 0;
+  if (iterated) return !makesFunction();
   const result = mod.checker.getReturnTypeOfSignature(declared);
   if (mod.facts.callSignaturesOf(withoutNullish(mod, result)).length) return false;
   if (!filled.some((parameter) => typeMentions(mod, result, parameter, 0))) return false;
   // Built from `T` itself, not its keys (`T`, `T[]`, `T | undefined`): the data, followed where it is read.
   if (unionMembers(mod, [withoutNullish(mod, result)]).some((member) => filled.includes(member.id) ||
     listItemTypes(mod, member).some((item) => filled.includes(item.id)))) return false;
+  if (makesFunction()) return false;
   // The rows themselves, or a copy of them (`groupBy`'s record, `merge(todo, extra)`): followed where they are read. Data
   // the argument holds in its fields is not a copy of it (`values(todo)` lists its author with its text).
   const own = mod.facts.carried(withoutNullish(mod, mod.checker.getTypeAtLocation(argument)));

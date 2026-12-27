@@ -7,7 +7,7 @@ import type { Ast, Sync } from '../../checker/backend.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { mergeLost, union } from './traced-values.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
-import { declarationOf, nameNodeOf, symbolAt, typeAt } from '../checker-access.ts';
+import { declarationOf, nameNodeOf, symbolAt, typeAt, withoutNullishType } from '../checker-access.ts';
 import { heldTypenames } from './loose-values.ts';
 import { skipOuter } from '../syntax-helpers.ts';
 import { libraryCopy } from '../callbacks/whole-reads.ts';
@@ -64,8 +64,7 @@ export function memberOf(mod: ModuleAnalysis, base: Value, name: string, access:
 }
 
 export function isListValue(mod: ModuleAnalysis, node: Ast.Node): boolean {
-  const type = mod.checker.getNonNullableType(typeAt(mod, node));
-  return mod.facts.isList(type);
+  return mod.facts.isList(withoutNullishType(mod, typeAt(mod, node)));
 }
 
 /**
