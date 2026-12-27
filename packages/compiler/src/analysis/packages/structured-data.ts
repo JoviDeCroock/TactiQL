@@ -503,7 +503,7 @@ class StructureUses {
         const mapper = call.arguments[1] && skipOuter(mod, call.arguments[1]);
         if (!mapper || (isFunctionLiteral(mod, mapper) && (mapper as Ast.ArrowFunction).parameters.every((parameter) => !parameter.type || parameter.name.kind !== mod.kind.Identifier || this.told(parameter.name)))) return;
       } else if (builtin.receiver && builtin.name.startsWith('reduce') && at === 1) return;
-      if (looseRelations(mod, 0).handed(call) === 'quiet') return;
+      if (looseRelations(mod).handed(call) === 'quiet') return;
       return this.fail(use, `it hands the structure around the data to "${builtin.name}"`);
     }
     const fn = call.kind === mod.kind.CallExpression && at >= 0 && !call.arguments.some((argument) => argument.kind === mod.kind.SpreadElement) ? onlyFunctionCalled(mod, call) : undefined;

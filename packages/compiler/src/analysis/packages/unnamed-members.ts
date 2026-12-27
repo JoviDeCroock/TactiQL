@@ -17,7 +17,7 @@ import { withoutNullish } from '../callbacks/expected-types.ts';
 import { signatureOf, symbolAt, typeAt } from '../checker-access.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
 import { diagnosticAt, isCallLike, skipOuter } from '../syntax-helpers.ts';
-import { heldTypenames } from '../resolution/loose-values.ts';
+import { heldTypenames, looselyReported } from '../resolution/loose-values.ts';
 import { looseData, looselyTyped } from './loose-places.ts';
 import { resolve } from '../resolution/traced-values.ts';
 import { shortText, stringKey } from '../provenance.ts';
@@ -28,6 +28,7 @@ import { isExternalPath } from '../builtins.ts';
 import { listItem } from '../spreads/handed-functions.ts';
 import { listItemTypes } from './row-types.ts';
 import { dataReach } from '../positions/data-reach.ts';
+import { containerUses } from './loose-containers.ts';
 import { NOTHING_HELD } from '../positions/handed-on.ts';
 import { packageCode } from '../spreads/returned-items.ts';
 import { skipOuterUp } from '../bindings/container-puts.ts';
@@ -37,6 +38,8 @@ import { isAssignment } from '../bindings/assignments.ts';
 export interface LooseMember {
   readonly name: string;
   readonly declared: readonly string[];
+  /** Of a list, Map, Set or record that holds it among its values: how the code that puts it in writes it, see `loose-containers.ts`. */
+  readonly container?: string | undefined;
 }
 
 /** One with the text of its type, for messages. */
@@ -457,14 +460,19 @@ function memberAt(mod: ModuleAnalysis, access: Ast.PropertyAccessExpression, nam
 }
 
 /** Where this module uses what `members` hold, or hands it on to other members. */
-export function looseUses(mod: ModuleAnalysis, members: readonly LooseMember[]): readonly LooseUse[] {
+export function looseUses(mod: ModuleAnalysis, given: readonly LooseMember[]): readonly LooseUse[] {
   const k = mod.kind;
+  const members = given.filter((member) => !member.container);
+  const containers = given.filter((member) => member.container);
   const names = new Set(members.map((member) => member.name));
   const out: LooseUse[] = [];
   const add = (member: LooseMember | undefined, node: Ast.Node, into?: LooseMember): void => {
     if (!member || !members.some((each) => sameMember(each, member)) || (into && sameMember(into, member))) return;
+    note(member, node, into);
+  };
+  const note = (member: LooseMember, node: Ast.Node, into?: LooseMember): void => {
     const at = mod.sourceFile.getLineAndCharacterOfPosition(node.getStart(mod.sourceFile));
-    out.push({ name: member.name, declared: member.declared, file: mod.file, line: at.line + 1, at: mod.host.position(node), text: shortText(mod, node), into });
+    out.push({ name: member.name, declared: member.declared, container: member.container, file: mod.file, line: at.line + 1, at: mod.host.position(node), text: shortText(mod, node), into });
   };
   const usesAt = (uses: readonly Ast.Node[], memberOf: () => LooseMember | undefined): void => {
     const member = uses.length ? memberOf() : undefined;
@@ -504,6 +512,8 @@ export function looseUses(mod: ModuleAnalysis, members: readonly LooseMember[]):
       if (into || (type && mayRead(mod, type) && !mod.facts.carried(type).length)) add(member, node, into);
     }
   };
+  if (containers.length) for (const { member, use } of containerUses(mod, containers, (value) => usedAt(mod, value, 0))) note(member, use, memberGiven(mod, use));
+  if (!members.length) return out;
   visit(mod.sourceFile);
   handedPlaces(mod, (value) => {
     const own = typeAt(mod, value);
@@ -711,11 +721,15 @@ export function usesOfGifts(gifts: readonly LooseMember[], usesIn: (members: rea
 /** TACTIQL1007 at each of `gifts` whose member some of `uses` use. */
 export function looseMemberErrors(mod: ModuleAnalysis, gifts: readonly LooseGift[], uses: readonly LooseUse[]): Diagnostic[] {
   const said = new Set<Ast.Node>();
+  // (Taken out of a container where another error is said already, `(cache.get(id) as { slug: string }).slug`: one mistake, one error.)
+  const lines = new Set(mod.diagnostics.flatMap((each) => (each.severity === 'error' ? [each.line] : [])));
+  const unsaid = uses.filter((use) => !use.container || use.file !== mod.file || !lines.has(use.line));
   return gifts.flatMap((gift) => {
     // (Data another error is about already is not fetched by what is written there either.)
     const { pos, end } = gift.node;
     if (said.has(gift.node) || mod.diagnostics.some((each) => each.severity === 'error' && each.start >= pos && each.start < end)) return [];
-    const use = useOf(gift, uses);
+    if (gift.container && looselyReported(mod, gift.container)) return [];
+    const use = useOf(gift, unsaid);
     if (!use) return [];
     said.add(gift.node);
     const { node, name, typed, typenames } = gift;
@@ -724,7 +738,7 @@ export function looseMemberErrors(mod: ModuleAnalysis, gifts: readonly LooseGift
     const where = use.file === mod.file ? `line ${use.line}` : use.at;
     return [diagnosticAt(mod, 'error', codes.slotNotTraceable, node.getStart(mod.sourceFile), node.end,
       `"${data}" is ${types} data put into "${name}", typed ${typed}, which says nothing of its fields, and "${use.text}" (${where}) takes it from there: ` +
-        `the compiler does not follow the data through that member, so what is read of it is not fetched. Type "${name}" with the data's type (${types}), ` +
+        `the compiler does not follow the data through ${gift.container ? 'it' : 'that member'}, so what is read of it is not fetched. Type "${name}" with the data's type (${types}), ` +
         'or put in a plain object of the fields that are read.',
       { recipe: 'type-the-member' })];
   });
@@ -732,7 +746,7 @@ export function looseMemberErrors(mod: ModuleAnalysis, gifts: readonly LooseGift
 
 /** What this module puts into such a member and takes out of it itself. */
 export function ownLooseMembers(mod: ModuleAnalysis): Diagnostic[] {
-  if (!looseNames(mod).size) return [];
+  if (!looseNames(mod).size && !mod.keptLoosely.length) return [];
   const { gifts: put, typed } = looseGifts(mod, (name) => looseName(mod, name));
   const gifts = typed.size ? [...put, ...widenedGifts(mod, typed)] : put;
   return gifts.length ? looseMemberErrors(mod, gifts, usesOfGifts(gifts, (members) => looseUses(mod, members))) : [];

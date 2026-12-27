@@ -18,6 +18,7 @@ import { withoutNullish } from '../callbacks/expected-types.ts';
 import { declarationOf, signatureOf, typeAt } from '../checker-access.ts';
 import { packageCode } from '../spreads/returned-items.ts';
 import { looseRelations } from './loose-uses.ts';
+import { keptLoosely } from './unnamed-members.ts';
 import { calleeMember, isCallLike, isFnNode, isFunctionLiteral, isWrapper, literalKey, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { memberSlotsOf } from '../callbacks/feed-callbacks.ts';
 import { shortText } from '../provenance.ts';
@@ -199,7 +200,7 @@ export function memberHandOut(mod: ModuleAnalysis, input: Input, node: CallLike)
   const members = found.members;
   if (node.kind !== k.CallExpression) return found;
   const call = node as Ast.CallExpression;
-  if (looseRelations(mod, 0).handed(call) === 'quiet') return undefined;
+  if (looseRelations(mod).handed(call) === 'quiet') return undefined;
   const keys: string[] = [];
   for (const [at, argument] of call.arguments.entries()) {
     if (at === input.index) continue;
@@ -635,6 +636,8 @@ export function followGeneric(mod: ModuleAnalysis, input: Input, call: CallLike,
   }
   if (!targets.length || !typenames.length) return false;
   const { effects, said } = unfollowedByType(mod, withoutUnread(mod, walked, call, fn), input, call, fn, flow, targets, typenames, placed?.type);
+  // (Written into an object at a member typed loosely, `<Table.Provider value={{ row }}>` of a `{ row: unknown }`.)
+  if (walked.kept) keptLoosely(mod, input.expression, typenames, fn, flow.index, [], walked);
   const callee = genericCalleeName(mod, call);
   const paths: string[][] = [];
   // Reads whose every step is a name written in the body (`x.author`): the analysis before this one follows them.
@@ -729,9 +732,18 @@ export function followGeneric(mod: ModuleAnalysis, input: Input, call: CallLike,
         `would be missing at run time. Hand "${callee}" the fields it needs as a plain object, or have it hand them to "${loose.reader}".`,
       { recipe: 'hand-the-fields' });
   }
+  // Handed to a package's element at a prop typed any or loosely, a context's provider (`<Table.Provider value={{ row }}>`): as a call of one is.
+  const outside = effects.unresolved.find((each) => each.kind === 'outside');
+  if (outside) {
+    reportAt(mod, 'error', codes.libraryAny, input.expression,
+      `"${textOf(mod, input.expression)}" is ${typenames.join(' | ')} data that "${callee}" hands to ${outside.reader} ("${shortText(mod, outside.at)}", ${lineIn(mod, outside.at)}) at a place typed ` +
+        'any or unknown, so the compiler cannot see which fields are read there: only the fields the code names are fetched, and a field read there ' +
+        `would be missing at run time. Type that place with the data's type, or hand "${callee}" the fields it needs as a plain object.`,
+      { recipe: 'hand-the-fields' });
+  }
   // (Data in a structure is typed where the body takes it out by the type parameter alone, and nothing after this follows
   // it there: every use the walk leaves is said.)
-  if (placed) return said || escapes.length || key || whole || loose ? true : reportInside(mod, input, callee, constraintNames(mod, fn, flow) ? undefined
+  if (placed) return said || escapes.length || key || whole || loose || outside ? true : reportInside(mod, input, callee, constraintNames(mod, fn, flow) ? undefined
     : effects.unresolved.find((each) => each.kind === 'unfollowed' || each.kind === 'shape') ?? (leave ? { at: effects.reads[0]!.at, why: 'it reads an object of the data and hands it on', kind: 'unfollowed' } : undefined));
   // (Of an item typed by a constraint that names fields, in a function with no key parameter, every field code can read
   // without a cast is one the constraint names, which the analysis that follows the rest of the uses selects.)
@@ -752,8 +764,25 @@ export function followGeneric(mod: ModuleAnalysis, input: Input, call: CallLike,
         `"${textOf(mod, input.expression)}" there is not fetched. Read the fields before the call, or have one function read them.`,
       { recipe: 'type-with-fields' });
   }
-  if (said || escapes.length || key || whole || loose || (unfollowed && !leave)) return true;
+  if (said || escapes.length || key || whole || loose || outside || (unfollowed && !leave)) return true;
+  // (Given back, or made into something else first, `new Proxy(x, {}) as any`.)
+  const back = walked.transfers[0] ?? shape?.at;
+  if (back && givesBackUntyped(mod, call, fn)) {
+    reportAt(mod, 'error', codes.slotNotTraceable, input.expression,
+      `"${textOf(mod, input.expression)}" is ${typenames.join(' | ')} data that "${callee}" gives back without its type ("${shortText(mod, back)}", ${lineIn(mod, back)}), ` +
+        `so what is read of it there is not fetched. Have "${callee}" return the type it is given, or the fields that are read.`,
+      { recipe: 'type-with-fields' });
+    return true;
+  }
   return !leave && !effects.unresolved.length && !effects.transfers.length;
+}
+
+/** Whether a function gives back any by its own type (`<T>(item: T) => item as any`), and the call's result is used. (One that gives back unknown is said where the result is cast.) */
+function givesBackUntyped(mod: ModuleAnalysis, call: CallLike, fn: FnNode): boolean {
+  if (!(mod.checker.getReturnTypeOfSignature(mod.facts.declaredSignature(fn)).flags & mod.host.backend.sync.TypeFlags.Any)) return false;
+  let used: Ast.Node = call;
+  while (used.parent && isWrapper(mod, used.parent)) used = used.parent;
+  return used.parent?.kind !== mod.kind.ExpressionStatement && !mod.facts.carried(typeAt(mod, used)).length;
 }
 
 /** TACTIQL1007 at data in a structure that a function uses where the walk of its body does not follow it. Whether anything was said. */
@@ -803,7 +832,7 @@ function unfollowedByType(mod: ModuleAnalysis, effects: Effects, input: Input, c
   const data = textOf(mod, input.expression);
   const decided = new Set<Unresolved>();
   let said = false;
-  const handed = looseRelations(mod, 0).handed;
+  const handed = looseRelations(mod).handed;
   for (const shape of shapes) {
     let use = shape.at;
     while (use.parent && isWrapper(mod, use.parent)) use = use.parent;

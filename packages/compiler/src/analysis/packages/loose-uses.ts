@@ -7,7 +7,7 @@ import { HOOKS_THAT_DO_NOT_THROW, QUIET_ANY_CALLEES } from '../analyze-tables.ts
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { isExternalPath } from '../builtins.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
-import { checkBody, type Effects, type GenericFn, type LooseRelations } from '../generic-effects.ts';
+import { checkBody, type EffectRead, type Effects, type GenericFn, type LooseRelations, type Relations } from '../generic-effects.ts';
 import { holderStarts } from '../loose-flows.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { usesOf } from '../argument-sites.ts';
@@ -40,7 +40,7 @@ export function looseUseOf(mod: ModuleAnalysis, fn: FnNode, node: Ast.Node, path
   const found = holderStarts(fn as GenericFn, node, path, items ? 'list' : 'item',
     { kind: mod.kind, uses: (name) => usesOf(mod, name), isConst: (name) => isConstName(mod, name) });
   const effects = checkBody(fn as GenericFn, bodyRelations(mod, fn, 0,
-    (item) => looselyTyped(mod, typeAt(mod, item)), () => {}, looseRelations(mod, 0)),
+    (item) => looselyTyped(mod, typeAt(mod, item)), () => {}, looseRelations(mod)),
     { index: -1, items, starts: found.starts });
   return found.unfollowed
     ? { ...effects, unresolved: [...effects.unresolved, { at: found.unfollowed, why: 'it takes apart the object holding the data', kind: 'unfollowed' }] }
@@ -75,7 +75,7 @@ export function checkLooseUse(mod: ModuleAnalysis, node: Ast.Node, given: Ast.No
 }
 
 /** What the walk of data typed loosely asks about the code it is handed to (see `LooseRelations`). */
-export function looseRelations(mod: ModuleAnalysis, depth: number): LooseRelations {
+export function looseRelations(mod: ModuleAnalysis): LooseRelations {
   const k = mod.kind;
   return {
     handed: (call) => {
@@ -99,32 +99,39 @@ export function looseRelations(mod: ModuleAnalysis, depth: number): LooseRelatio
       if (call.kind === k.CallExpression && (libraryHook(mod, call as Ast.CallExpression) || (member !== undefined && !owner && HOOKS_THAT_DO_NOT_THROW.has(member)))) return 'quiet';
       return packageCode(mod, call) ? `"${shortText(mod, callee)}"` : undefined;
     },
-    element: (opening, name, role) => {
-      const tag = opening.tagName;
-      // An element of the page (`<p title={x}>`): what it is given is turned into a string, no field read.
-      if (tag.kind === k.Identifier && /^[a-z]/.test((tag as Ast.Identifier).text)) return 'quiet';
-      const component = tagComponent(mod, opening);
-      if (component.packaged) return { outside: `<${shortText(mod, tag)}>` };
-      const fn = component.fn;
-      if (!fn?.body || name === undefined || role === 'box' || isExternalPath(fn.getSourceFile().fileName)) return undefined;
-      const props = fn.parameters[0];
-      if (!props) return 'quiet';
-      const own = mod.facts.propertyType(withoutNullish(mod, typeAt(mod, props)), name);
-      if (!own) return 'quiet';
-      const list = role === 'list';
-      const item = list ? listItem(mod, withoutNullish(mod, own)) : undefined;
-      const { Any } = mod.host.backend.sync.TypeFlags;
-      const untyped = !!(own.flags & Any) || !!((item?.flags ?? 0) & Any);
-      if (untyped || looselyTyped(mod, own) || (item && looselyTyped(mod, item))) {
-        const effects = looseEffectsOf(mod, fn, 0, [name], list && !(own.flags & Any) && !looselyTyped(mod, own), depth + 1);
-        return effects ? { effects } : undefined;
-      }
-      // Typed any there (read untyped), or by a type parameter: not followed. Typed otherwise, it takes the data only
-      // through a cast, said where the cast is.
-      const { TypeFlags } = mod.host.backend.sync;
-      return withoutNullish(mod, own).flags & (TypeFlags.Any | TypeFlags.TypeParameter) ? undefined : 'quiet';
-    },
   };
+}
+
+/** What an element does with data typed loosely it is handed (see `Relations.element`). */
+export function looseElement(mod: ModuleAnalysis, depth: number, opening: Ast.JsxOpeningLikeElement, name: string | undefined, role: 'item' | 'list' | 'box'): ReturnType<Relations['element']> {
+  const k = mod.kind;
+  const tag = opening.tagName;
+  // An element of the page (`<p title={x}>`): what it is given is turned into a string, no field read.
+  if (tag.kind === k.Identifier && /^[a-z]/.test((tag as Ast.Identifier).text)) return 'quiet';
+  const component = tagComponent(mod, opening);
+  if (component.packaged) return { outside: `<${shortText(mod, tag)}>` };
+  const fn = component.fn;
+  if (!fn?.body || name === undefined || role === 'box' || isExternalPath(fn.getSourceFile().fileName)) return undefined;
+  const props = fn.parameters[0];
+  if (!props) return 'quiet';
+  const own = mod.facts.propertyType(withoutNullish(mod, typeAt(mod, props)), name);
+  if (!own) return 'quiet';
+  const list = role === 'list';
+  const item = list ? listItem(mod, withoutNullish(mod, own)) : undefined;
+  const { Any } = mod.host.backend.sync.TypeFlags;
+  const untyped = !!(own.flags & Any) || !!((item?.flags ?? 0) & Any);
+  if (untyped || looselyTyped(mod, own) || (item && looselyTyped(mod, item))) {
+    const items = list && !(own.flags & Any) && !looselyTyped(mod, own);
+    const effects = looseEffectsOf(mod, fn, 0, [name], items, depth + 1);
+    if (!effects || !list || items) return effects ? { effects } : undefined;
+    // (A list at a prop typed any, `p.rows[0].name`: read by its index, the item's fields after it.)
+    const indexed = (step: EffectRead['path'][number] | undefined) => !!step && 'names' in step && step.names.every((each) => /^\d+$/.test(each));
+    return { effects: { ...effects, reads: effects.reads.map((read) => (indexed(read.path[0]) ? { ...read, path: read.path.slice(1) } : read)) } };
+  }
+  // Typed any there (read untyped), or by a type parameter: not followed. Typed otherwise, it takes the data only
+  // through a cast, said where the cast is.
+  const { TypeFlags } = mod.host.backend.sync;
+  return withoutNullish(mod, own).flags & (TypeFlags.Any | TypeFlags.TypeParameter) ? undefined : 'quiet';
 }
 
 /**

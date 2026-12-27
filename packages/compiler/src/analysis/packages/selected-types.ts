@@ -21,7 +21,7 @@ import { sayLoose } from './loose-uses.ts';
 import { pickHint, shortText } from '../provenance.ts';
 import { TAKES_INSIDE, unseenRecipe } from '../callbacks/unseen-code.ts';
 import { holdsObjects } from '../resolution/loose-values.ts';
-import { declarationOf, signatureOf, typeAt } from '../checker-access.ts';
+import { declarationOf, signatureOf, symbolAt, typeAt } from '../checker-access.ts';
 import { selectField } from '../selections.ts';
 import { projectedFrom } from '../contexts/context-shapes.ts';
 import { argumentsInTypeMessage, mayHoldSchema, reportPassedPick } from '../callbacks/passed-through.ts';
@@ -32,6 +32,8 @@ import { sink } from './sinks.ts';
 import { isExternalCall } from '../spreads/actions.ts';
 import { foreignText } from '../places/storage.ts';
 import { isGlobalObject } from '../spreads/held-values.ts';
+import { looselyTyped } from './loose-places.ts';
+import { putInLoose } from './loose-containers.ts';
 import { chainStart, ofReducer } from './filled-containers.ts';
 import { addSpread, objectProperties } from '../spreads/returned-items.ts';
 import { copyHint, resolve } from '../resolution/traced-values.ts';
@@ -305,6 +307,9 @@ export function storeInProperty(mod: ModuleAnalysis, store: Ast.BinaryExpression
   const carried = carriedAt(mod, store.right);
   if (!carried.length && !mayHoldSchema(mod, store.right)) return;
   const target = skipOuter(mod, store.left);
+  // `byId[todo.id] = todo`, `rows[0] = todo` of a record or a list of unknown (a member of that type of its own is looked for by its name).
+  if ((target.kind === mod.kind.ElementAccessExpression || (target.kind === mod.kind.PropertyAccessExpression && !symbolAt(mod, (target as Ast.PropertyAccessExpression).name))) &&
+    looselyTyped(mod, typeAt(mod, target))) putInLoose(mod, store.right, (target as Ast.PropertyAccessExpression).expression);
   // `list[i] = todo` into a list the code makes here: what reads the list is followed to it (see withFills),
   // or into the accumulator of a `reduce` that starts from one (`acc[todo.id] = todo`).
   if (target.kind === mod.kind.ElementAccessExpression) {

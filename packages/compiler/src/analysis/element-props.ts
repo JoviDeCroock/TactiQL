@@ -11,6 +11,10 @@ type Kinds = typeof Ast.SyntaxKind;
 export interface ElementPropRead {
   readonly node: Ast.Node;
   readonly name: string | undefined;
+  /** The element, or the pattern that takes it apart. */
+  readonly of: Ast.Node;
+  /** Whether its props have a type, not `any`. */
+  readonly typed?: true | undefined;
 }
 
 /** Whether a module's text may read an element's props at all: by a dot, a key in brackets, or a name in a pattern. */
@@ -18,7 +22,7 @@ const READS_PROPS = /\.\s*props\b|\[\s*['"`]props['"`]\s*\]|[{,]\s*['"]?props['"
 
 const EQUALITY = ['EqualsEqualsToken', 'EqualsEqualsEqualsToken', 'ExclamationEqualsToken', 'ExclamationEqualsEqualsToken'] as const;
 
-/** Every read of the props of what `isElement` says is an element whose props are typed `any`. */
+/** Every read of the props of what `isElement` says is an element. */
 export function elementPropReads(sourceFile: Ast.SourceFile, k: Kinds, isElement: (node: Ast.Node) => boolean): ElementPropRead[] {
   if (!READS_PROPS.test(sourceFile.text)) return [];
   const out: ElementPropRead[] = [];
@@ -37,11 +41,11 @@ export function elementPropReads(sourceFile: Ast.SourceFile, k: Kinds, isElement
     if (operatorToken.kind === k.AmpersandAmpersandToken) return left === at ? undefined : false;
     return EQUALITY.some((name) => operatorToken.kind === k[name]) ? undefined : false;
   };
-  const taken = (pattern: Ast.Node, whole: Ast.Node): void => {
-    if (pattern.kind !== k.ObjectBindingPattern) return void out.push({ node: whole, name: undefined });
+  const taken = (pattern: Ast.Node, whole: Ast.Node, of: Ast.Node): void => {
+    if (pattern.kind !== k.ObjectBindingPattern) return void out.push({ node: whole, name: undefined, of });
     for (const element of (pattern as Ast.ObjectBindingPattern).elements) {
       const key = element.propertyName ?? element.name;
-      out.push({ node: element, name: !element.dotDotDotToken && key && (key.kind === k.Identifier || key.kind === k.StringLiteral) ? (key as Ast.Identifier).text : undefined });
+      out.push({ node: element, name: !element.dotDotDotToken && key && (key.kind === k.Identifier || key.kind === k.StringLiteral) ? (key as Ast.Identifier).text : undefined, of });
     }
   };
   const named = (key: Ast.Node | undefined): boolean =>
@@ -54,29 +58,30 @@ export function elementPropReads(sourceFile: Ast.SourceFile, k: Kinds, isElement
     return of && of.kind !== k.ThisKeyword && isElement(of) ? of : undefined;
   };
   const visit = (node: Ast.Node): void => {
-    if (readOff(node)) {
+    const of = readOff(node);
+    if (of) {
       const at = outer(node);
       const up = at.parent;
       const name = asked(at, up);
       if (name !== false) {
-        if (name !== undefined) out.push({ node: up!, name });
-      } else if (up?.kind === k.PropertyAccessExpression && (up as Ast.PropertyAccessExpression).expression === at) out.push({ node: up, name: (up as Ast.PropertyAccessExpression).name.text });
+        if (name !== undefined) out.push({ node: up!, name, of });
+      } else if (up?.kind === k.PropertyAccessExpression && (up as Ast.PropertyAccessExpression).expression === at) out.push({ node: up, name: (up as Ast.PropertyAccessExpression).name.text, of });
       else if (up?.kind === k.ElementAccessExpression && (up as Ast.ElementAccessExpression).expression === at) {
         const key = (up as Ast.ElementAccessExpression).argumentExpression;
-        out.push({ node: up, name: key?.kind === k.StringLiteral ? (key as Ast.StringLiteral).text : undefined });
-      } else if (up?.kind === k.VariableDeclaration && (up as Ast.VariableDeclaration).initializer === at) taken((up as Ast.VariableDeclaration).name, node);
-      else out.push({ node, name: undefined });
+        out.push({ node: up, name: key?.kind === k.StringLiteral ? (key as Ast.StringLiteral).text : undefined, of });
+      } else if (up?.kind === k.VariableDeclaration && (up as Ast.VariableDeclaration).initializer === at) taken((up as Ast.VariableDeclaration).name, node, of);
+      else out.push({ node, name: undefined, of });
     } else if (node.kind === k.ObjectBindingPattern) {
       // `const { props } = tab`, `const { props: { todo } } = tab`, `tabs.map(({ props }) => ...)`, `for (const { props } of tabs)`,
       // `const [{ props }] = tabs`: the type of what the pattern takes apart.
       for (const element of (node as Ast.ObjectBindingPattern).elements) {
-        if (!element.dotDotDotToken && named(element.propertyName ?? element.name) && isElement(node)) taken(element.name!, element);
+        if (!element.dotDotDotToken && named(element.propertyName ?? element.name) && isElement(node)) taken(element.name!, element, node);
       }
     } else if (node.kind === k.BinaryExpression && (node as Ast.BinaryExpression).operatorToken.kind === k.EqualsToken &&
       (node as Ast.BinaryExpression).left.kind === k.ObjectLiteralExpression) {
       // `({ props } = tab)`
       for (const property of ((node as Ast.BinaryExpression).left as Ast.ObjectLiteralExpression).properties) {
-        if (named((property as Ast.PropertyAssignment).name) && isElement((node as Ast.BinaryExpression).right)) out.push({ node: property, name: undefined });
+        if (named((property as Ast.PropertyAssignment).name) && isElement((node as Ast.BinaryExpression).right)) out.push({ node: property, name: undefined, of: (node as Ast.BinaryExpression).right });
       }
     }
     node.forEachChild(visit);

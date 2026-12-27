@@ -91,7 +91,7 @@ export interface Effects {
   readonly unresolved: readonly Unresolved[];
   /** What every transfer is, when it is one thing: the item it is given, the list, or a container of them. */
   readonly returns?: 'item' | 'list' | 'box';
-  /** Of data typed loosely: the members of objects the function writes it into (`{ pathname, state }`), see `unnamed-members.ts`. */
+  /** The members of objects the function writes it into (`{ pathname, state }`), see `unnamed-members.ts`. */
   readonly kept?: readonly Ast.Node[];
   /** Of data typed loosely held in an object: whether the function hands the object on whole. */
   readonly handsHolder?: boolean;
@@ -176,6 +176,14 @@ export interface Relations {
    * so where it goes decides (see loose-flows.ts). Absent for data typed by a type parameter, whose walk is unchanged.
    */
   readonly loose?: LooseRelations;
+  /** Whether JSX takes the value at a place typed `any` or loosely (`<Table.Provider value={{ row }}>` of a `createContext<any>`), so that its type says nothing of what is read there. */
+  looseInJsx(place: Ast.Node, use: Ast.Node): boolean;
+  /**
+   * The element the data is handed to as an attribute (`name`) or in a spread (`name` undefined): `{ outside }` naming a
+   * package's element, `{ effects }` of a component of the project whose prop there is typed loosely, `quiet` where the
+   * prop is typed so that it reads nothing of it; undefined where the walk does not follow it.
+   */
+  element(opening: Ast.JsxOpeningLikeElement, name: string | undefined, role: 'item' | 'list' | 'box'): { outside: string } | { effects: Effects } | 'quiet' | undefined;
 }
 
 /** What a walk of data typed loosely asks of the analyzer about the code the data is handed to. */
@@ -186,12 +194,6 @@ export interface LooseRelations {
    * field of it (`"track"`); undefined for a function of the project the walk does not follow.
    */
   handed(call: Ast.CallExpression | Ast.NewExpression): string | undefined;
-  /**
-   * The element the data is handed to as an attribute (`name`) or in a spread (`name` undefined): `{ outside }` naming a
-   * package's element, `{ effects }` of a component of the project whose prop there is typed loosely, `quiet` where the
-   * prop is typed so that it reads nothing of it; undefined where the walk does not follow it.
-   */
-  element(opening: Ast.JsxOpeningLikeElement, name: string | undefined, role: 'item' | 'list' | 'box'): { outside: string } | { effects: Effects } | 'quiet' | undefined;
 }
 
 export type GenericFn = Ast.FunctionDeclaration | Ast.FunctionExpression | Ast.ArrowFunction | Ast.MethodDeclaration;

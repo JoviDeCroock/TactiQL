@@ -105,9 +105,12 @@ const WHOLE: Record<string, string> = {
     'function each<T>(all: readonly T[], show: (item: T) => string) { return all.map((item) => show(item)); }',
   ),
 };
+/** Taken out of the container by a method, and read. */
+const TAKEN: Record<string, string> = {
+  spliced: held('const kept: object[] = [];', 'kept.push(todo);', '(kept.splice(0) as any[])[0].text'),
+};
 /** Typed `object` or `unknown`, and handed on by the method that puts in or takes out: the warning of any other read of it. */
 const WARNED: Record<string, string> = {
-  spliced: held('const kept: object[] = [];', 'kept.push(todo);', '(kept.splice(0) as any[])[0].text'),
   added: held('const kept = new Set<object>();', '', '([...kept.add(todo)] as any[])[0].text'),
   addedTwice: held('const kept = new Set<object>();', '', '([...kept.add(todo).add(todos[0]!)] as any[])[0].text'),
   filled: held('const kept: object[] = [];', 'const all = kept.fill(todo);', '(all as any[])[0].text'),
@@ -156,7 +159,7 @@ const WITH_ARGUMENTS = given('const y = x as { id: string; note: string }; retur
 describe.each<BackendName>(['typescript', 'tsrs'])('schema data in a place typed loosely on %s', (backend) => {
   let result: CheckResult;
   beforeAll(async () => {
-    const all = { ...SAID, ...WHOLE, ...WARNED, ...QUIET, ...SELECTED, withArguments: WITH_ARGUMENTS };
+    const all = { ...SAID, ...WHOLE, ...WARNED, ...TAKEN, ...QUIET, ...SELECTED, withArguments: WITH_ARGUMENTS };
     const modules = Object.fromEntries(Object.entries(all).map(([name, body]) => [`${name}.tsx`, HEAD + body]));
     result = await checkProject(SDL, modules, backend);
   }, compileLimit(8));
@@ -177,6 +180,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('schema data in a place typed
 
   it('is said where a method that puts in or takes out hands on what a loosely typed container holds', () => {
     every(WARNED, 'TACTIQL1096');
+  });
+
+  it('is an error where a method takes it out and a field of it is read', () => {
+    every(TAKEN, 'TACTIQL1007');
   });
 
   it('is left alone where nothing reads it out of the container', () => {

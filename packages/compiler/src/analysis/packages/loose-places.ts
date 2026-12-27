@@ -139,7 +139,7 @@ export function looseEffects(mod: ModuleAnalysis, fn: FnNode, index: number, pat
     : undefined;
   let height = 0;
   const effects = checkBody(fn as GenericFn, bodyRelations(mod, fn, depth,
-    (node) => looselyTyped(mod, typeAt(mod, node)), (each) => height = Math.max(height, each), looseRelations(mod, depth)),
+    (node) => looselyTyped(mod, typeAt(mod, node)), (each) => height = Math.max(height, each), looseRelations(mod)),
     { index, items, ...(found ? { starts: found.starts } : {}) });
   const all = found?.unfollowed
     ? { ...effects, unresolved: [...effects.unresolved, { at: found.unfollowed, why: 'it takes apart the object that holds the data where the compiler does not follow it', kind: 'unfollowed' as const }] }

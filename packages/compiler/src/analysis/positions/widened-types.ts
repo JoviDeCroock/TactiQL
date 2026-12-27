@@ -150,7 +150,8 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
     if (!holds(from, 0) && !hasFunction(from, depth)) return;
     if (isLoose(to)) {
       for (const given of values) {
-        if (!held.has(given.id) || loose.has(given.id)) continue;
+        // (An object made there that holds the data, too: `show({ account })` of `show(value: unknown)`.)
+        if (loose.has(given.id) || !(held.has(given.id) || (each?.made() && !path.length && placesIn(given, [], false, 'none').length))) continue;
         loose.set(given.id, given);
         grown = true;
       }

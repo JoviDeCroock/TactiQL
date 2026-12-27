@@ -124,7 +124,7 @@ export class GenericWalk extends GenericValues {
         break;
       case k.PropertyAssignment:
       case k.ShorthandPropertyAssignment:
-        if (relations.loose) this.kept.push(parent);
+        this.kept.push(parent);
         if (parent.parent?.kind === k.ObjectLiteralExpression) return this.push(parent.parent, 'box');
         break;
       case k.ConditionalExpression: {
@@ -203,7 +203,7 @@ export class GenericWalk extends GenericValues {
         return this.argument(parent as Ast.CallExpression | Ast.NewExpression, use, role);
       case k.JsxExpression:
       case k.JsxSpreadAttribute:
-        if (relations.loose && role !== 'pairs' && role !== 'pair') return this.jsx(parent, use, role);
+        if (role !== 'pairs' && role !== 'pair' && (relations.loose || relations.looseInJsx(parent, use))) return this.jsx(parent, use, role);
         break;
     }
     this.fail(use, 'it is used in a way the compiler does not follow');
@@ -483,7 +483,7 @@ export class GenericWalk extends GenericValues {
   }
 
   /**
-   * Data typed loosely in JSX: rendered as a child (which reads no field: an object there throws), or handed to an element
+   * Data typed loosely in JSX, or data of a type parameter at a prop typed loosely: rendered as a child (which reads no field: an object there throws), or handed to an element
    * as an attribute or in a spread, where `LooseRelations.element` says what the element does with it.
    */
   private jsx(parent: Ast.Node, use: Ast.Node, role: 'item' | 'list' | 'box'): void {
@@ -495,7 +495,7 @@ export class GenericWalk extends GenericValues {
       const attribute = parent.parent;
       if (attribute?.kind === k.JsxElement) {
         // `<Slot>{account}</Slot>`: its prop `children`. (A package's component renders it.)
-        const found = relations.loose!.element((attribute as Ast.JsxElement).openingElement, 'children', role);
+        const found = relations.element((attribute as Ast.JsxElement).openingElement, 'children', role);
         if (found && (found === 'quiet' || 'outside' in found)) return;
         [opening, name] = [(attribute as Ast.JsxElement).openingElement, 'children'];
       } else {
@@ -507,9 +507,10 @@ export class GenericWalk extends GenericValues {
       }
     }
     if (!opening || (opening.kind !== k.JsxOpeningElement && opening.kind !== k.JsxSelfClosingElement)) return this.fail(use, 'it is used in a way the compiler does not follow');
-    const found = relations.loose!.element(opening as Ast.JsxOpeningLikeElement, name, role);
+    const found = relations.element(opening as Ast.JsxOpeningLikeElement, name, role);
     if (found === 'quiet') return;
-    if (!found) return this.fail(use, 'it is handed to an element the compiler does not follow');
+    if (!found && relations.loose) return this.fail(use, 'it is handed to an element the compiler does not follow');
+    if (!found) return this.fail(use, 'it hands the data to an element that does not say what it is', 'unfollowed');
     if ('outside' in found) return this.fail(use, `it hands it to ${found.outside}`, 'outside', { reader: found.outside });
     if (found.effects.kept) this.kept.push(...found.effects.kept);
     for (const each of found.effects.reads) {

@@ -232,18 +232,24 @@ export function heldTypes(mod: ModuleAnalysis) {
     if (part === 'items') return listItemTypes(mod, from);
     return membersOf(from).flatMap((member) => mod.facts.propertyType(member, part.member) ?? []);
   };
-  /** Where in a value of a type the data may be: itself, an item of a list, or a member down to `DEPTH`. */
-  const placesIn = (given: Sync.Type, path: readonly string[], items: boolean): { path: readonly string[]; items: boolean; id: number }[] => {
-    if (loose.size && isLoose(given)) return [...loose.keys()].map((id) => ({ path, items, id }));
+  /**
+   * Where in a value of a type the data may be: itself, an item of a list, or a member down to `DEPTH`. What stands behind a type
+   * that says nothing is looked into once (`through`): an object put there may have members that say as little.
+   */
+  const placesIn = (given: Sync.Type, path: readonly string[], items: boolean, through: 'objects' | 'data' | 'none' = 'objects'): { path: readonly string[]; items: boolean; id: number }[] => {
+    if (loose.size && isLoose(given)) {
+      if (through === 'none') return [];
+      return [...loose].flatMap(([id, type]) => (held.has(id) ? [{ path, items, id }] : through === 'objects' ? placesIn(type, path, items, 'data') : []));
+    }
     return valuesOf(given).flatMap((member) => {
       if (held.has(member.id)) return [{ path, items, id: member.id }];
       if (mod.facts.direct(member).length || mod.facts.callSignaturesOf(member).length) return [];
       if (path.length >= 2 * DEPTH) return [];
-      if (mod.facts.isList(member)) return listItemTypes(mod, member).flatMap((item) => placesIn(item, items ? [...path, ELEMENT] : path, true));
-      if (items) return placesIn(member, [...path, ELEMENT], false);
+      if (mod.facts.isList(member)) return listItemTypes(mod, member).flatMap((item) => placesIn(item, items ? [...path, ELEMENT] : path, true, through));
+      if (items) return placesIn(member, [...path, ELEMENT], false, through);
       const properties = propertiesOf(member);
       const types = mod.facts.typesOfSymbols(properties);
-      return properties.flatMap((property, index) => (types[index] && holds(types[index], Math.min(path.length, DEPTH)) ? placesIn(types[index], [...path, property.name], false) : []));
+      return properties.flatMap((property, index) => (types[index] && holds(types[index], Math.min(path.length, DEPTH)) ? placesIn(types[index], [...path, property.name], false, through) : []));
     });
   };
   /** Whether a function a value typed `T` may be handed to can take what `T` stands for: others of the kind are for other data. */

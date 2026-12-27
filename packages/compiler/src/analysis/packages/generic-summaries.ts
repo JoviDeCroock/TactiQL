@@ -27,7 +27,8 @@ import { isConstName } from '../bindings/assignments.ts';
 import { libraryDeclarations } from '../writes/opaque-calls.ts';
 import { calleeFunction } from '../spreads/actions.ts';
 import { implementationOf } from '../fragment-arguments.ts';
-import { looseEffectsOf, loosePlace } from './loose-places.ts';
+import { looseEffectsOf, loosePlace, looselyTyped } from './loose-places.ts';
+import { looseElement } from './loose-uses.ts';
 
 /** The names a step of a generic function's read can be at this call: its literals, or what the call passes for that parameter. */
 export function boundKey(mod: ModuleAnalysis, step: EffectKey, call: Ast.CallExpression, fn: FnNode, depth = 0): readonly string[] | undefined {
@@ -294,6 +295,12 @@ export function bodyRelations(mod: ModuleAnalysis, fn: FnNode, depth: number, is
       const all = places.flatMap((at) => (fns.some((each) => !!each.parameters[at]) ? [effectsIn(fns.filter((each) => !!each.parameters[at]), at, false)] : []));
       return all.includes(undefined) ? undefined : (all as Effects[]);
     },
+    looseInJsx: (place, use) => {
+      const { Any } = mod.host.backend.sync.TypeFlags;
+      const type = mod.checker.getContextualType((place.kind === mod.kind.JsxSpreadAttribute ? place.parent : use) as Ast.Expression);
+      return !!type && (!!(type.flags & Any) || looselyTyped(mod, type));
+    },
+    element: (opening, name, role) => looseElement(mod, depth, opening, name, role),
     ...(loose ? { loose } : {}),
   };
 }

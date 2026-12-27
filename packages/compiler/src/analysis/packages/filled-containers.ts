@@ -17,6 +17,8 @@ import { usesOf } from '../argument-sites.ts';
 import { isAssignment, isConstName, writesOf } from '../bindings/assignments.ts';
 import { resultUnused } from '../places/defaults.ts';
 import { importNote } from '../spreads/handed-functions.ts';
+import { looselyTyped } from './loose-places.ts';
+import { putInLoose } from './loose-containers.ts';
 import { assignOnto, isLoose, isReduceAccumulator, lodashCall, mergesOnto } from './selected-types.ts';
 import { declarationOf, symbolReferences, typeAt, withoutNullishType } from '../checker-access.ts';
 import { shortText } from '../provenance.ts';
@@ -156,6 +158,7 @@ export function putIntoContainer(mod: ModuleAnalysis, call: Ast.CallExpression |
     : name === 'Set' && method === 'add' ? held[0] : undefined;
   if (slot && putAsAny(mod, member.receiver, slot, puts.map((each) => spreadOperand(mod, each)), (own) => list ? `${/\W/.test(own) ? `(${own})` : own}[]`
     : name === 'Set' ? `Set<${own}>` : `${name}<${mod.checker.typeToString(held[0]!)}, ${own}>`)) return;
+  if (slot && looselyTyped(mod, withoutNull(mod, slot)) && !onlyFilledHere(mod, member.receiver)) for (const each of puts) putInLoose(mod, spreadOperand(mod, each), member.receiver);
   if (!slot || !saysNothing(mod, slot)) {
     // (A Map of records of unknown, `Map<string, Record<string, unknown>>`: said as data handed to a type that reads any key.)
     if (!slot || mod.facts.carried(slot).length || heldTypenames(mod, slot).length) putElsewhere(mod, call as Ast.CallExpression, member.receiver, puts);
@@ -206,6 +209,7 @@ function putKey(mod: ModuleAnalysis, call: Ast.CallExpression, receiver: Ast.Nod
   const key = call.arguments[0]!;
   if (putAsAny(mod, receiver, slot, [key], (own) => `Map<${own}, ${mod.checker.typeToString(mod.facts.typeArguments(map)[1]!)}>`, true)) return;
   mod.putLoosely.add(keyOf(key));
+  putInLoose(mod, key, receiver);
   sink(mod, key, slot, `"${textOf(mod, receiver)}" holds keys typed ${mod.checker.typeToString(slot)}`);
 }
 
@@ -319,14 +323,44 @@ export function checkPutsUnseen(mod: ModuleAnalysis): void {
   visit(mod.sourceFile);
 }
 
-/** The reads of this module through the props of a JSX element, which React types `any` (see `element-props.ts`). */
+/**
+ * The reads of this module through the props of a JSX element (see `element-props.ts`): typed `any` by React 18, `unknown`
+ * by React 19, or by the code (`ReactElement<{ todo: { text: string } }>`), which says nothing of the data either.
+ */
 function readsOfElements(mod: ModuleAnalysis): readonly ElementPropRead[] {
-  return mod.elementReads ??= elementPropReads(mod.sourceFile, mod.kind, (node) => {
+  if (mod.elementReads) return mod.elementReads;
+  const typed = new Set<Ast.Node>();
+  const reads = elementPropReads(mod.sourceFile, mod.kind, (node) => {
     // (`tabs.map((tab: any) => tab.props.todo)`: an element all the same.)
     const type = typeUnderAny(mod, node);
     const props = mod.facts.propertyType(type, 'props');
-    return !!props && !!(props.flags & mod.host.backend.sync.TypeFlags.Any) && !!mod.facts.propertySymbol(type, 'type') && !!mod.facts.propertySymbol(type, 'key');
+    if (!props || !mod.facts.propertySymbol(type, 'type') || !mod.facts.propertySymbol(type, 'key')) return false;
+    if (!(props.flags & mod.host.backend.sync.TypeFlags.Any)) typed.add(node);
+    return true;
   });
+  return mod.elementReads = reads.flatMap((read) => (typed.has(read.of) ? typedReads(mod, read) : [read]));
+}
+
+/**
+ * A read of an element's props that have a type: of a prop that may hold data the type does not name (`todo: { text: string }`),
+ * said by its name. Of the props used whole, those the type they are used by names (`tab.props as { todo: { text: string } }`):
+ * a slot that hands on whatever its child has, `cloneElement(child, { ...own, ...child.props })`, reads none of them.
+ */
+function typedReads(mod: ModuleAnalysis, read: ElementPropRead): ElementPropRead[] {
+  const hides = (type: Sync.Type | undefined): boolean => {
+    const own = type && withoutNull(mod, type);
+    return !!own && !!(own.flags & (mod.host.backend.sync.TypeFlags.Object | mod.host.backend.sync.TypeFlags.Unknown | mod.host.backend.sync.TypeFlags.Any)) &&
+      !mod.facts.carried(own).length && !mod.facts.callSignaturesOf(own).length;
+  };
+  if (read.name !== undefined) {
+    const at = read.node.kind === mod.kind.BindingElement ? (read.node as Ast.BindingElement).name! : read.node;
+    return hides(typeAt(mod, at)) ? [{ ...read, typed: true }] : [];
+  }
+  let whole = read.node;
+  while (whole.parent && isWrapper(mod, whole.parent)) whole = whole.parent;
+  const type = withoutNull(mod, typeAt(mod, whole));
+  if (!(type.flags & mod.host.backend.sync.TypeFlags.Object)) return [];
+  return mod.checker.getPropertiesOfType(type).flatMap(({ name }) => (hides(mod.facts.propertyType(type, name)) ? [{ ...read, name, typed: true as const }] : []));
 }
 
 export function readsElementProps(mod: ModuleAnalysis): boolean {
@@ -347,10 +381,10 @@ export function elementPropErrors(mod: ModuleAnalysis, given?: ReadonlySet<strin
   if (!reads.length) return [];
   const own = dataPropsOf(mod);
   const said = (names: ReadonlySet<string>, name: string | undefined) => (name === undefined ? names.size > 0 : names.has(name));
-  return reads.filter(({ name }) => (given ? !said(own, name) && said(given, name) : said(own, name))).map(({ node, name }) => {
+  return reads.filter(({ name }) => (given ? !said(own, name) && said(given, name) : said(own, name))).map(({ node, name, typed }) => {
     const text = shortText(mod, node);
     return diagnosticAt(mod, 'error', codes.untraceable, node.getStart(mod.sourceFile), node.end,
-      `Cannot tell where "${text}" comes from: it is read of the props of a JSX element, which are typed any, and the compiler does not follow them to what the element is given` +
+      `Cannot tell where "${text}" comes from: it is read of the props of a JSX element${typed ? '' : ', which are typed any'}, and the compiler does not follow them to what the element is given` +
         `${name === undefined ? '' : ` (<... ${name}={...} />)`}, so what is read of it here is not added to the query. ` +
         'Read the data itself: keep it beside the element ({ todo, element: <Tab todo={todo} /> }), or go through the list the elements are made from.',
       { recipe: 'read-beside-the-element' });

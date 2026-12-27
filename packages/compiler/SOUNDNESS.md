@@ -923,6 +923,8 @@ analysis.
 | `looseMember` | 1 | path | where a member typed `unknown` is declared, to tell the same member in two places: file and place, no text |
 | `namedMember` | 1 | path | the same, of a parameter a constructor keeps as a member, or a private member |
 | `keptByConstructor` | 1 | nodes | the body of a class's constructor given data it takes typed loosely: which members it keeps it in |
+| `holderOf` | 2 | path | where the variable or the member that holds a list, Map, Set or record of `unknown` is declared, to tell the same container in two places: file and place, no text |
+| `foreignMember` | 1 | path | whether a member on the way to one (`current` of a ref) is declared out of the project |
 | `membersInUncached` | 1 | path |  |
 | `toPackage` | 1 | path |  |
 | `isProvider` | 1 | path |  |

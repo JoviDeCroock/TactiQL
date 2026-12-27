@@ -18,6 +18,7 @@ import { tagComponent } from '../spreads/returned-items.ts';
 import type { Effects } from '../generic-effects.ts';
 import { castKeys } from './cast-keys.ts';
 import { looseUseOf } from '../packages/loose-uses.ts';
+import { isProvider } from '../packages/unnamed-members.ts';
 import { isAssignment } from '../bindings/assignments.ts';
 import { usesOf } from '../argument-sites.ts';
 import { forcesKey, isCast } from './key-types.ts';
@@ -42,6 +43,8 @@ export interface HandedOn {
   kept(): Ast.Node | undefined;
   /** Whether it is what the function itself returns. */
   readonly returned: boolean;
+  /** Whether it is an object written there (see `madeInPlace`). */
+  made(): boolean;
   /** The names written after it where it is spread (`{ ...plain(todo), author }`): the place has those from there. */
   readonly over: ReadonlySet<string>;
   /** Where the function gives the value a type that says nothing of its fields (`account as any`, `as Record<string, unknown>`): what it does with the data at `path` in it. */
@@ -219,7 +222,9 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
             const value = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : undefined;
             if (value) {
               const prop = (name as Ast.Identifier).text;
-              add(value, { to: () => propPlace(value, tag, prop), into, also: generic(value, () => propTypes(tag, prop)), at: { index: 0, prop }, untyped: 'handed' });
+              add(value, { to: () => propPlace(value, tag, prop), into, also: generic(value, () => propTypes(tag, prop)), at: { index: 0, prop }, untyped: 'handed',
+                // `<Table.Provider value={{ account }}>` of a `createContext<any>`: kept for `useContext`, which reads it untyped.
+                filled: once(() => prop === 'value' && isProvider(mod, tag) && !!((propPlace(value, tag, prop)?.flags ?? 0) & mod.host.backend.sync.TypeFlags.Any)) });
             }
           }
         }
@@ -234,7 +239,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
       const { tag, template } = node as Ast.TaggedTemplateExpression;
       const into = () => functionsCalled(mod, tag).fns;
       if (template.kind === k.TemplateExpression) for (const span of (template as Ast.TemplateExpression).templateSpans) add(span.expression, { into, untyped: 'handed' });
-    } else if (node.kind === k.ThrowStatement) add((node as Ast.ThrowStatement).expression, { ...BY_KEY, whole: true });
+    } else if (node.kind === k.ThrowStatement) add((node as Ast.ThrowStatement).expression, { ...BY_KEY, whole: !madeInPlace(mod, (node as Ast.ThrowStatement).expression) });
     else if ((node.kind === k.VariableDeclaration || node.kind === k.PropertyDeclaration || node.kind === k.Parameter) && (node as Ast.VariableDeclaration).type) {
       // `const w: Pictured = account`, a class's `w: Pictured = account`, a parameter's `(w: Pictured = account) =>`.
       const { name, initializer } = node as Ast.VariableDeclaration;
@@ -322,7 +327,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
     };
     // (Handed to a package, its reads are the type's it is given: `console.log(account)`.)
     const inProject = () => untyped === 'here' || filled() || (value.parent.kind === k.NewExpression && keeps()?.kind === k.ClassDeclaration) || into().some((each) => !isExternalPath(each.getSourceFile().fileName));
-    const outOfType = untyped && (untyped === 'here' || !madeInPlace(mod, value) || filled()) ? once(() => untyped === 'key' || (letsOut() && inProject())) : undefined;
+    const outOfType = untyped ? once(() => untyped === 'key' || (letsOut() && inProject())) : undefined;
     const out = () => !!outOfType?.() || byKey();
     const walked = new Map<string, LetOut>();
     const walk: Walk = (path, items) => {
@@ -333,7 +338,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
       return effects;
     };
     return {
-      from: typeAt(mod, value), to, also: once(also), part, into, kept: once(keeps), returned, over, given, held: once(() => functionsIn(mod, value)), parameter: undefined, at,
+      from: typeAt(mod, value), to, also: once(also), part, into, kept: once(keeps), returned, over, given, held: once(() => functionsIn(mod, value)), made: () => madeInPlace(mod, value), parameter: undefined, at,
       get out() {
         return out() ? walk : undefined;
       },
@@ -346,7 +351,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
     if (!parameter.type) return;
     const walk: Walk = (path, items) => ({ fn, effects: looseEffects(mod, fn, index, path, items, 0) ?? NOTHING_DONE });
     kept.push({ from: typeAt(mod, parameter), to: () => undefined, also: () => [], part: undefined, into: none, kept: () => undefined, returned: false, over: NONE_OVER,
-      given: none, held: none, parameter: index, at: undefined, out: walk, inside: walk });
+      given: none, held: none, made: () => false, parameter: index, at: undefined, out: walk, inside: walk });
   });
   // What `widenedTypes` asks of each value's type first, in one round trip.
   mod.facts.prefetchInputs(kept.map((each) => each.from));
