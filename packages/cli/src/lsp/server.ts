@@ -9,6 +9,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { inNodeModules, isBelow } from '@tactiql/compiler';
 import { Connection, ErrorCodes, type Id, type Message } from './jsonrpc.ts';
 import { CANCELLED, Project, type Document, type ProjectHost } from './project.ts';
 import {
@@ -257,7 +258,7 @@ class Server {
           if (!path) continue;
           for (const project of this.projects.values()) {
             // What makes the project what it is (a tsconfig it extends from elsewhere included), else a file under its root.
-            if (project.watches(path) || (!path.includes('/node_modules/') && (path === project.configFile || path.startsWith(project.root + '/')))) {
+            if (project.watches(path) || (!inNodeModules(path) && (path === project.configFile || isBelow(project.root, path)))) {
               project.fileChanged(path, change.type);
             }
           }
@@ -291,7 +292,7 @@ class Server {
   }
 
   private projectOf(path: string): Project | undefined {
-    if (!(SOURCE.test(path) || GRAPHQL.test(path)) || /\.d\.[cm]?ts$/.test(path) || path.includes('/node_modules/')) return undefined;
+    if (!(SOURCE.test(path) || GRAPHQL.test(path)) || /\.d\.[cm]?ts$/.test(path) || inNodeModules(path)) return undefined;
     const configFile = configAbove(path);
     if (!configFile) return undefined;
     let project = this.projects.get(configFile);
@@ -360,7 +361,7 @@ class Server {
    */
   private watch(files: readonly string[]): void {
     if (!this.watchFiles || !this.relativePatterns || this.finished) return;
-    const outside = files.filter((file) => !this.outside.has(file) && !this.folders.some((folder) => file.startsWith(folder + '/')));
+    const outside = files.filter((file) => !this.outside.has(file) && !this.folders.some((folder) => isBelow(folder, file)));
     if (!outside.length) return;
     for (const file of outside) this.outside.add(file);
     this.connection.request('client/registerCapability', {

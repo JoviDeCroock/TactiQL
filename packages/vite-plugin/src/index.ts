@@ -1,6 +1,6 @@
 import { realpathSync, unwatchFile, watchFile } from 'node:fs';
 import { relative, isAbsolute } from 'node:path';
-import { BuildSession, fileStamp, type BuildOptions, type Diagnostic } from '@tactiql/compiler';
+import { BuildSession, fileStamp, inNodeModules, type BuildOptions, type Diagnostic } from '@tactiql/compiler';
 import type { EnvironmentModuleNode, FSWatcher, Plugin, ResolvedConfig, ViteDevServer } from 'vite';
 
 export type TactiqlPluginOptions = BuildOptions;
@@ -86,7 +86,7 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
   /** Whether the dev server's own watcher sees a file: under its root, outside `node_modules`. */
   function watchedByServer(file: string): boolean {
     const path = relative(root, file);
-    return !!path && !path.startsWith('..') && !isAbsolute(path) && !file.includes('/node_modules/');
+    return !!path && !path.startsWith('..') && !isAbsolute(path) && !inNodeModules(file);
   }
 
   const plugin: Plugin & { configureVitest(context: VitestContext): void } = {

@@ -1,4 +1,4 @@
-import { BuildSession, type BuildOptions, type Diagnostic } from '@tactiql/compiler';
+import { BuildSession, isBelow, type BuildOptions, type Diagnostic } from '@tactiql/compiler';
 import { existsSync, readdirSync, type Dirent } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createUnplugin, type UnpluginBuildContext, type UnpluginContext, type UnpluginInstance } from 'unplugin';
@@ -116,7 +116,7 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
    */
   let watchedDirectories: readonly string[] = [];
   const kept = new Set<string>();
-  const inWatched = (file: string) => watchedDirectories.some((directory) => file.startsWith(directory.endsWith('/') ? directory : `${directory}/`));
+  const inWatched = (file: string) => watchedDirectories.some((directory) => isBelow(directory, file));
 
   /** A diagnostic as the bundler prints it best: Rollup shows a frame, the others only a message. */
   const report = (context: UnpluginContext, diagnostic: Diagnostic, id: string, code: string) => {
@@ -239,7 +239,7 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
     },
 
     transform: {
-      filter: { id: { include: MODULE, exclude: /\/node_modules\// } },
+      filter: { id: { include: MODULE, exclude: /[\\/]node_modules[\\/]/ } },
       handler(this: UnpluginBuildContext & UnpluginContext, code: string, id: string) {
         if (unavailable) {
           // This compilation cannot emit. Do not have webpack try (and cache a

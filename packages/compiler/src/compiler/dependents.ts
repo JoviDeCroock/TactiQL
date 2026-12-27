@@ -2,11 +2,12 @@
  * The modules a change reaches: by import, by name, by tsconfig, and the directories to watch.
  */
 import { existsSync } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import '../analysis/analysis-frames.ts';
 import { type Ast } from '../checker/backend.ts';
 import { isTestModule } from '../project/config.ts';
 import { ServerGraph } from '../project/server.ts';
+import { isBelow } from '../shared/file-paths.ts';
 import { type TransformResult, type ModuleDependencies, type TransformOptions, resolveTsconfig } from './compiler-types.ts';
 import { ProjectQueries } from './project-queries.ts';
 
@@ -411,7 +412,7 @@ export abstract class Dependents extends ProjectQueries {
     const sorted = [...candidates].sort((a, b) => a.length - b.length);
     const out: string[] = [];
     for (const directory of sorted) {
-      if (out.some((parent) => directory === parent || directory.startsWith(parent.endsWith(sep) ? parent : parent + sep))) continue;
+      if (out.some((parent) => directory === parent || isBelow(parent, directory))) continue;
       if (includeMissing || existsSync(directory)) out.push(directory);
     }
     return out;
