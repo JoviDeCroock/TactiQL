@@ -119,6 +119,10 @@ function Image({ account }: { account: Known }) { return <>{(Object.keys(account
 ${rendered('')}`,
   propsAround: `function Image({ account, by, deep }: { account: Known; by: keyof Known; deep: number }): React.ReactNode { return deep ? <Image account={account} by={by} deep={deep - 1} /> : account[by]; }
 ${rendered('by="slug" deep={2}')}`,
+  // The data is cast by the caller, and the key is not.
+  dataCast: `declare function label(from: Known, by: 'slug' | 'name'): string;
+function Image({ account }: { account: Known }) { return <i>{label(account, 'slug')}</i>; }
+export function G() { return <Image account={startQuery().account as Known} />; }`,
   // Another prop of the component is cast, not the key.
   propsOther: `function Image({ account, by, title }: { account: Known; by: keyof Known; title: keyof Known }) { return <i title={title}>{account[by]}</i>; }
 ${rendered('by="slug" title={key}')}`,

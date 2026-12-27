@@ -12,7 +12,7 @@ import { functionsCalled, functionsHeld, functionsIn } from '../callbacks/functi
 import { isExternalPath } from '../builtins.ts';
 import { isFnNode, isFunctionBoundary, skipOuter, textOf } from '../syntax-helpers.ts';
 import { declarationOf, prefetchTypes, rootOf, signatureOf, typeAt } from '../checker-access.ts';
-import { listItemTypes } from '../packages/row-types.ts';
+import { listItemTypes, unionMembers } from '../packages/row-types.ts';
 import { looseEffects, looselyTyped } from '../packages/loose-places.ts';
 import { tagComponent } from '../spreads/returned-items.ts';
 import type { Effects } from '../generic-effects.ts';
@@ -187,7 +187,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
       const into = once(() => functionsHeld(mod, call.expression));
       const callee = skipOuter(mod, call.expression);
       // `get(account, name as keyof Known)`: a function given a key the code says is one of the type's. (One of the project that writes the types it takes is asked itself what it reads by it.)
-      const keyed = once(() => !into().some((each) => !!each.body && !each.typeParameters && each.parameters.every((parameter) => !!parameter.type) && !isExternalPath(each.getSourceFile().fileName)) && !!call.arguments?.some((argument) => isKeyCast(mod, argument) || (argument.kind === k.Identifier && saidKey(argument))));
+      const keyed = once(() => !into().some((each) => !!each.body && !each.typeParameters && each.parameters.every((parameter) => !!parameter.type) && !isExternalPath(each.getSourceFile().fileName)) && !!call.arguments?.some((argument) => isKeyCast(mod, argument) || (argument.kind === k.Identifier && isKey(mod, argument) && saidKey(argument))));
       if (callee.kind === k.PropertyAccessExpression && READ_BY_KEY.has(textOf(mod, callee))) {
         // `Reflect.get(account, 'isPrivate')`: read by a key of any name.
         add(call.arguments?.[0], BY_KEY);
@@ -371,6 +371,12 @@ export function forcesKey(mod: ModuleAnalysis, value: Ast.Node | undefined): boo
   const type = typeAt(mod, cast);
   const names = keyNames(mod, type);
   return !written.every((each) => names.has((each as Ast.StringLiteral).text));
+}
+
+/** Whether a value may be a key by its type: a name, a number, `keyof T`. (`get(account, 'slug')`: an account a caller casts is none.) */
+function isKey(mod: ModuleAnalysis, value: Ast.Node): boolean {
+  const { TypeFlags } = mod.host.backend.sync;
+  return unionMembers(mod, [typeAt(mod, value)]).some(({ flags }) => !!(flags & (TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.Index | TypeFlags.Instantiable)));
 }
 
 /** Whether an argument is cast to a type of keys, by how that is written (`as keyof Known`) or by the text it casts. */
