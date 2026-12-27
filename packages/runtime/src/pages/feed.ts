@@ -50,6 +50,8 @@ export interface Page {
   subscription: { unsubscribe(): void } | undefined;
   /** Page one held on a client without a cache (see `open`): subscribed to once asked again. */
   held?: boolean;
+  /** Why it is to be asked again, when that was said between the commit that shows the feed and its effects: sent as they open it (see `open`). */
+  early?: Omit<RequestTag, 'id'> | undefined;
   /** The page `loadMore()` asked for, until it is in or failed. */
   more: Deferred | undefined;
   /** What the first callback made of `good` (with any optimistic overlays applied: `data`), and with which callback. */

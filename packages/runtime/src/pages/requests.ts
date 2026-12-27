@@ -100,7 +100,14 @@ export const open = (feed: Feed, page: Page, why?: Why) => {
   // is asked (`stale`, `parts`), as `startQuery` does (Graphcache's own ask of it is dropped).
   const missing = !page.good && feed.parts && partsMissing(feed.client, page.key, feed.artifact, readCache(feed.client, feed.query, page.variables, feed.context));
   if (missing) why ??= { reason: 'stale', cause: { name: 'parts' } };
-  const again = feed.failedKeys.delete(page.key) || missing;
+  // Asked again before the feed's effects ran (see `watch` in site.ts).
+  const { early } = page;
+  if (early) {
+    page.early = undefined;
+    page.running ??= page.opened;
+    why = early;
+  }
+  const again = feed.failedKeys.delete(page.key) || missing || !!early;
   // Without a cache urql sends a request each time something subscribes to it: page one, which
   // the first render received (`awaitResult`), would be asked again once its request ended. It
   // is held as a query's call site holds its result, and subscribed to once asked again (`request`).

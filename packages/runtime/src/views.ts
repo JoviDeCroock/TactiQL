@@ -53,6 +53,8 @@ export interface Holder {
 interface Screen extends Holder {
   /** Set while a check of the views' keys is queued (see `checkSoon`). */
   checking: boolean;
+  /** Until the current task's microtasks: the decided keys of views that just left, with the data each showed (see `watch`). */
+  left: Map<number, unknown> | undefined;
 }
 
 const screens = new WeakMap<Client, Screen>();
@@ -61,7 +63,7 @@ const screens = new WeakMap<Client, Screen>();
 export function screenOf(client: Client): Holder {
   let screen = screens.get(client);
   if (!screen) {
-    const made: Screen = { client, views: new Set(), decided: new Map(), retired: new Set(), variables: new Map(), policies: new Map(), checking: false };
+    const made: Screen = { client, views: new Set(), decided: new Map(), retired: new Set(), variables: new Map(), policies: new Map(), checking: false, left: undefined };
     screen = made;
     screens.set(client, made);
     // Views register as their render commits, before urql's hooks subscribe: what they show
@@ -365,12 +367,14 @@ export function watch(client: Client, view: View): () => void {
   mountedOn.add(client);
   // A key a view that left kept, decided, is decided for this one at once (see `refreshStale`):
   // under StrictMode a view shown again mounts, leaves and mounts at once, and the record each
-  // leaves must not be swept (a key on screen) before the next one took it over.
+  // leaves must not be swept (a key on screen) before the next one took it over. No such record is
+  // kept under a normalized cache (see `retire`): what the view showed and had decided is told by `left`.
   const decided = new Set<number>();
-  if (screen.retired.size) {
-    for (const [key] of view.shown()) {
-      if (view.loading(key) || !retiredOf(screen, key)?.decided.has(key)) continue;
-      dropRetired(screen, key);
+  if (screen.retired.size || screen.left) {
+    for (const [key, data] of view.shown()) {
+      if (view.loading(key)) continue;
+      if (retiredOf(screen, key)?.decided.has(key)) dropRetired(screen, key);
+      else if (!screen.left?.has(key) || screen.left.get(key) !== data) continue;
       decided.add(key);
     }
   }
@@ -385,6 +389,11 @@ export function watch(client: Client, view: View): () => void {
     screen.views.delete(view);
     screen.decided.delete(view);
     retire(screen, view, shown, decided);
+    if (decided.size) {
+      if (!screen.left) queueMicrotask(() => (screen.left = undefined));
+      screen.left ??= new Map();
+      for (const [key, data] of view.shown()) if (decided.has(key) && !view.loading(key)) screen.left.set(key, data);
+    }
     // A view that goes away and comes straight back (a remount) keeps its overlays.
     features.store?.left(client);
   };

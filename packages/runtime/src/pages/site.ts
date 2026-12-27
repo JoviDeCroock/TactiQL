@@ -95,7 +95,7 @@ export const watch = (feed: Feed) => {
       ...feed.pages.flatMap((page) => (page.good && !page.given ? [[page.key, page.good.data] as const] : [])),
       ...(keptFor(feed)?.shown.sources.flatMap((source) => (source.page.given ? [] : [[source.page.key, source.good.data] as const])) ?? []),
     ],
-    loading: (key) => feed.pages.some((page) => page.key === key && (!page.good || page.running !== undefined)),
+    loading: (key) => feed.pages.some((page) => page.key === key && (!page.good || page.running !== undefined || !!page.early)),
     // A later page on its way (`loadMore()`): its answer may predate a mutation that settles
     // meanwhile, whose patch then holds it too (it shows nothing of the feed yet).
     replacing: () => feed.pages.flatMap((page) => (!page.good && !page.given ? [page.key] : [])),
@@ -111,11 +111,14 @@ export const watch = (feed: Feed) => {
     },
     reexecute: (key) => {
       const page = feed.pages.find((candidate) => candidate.key === key);
-      if (!page || !feed.active) return false;
+      if (!page) return false;
       // Page one handed over by the parent is the parent's query's to refresh: it is a view
       // of its own, and its new data hands over a new page one (see `adopt`).
       if (page.given) return true;
-      request(feed, page, 'network-only', currentReason() ?? { reason: 'stale', cause: { name: 'patch' } });
+      const why = currentReason() ?? { reason: 'stale', cause: { name: 'patch' } };
+      // Committed, its effects still to run: the page is asked as they open it (see `open`).
+      if (feed.active) request(feed, page, 'network-only', why);
+      else page.early = why;
       return true;
     },
   });

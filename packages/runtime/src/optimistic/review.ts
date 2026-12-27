@@ -3,7 +3,8 @@
  * and the release of keys no view shows.
  */
 import type { Client } from '@urql/core';
-import { because } from '../reasons.ts';
+import { cachelessFrom, readCache } from '../client/answers.ts';
+import { because, peeking } from '../reasons.ts';
 import type { View } from '../views.ts';
 import { passedSince } from '../ledger.ts';
 import { listOf } from '../refetch-rule.ts';
@@ -149,9 +150,23 @@ export function showsHidden(a: Overlay, b: Overlay): boolean {
 const covering = (store: Store, overlay: Overlay): boolean =>
   store.overlays.some((other) => other.seq < overlay.seq && !other.confirmed && (overlaps(other, overlay) || showsHidden(other, overlay)));
 
+/**
+ * Whether what the cache holds for the key now lets the overlays go: a normalized cache has the
+ * mutation's result in it already, and a view shows it once it reads (a call site that committed
+ * reads in an effect after, which may run after the ask was due). Nothing is asked then.
+ */
+function cacheAgrees(store: Store, overlays: readonly Overlay[], key: number): boolean {
+  const asked = store.variables.get(key);
+  // Without a cache a `cache-only` read would go to the network.
+  if (!asked?.document || cachelessFrom(store.client) !== false) return false;
+  const data = readCache(store.client, asked.document, asked.variables ?? {}, peeking({}))?.data;
+  return data != null && overlays.every((overlay) => !overlay.lists.has(key) && agreesFor(store, overlay, key, data));
+}
+
 function reexecute(store: Store, key: number): void {
   const overlays = store.reexecuting.get(key);
   if (!overlays) return;
+  if (cacheAgrees(store, overlays, key)) return void store.reexecuting.delete(key);
   // Asked again for one mutation: that is why. For several (the mutations of a contest, asked
   // once after the last answered), the latest call's. A key that shows a field of its `patch`
   // the result does not carry says which (`cause.rule`).
