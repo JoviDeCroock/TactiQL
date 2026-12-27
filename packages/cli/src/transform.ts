@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { stripsDocuments, type Compiler, type Diagnostic, type LinkedOperation } from '@tactiql/compiler';
+import path, { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { inNodeModules, stripsDocuments, type Compiler, type Diagnostic, type LinkedOperation } from '@tactiql/compiler';
 import { UsageError } from './errors.ts';
 import type { Context } from './index.ts';
 
@@ -46,7 +46,7 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
   /** A declaration file of the project's own: under the root, not in node_modules. */
   const ownDeclaration = (file: string) => {
     const path = relative(root, file);
-    return !path.startsWith('..') && !isAbsolute(path) && !path.split(sep).includes('node_modules');
+    return !path.startsWith('..') && !isAbsolute(path) && !inNodeModules(`/${path}`);
   };
   const files = args.length
     ? args.map((file) => {
@@ -62,7 +62,7 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
     // the root included (a monorepo's, through tsconfig paths or a workspace link), not those of installed packages.
     // Its own declaration files (`src/vite-env.d.ts`, a `declare module '*.css'`), which tsc over the out dir needs; not
     // those outside the root: a linked package's (a workspace's @tactiql/runtime, whose real path is outside node_modules).
-    : compiler.projectFiles().filter((file) => !file.split(sep).includes('node_modules') && (!DECLARATION.test(file) || ownDeclaration(file)) && existsSync(file));
+    : compiler.projectFiles().filter((file) => !inNodeModules(file) && (!DECLARATION.test(file) || ownDeclaration(file)) && existsSync(file));
   // The root is where the config lives, not a fence: a module of the project outside it (a monorepo's shared
   // package) is written by its path from the directory above both, as tsc's outDir does without a rootDir.
   const base = files.reduce((above, file) => commonDirectory(above, dirname(file)), root);
@@ -131,11 +131,12 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
   return errors.length ? 1 : 0;
 }
 
-/** The deepest directory both are in. */
-function commonDirectory(a: string, b: string): string {
-  const left = a.split(sep);
-  const right = b.split(sep);
-  let shared = 0;
-  while (shared < left.length && shared < right.length && left[shared] === right[shared]) shared++;
-  return left.slice(0, shared).join(sep) || sep;
+/** The deepest directory both are in, however each writes its separators (on Windows the compiler's paths have `/`). */
+export function commonDirectory(a: string, b: string, { dirname, isAbsolute, relative, resolve } = path): string {
+  let at = resolve(a);
+  for (;;) {
+    const below = relative(at, b);
+    if ((!/^\.\.([\\/]|$)/.test(below) && !isAbsolute(below)) || dirname(at) === at) return at;
+    at = dirname(at);
+  }
 }

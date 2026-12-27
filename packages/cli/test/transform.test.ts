@@ -1,11 +1,12 @@
 /** `tactiql transform`: the compiled project written to a directory, checked by tsc. */
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, posix, resolve, win32 } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { monorepo } from '../../compiler/test/monorepo-world.ts';
 import { copyRuntime, linkRuntime } from '../../compiler/test/projectRuntime.ts';
+import { commonDirectory } from '../src/transform.ts';
 import { here, project, scratch, tactiqlIn } from './cli-run.ts';
 
 /** Whether a dependency is under the project's root: the linked runtime's declarations, by its real path, are not. */
@@ -26,6 +27,28 @@ function compileOut(out: string) {
   const tsc = join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc');
   return spawnSync(process.execPath, [tsc, '-p', out], { encoding: 'utf8' });
 }
+
+describe('the directory above two paths', () => {
+  it.each([
+    ['/repo/app', '/repo/app/src', '/repo/app'],
+    ['/repo/app', '/repo/shared/src', '/repo'],
+    ['/repo/app', '/repo/app-two', '/repo'],
+    ['/repo/app', '/repo/app/..data', '/repo/app'],
+    ['/one', '/two', '/'],
+  ])('%s and %s', (a, b, above) => {
+    expect(commonDirectory(a, b, posix)).toBe(above);
+  });
+
+  // The command line and the config write backslashes there, the compiler `/`.
+  it.each([
+    ['C:\\repo\\app', 'C:/repo/app/src', 'C:\\repo\\app'],
+    ['C:\\repo\\app', 'C:/repo/shared/src', 'C:\\repo'],
+    ['C:/repo/app', 'c:\\repo\\shared', 'C:\\repo'],
+    ['C:\\one', 'C:/two', 'C:\\'],
+  ])('on Windows, %s and %s', (a, b, above) => {
+    expect(commonDirectory(a, b, win32)).toBe(above);
+  });
+});
 
 describe('tactiql transform', () => {
   it('writes the compiled project with source maps, which tsc compiles', async () => {
