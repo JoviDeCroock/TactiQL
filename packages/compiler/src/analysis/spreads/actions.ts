@@ -122,17 +122,13 @@ function actionOf(mod: ModuleAnalysis, expression: Ast.Node, path: readonly (str
  * with `own` not passed is `fallback`). Undefined when any of them cannot be followed;
  * empty when none runs (`undefined`).
  */
-export function actionsOf(mod: ModuleAnalysis, expression: Ast.Node, path: readonly (string | number)[] = [], depth = 0, calls: readonly Ast.CallExpression[] = []): FnNode[] | undefined {
+export function actionsOf(mod: ModuleAnalysis, expression: Ast.Node, path: readonly (string | number)[] = [], depth = 0, calls: readonly Ast.CallExpression[] = []): readonly FnNode[] | undefined {
   if (depth > 8) return undefined;
   const memo = `${keyOf(expression)}:${path.join('.')}:${calls.map(keyOf).join(',')}`;
-  if (mod.actions.has(memo)) return mod.actions.get(memo) ?? undefined;
-  mod.actions.set(memo, null);
-  const found = actionsOfUncached(mod, expression, path, depth, calls);
-  mod.actions.set(memo, found ?? null);
-  return found;
+  return mod.actions.make(memo, null, () => actionsOfUncached(mod, expression, path, depth, calls)) ?? undefined;
 }
 
-function actionsOfUncached(mod: ModuleAnalysis, expression: Ast.Node, path: readonly (string | number)[], depth: number, calls: readonly Ast.CallExpression[]): FnNode[] | undefined {
+function actionsOfUncached(mod: ModuleAnalysis, expression: Ast.Node, path: readonly (string | number)[], depth: number, calls: readonly Ast.CallExpression[]): readonly FnNode[] | undefined {
   const k = mod.kind;
   const node = skipOuter(mod, expression);
   const all = (nodes: readonly Ast.Node[], at: readonly (string | number)[], into: readonly Ast.CallExpression[] = calls): FnNode[] | undefined => {

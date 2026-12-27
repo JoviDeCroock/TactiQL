@@ -6,6 +6,7 @@ import type { Ast } from '../../checker/backend.ts';
 import { START_QUERY } from '../../schema/codegen.ts';
 import { codes, type Diagnostic } from '../../diagnostics/diagnostics.ts';
 import { walkSelectionSets, type Condition, type OperationIR, type SelectionSet } from '../../ir.ts';
+import { computed } from '../../checker/text-reads.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import type { CallLike, FnNode } from '../analysis-types.ts';
 import { simplifyGuards } from '../analyze-functions.ts';
@@ -108,6 +109,11 @@ export function keyedFields(mod: ModuleAnalysis, set: SelectionSet, inherited: r
  */
 export function prepare(mod: ModuleAnalysis): NonNullable<ModuleAnalysis['collected']> {
   if (mod.collected) return mod.collected;
+  computed(() => collect(mod));
+  return mod.collected!;
+}
+
+function collect(mod: ModuleAnalysis): void {
   mod.preparing = true;
   const k = mod.kind;
 
@@ -207,7 +213,6 @@ export function prepare(mod: ModuleAnalysis): NonNullable<ModuleAnalysis['collec
     const meta = mod.operationMeta.get(operation);
     if (operation.operation === 'mutation' && meta?.executor) promiseTyped(mod, meta.call);
   }
-  return mod.collected;
 }
 
 /** Where the analysis last asked the checker, for the watchdog's line about a slow request: the node's `pos` (before its trivia), or -1. */

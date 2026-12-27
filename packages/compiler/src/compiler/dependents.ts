@@ -81,6 +81,9 @@ export abstract class Dependents extends ProjectQueries {
    * Files that appear or disappear can change what any import resolves to: a build session
    * compiles everything again then (see `BuildSession.affected`). Within these bounds, a
    * session compiles a module again and reports it only when its output did change.
+   *
+   * This is what a build tool is told, which has nothing else to go by. A session knows more of an edit, and leaves out
+   * the modules made without the edited file's text (see `Edits.outputReads`).
    */
   dependencyOf(file: string): ModuleDependencies {
     const self = this.analysisOf(file)?.file ?? file;

@@ -321,7 +321,7 @@ export function calleesOf(mod: ModuleAnalysis, call: Ast.CallExpression): FnNode
   }
   // The `run` of a `useAction(fn)`: it runs `fn` (or one of several).
   const actions = actionsOf(mod, callee);
-  if (actions?.length) return actions;
+  if (actions?.length) return [...actions];
   // A value of several functions (`const use = flag ? useA : useB`): each, as `resolveCall` follows them.
   const values = valueCallees(mod, call);
   if (values) return values.unknown ? [] : values.fns.map((fn) => implementationOf(mod, fn) ?? fn);

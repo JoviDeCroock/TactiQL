@@ -66,6 +66,16 @@ export abstract class Analyses extends Dependents {
     const fileOf = (node: Ast.Node) => node.getSourceFile().fileName;
     const host: AnalysisHost = {
       frame: frameOf(uses, file, file),
+      frameOfQuestion: (question) => {
+        const id = `${question}@${file}`;
+        let frame = compiler.questionFrames.get(id);
+        if (!frame) {
+          compiler.questionFrames.set(id, (frame = { id, file, analysis: true, texts: new Set(), entered: new Set() }));
+          // A question answered may add to what the module's analysis holds (a field to one of its selections).
+          uses.entered.add(id);
+        }
+        return frame;
+      },
       // The schema, the checker of the program and the config: every module depends on them.
       get backend() { return compiler.backend; },
       get checker() { return compiler.checker; },

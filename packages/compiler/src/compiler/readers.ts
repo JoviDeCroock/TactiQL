@@ -10,6 +10,7 @@ import { same } from '../shared/node-keys.ts';
 import { type FnNode } from '../analysis/analysis-types.ts';
 import { type Consumer, type LiveQuery, type Passed } from '../analysis/analysis-results.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from '../project/callers.ts';
+import { entered, NAMED, NAMED_ANYHOW } from '../checker/text-reads.ts';
 import { type Ast } from '../checker/backend.ts';
 import { configFileOf, signalsFix } from '../project/config.ts';
 import { mayImport, type ExportNames } from '../project/import-names.ts';
@@ -280,6 +281,7 @@ export abstract class Readers extends CompilerState {
     const source = origin.getSourceFile();
     if (anyName || source.isDeclarationFile || !source.externalModuleIndicator || source.moduleAugmentations.length || source.ambientModuleNames.length || source.fileName === this.config.output || isPackagePath(source.fileName)) {
       this.projectWideLookup = true;
+      entered(NAMED_ANYHOW);
     }
     const names = new Set<string>();
     const exportedAs = new Set<string>();
@@ -300,8 +302,10 @@ export abstract class Readers extends CompilerState {
         let origins = this.callerNames.get(named);
         if (!origins) this.callerNames.set(named, (origins = new Set()));
         origins.add(source.fileName);
+        entered(NAMED + named);
       } else {
         this.projectWideLookup = true;
+        entered(NAMED_ANYHOW);
       }
       const files = identifier ? index.filesWith(named) : /^[0-9]/.test(named) ? index.allFiles() : index.filesContaining(named);
       for (const file of files) visit(file);
@@ -317,6 +321,7 @@ export abstract class Readers extends CompilerState {
         exportedAs.add(entry.name);
         if (entry.name === 'default' || entry.name === 'export=') {
           this.projectWideLookup = true;
+          entered(NAMED + DEFAULT_READ);
           // Imported without its name (`import x from`, `import x = require()`): by the modules importing this one.
           const importers = entry.module !== undefined ? index.importersOfSpecifier(entry.module) : index.importersOf(file);
           for (const importer of importers) visit(importer);

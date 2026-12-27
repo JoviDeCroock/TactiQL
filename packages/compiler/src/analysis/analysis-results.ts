@@ -10,18 +10,18 @@ import type { Lazy } from '../checker/text-reads.ts';
 /** A place in a function's parameters that receives schema data, i.e. a fragment. */
 export interface Slot {
   /** Parameter index. */
-  index: number;
+  readonly index: number;
   /** Property path inside the parameter; empty when the parameter itself is the data. */
-  path: readonly string[];
-  fragment: string;
-  on: string;
+  readonly path: readonly string[];
+  readonly fragment: string;
+  readonly on: string;
 }
 
 /** A function that owns fragments: callers spread them where they pass data in. */
 export interface Entry {
-  file: string;
-  name: string;
-  slots: readonly Slot[];
+  readonly file: string;
+  readonly name: string;
+  readonly slots: readonly Slot[];
 }
 
 export interface Edit {

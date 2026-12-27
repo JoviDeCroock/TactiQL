@@ -91,6 +91,8 @@ interface Indexed {
   tokens: ReadonlySet<string>;
   /** The text with its escapes decoded, when it has any, once asked for. */
   decoded?: string;
+  /** The names it exports things under that it has under another name (see `renamesIn`), once asked for. */
+  renames?: readonly (readonly [string, string])[];
 }
 
 interface Resolution {
@@ -101,6 +103,44 @@ interface Resolution {
 }
 
 const NONE: readonly string[] = Object.freeze([]);
+
+/**
+ * Each name a module takes or declares something under, with another it exports it under: `export { a as b }`, with or
+ * without `from`, `import { a as c } from './x'; export { c }`, `export default a`. Import and export statements alone.
+ */
+function renamesIn(k: typeof Ast.SyntaxKind, source: Ast.SourceFile): (readonly [string, string])[] {
+  const taken = new Map<string, string>();
+  const renames: (readonly [string, string])[] = [];
+  const add = (from: string, to: string) => {
+    if (from !== to) renames.push([from, to]);
+  };
+  for (const statement of source.statements) {
+    if (statement.kind === k.ImportDeclaration) {
+      const clause = (statement as Ast.ImportDeclaration).importClause;
+      if (clause?.name) taken.set(clause.name.text, 'default');
+      if (clause?.namedBindings?.kind !== k.NamedImports) continue;
+      for (const { name, propertyName } of (clause.namedBindings as Ast.NamedImports).elements) taken.set(name.text, (propertyName ?? name).text);
+    } else if (statement.kind === k.ImportEqualsDeclaration) {
+      const { name, moduleReference } = statement as Ast.ImportEqualsDeclaration;
+      const right = moduleReference.kind === k.QualifiedName ? (moduleReference as Ast.QualifiedName).right : moduleReference;
+      taken.set(name.text, right.kind === k.Identifier ? (right as Ast.Identifier).text : 'default');
+    }
+  }
+  for (const statement of source.statements) {
+    if (statement.kind === k.ExportAssignment) {
+      const { expression } = statement as Ast.ExportAssignment;
+      if (expression.kind === k.Identifier) add(taken.get((expression as Ast.Identifier).text) ?? (expression as Ast.Identifier).text, 'default');
+    }
+    if (statement.kind !== k.ExportDeclaration) continue;
+    const { exportClause, moduleSpecifier } = statement as Ast.ExportDeclaration;
+    if (exportClause?.kind !== k.NamedExports) continue;
+    for (const { name, propertyName } of (exportClause as Ast.NamedExports).elements) {
+      const from = (propertyName ?? name).text;
+      add(moduleSpecifier ? from : taken.get(from) ?? from, name.text);
+    }
+  }
+  return renames;
+}
 const JS_EXTENSIONS = ['.js', '.jsx', '.mjs', '.cjs'];
 const SCRIPT_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', ...JS_EXTENSIONS];
 const isPackageFile = (file: string) => file.includes('/node_modules/');
@@ -160,6 +200,8 @@ export class CallerIndex {
   private resolutions = new Map<string, Resolution>();
   private canonical = new Map<string, string | undefined>();
   private globals: string[] | undefined;
+  /** The renames of every file (see `renamesIn`), once asked for in a snapshot. */
+  private renames: (readonly [string, string])[] | undefined;
   private programFiles = '';
   private packagesReachProject: boolean | undefined;
   /** By package directory, kept while the program has the same files. */
@@ -182,6 +224,7 @@ export class CallerIndex {
   refresh(program: Sync.Program, api: Sync.API): void {
     this.program = program;
     this.globals = undefined;
+    this.renames = undefined;
     this.api = api;
     this.importers = undefined;
     const all = program.getSourceFileNames();
@@ -499,6 +542,20 @@ export class CallerIndex {
       if (outside.some((path) => stems!.has(path) || stems!.has(moduleStem(path)))) return true;
     }
     return false;
+  }
+
+  /** The names a reference to what is declared under `name` can be spelled by: its own, and those modules export it under. */
+  namesFor(name: string, k: typeof Ast.SyntaxKind): ReadonlySet<string> {
+    this.renames ??= [...this.files.values(), ...this.bridges.values()].flatMap((each) => (each.renames ??= renamesIn(k, each.source)));
+    const names = new Set([name]);
+    for (const known of names) for (const [from, to] of this.renames) if (from === known) names.add(to);
+    return names;
+  }
+
+  /** Whether a project file's text holds one of these names, as `filesWith` finds it; true for a file it does not know. Its asker is no frame. */
+  holdsAny(file: string, names: ReadonlySet<string>): boolean {
+    const tokens = this.files.get(file)?.tokens;
+    return !tokens || [...names].some((name) => tokens.has(name));
   }
 
   /** Every project file of the program. */

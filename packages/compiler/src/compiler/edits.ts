@@ -9,13 +9,19 @@ import '../analysis/analysis-frames.ts';
 import { readSourceText, sourceText } from '../shared/source-text.ts';
 import { programNamesOf, sameFile } from '../shared/file-identity.ts';
 import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
-import { type Sync } from '../checker/backend.ts';
+import { type Ast, type Sync } from '../checker/backend.ts';
 import { CheckerEnded } from '../checker/checker-failure.ts';
 import { fieldsReadBy, type Fields } from '../link/shared-fields.ts';
-import { ownFrame, WHOLE_PROJECT, within } from '../checker/text-reads.ts';
-import { type EditEffect, type PendingEdit, onlyTrivia, declaresItsText, FIELDS_ON, CARRIED, type UpdateOptions, type Carried, sameCarried } from './compiler-types.ts';
+import { NAMED, NAMED_ANYHOW, ownFrame, WHOLE_PROJECT, within } from '../checker/text-reads.ts';
+import { type EditEffect, type OutputReads, type PendingEdit, type RecordedFrame, onlyTrivia, declaresItsText, FIELDS_ON, CARRIED, type UpdateOptions, type Carried, sameCarried } from './compiler-types.ts';
 import { sameCode } from './same-code.ts';
 import { Snapshots } from './snapshots.ts';
+
+/** What a file imports, and under which names: the text of its import statements, and each module it names anywhere. */
+function importsIn(source: Ast.SourceFile, k: typeof Ast.SyntaxKind): string {
+  const statements = source.statements.filter((statement) => statement.kind === k.ImportDeclaration || statement.kind === k.ImportEqualsDeclaration);
+  return JSON.stringify([source.imports.map((specifier) => (specifier as Ast.StringLiteral).text), statements.map((statement) => statement.getText(source))]);
+}
 
 export abstract class Edits extends Snapshots {
   /**
@@ -28,6 +34,7 @@ export abstract class Edits extends Snapshots {
    * on the snapshot and overlay it had before: the next update does not meet what made it throw.
    */
   update(options: UpdateOptions = {}): void {
+    const { everythingAt } = this;
     const overlayBefore = new Map(this.overlay);
     const shadowedBefore = new Set(this.shadowed);
     // Without writes, the generated files in memory stay what codegen writes, whatever happens on disk.
@@ -92,6 +99,8 @@ export abstract class Edits extends Snapshots {
     const region = quiet ? undefined : this.contributionRegion(changes);
     const were = changes.map((file) => within(ownFrame(), () => this.program.getSourceFile(file)));
     let noCode = new Set<string>();
+    // The files whose imports are others now: all that changed, until the program after tells.
+    let importing: readonly string[] = semantic;
     const previousFiles = this.queryFields.initialized ? this.programFiles() : undefined;
     const previous = this.snapshot;
     const layer = [...this.overlay, ...once];
@@ -124,6 +133,10 @@ export abstract class Edits extends Snapshots {
           return !!was && !!is && sameCode(was, is, SyntaxKind);
         }));
         noCode = new Set(kept);
+        importing = changes.filter((file, index) => within(ownFrame(), () => {
+          const [was, is] = [were[index], this.program.getSourceFile(file)];
+          return !was || !is || importsIn(was, SyntaxKind) !== importsIn(is, SyntaxKind);
+        }));
         if (kept.length === changes.length) quiet = true;
       }
       if (!quiet) this.invalidateFieldContributions(region);
@@ -160,6 +173,12 @@ export abstract class Edits extends Snapshots {
     this.noCodeInUpdate = noCode;
     this.editRest = undefined;
     this.edit = pending && within(ownFrame(), () => this.editAfter({ ...pending, inert: this.inertInUpdate }));
+    for (const file of importing) this.importedAt.set(file, this.generation);
+    // Edits of files of the program, each known for what it changed: other changes stay the last that were not.
+    if (this.edit && !this.edit.everything) {
+      this.everythingAt = everythingAt;
+      for (const file of this.edit.declarations) this.declaredAt.set(file, this.generation);
+    }
     if (!this.queryFields.initialized) {
       this.projectWideLookup = false;
       this.searchedMembers.clear();
@@ -255,6 +274,61 @@ export abstract class Edits extends Snapshots {
     return inert;
   }
 
+  /**
+   * What the compiled output of a module was made from: what its analysis, its links and its code read, and what the
+   * modules they asked read to answer. Undefined when it was made from every file. Taken when the module is compiled,
+   * and good for later updates (see `readsNothingOf`, `namesNothingFor`), which tell more than `dependencyOf`: that
+   * lists every file the module's types can come from.
+   */
+  outputReads(module: string): OutputReads | undefined {
+    this.readsKept = true;
+    // (Whether the server runs a module is told from the imports and directives of every file on the way.)
+    if (within(ownFrame(), () => this.dependsOnImporters(module))) return undefined;
+    const files = new Set(this.unattributed.keys());
+    let named: Set<string> | undefined = new Set<string>();
+    const seen = new Set<string>();
+    const queue = [module, `link:${module}`, `output:${module}`];
+    while (queue.length) {
+      const id = queue.pop()!;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if (id === WHOLE_PROJECT) return undefined;
+      if (id.startsWith(NAMED)) {
+        if (id === NAMED_ANYHOW) named = undefined;
+        else named?.add(id.slice(NAMED.length));
+        continue;
+      }
+      const question = this.questionFrames.get(id);
+      const file = question?.file ?? id.replace(/^(?:link|output):/, '');
+      const frame = question ?? (file === id ? this.analysisUses : id.startsWith('link:') ? this.linkUses : this.outputUses).get(file);
+      if (!frame) continue;
+      files.add(file);
+      for (const text of frame.texts) files.add(text);
+      queue.push(...frame.entered);
+    }
+    files.delete(module);
+    return { generation: this.generation, files, named };
+  }
+
+  /**
+   * Whether an edited file is one an output depends on by its types alone (`dependencyOf` lists it, as each file they can
+   * come from): the output was made without its text, and each change since was an edit of files of the program that left
+   * what this file declares as it was.
+   */
+  readsNothingOf(file: string, reads: OutputReads): boolean {
+    return !reads.files.has(file) && this.everythingAt <= reads.generation && (this.declaredAt.get(this.knownName(file)) ?? 0) <= reads.generation;
+  }
+
+  /**
+   * Whether an edited file has nothing that a search of the project's files made for an output would find now (the callers
+   * of a function, the readers of a context: `dependencyOf` lists what was searched for in `importersOf`). None found the
+   * file before, or the output would have read it; and it imports what it did, and names none of what was searched.
+   */
+  namesNothingFor(file: string, reads: OutputReads): boolean {
+    return this.readsNothingOf(file, reads) && (this.importedAt.get(this.knownName(file)) ?? 0) <= reads.generation &&
+      !!reads.named && !this.callerIndex().holdsAny(this.knownName(file), reads.named);
+  }
+
   /** What the last `update` makes fall of what the check before it computed; undefined when nothing had been computed. */
   lastEdit(): EditEffect | undefined {
     // What modules read by type is compared when asked, not in `update`: it analyses the modules that fell.
@@ -265,13 +339,14 @@ export abstract class Edits extends Snapshots {
   }
 
   private editBefore(edited: readonly string[], options: UpdateOptions, inert: ReadonlySet<string>): PendingEdit | undefined {
-    if (!this.analysisUses.size && !this.linkUses.size && !this.outputUses.size) return undefined;
+    if (!this.readsKept && !this.analysisUses.size && !this.linkUses.size && !this.outputUses.size) return undefined;
     const start = performance.now();
     const changed = [...new Set(edited)].sort();
-    const frames = new Map<string, { file: string; texts: ReadonlySet<string>; entered: ReadonlySet<string> }>();
+    const frames = new Map<string, RecordedFrame>();
     for (const [file, uses] of this.analysisUses) frames.set(file, { file, texts: uses.texts, entered: uses.entered });
     for (const [file, uses] of this.linkUses) frames.set(`link:${file}`, { file, texts: uses.texts, entered: uses.entered });
     for (const [file, uses] of this.outputUses) frames.set(`output:${file}`, { file, texts: uses.texts, entered: uses.entered });
+    for (const [id, frame] of this.questionFrames) frames.set(id, { file: frame.file, texts: frame.texts, entered: frame.entered, question: true });
     const none = { importers: new Map(), digests: new Map(), program: new Set<string>() };
     if (options.created?.length || options.deleted?.length) return { changed, frames, everything: "a file created or deleted: the program's files change", ...none, ms: performance.now() - start };
     // A package's file changes with an install, which can change what any module sees; the import index holds no package files.
@@ -357,8 +432,14 @@ export abstract class Edits extends Snapshots {
     const readers = new Set(read);
     const reached = new Set(declarations.flatMap((file) => pending.importers.get(file) ?? [file]));
     const falls = new Set<string>();
+    // Those said: a question's frame passes on that it fell, to its module and to whoever asked it.
+    const said = new Set<string>();
+    const fall = (id: string, frame: RecordedFrame) => {
+      falls.add(id);
+      if (!frame.question) said.add(id);
+    };
     for (const [id, frame] of frames) {
-      if (everything || edited.has(frame.file) || reached.has(frame.file) || (readers.size && frame.entered.has(WHOLE_PROJECT)) || [...frame.texts].some((file) => readers.has(file))) falls.add(id);
+      if (everything || edited.has(frame.file) || reached.has(frame.file) || (readers.size && frame.entered.has(WHOLE_PROJECT)) || [...frame.texts].some((file) => readers.has(file))) fall(id, frame);
     }
     // A frame that entered one that fell owes what it owes.
     const spread = () => {
@@ -366,7 +447,7 @@ export abstract class Edits extends Snapshots {
         grew = false;
         for (const [id, frame] of frames) {
           if (falls.has(id) || ![...frame.entered].some((entered) => falls.has(entered))) continue;
-          falls.add(id);
+          fall(id, frame);
           grew = true;
         }
       }
@@ -374,23 +455,23 @@ export abstract class Edits extends Snapshots {
     spread();
     // A frame that entered what the project reads on a type (`fieldsOn`) falls when a module whose analysis fell reads
     // other fields on it than before. An analysis's frame is keyed by its file.
-    const effect = { changed, declarations, ...(everything ? { everything } : {}), inert: changed.filter((file) => inert.has(file)), falls, ms: pending.ms + performance.now() - start };
+    const effect = { changed, declarations, ...(everything ? { everything } : {}), inert: changed.filter((file) => inert.has(file)), falls: said, ms: pending.ms + performance.now() - start };
     const { analyses: before, carried } = pending;
     this.editRest = everything || (!before && !carried) ? undefined : () => {
       const rest = performance.now();
-      const readsChanged = before ? this.typesReadOtherwise(before, [...falls].filter((id) => frames.get(id)?.file === id)) : new Set<string>();
+      const readsChanged = before ? this.typesReadOtherwise(before, [...said].filter((id) => frames.get(id)?.file === id)) : new Set<string>();
       const readsOtherwise = (id: string) => id.startsWith(FIELDS_ON) && (readsChanged === true || readsChanged.has(id.slice(FIELDS_ON.length)));
       let more = false;
       for (const [id, frame] of frames) {
         if (falls.has(id) || ![...frame.entered].some(readsOtherwise)) continue;
-        falls.add(id);
+        fall(id, frame);
         more = true;
       }
       if (more) spread();
       // A frame still standing that took what a mutation carries: it falls when that answer is another now.
       for (const [id, frame] of frames) {
         if (falls.has(id) || !frame.entered.has(CARRIED) || !this.carriesOtherwise(carried?.get(id))) continue;
-        falls.add(id);
+        fall(id, frame);
         more = true;
       }
       if (more) spread();

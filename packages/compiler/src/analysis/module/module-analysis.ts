@@ -14,7 +14,7 @@ import type { AmbientWrite, FeedOrigin, FragmentIR, OperationIR, PassedValues, R
 import type { ArgumentSite, ClonedProps, DataContext, Edit, ElementReach, Entry, FixtureSite, GuardContext, KeyRewrites, KeySites, KeyedQuery, LaterSite, LineCall, LiveQuery, Member, OpaqueRun, Passed, ReadProvenance, Returned, StructuralSelection } from '../analysis-results.ts';
 import type { FieldWriteCycles, FieldWrites } from '../field-writes.ts';
 import type { CopyHooks, LeafHooks } from '../builtins.ts';
-import type { Lazy } from '../../checker/text-reads.ts';
+import { OwedMap, OwedSet, oweFields, type Lazy } from '../../checker/text-reads.ts';
 import type { HandedCall } from '../bindings/container-puts.ts';
 import type { FillNames } from '../bindings/fill-names.ts';
 import type { BindingRound } from '../bindings/held-state.ts';
@@ -70,12 +70,46 @@ import type { Place as StructurePlace } from '../packages/structured-data.ts';
 import { summaryOf } from '../returns/summaries.ts';
 import { CLONE, FOLLOWING, NO_KEYS } from '../analyze-tables.ts';
 
+/**
+ * The fields no frame owes anything for finding (see `oweFields`): each holds nothing read of a file, or only what the
+ * code running now put there.
+ */
+const APART: ReadonlySet<string> = new Set([
+  // What the analysis is made with.
+  'file', 'moduleName', 'sourceFile', 'kind', 'host', 'checker', 'schema', 'facts',
+  // Has records of its own.
+  'writeCycles',
+  // Where a failure of the checker is said.
+  'lastAsked',
+  // What the checker answered: types, signatures and symbols, whose nodes are recorded where they resolve.
+  'types', 'signatures', 'symbols', 'receiverTypes',
+  // Whether what will be asked was asked for ahead.
+  'returnsFetched', 'calleesFetched',
+  // Compared before and after one computation, or set while it runs.
+  'cycles', 'unknownYet', 'heldPartials', 'anewPartials', 'inRounds', 'preparing', 'throwingWalk',
+]);
+
+/**
+ * The maps and sets a frame that finds nothing in owes nothing for (see `oweFields`): it works the answer out there and
+ * then, reading what that takes, or they hold what is being worked out now. Finding nothing in any other owes the whole
+ * analysis: they record what some other part of it came upon (`rejectedPages`), which an edit elsewhere can make it come upon.
+ */
+const WORKED: ReadonlySet<string> = new Set([
+  'ambientReads', 'anewSettled', 'callbacks', 'changeables', 'comparators', 'containedBindings', 'copies', 'copyTypes', 'dataContexts',
+  'dataPut', 'dataTypes', 'definitionUses', 'erasures', 'escapes', 'fieldSites', 'fieldSummaries', 'filledByOthers', 'fillSearches',
+  'handedOnIn', 'heldStates', 'hoistable', 'lazyComponents', 'lives', 'looseSummaries', 'opaqueRuns', 'passedCache', 'places',
+  'reassignments', 'reducerUses', 'refChanges', 'replacedPaths', 'sealed', 'settledBindings', 'signalMembers', 'staleWrites', 'summaries', 'takenIn',
+  'throwingBodies', 'throwingCalls', 'values', 'variableNames', 'windowCalls', 'writes',
+  // What is being worked out.
+  'bodiesInProgress', 'checkingListWrites', 'helpersFilling', 'opaqueComputing', 'resolving', 'statesResolving', 'throwingWaiting',
+]);
+
 /** What is known of one module: the state its analysis fills in, and the ways into the analysis from outside it. */
 export class ModuleAnalysis {
   readonly file: string;
   readonly moduleName: string;
   readonly diagnostics: Diagnostic[] = [];
-  reported = new Map<string, Diagnostic>();
+  reported = new OwedMap<string, Diagnostic>();
   readonly sourceFile: Ast.SourceFile;
   readonly kind: typeof Ast.SyntaxKind;
   readonly host: AnalysisHost;
@@ -92,188 +126,188 @@ export class ModuleAnalysis {
   /** Return types of schema methods, list types and non-nullable types, by type id. */
   receiverTypes = new Map<string, Sync.Type | null>();
   /** `ambientOf` by expression. */
-  ambientReads = new Map<string, AmbientRead | undefined>();
+  ambientReads = new OwedMap<string, AmbientRead | undefined>();
   /** The calls `calleeBodies` is finding the functions of, with those found so far (a call that comes back to itself). */
-  readonly bodiesInProgress = new Map<string, { fns: FnNode[]; again: boolean }>();
+  readonly bodiesInProgress = new OwedMap<string, { fns: FnNode[]; again: boolean }>();
   /** `reassigned`, by declaration. */
-  reassignments = new Map<string, Ast.Node[] | 'unknown'>();
+  reassignments = new OwedMap<string, Ast.Node[] | 'unknown'>();
   propertyWrites: Map<string, { access: Ast.PropertyAccessExpression; value: Ast.Node | undefined }[]> | undefined;
-  readonly fragments = new Map<string, FragmentIR>();
+  readonly fragments = new OwedMap<string, FragmentIR>();
   /** The accesses `reportAddedMember` reported, once each. */
-  readonly reportedAdded = new Set<string>();
+  readonly reportedAdded = new OwedSet<string>();
   accessesInModule: readonly Ast.PropertyAccessExpression[] | undefined;
   /** Consumer fragments: reads of data a called function's query fetches, by the function's name. */
-  consumers = new Map<FragmentIR, string>();
+  consumers = new OwedMap<FragmentIR, string>();
   /** Consumer fragments of what a definition returns. */
-  definitionConsumers = new Set<FragmentIR>();
+  definitionConsumers = new OwedSet<FragmentIR>();
   /** Live queries of this module by the key of their declaration (see `liveOf`). */
-  lives = new Map<string, LiveQuery | null>();
+  lives = new OwedMap<string, LiveQuery | null>();
   /** Reader fragments of live queries, with the name of the live query. */
-  liveReaders = new Map<FragmentIR, string>();
+  liveReaders = new OwedMap<FragmentIR, string>();
   /** Reader fragments of live queries and of other modules' computed signals, with the named function they are read in. */
-  signalReaders = new Map<FragmentIR, string | undefined>();
+  signalReaders = new OwedMap<FragmentIR, string | undefined>();
   signalSiteMap: Map<string, SignalSite> | undefined;
   /** Consumer fragments of the whole of what `startQuery(definition, arg)` returned, directly or through hooks. */
-  wholeResults = new Set<FragmentIR>();
+  wholeResults = new OwedSet<FragmentIR>();
   /** The module of the definition (or function) whose operation a consumer fragment is spread into: where `insert: { into }` finds its list. */
-  consumerOrigins = new Map<FragmentIR, string>();
+  consumerOrigins = new OwedMap<FragmentIR, string>();
   /** Where in what a definition returns a live query's reader fragment reads: `['todo']` of `{ todo, me }`, empty for all of it. */
-  livePaths = new Map<FragmentIR, readonly string[]>();
+  livePaths = new OwedMap<FragmentIR, readonly string[]>();
   /** Modules whose queries spread this module's consumer fragments. */
-  readonly feeds = new Set<string>();
+  readonly feeds = new OwedSet<string>();
   /** Places of expressions, by node and path (see `placeOf`). */
-  places = new Map<string, Place | null>();
+  places = new OwedMap<string, Place | null>();
   /** Declarations `readRoots` found, by key. */
-  rootDeclarations = new Map<string, Ast.Node>();
+  rootDeclarations = new OwedMap<string, Ast.Node>();
   /** See `binaryOperators`. */
   computedOperators: ReadonlyMap<number, string> | undefined;
   /** Whether a binding's object (`deep`: or anything in it) is only reached through the binding (see `contained`). */
-  containedBindings = new Map<string, boolean>();
-  fieldSummaries = new Map<string, FieldWrites>();
+  containedBindings = new OwedMap<string, boolean>();
+  fieldSummaries = new OwedMap<string, FieldWrites>();
   /** Writes by property name in a function or module (see `fieldSitesIn`). */
-  fieldSites = new Map<string, { sites: readonly FieldSite[]; pending: ReadonlySet<string> }>();
-  operationMeta = new Map<OperationIR, OperationMeta>();
+  fieldSites = new OwedMap<string, { sites: readonly FieldSite[]; pending: ReadonlySet<string> }>();
+  operationMeta = new OwedMap<OperationIR, OperationMeta>();
   /** The function each fragment belongs to; its non-schema slots are fragment arguments. */
-  fragmentFns = new Map<FragmentIR, FnNode>();
-  guards = new Map<FragmentIR, Map<string, Guard>>();
+  fragmentFns = new OwedMap<FragmentIR, FnNode>();
+  guards = new OwedMap<FragmentIR, Map<string, Guard>>();
   /** Where each guard of a fragment is written, by its key (see `guardOf`). */
-  fragmentGuardSites = new Map<FragmentIR, Map<string, { start: number; end: number }[]>>();
-  passedCache = new Map<string, PassedValues>();
+  fragmentGuardSites = new OwedMap<FragmentIR, Map<string, { start: number; end: number }[]>>();
+  passedCache = new OwedMap<string, PassedValues>();
   /** The elements that may reach a clone, by where they start (see `PassedValues.leaves`). */
-  readonly leaving = new Map<number, Ast.Node>();
+  readonly leaving = new OwedMap<number, Ast.Node>();
   /** Consumer fragments of what a function of the module that starts a query returns. */
-  callConsumers = new Set<FragmentIR>();
+  callConsumers = new OwedSet<FragmentIR>();
   /** Getters and setters defined on objects of this module, by the object's declaration (see `definedAccessorsOf`). */
   definedAccessors: Map<string, FnNode[] | 'unknown'> | undefined;
   /** What the built-in classifiers (builtins.ts) ask of this analysis, made once. */
   builtinHooks: (CopyHooks & LeafHooks) | undefined;
   /** Whether a local object never escaped, by declaration (see `neverEscaped`). */
-  escapes = new Map<string, boolean>();
+  escapes = new OwedMap<string, boolean>();
   /** The paths below a local object that are assigned new objects, by declaration (see `neverEscaped`). */
-  replacedPaths = new Map<string, readonly (readonly string[])[]>();
+  replacedPaths = new OwedMap<string, readonly (readonly string[])[]>();
   /** The calls a function makes while it runs, by function (see `callsIn`). */
-  windowCalls = new Map<string, readonly { call: WindowCall; site: Ast.Node }[]>();
+  windowCalls = new OwedMap<string, readonly { call: WindowCall; site: Ast.Node }[]>();
   coercing: Set<number> | undefined;
-  staleWrites = new Map<string, StaleWrite | null>();
+  staleWrites = new OwedMap<string, StaleWrite | null>();
   /** Whether running a function may call code out of sight, and those being answered (see `runsOpaque`). */
-  opaqueRuns = new Map<string, { opaque: boolean; handed: ReadonlySet<number> }>();
-  opaqueComputing = new Set<string>();
+  opaqueRuns = new OwedMap<string, { opaque: boolean; handed: ReadonlySet<number> }>();
+  opaqueComputing = new OwedSet<string>();
   /** The names this module declares bindings of (see `declaresName`). */
   declaredNames: Set<string> | undefined;
   /** Variables of mutation/subscription arguments, evaluated where they are written. */
-  inPlace = new Map<VariableDef, Ast.Node>();
+  inPlace = new OwedMap<VariableDef, Ast.Node>();
   /** The expression a variable was first computed from, where there was one (see `variableOrigin`). */
-  variableNodes = new Map<VariableDef, Ast.Node>();
+  variableNodes = new OwedMap<VariableDef, Ast.Node>();
   /** `startPages()` calls whose second function's destructured page parameter a variable reads (see `pageParamText`). */
-  nextBound = new Set<PagesMeta>();
-  hoistable = new Map<string, boolean>();
+  nextBound = new OwedSet<PagesMeta>();
+  hoistable = new OwedMap<string, boolean>();
   /** Whether a call may throw (see `callMayThrow`), by call. */
-  throwingCalls = new Map<string, boolean>();
+  throwingCalls = new OwedMap<string, boolean>();
   /** Whether a function's code may throw (see `bodyMayThrow`), by body. */
-  throwingBodies = new Map<string, boolean>();
+  throwingBodies = new OwedMap<string, boolean>();
   /** The bodies being walked, outermost first. */
   throwingWalk: string[] = [];
   /** Bodies walked whose answer waits on the walk at this index of `throwingWalk` (a cycle), in the order they ended. */
-  throwingWaiting = new Map<string, number>();
+  throwingWaiting = new OwedMap<string, number>();
   readonly operations: OperationIR[] = [];
   /** The guards each condition `conditionOf` builds tests, in the order they hold. */
-  conjuncts = new Map<string, readonly string[]>();
+  conjuncts = new OwedMap<string, readonly string[]>();
   /** The variable name of a guard (`!!(shown.value)` → `shown`), by its text. */
-  guardNames = new Map<string, string>();
+  guardNames = new OwedMap<string, string>();
   /** Where each guard is written (see `guardPart`), by its text. */
-  guardSites = new Map<string, { start: number; end: number }[]>();
+  guardSites = new OwedMap<string, { start: number; end: number }[]>();
   /** The guards each `@include` variable of an operation or argument of a fragment tests, where they are written (see `guardSourcesOf`). */
-  guardVariables = new Map<RootIR, Map<string, { start: number; end: number }[]>>();
+  guardVariables = new OwedMap<RootIR, Map<string, { start: number; end: number }[]>>();
   /** Functions of `startPages()` rejected for their shape (TACTIQL1063), by node key. */
-  rejectedPages = new Set<string>();
+  rejectedPages = new OwedSet<string>();
   /** A `startQuery(todo)` compiles to the runtime's `again` (see `againDeclarations`). */
   usesAgain = false;
   collected:
     | { accesses: Ast.Node[]; bindings: Ast.BindingElement[]; stores: Ast.BinaryExpression[]; calls: CallLike[]; tags: Ast.TaggedTemplateExpression[]; flows: Ast.Node[]; casts: Ast.Node[]; tests: Ast.Node[]; thrown: Ast.Node[] }
     | undefined;
   preparing = false;
-  definitionUses = new Map<string, DefinitionUse | null>();
+  definitionUses = new OwedMap<string, DefinitionUse | null>();
   /**
    * The feed definitions this module starts with a `stableUnder` (`startPages(todoFeed, { stableUnder: ['status'] })`),
    * by the definition's module and name: the option is the start's, and the operation is the definition's module's.
    */
   readonly stableStarts: { readonly file: string; readonly definition: string; readonly fields: readonly string[] }[] = [];
-  operationsByCall = new Map<string, OperationIR | null>();
+  operationsByCall = new OwedMap<string, OperationIR | null>();
   /** Members read off a mutation's promise already reported, by node (see `followPromise`, `promiseTyped`). */
-  promiseReported = new Set<string>();
+  promiseReported = new OwedSet<string>();
   /** Rewrites of field-with-arguments calls into reads of their response key; see `rewrites()` for all of them. */
   readonly edits: Edit[] = [];
   /** Field reads that name a list for `insert.into` (see `listOptions`): not reads, nothing is selected for them. */
-  notReads = new Set<string>();
+  notReads = new OwedSet<string>();
   /** The nodes of `insert.into` and `remove.from`: places, never data handed on (see `checkSerialized`). */
-  placeOptions = new Set<string>();
+  placeOptions = new OwedSet<string>();
   /** Schema data handed to `remove` or `insert` whose key fields the runtime reads: selected where it comes from. */
   keyReads: Ast.Node[] = [];
   /** Lists `insert.into` names with arguments known at runtime: read as usual, and named by the response key that gives. */
   keyedReads: { access: Ast.Node; emit: (key: string | undefined, paths: readonly string[] | undefined, fields?: readonly string[]) => void }[] = [];
-  aliasEdits = new Map<string, Edit>();
-  checkedReads = new Map<string, CheckedRead>();
+  aliasEdits = new OwedMap<string, Edit>();
+  checkedReads = new OwedMap<string, CheckedRead>();
   /**
    * Reads of fields whose arguments were rejected (TACTIQL1002, TACTIQL1003): the field is
    * not selected, and what is read from it would only repeat that error as TACTIQL1001.
    */
-  rejectedFields = new Set<string>();
+  rejectedFields = new OwedSet<string>();
   /** Argument expressions of the module and what each becomes, for `tactiql why`. */
   readonly argumentSites: ArgumentSite[] = [];
   /**
    * Where a consumer fragment's data reaches the function reading it (see `readerWindow`):
    * the call of the hook whose query it reads, or the context read (`useContext(Ctx)`).
    */
-  readerStarts = new Map<FragmentIR, { node: Ast.Node; context: boolean }>();
+  readerStarts = new OwedMap<FragmentIR, { node: Ast.Node; context: boolean }>();
   /** Reader fragments of contexts that carry schema data, by the context's name (see `contextFragment`). */
-  contextReaders = new Map<FragmentIR, string>();
+  contextReaders = new OwedMap<FragmentIR, string>();
   /** Declarations holding a method taken off `connect(client)`, reported as TACTIQL1120. */
-  takenMethods = new Set<string>();
-  provenance = new Map<string, ReadProvenance>();
+  takenMethods = new OwedSet<string>();
+  provenance = new OwedMap<string, ReadProvenance>();
   /** Fields selected for structural types this module passes schema data to, for `why`. */
   readonly structural: StructuralSelection[] = [];
   firstReadsOf: Map<SelectionSet, number> | undefined;
   /** memo comparators found, by function: why their parameters are not followed (see `comparatorWhy`). */
-  comparators = new Map<string, string | undefined>();
-  dataTypes = new Map<string, Sync.Type>();
+  comparators = new OwedMap<string, string | undefined>();
+  dataTypes = new OwedMap<string, Sync.Type>();
   handed: Map<string, Ast.Identifier[]> | undefined;
   retyped: Set<string> | undefined;
-  callbacks = new Map<string, Callback | null>();
-  entries = new Map<string, Entry | null>();
+  callbacks = new OwedMap<string, Callback | null>();
+  entries = new OwedMap<string, Entry | null>();
   functions: FnNode[] = [];
   ownTypes: Set<string> | undefined;
   boundNames: Map<string, string> | undefined;
   propertyOrdinals: Map<string, string> | undefined;
   nestedOrdinals: Map<string, string> | undefined;
   /** Call arguments whose indexed reads were checked in the helper at this call site. */
-  indexedInputs = new Set<string>();
+  indexedInputs = new OwedSet<string>();
   /** Data handed to a parameter with any below it that `anyParameter` reported at the parameter: not reported again where it is passed. */
-  anyHandedAt = new Set<string>();
-  erasures = new Map<string, string | null>();
+  anyHandedAt = new OwedSet<string>();
+  erasures = new OwedMap<string, string | null>();
   /** JSX tags given schema data whose component the compiler could not tell (TACTIQL1055), by start: said by TACTIQL1345 inside `<Later>`. */
-  unknownTags = new Map<number, string>();
+  unknownTags = new OwedMap<number, string>();
   /** Calls handing a function a possible getter of query data, with the body it may read the data in. */
   readonly getterReaders: GetterReader[] = [];
   /** Contexts that carry schema data, by the key of their declaration (`null`: not one). */
-  dataContexts = new Map<string, DataContext | null>();
+  dataContexts = new OwedMap<string, DataContext | null>();
   contextBaseNames: Map<string, string> | undefined;
   hookNames: ReadonlySet<string> | undefined;
   /** The member path of the context's value each reader fragment reads at, joined. */
-  contextReaderPaths = new Map<FragmentIR, string>();
+  contextReaderPaths = new OwedMap<FragmentIR, string>();
   /** Functions of this module with no fragments of their own that are the child of `<Ctx.Consumer>` elements, by key. */
   consumerFunctions: Map<string, Ast.Node[]> | undefined;
   /** The reasons `heldLoosely` gave, each with the container it names: a read of a field through any type says them (see `resolveMember`). */
-  looseWhys = new Map<string, string>();
+  looseWhys = new OwedMap<string, string>();
   /** TACTIQL1001 diagnostics by the origin of the data they lost (see `groupUntraced`). */
-  untracedOrigins = new Map<Diagnostic, string>();
-  values = new Map<string, Value>();
-  resolving = new Set<string>();
+  untracedOrigins = new OwedMap<Diagnostic, string>();
+  values = new OwedMap<string, Value>();
+  resolving = new OwedSet<string>();
   /** Bumped whenever a cycle cuts resolution short; values computed meanwhile are not cached. */
   cycles = 0;
   /** Bumped whenever a binding is read for its own value while nothing is known of it: what is read of it is not known either. */
   unknownYet = 0;
   /** Where fields written anew that read themselves are written, once worked out: `values` holds what they are. */
-  readonly anewSettled = new Set<string>();
+  readonly anewSettled = new OwedSet<string>();
   /**
    * Whether what this module compiles to depends on modules it need not reach through imports: a call runs what every
    * implementation of the project a type admits does (see `memberImplementations`), or a computed key is what the calls of
@@ -281,13 +315,13 @@ export class ModuleAnalysis {
    */
   typeDispatched = false;
   /** Where `reportWideKey` said a key names too many fields: the key, the type it suggests, the line (a value taken by it is said by `checkSerialized`). */
-  narrowedKeys = new Map<string, { key: string; narrow: string; line: number }>();
+  narrowedKeys = new OwedMap<string, { key: string; narrow: string; line: number }>();
   /** Keys `keysOfType` took from the calls of a function (`keysPassed`), not from the key's type. */
   typeDispatchedBy = new WeakSet<Ast.Node>();
   /** Bumped whenever a state still being worked out is read before all of it is known (see `heldState`). */
   heldPartials = 0;
   /** The states of `useState` whose values are being worked out (see `heldState`). */
-  statesResolving = new Map<string, Value>();
+  statesResolving = new OwedMap<string, Value>();
   /** Whether bindings set from their own value are being resolved in rounds (see `resolveDeclaration`). */
   inRounds = false;
   /** How often a field written anew was read before all of it was known: what is made of it is not kept as complete. */
@@ -295,122 +329,119 @@ export class ModuleAnalysis {
   /** The fields written anew being worked out together, as a binding set from its own value is (see `resolveDeclaration`). */
   writing: { known: ReadonlyMap<Ast.Node | Lazy<Value>, Value>; found: Map<Ast.Node | Lazy<Value>, Value>; again: Set<Ast.Node | Lazy<Value>> } | undefined;
   /** The paths a library call names of data the compiler cannot trace (`get(row, 'author.name')`), by the data's start: said with its TACTIQL1001, in the plain rows of the fix (`libraryCallbackMessage`). */
-  readonly untracedNames = new Map<number, readonly string[]>();
+  readonly untracedNames = new OwedMap<number, readonly string[]>();
   /** Why the state of a `useState` is not followed, by its holder's key (see `heldState`). */
-  stateRefusals = new Map<string, string>();
+  stateRefusals = new OwedMap<string, string>();
   /** The reads `checkClassMethods` reported, for the diagnostic of their class. */
-  readonly classReads = new Set<string>();
+  readonly classReads = new OwedSet<string>();
   /** The calls `fieldCalledApart` reported. */
-  readonly saidApart = new Set<string>();
+  readonly saidApart = new OwedSet<string>();
   /** The tests `followPresence` compiles, whose object the call that makes them reads nothing else of. */
-  readonly followedTests = new Set<string>();
-  sealed = new Map<string, boolean>();
+  readonly followedTests = new OwedSet<string>();
+  sealed = new OwedMap<string, boolean>();
   /** Names this module assigns to anywhere; bindings with other names are never written. */
   writtenNames: Set<string> | undefined;
-  writes = new Map<string, readonly Write[]>();
+  writes = new OwedMap<string, readonly Write[]>();
   /** Functions whose fills of a parameter are being worked out (see `helperFills`). */
-  helpersFilling = new Set<FnNode>();
+  helpersFilling = new OwedSet<FnNode>();
   /** See `handedTo` and `filledElsewhere`. */
   callsHanding: Map<string, HandedCall[]> | undefined;
-  readonly filledByOthers = new Map<string, boolean>();
+  readonly filledByOthers = new OwedMap<string, boolean>();
   fillNames: FillNames | undefined;
   /** See `namesGiven`. */
   givenNames: Set<string> | undefined;
-  fillSearches = new Map<string, 'none' | 'local' | 'references'>();
+  fillSearches = new OwedMap<string, 'none' | 'local' | 'references'>();
   /**
    * What `fillsOf` took as put into a package's object it follows (see `checkPackageFills`), with the call that made the
    * object, whose keys are read of it too (see `filledKeys`).
    */
-  readonly packageFills = new Map<string, Ast.Node | undefined>();
+  readonly packageFills = new OwedMap<string, Ast.Node | undefined>();
   /** The call that made the package's object whose fills `fillsOf` is finding. */
   fillMadeBy: Ast.Node | undefined;
-  readonly takenIn = new Map<string, 'direct' | 'hidden' | 'none'>();
+  readonly takenIn = new OwedMap<string, 'direct' | 'hidden' | 'none'>();
   /** See `changeableAt`, by type id. */
-  changeables = new Map<number, boolean>();
+  changeables = new OwedMap<number, boolean>();
   /** See `refChangedInPlace`. */
-  refChanges = new Map<Ast.Node, boolean>();
+  refChanges = new OwedMap<Ast.Node, boolean>();
   /** The bindings set from their own value being resolved now (see `resolveDeclaration`). */
   round: BindingRound | undefined;
   /** What `heldState` found for each state, null when it is not followed. */
-  heldStates = new Map<string, Value | null>();
+  heldStates = new OwedMap<string, Value | null>();
   /** The states `heldStates` follows, by the same key. */
-  heldElements = new Map<string, Ast.BindingElement>();
+  heldElements = new OwedMap<string, Ast.BindingElement>();
   /** Why what a Map, a ref or state keeps is not followed, by the node `mapValues`, `refValues` or `boundValues` gives as unknown. */
-  keptLost = new Map<string, string>();
+  keptLost = new OwedMap<string, string>();
   /** See `setterNames`. */
   setters: ReadonlySet<string> | undefined;
   /** The `useReducer` calls of this module by the reducer function each is handed (see `reducerSite`). */
   reducerCalls: Map<FnNode, Ast.CallExpression[]> | undefined;
   /** What `reducerUse` found for each `useReducer` call, by its key: a string says why it is not followed. */
-  reducerUses = new Map<string, ReducerUse | string>();
+  reducerUses = new OwedMap<string, ReducerUse | string>();
   /** Whether a property name (`value`, `peek`) is a member of a signal (see `isSignalMember`). */
-  signalMembers = new Map<string, boolean>();
+  signalMembers = new OwedMap<string, boolean>();
   /** What each binding set from its own value holds, once complete. */
-  readonly settledBindings = new Map<string, Value>();
-  /** Whether an object type has properties holding schema data, by type id. */
-  holding = new Map<number, boolean>();
+  readonly settledBindings = new OwedMap<string, Value>();
   /** For `copyOf`: by type id. */
-  copyTypes = new Map<number, readonly string[]>();
-  summaries = new Map<string, readonly Returned[]>();
+  copyTypes = new OwedMap<number, readonly string[]>();
+  summaries = new OwedMap<string, readonly Returned[]>();
   /** Whether `summaryOf` has asked for the types of what every function of the module returns. */
   returnsFetched = false;
   /** Data of this module's own queries that functions return, by function and member path. */
-  ownReturns = new Map<string, Map<string, { path: readonly string[]; targets: Target[]; site: Ast.Node }>>();
-  summarizing = new Set<string>();
+  ownReturns = new OwedMap<string, Map<string, { path: readonly string[]; targets: Target[]; site: Ast.Node }>>();
   /** Whether the symbols of all callees were fetched (see `callersOf`). */
   calleesFetched = false;
   callsByTarget?: ReadonlyMap<string, readonly (Ast.CallExpression | Ast.TaggedTemplateExpression)[]> | null;
   bases: Map<string, string> | undefined;
   /** `looseEffects` by function, parameter, path and whether the data is a list; null while it is being walked. */
-  looseSummaries = new Map<string, Effects | null>();
+  looseSummaries = new OwedMap<string, Effects | null>();
   /** `handedOn` by function. */
-  handedOnIn = new Map<string, readonly HandedOn[]>();
+  handedOnIn = new OwedMap<string, readonly HandedOn[]>();
   /** The functions of the project the data being handed over goes to (see `selectExpected`). */
   handingTo: readonly FnNode[] = [];
   /** The parameter of `handingTo` it is handed at, where that one types it any and the type the call is made by does not (see `handPastType`). */
   handingAt: number | undefined;
   /** The values typed with some of a schema type's fields that a field with arguments is called of, and the functions that do: said there (see `calledOfPick`). */
-  readonly calledPicks = new Set<string>();
+  readonly calledPicks = new OwedSet<string>();
   /** What was said where data is passed to a function that takes it typed so, by the function: its own call of the field says it better. */
-  readonly passedPicks = new Map<string, { site: Ast.Node; said: Diagnostic }[]>();
+  readonly passedPicks = new OwedMap<string, { site: Ast.Node; said: Diagnostic }[]>();
   /** `widenedTypes` by type and functions, and those of the type being selected now. */
-  widened = new Map<string, { widened: Widened | undefined; returned: boolean }>();
+  widened = new OwedMap<string, { widened: Widened | undefined; returned: boolean }>();
   widening: Widened | undefined;
   /** While data is selected for a place (`selectExpected`), the types around the one selected now, each with the schema types of the data there; undefined once it is known to nest too deep. */
   nesting: Set<string> | undefined;
   /** A number for each of them, for `selectedExpected`. */
-  readonly widenings = new Map<Widened, number>();
+  readonly widenings = new OwedMap<Widened, number>();
   /** Schema data put where `any` stands in the type of the place: reported after the other checks (see `reportAnyInside`). */
   anyPending: Ast.Node[] = [];
   /** The setter and dispatch calls `checkAnyState` reported: what they are given is not TACTIQL1352's. */
-  anyStateCalls = new Set<string>();
+  anyStateCalls = new OwedSet<string>();
   /** What `libraryKeys` said of a key or a field read by key, once. */
-  readonly reportedKeys = new Set<string>();
+  readonly reportedKeys = new OwedSet<string>();
   /** Whether a call makes a form of schema data (see `formMade`), by call. */
-  formsMade = new Map<string, boolean>();
+  formsMade = new OwedMap<string, boolean>();
   /** How each form of this module is used (see `formUses`), by the call that makes it. */
-  forms = new Map<string, FormUses>();
+  forms = new OwedMap<string, FormUses>();
   /** For `formCallbackSite`: the names this module hands to a call or element as written, by one walk of its text. */
   formHandedNames: Set<string> | undefined;
   /** For `formsPossible`. */
   formsGate: boolean | undefined;
   /** For `structurePlaces`: where each function's type parameters stand inside what it takes, by function and parameter. */
-  readonly structurePlaces = new Map<FnNode, Map<number, readonly StructurePlace[]>>();
-  readonly calledFlows = new Map<FnNode, Map<number, { index: number; items: boolean; called: Called } | null>>();
+  readonly structurePlaces = new OwedMap<FnNode, Map<number, readonly StructurePlace[]>>();
+  readonly calledFlows = new OwedMap<FnNode, Map<number, { index: number; items: boolean; called: Called } | null>>();
   /** Schema data handed whole to a place typed `any` or `unknown` (see `checkSerialized`). */
   /** Data handed whole to code that reads what it likes of it; `keyed` when that code reads it by any key (`Record<string, unknown>`). */
   serialized: { expression: Ast.Node; targets: readonly Target[]; keyed?: boolean }[] = [];
   /** The app's own optional members of schema data read here, by name (see `collectOwnFields`). */
-  readonly ownFields = new Set<string>();
-  setIds = new Map<SelectionSet, number>();
+  readonly ownFields = new OwedSet<string>();
+  setIds = new OwedMap<SelectionSet, number>();
   /** Ids of what copies of data write anew, for the same memo (see `targetId`). */
-  writtenIds = new Map<NonNullable<Target['written']>, number>();
-  selectedExpected = new Set<string>();
+  writtenIds = new OwedMap<NonNullable<Target['written']>, number>();
+  selectedExpected = new OwedSet<string>();
   // A signature's references need not include calls through an alias, .bind or .apply.
   // Keep the unresolved reads to check against the arguments the caller actually passed.
   readonly getterUses: { body: number; index: number; path: readonly string[]; check: (owner: FnNode) => Diagnostic | undefined }[] = [];
   /** Values put into a Map, Set or list typed loosely (see `putIntoContainer`), whose key may be read for the put alone. */
-  putLoosely = new Set<string>();
+  putLoosely = new OwedSet<string>();
   /** What `fillingFunctions` found, once. */
   fillers: ReadonlySet<string> | undefined;
   elementReads?: readonly ElementPropRead[];
@@ -420,71 +451,71 @@ export class ModuleAnalysis {
   /** See `looseNames`. */
   namesOfLoose?: ReadonlyMap<string, readonly Ast.Node[]>;
   /** Data handed to a place typed loosely that `followLoose` followed, and what the walk saw put into an object there. */
-  readonly followedLoosely = new Set<Ast.Node>();
+  readonly followedLoosely = new OwedSet<Ast.Node>();
   readonly keptLoosely: LooseGift[] = [];
   /** The schema types of values of this module put into members of a loose name, by the value. */
-  readonly dataPut = new Map<Ast.Node, readonly string[]>();
+  readonly dataPut = new OwedMap<Ast.Node, readonly string[]>();
   /** `genericEffects` by function, parameter and whether the data is its items; null while it is being walked. */
-  genericSummaries = new Map<string, Effects | null>();
+  genericSummaries = new OwedMap<string, Effects | null>();
   /** Fixtures passed to fragment parameters (see `FixtureSite`). */
   readonly fixtures: FixtureSite[] = [];
   /** Where `sayAlsoHolds` reported a copy. */
-  readonly saidAlsoHolds = new Set<number>();
+  readonly saidAlsoHolds = new OwedSet<number>();
   /** Members this module writes, by name (see `membersNamed`). */
   members: Map<string, Member[]> | undefined;
   readonly computedWrites: Member[] = [];
   /** The names this module calls `cloneElement` by (`import { cloneElement as clone }`). */
-  readonly clones = new Set([CLONE]);
+  readonly clones = new OwedSet([CLONE]);
   cloned: ClonedProps | undefined;
   /** What `memberImplementations` found for a callee. */
-  implementations = new Map<string, Passed | undefined>();
-  readonly lazyComponents = new Map<Ast.CallExpression, { fn: FnNode; loaded: Loaded } | 'unread' | undefined>();
+  implementations = new OwedMap<string, Passed | undefined>();
+  readonly lazyComponents = new OwedMap<Ast.CallExpression, { fn: FnNode; loaded: Loaded } | 'unread' | undefined>();
   /** The functions of the project being followed into for what they return (see `returnedFunctions`), outermost first. */
   returnChain: FnNode[] = [];
   /** What each call returns (see `returnedFunctions`), or `FOLLOWING` while it is being found. */
-  returnedByCall = new Map<string, (Passed & { unknown?: Ast.Node }) | undefined | typeof FOLLOWING>();
+  returnedByCall = new OwedMap<string, (Passed & { unknown?: Ast.Node }) | undefined | typeof FOLLOWING>();
   /**
    * Of `feeds`, the modules this one passes functions to that they call with schema data
    * (`<Row onSelect={pick} />`): their fragments spread what those functions read, whatever
    * this module's own fragments hold (see scope.ts).
    */
-  readonly callbackFeeds = new Set<string>();
+  readonly callbackFeeds = new OwedSet<string>();
   /** `heldCallbackPaths`, by type id and depth. */
-  heldPaths = new Map<string, string[][]>();
+  heldPaths = new OwedMap<string, string[][]>();
   /** A failed comparison by the position of its memo call, for a screen that imports this wrapper. */
-  readonly memoProblems = new Map<number, Diagnostic>();
+  readonly memoProblems = new OwedMap<number, Diagnostic>();
   /** What `libraryCopy` found of a call, once. */
-  readonly copies = new Map<string, readonly string[] | 'unrelated' | undefined>();
+  readonly copies = new OwedMap<string, readonly string[] | 'unrelated' | undefined>();
   /** Fragment spreads inside `<Later>` (see `LaterSite`). */
   readonly laterSites: LaterSite[] = [];
   /** What sites inside `<Later>` that are refused (TACTIQL1346) are given: no read of a part either. */
   laterWays: { start: number; end: number; later: number }[] = [];
   /** Labels of the sites inside `<Later>`, by element start and fragment (see `laterLabel`). */
-  laterLabels = new Map<string, string>();
+  laterLabels = new OwedMap<string, string>();
   /** A memo call in another module can wrap a third module's fragment. Only its own comparison applies here. */
-  readonly importedMemos = new Map<string, Set<number>>();
+  readonly importedMemos = new OwedMap<string, Set<number>>();
   actionNames: Map<string, string> | undefined;
   /** `actionOf`, by expression and path. */
-  actions = new Map<string, FnNode[] | null>();
+  actions = new OwedMap<string, readonly FnNode[] | null>();
   /** Declarations whose uses are being checked for writes in this module (see `listWrite`). */
-  checkingListWrites = new Set<string>();
-  variableNames = new Map<Ast.VariableDeclaration, Ast.Node[] | undefined>();
+  checkingListWrites = new OwedSet<string>();
+  variableNames = new OwedMap<Ast.VariableDeclaration, Ast.Node[] | undefined>();
   /** The handle of each `const` declared with `startQuery(definition, ...)` a helper is called on (see `definitionHelper`). */
-  readonly definitionHandles = new Map<string, string>();
+  readonly definitionHandles = new OwedMap<string, string>();
   /** Helper arguments already compiled against a handle. */
-  readonly handledHelpers = new Set<string>();
+  readonly handledHelpers = new OwedSet<string>();
   /** Names the transform introduces, made unique in this module (see `bindingOf`). */
-  bindings = new Map<string, string>();
+  bindings = new OwedMap<string, string>();
   /** The imports compiled code adds for ambient values, by binding (see `ambientName`). */
-  ambientImported = new Map<string, { name: string; from: string; specifier: string }>();
+  ambientImported = new OwedMap<string, { name: string; from: string; specifier: string }>();
   /** What each ad-hoc query's callback captures (see `adhocCaptures`). */
-  captures = new Map<string, Capture[]>();
+  captures = new OwedMap<string, Capture[]>();
   /** The names an `api.query()` callback reads from around the call that it uses whole, which are not copied (see `adhocCaptures`). */
-  capturedWhole = new Map<string, Map<string, Ast.Node>>();
+  capturedWhole = new OwedMap<string, Map<string, Ast.Node>>();
   /** Per `api.query()` callback, the paths of each declaration around the call whose object is copied as it is (see `readsLiveCapture`). */
-  capturedLive = new Map<string, Map<string, string[][]>>();
+  capturedLive = new OwedMap<string, Map<string, string[][]>>();
   /** The `this` an `api.query()` callback reads that is copied at the call: the name of the copy, and each `this` to rename. */
-  thisReads = new Map<string, { name: string; nodes: Ast.Node[] }>();
+  thisReads = new OwedMap<string, { name: string; nodes: Ast.Node[] }>();
   /** Whether `rewrites(..., true)` checks a state (see `heldEdits`). */
   checksHeld = false;
   /** The source with its Unicode escapes decoded, for `bindingOf`; computed once, when first needed. */
@@ -495,10 +526,10 @@ export class ModuleAnalysis {
    * The modules whose names (`AnalysisHost.moduleName`) the edits of the last `rewrites()` and `laterEdits()` write
    * into the code: the operations and fragments a checked read names (`verifyEdit`), the labels of `<Later>` parts.
    */
-  readonly namesWritten = new Set<string>();
+  readonly namesWritten = new OwedSet<string>();
   /** The bindings reads look their keys up in, for the `rewrites()` under way (see `keyRewrites`). */
   lookups: ReadonlyMap<string, string> = new Map();
-  keyParameters = new Map<FragmentIR, { read: string; edits: Edit[] } | { reason: string; cause: KeyRefusalCause }>();
+  keyParameters = new OwedMap<FragmentIR, { read: string; edits: Edit[] } | { reason: string; cause: KeyRefusalCause }>();
   /** Subscription calls whose operation joined an earlier call's (`OperationIR.sharedWith`): compiled with its artifact and variables. */
   readonly sharedCalls: OperationIR[] = [];
   ran = false;
@@ -515,6 +546,7 @@ export class ModuleAnalysis {
     this.schema = host.schema;
     this.facts = host.facts;
     this.writeCycles = writeCycles;
+    oweFields(this, this.file, APART, WORKED);
   }
 
   againDeclarations(runtime: string): string {

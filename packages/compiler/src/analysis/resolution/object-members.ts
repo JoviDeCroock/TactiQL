@@ -7,7 +7,7 @@ import { CYCLE, EMPTY, REPORTED } from '../analyze-tables.ts';
 import type { Ast } from '../../checker/backend.ts';
 import { isExternalPath } from '../builtins.ts';
 import { keyOf } from '../../shared/node-keys.ts';
-import { framed, type Lazy } from '../../checker/text-reads.ts';
+import { framed, OwedSet, type Lazy } from '../../checker/text-reads.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { declarationOf, symbolAt, typeAt } from '../checker-access.ts';
 import { mergeLost, resolve, saysNothingYet, union } from './traced-values.ts';
@@ -144,7 +144,7 @@ function anewValue(mod: ModuleAnalysis, get: Lazy<Value>): Value {
   const { resolving, heldPartials } = mod;
   const size = (values: ReadonlyMap<unknown, Value>) => [...values.values()].reduce((sum, value) => sum + dedupeTargets(value.targets).length, 0);
   let known: ReadonlyMap<Ast.Node | Lazy<Value>, Value> = new Map();
-  mod.resolving = new Set(['']);
+  mod.resolving = new OwedSet(['']);
   try {
     for (let count = 1; ; count++) {
       const round = mod.writing = { known, found: new Map<Ast.Node | Lazy<Value>, Value>(), again: new Set<Ast.Node | Lazy<Value>>() };

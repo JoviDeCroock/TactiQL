@@ -341,12 +341,28 @@ export interface EditEffect {
   readonly ms: number;
 }
 
+/** What a module's output was made from besides its own text (see `Compiler.outputReads`). */
+export interface OutputReads {
+  /** The snapshot it was made in (`Compiler.generation`). */
+  readonly generation: number;
+  /** The files whose text it was made from. */
+  readonly files: ReadonlySet<string>;
+  /** The names its searches of the project's files looked for (`NAMED`); undefined when one was for no name. */
+  readonly named: ReadonlySet<string> | undefined;
+}
+
+/** What a frame read, for `EditEffect`; `question`: one of a module's questions (`AnalysisHost.frameOfQuestion`), which falls unsaid. */
+export interface RecordedFrame extends TextReads {
+  readonly file: string;
+  readonly question?: true;
+}
+
 /** What `update` notes before the program changes, for `EditEffect`. */
 export interface PendingEdit {
   readonly changed: readonly string[];
   /** The program's files before the change: a file that joins or leaves it makes every frame fall. */
   readonly program: ReadonlySet<string>;
-  readonly frames: ReadonlyMap<string, { readonly file: string; readonly texts: ReadonlySet<string>; readonly entered: ReadonlySet<string> }>;
+  readonly frames: ReadonlyMap<string, RecordedFrame>;
   readonly everything?: string;
   /** Each changed file's importers at any depth, itself included, in the program before. */
   readonly importers: ReadonlyMap<string, readonly string[]>;
@@ -453,7 +469,7 @@ export const CARRIED = 'carried';
 
 /** The frame of an analysis (`id` its module) or a link (`link:` and its module), recording into its uses. */
 export function frameOf(uses: Uses, id: string, file: string): ReadFrame {
-  return (uses.frame ??= { id, file, texts: uses.texts, entered: uses.entered });
+  return (uses.frame ??= { id, file, analysis: id === file, texts: uses.texts, entered: uses.entered });
 }
 
 export interface TransformOptions {

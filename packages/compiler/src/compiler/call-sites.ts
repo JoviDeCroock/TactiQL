@@ -8,11 +8,11 @@ import { isWrapperOf } from '../analysis/syntax-helpers.ts';
 import { CLONE, MAX_CALLBACK_HOPS } from '../analysis/analyze-tables.ts';
 import { type FnNode, type PropertyValues } from '../analysis/analysis-types.ts';
 import { type Binders, type ClonedProps, type Member, type Passed } from '../analysis/analysis-results.ts';
-import { CallerIndex } from '../project/callers.ts';
+import { CallerIndex, DEFAULT_READ } from '../project/callers.ts';
 import { type Ast, type Sync } from '../checker/backend.ts';
 import type { Called, Effects } from '../analysis/generic-effects.ts';
 import type { HandedOn } from '../analysis/positions/handed-on.ts';
-import { ownFrame, within } from '../checker/text-reads.ts';
+import { entered, NAMED, NAMED_ANYHOW, ownFrame, within } from '../checker/text-reads.ts';
 import { same } from '../shared/node-keys.ts';
 import { Readers } from './readers.ts';
 
@@ -119,7 +119,17 @@ export abstract class CallSites extends Readers {
   /** Every reference to a function's declaration, searched for in the whole program once per snapshot: each question about its callers starts from them. */
   protected usagesOf(declaration: Ast.Node): readonly Sync.SignatureUsage[] {
     const key = `${declaration.getSourceFile().fileName}:${declaration.kind}:${declaration.pos}:${declaration.end}`;
-    return this.usages.get(key, () => this.languageService.getSignatureUsage(declaration));
+    return this.usages.get(key, () => {
+      // A file with none of these names, and imports that stay as they are, holds no reference to it.
+      const k = this.backend.ast.SyntaxKind;
+      const named = (declaration as Ast.FunctionDeclaration).name;
+      const names = named?.kind === k.Identifier ? this.callerIndex().namesFor((named as Ast.Identifier).text, k) : undefined;
+      if (!names) entered(NAMED_ANYHOW);
+      else for (const name of names) entered(NAMED + (name === 'default' ? DEFAULT_READ : name));
+      // (`export default function useIt`: by no rename.)
+      if ((declaration as Ast.FunctionDeclaration).modifiers?.some((modifier) => modifier.kind === k.DefaultKeyword)) entered(NAMED + DEFAULT_READ);
+      return this.languageService.getSignatureUsage(declaration);
+    });
   }
 
   /** The declaration or `const` that names a function, for `getSignatureUsage`: undefined for a method or a callback. */

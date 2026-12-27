@@ -17,6 +17,8 @@ import { Analyses } from './analyses.ts';
 export abstract class Snapshots extends Analyses {
   protected bind(): void {
     this.generation++;
+    // Until the update that made this snapshot knows its edit for less (`noteEdit`).
+    this.everythingAt = this.generation;
     const { config } = this;
     const project = this.snapshot.getConfiguredProject(config.tsconfig) ?? this.snapshot.getProjects()[0];
     if (!project) throw new Error(`tactiql: could not load the TypeScript project at ${config.tsconfig}.`);
@@ -81,6 +83,7 @@ export abstract class Snapshots extends Analyses {
     this.reverseImports = undefined;
     this.analysisUses.clear();
     this.linkUses.clear();
+    this.questionFrames.clear();
     this.carriedInSnapshot.clear();
     this.outputUses.clear();
     this.unattributed.clear();

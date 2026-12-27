@@ -8,7 +8,7 @@ import { CYCLE, DEPENDENCY_HOOKS } from '../analyze-tables.ts';
 import type { Ast } from '../../checker/backend.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
-import { framed, type Lazy } from '../../checker/text-reads.ts';
+import { framed, OwedSet, type Lazy } from '../../checker/text-reads.ts';
 import { changeableAt, type ChangeWalk, namesChanged, refChangedInPlace, rendering, usesOfName } from './state-changes.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { isFnNode, isFunctionBoundary, isFunctionLiteral, isWrapper, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
@@ -194,7 +194,7 @@ export function lostMember(mod: ModuleAnalysis, value: Ast.Node): Ast.Node | und
  */
 export function apart(mod: ModuleAnalysis): () => void {
   const { resolving, round, inRounds } = mod;
-  mod.resolving = new Set(['']);
+  mod.resolving = new OwedSet(['']);
   mod.round = undefined;
   mod.inRounds = false;
   return () => {

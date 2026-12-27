@@ -45,7 +45,7 @@ export function functionsCalled(mod: ModuleAnalysis, callee: Ast.Node, writes?: 
   const node = skipOuter(mod, callee);
   // The `run` of one of several actions (`const run = useEither(flag)`, a hook returning `flag ? remove : archive`).
   const actions = node.kind === mod.kind.Identifier || node.kind === mod.kind.PropertyAccessExpression ? actionsOf(mod, node) : undefined;
-  if (actions && actions.length > 1) return { fns: actions, params: [] };
+  if (actions && actions.length > 1) return { fns: [...actions], params: [] };
   // A function read from a context (`const remove = useContext(Remove)`, `const { remove } = useContext(Actions)`, `actions.remove`): what its providers put there.
   const provided = providedFunctions(mod, node);
   if (provided) return provided;

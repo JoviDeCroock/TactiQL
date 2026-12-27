@@ -177,6 +177,16 @@ export abstract class CompilerState {
   protected serverGraph: ServerGraph | undefined;
   /** Per snapshot: what each module's analysis used of other modules, by its file (see `hostFor`). */
   protected analysisUses = new Map<string, Uses>();
+  /** The snapshot (`generation`) of the last change that was more than edits of files of the program (see `readsNothingOf`). */
+  protected everythingAt = 0;
+  /** The snapshot of the last edit of each file that changed what it declares, or left it with a syntax error. */
+  protected readonly declaredAt = new Map<string, number>();
+  /** The snapshot of the last edit of each file that changed what it imports. */
+  protected readonly importedAt = new Map<string, number>();
+  /** Whether someone keeps what modules read across updates (`outputReads`): then each update records its edit. */
+  protected readsKept = false;
+  /** Per snapshot: what the questions other modules ask each module read (`AnalysisHost.frameOfQuestion`), by question and module. */
+  protected questionFrames = new Map<string, ReadFrame>();
   /** Per snapshot: what linking each module's operations used of other modules, by its file. */
   protected linkUses = new Map<string, Uses>();
   /** Per snapshot: what each module's output read of other files (`outputFrame`): its compiled code and its own diagnostics, which every check and transform computes again. */

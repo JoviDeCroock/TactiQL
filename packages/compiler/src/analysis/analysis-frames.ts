@@ -47,4 +47,16 @@ type Unlisted = Exclude<Method, (typeof ENTRIES)[number] | (typeof DATA)[number]
 const complete: [Unlisted] extends [never] ? true : `add ${Unlisted & string} to ENTRIES in analysis-frames.ts` = true;
 void complete;
 
-frameMethods(ModuleAnalysis, ENTRIES, (analysis) => (analysis as unknown as { host?: AnalysisHost }).host?.frame);
+/**
+ * Entries that run under a frame of their own for each module, not under the module's (`AnalysisHost.frameOfQuestion`):
+ * those other modules ask most, of nearly every module, that read little to answer. Under the module's frame, whoever
+ * asked one owed all that module's analysis ever read, and through the modules those ask, nearly the project. What one
+ * finds that another frame of the module worked out is owed as it was made (`OwedMap`).
+ */
+const QUESTIONS: ReadonlySet<string> = new Set([
+  'dynamicLoadOf', 'handedOn', 'looseGifts', 'membersNamed', 'summaryOf', 'writesList',
+] satisfies (typeof ENTRIES)[number][]);
+
+const hostOf = (analysis: object) => (analysis as { host?: AnalysisHost }).host;
+frameMethods(ModuleAnalysis, ENTRIES.filter((name) => !QUESTIONS.has(name)), (analysis) => hostOf(analysis)?.frame);
+for (const name of QUESTIONS) frameMethods(ModuleAnalysis, [name], (analysis) => hostOf(analysis)?.frameOfQuestion?.(name) ?? hostOf(analysis)?.frame);

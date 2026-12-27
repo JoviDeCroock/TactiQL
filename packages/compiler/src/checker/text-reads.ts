@@ -9,7 +9,11 @@
  *   what that frame owes (`entered`);
  * - a function an analysis made, run later by someone else (`framed`, the `Lazy` type);
  * - a per-snapshot cache of the compiler that hands out what it computed once (`ReadingCache`):
- *   each hit replays the files its computation read.
+ *   each hit replays the files its computation read;
+ * - what one frame of an analysis left in its state and another finds there (`OwedMap`, `OwedSet`, `oweFields`): the
+ *   questions other modules ask most have frames of their own (`QUESTIONS` in analysis-frames.ts), so finding something
+ *   is owed as the frame that made it, and finding nothing as the whole analysis;
+ * - a search of the project's files for a name (`NAMED`): a file that starts to hold the name was read by nobody.
  *
  * A read is recorded in the innermost frame (`within`); each frame records the frames it entered,
  * and owes what they owe, so a read counts for every frame on the stack through `entered`: a
@@ -29,6 +33,8 @@ export interface ReadFrame {
   readonly entered: Set<string>;
   /** A frame the frames below do not enter: what it computes is recorded otherwise (see `CallerIndex`). */
   readonly barrier?: boolean | undefined;
+  /** Whether it is of its module's analysis, the only code that changes what the analysis holds: a link and another module's analysis only read it. */
+  readonly analysis?: boolean | undefined;
   /** The API client of the reads it recorded: where its reads go when what it computed is used with no frame running. */
   client?: object | undefined;
 }
@@ -57,6 +63,13 @@ export function readText(file: string, client?: object): void {
  * that entered it owes every file.
  */
 export const WHOLE_PROJECT = '*';
+
+/**
+ * An `entered` id for a search of the project's files for what may name a declaration: by the name searched, or
+ * `NAMED_ANYHOW` when no name tells which files can. A file no search found names it only once its text holds the name.
+ */
+export const NAMED = 'named:';
+export const NAMED_ANYHOW = `${NAMED}*`;
 
 /** Records that the running frame entered a frame (ran its code, or took what it computed). */
 export function entered(id: string): void {
@@ -101,6 +114,12 @@ export function unattributedReads(client: object): Map<string, number> {
   return stray;
 }
 
+/** The innermost frame that is no computation's own record (`computed`, `ReadingCache`): one with a name, or a barrier. */
+function namedFrame(): ReadFrame | undefined {
+  for (let index = frames.length - 1; index >= 0; index--) if (frames[index]!.id || frames[index]!.barrier) return frames[index];
+  return undefined;
+}
+
 declare const lazyBrand: unique symbol;
 /** A function an analysis made for someone else to run later: made by `framed` only. */
 export type Lazy<T> = (() => T) & { readonly [lazyBrand]: true };
@@ -110,7 +129,8 @@ export type Lazy<T> = (() => T) & { readonly [lazyBrand]: true };
  * made it, and by the one that runs it, which enters that frame.
  */
 export function framed<T>(run: () => T): Lazy<T> {
-  const made = top;
+  // (Not a computation's own record: what it read was handed on when it ended, so a later read would be owed by no one.)
+  const made = namedFrame();
   if (!made) return run as Lazy<T>;
   return (() => within(made, run)) as Lazy<T>;
 }
@@ -139,13 +159,15 @@ function inFrame(method: (...args: unknown[]) => unknown, frameOf: (self: object
 }
 
 /** Records that the running frames owe what a frame owes now: its reads, and what it entered. */
-export function replay(frame: { readonly id: string; readonly texts: Iterable<string>; readonly entered: Iterable<string>; readonly client?: object | undefined }): void {
+export function replay(frame: { readonly id: string; readonly file?: string; readonly texts: Iterable<string>; readonly entered: Iterable<string>; readonly client?: object | undefined }): void {
   // With no frame running, the reads are unattributed (of the client that made them).
   if (!top) {
     if (frame.client) for (const file of frame.texts) readText(file, frame.client);
     return;
   }
   if (frame.id) entered(frame.id);
+  // (A computation records no read of its own module: a frame of another module that takes what it made read that one.)
+  else if (frame.file) readText(frame.file, frame.client);
   for (const file of frame.texts) readText(file, frame.client);
   for (const id of frame.entered) entered(id);
 }
@@ -268,6 +290,276 @@ export class CyclicCache<K, V> {
       this.waits.delete(key);
       this.partial.delete(key);
     }
+  }
+}
+
+/**
+ * Runs a computation with a record of its own, which the frame asking then owes. What it puts in an `OwedMap` is owed by
+ * whoever finds it there later as this record says, not as everything the frame asking reads.
+ */
+export function computed<T>(run: () => T): T {
+  const capture: ReadFrame = { id: '', file: top?.file ?? '', analysis: top?.analysis, texts: new Set(), entered: new Set() };
+  try {
+    return within(capture, run);
+  } finally {
+    replay(capture);
+  }
+}
+
+/**
+ * The frames that may have given a value what it holds: the one that put it there and, for a value that can be changed
+ * in place, each one that took it since.
+ */
+type Givers = ReadFrame | Set<ReadFrame> | undefined;
+
+/** Whether what holds a value can be changed by who takes it: an object that is no node, type or symbol of the checker's. */
+function changeable(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const prototype = Object.getPrototypeOf(value) as unknown;
+  return prototype === Object.prototype || prototype === null || Array.isArray(value) ||
+    value instanceof Map || value instanceof Set || value instanceof WeakMap || value instanceof WeakSet;
+}
+
+/** Records that the running frame owes what each of these owes. */
+function owe(givers: Givers): void {
+  if (!top || !givers || givers === top) return;
+  if (givers instanceof Set) for (const giver of givers) oweOne(giver);
+  else oweOne(givers);
+}
+
+function oweOne(giver: ReadFrame): void {
+  if (giver === top) return;
+  // Taken from outside the analysis (a link, a check, another module's analysis): what the whole of it owes.
+  if (giver.analysis && !(top!.analysis && top!.file === giver.file)) entered(giver.file);
+  else if (giver.id) entered(giver.id);
+  else replay(giver);
+}
+
+/**
+ * Records that the running frame found nothing in a field of the analysis of `home`. Nothing says which frame would have
+ * put it there, so it owes what the whole analysis owes; not when the analysis itself asks for what it then works out
+ * (`worked`): the frame asking reads what that takes.
+ */
+function oweNothing(home: string | undefined, worked: boolean): void {
+  if (top && home !== undefined && !(worked && top.analysis && top.file === home)) entered(home);
+}
+
+/** The givers of a value the running frame takes and, being of the analysis that holds it, may change. */
+function withTaker(givers: Givers): Givers {
+  if (!top?.analysis || givers === top) return givers;
+  const [giver] = givers instanceof Set ? givers : [givers];
+  if (giver && giver.file !== top.file) return givers;
+  if (!givers) return top;
+  if (givers instanceof Set) return givers.add(top);
+  return new Set([givers, top]);
+}
+
+/**
+ * A map of an analysis whose ways in from outside have records of their own (`QUESTIONS` in analysis-frames.ts): what one
+ * of them put here, another finds. Whoever finds an entry owes what the frame that made it owes, and what every frame
+ * that took it since and may have changed it owes. Whoever finds none owes the whole analysis, or nothing when it then
+ * works the entry out (see `oweNothing`, and `belongs`).
+ */
+export class OwedMap<K, V> extends Map<K, V> {
+  // (Made on the first entry: most of an analysis's maps never get one.)
+  private givers: Map<K, Givers> | undefined;
+  private home: string | undefined;
+  private worked = false;
+
+  /** The module whose analysis holds it (none owes anything for a miss before), and whether a miss is worked out by who asks. */
+  belongs(home: string, worked: boolean): void {
+    this.home = home;
+    this.worked = worked;
+  }
+
+  override get(key: K): V | undefined {
+    const value = super.get(key);
+    if (value === undefined && !super.has(key)) oweNothing(this.home, this.worked);
+    else if (this.givers) {
+      const givers = this.givers.get(key);
+      owe(givers);
+      if (changeable(value)) this.givers.set(key, withTaker(givers));
+    }
+    return value;
+  }
+
+  override has(key: K): boolean {
+    const has = super.has(key);
+    if (has) owe(this.givers?.get(key));
+    else oweNothing(this.home, this.worked);
+    return has;
+  }
+
+  override set(key: K, value: V): this {
+    if (top) (this.givers ??= new Map()).set(key, top);
+    return super.set(key, value);
+  }
+
+  /**
+   * The entry, computed on a miss with a record of its own (`computed`), which the frame asking and whoever finds it
+   * later owe: not all that the frame asking reads. It is `pending` meanwhile (a cycle finds it), and stays what the
+   * computation left there when that gives undefined.
+   */
+  make(key: K, pending: V, compute: () => V | undefined): V {
+    if (!super.has(key)) computed(() => {
+      this.set(key, pending);
+      const value = compute();
+      if (value !== undefined) this.set(key, value);
+    });
+    // (Taken as any later frame takes it: the frame asking may change it too.)
+    return this.get(key)!;
+  }
+
+  override delete(key: K): boolean {
+    this.givers?.delete(key);
+    return super.delete(key);
+  }
+
+  override clear(): void {
+    this.givers?.clear();
+    super.clear();
+  }
+
+  override forEach(each: (value: V, key: K, map: Map<K, V>) => void, self?: unknown): void {
+    this.taken();
+    super.forEach(each, self);
+  }
+
+  override get size(): number {
+    oweNothing(this.home, this.worked);
+    if (this.givers) for (const givers of this.givers.values()) owe(givers);
+    return super.size;
+  }
+
+  override keys() {
+    this.taken();
+    return super.keys();
+  }
+
+  override values() {
+    this.taken();
+    return super.values();
+  }
+
+  override entries() {
+    this.taken();
+    return super.entries();
+  }
+
+  override [Symbol.iterator]() {
+    return this.entries();
+  }
+
+  /** Every entry is taken, and that there is no other: the running frame goes through them all. */
+  private taken(): void {
+    oweNothing(this.home, this.worked);
+    if (!this.givers || !top) return;
+    for (const [key, givers] of this.givers) {
+      owe(givers);
+      if (changeable(super.get(key))) this.givers.set(key, withTaker(givers));
+    }
+  }
+}
+
+/** A set of an analysis, as `OwedMap` is a map of one. */
+export class OwedSet<K> extends Set<K> {
+  private givers: Map<K, ReadFrame> | undefined;
+  private home: string | undefined;
+  private worked = false;
+
+  /** See `OwedMap.belongs`. */
+  belongs(home: string, worked: boolean): void {
+    this.home = home;
+    this.worked = worked;
+  }
+
+  override has(key: K): boolean {
+    const has = super.has(key);
+    if (has) owe(this.givers?.get(key));
+    else oweNothing(this.home, this.worked);
+    return has;
+  }
+
+  override add(key: K): this {
+    if (top && !super.has(key)) (this.givers ??= new Map()).set(key, top);
+    return super.add(key);
+  }
+
+  override delete(key: K): boolean {
+    this.givers?.delete(key);
+    return super.delete(key);
+  }
+
+  override clear(): void {
+    this.givers?.clear();
+    super.clear();
+  }
+
+  override forEach(each: (value: K, again: K, set: Set<K>) => void, self?: unknown): void {
+    this.taken();
+    super.forEach(each, self);
+  }
+
+  override get size(): number {
+    this.taken();
+    return super.size;
+  }
+
+  override keys() {
+    this.taken();
+    return super.keys();
+  }
+
+  override values() {
+    this.taken();
+    return super.values();
+  }
+
+  override entries() {
+    this.taken();
+    return super.entries();
+  }
+
+  override [Symbol.iterator]() {
+    return this.values();
+  }
+
+  private taken(): void {
+    oweNothing(this.home, this.worked);
+    if (this.givers) for (const giver of this.givers.values()) owe(giver);
+  }
+}
+
+/**
+ * The other fields of an analysis (a list it fills, an index made on the first question), owed as the entries of an
+ * `OwedMap` are: whoever takes a field's value owes what the frames that set it, and those that took it and may have
+ * changed it, owe; whoever takes one no frame set owes the whole analysis, but one that is undefined, which the analysis
+ * works out when it asks. `apart` names those that hold nothing read of a file, `worked` the maps and sets whose misses are
+ * worked out by who asks (see `OwedMap.belongs`).
+ */
+export function oweFields(self: object, home: string, apart: ReadonlySet<string>, worked: ReadonlySet<string>): void {
+  const fields = self as Record<string, unknown>;
+  for (const name of Object.keys(fields)) {
+    let value = fields[name];
+    if (value instanceof OwedMap || value instanceof OwedSet) value.belongs(home, worked.has(name));
+    if (apart.has(name) || value instanceof OwedMap || value instanceof OwedSet) continue;
+    let givers: Givers;
+    Object.defineProperty(self, name, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        if (!givers) oweNothing(home, value === undefined);
+        if (value !== undefined && top) {
+          owe(givers);
+          if (changeable(value)) givers = withTaker(givers);
+        }
+        return value;
+      },
+      set(next: unknown) {
+        value = next;
+        givers = top;
+      },
+    });
   }
 }
 

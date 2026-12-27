@@ -47,11 +47,10 @@ export function ownTypeNames(mod: ModuleAnalysis): ReadonlySet<string> {
 /** The fragments a function owns, one per parameter slot that receives schema data. */
 export function entryOf(mod: ModuleAnalysis, fn: FnNode): Entry | undefined {
   const key = keyOf(fn);
-  let entry = mod.entries.get(key);
-  if (entry !== undefined) return entry ?? undefined;
-  entry = null;
-  mod.entries.set(key, entry);
+  return mod.entries.make(key, null, () => entryNow(mod, fn)) ?? undefined;
+}
 
+function entryNow(mod: ModuleAnalysis, fn: FnNode): Entry | undefined {
   // An inline comparator would take the component's name and create a second fragment for the same prop.
   const argument = outermost(mod, fn);
   if (argument.parent?.kind === mod.kind.CallExpression && same((argument.parent as Ast.CallExpression).arguments[1], argument) &&
@@ -104,9 +103,7 @@ export function entryOf(mod: ModuleAnalysis, fn: FnNode): Entry | undefined {
   });
 
   if (!slots.length) return undefined;
-  entry = { file: mod.file, name: name!, slots };
-  mod.entries.set(key, entry);
-  return entry;
+  return { file: mod.file, name: name!, slots };
 }
 
 /**

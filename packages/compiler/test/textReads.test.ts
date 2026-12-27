@@ -21,7 +21,16 @@ import {
   type BackendName,
   type BuildMode,
 } from '../src/index.ts';
-import { currentFrame, ReadingCache, readText, within, type ReadFrame } from '../src/checker/text-reads.ts';
+import {
+  currentFrame,
+  OwedMap,
+  OwedSet,
+  oweFields,
+  ReadingCache,
+  readText,
+  within,
+  type ReadFrame,
+} from '../src/checker/text-reads.ts';
 import { analysisFiles, chainOf } from './chain.ts';
 import { withinMeasure } from './measures.ts';
 
@@ -36,6 +45,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   analyses: 'each analysis is a frame: `analyze` runs it (`run`), which enters it',
   analysisUses: 'the records themselves',
   linkUses: 'the records themselves',
+  questionFrames: 'the records themselves',
   carriedInSnapshot:
     'records for `lastEdit`: what each link frame carried, which the frame recorded as `CARRIED` when it linked',
   outputUses: 'the records themselves',
@@ -76,7 +86,7 @@ const OWN_FRAME: Readonly<Record<string, string>> = {
   ...Object.fromEntries(
     analysisFiles().map((file) => [
       file,
-      "a ModuleAnalysis's own, under its frame: its ways in from outside are framed (analysis-frames.ts)",
+      "a ModuleAnalysis's own, which owes what it finds in them (OwedMap, oweFields): its ways in from outside are framed (analysis-frames.ts)",
     ]),
   ),
   ...Object.fromEntries(
@@ -107,6 +117,8 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   ),
   'compiler/compiler-state.ts': {
     baseNamesOfChanged: 'file names',
+    declaredAt: 'the snapshot of an edit, by file name',
+    importedAt: 'the snapshot of an edit, by file name',
     linkBindings: 'keyed by a linked operation, which its taker had from `link`, which enters the link',
     emptied: 'IR made from the key, which its taker had from an analysis it entered',
     standIns: 'IR made from the key, which its taker had from an analysis it entered',
@@ -395,6 +407,95 @@ describe('text reads', () => {
     ).toThrow('based on H');
     expect([...d.texts]).toEqual(['H']);
     expect(within(e, () => cache.get('key', () => 'computed again', { value: 'pending' }))).toBe('computed again');
+  });
+
+  describe('what the frames of one analysis find of one another', () => {
+    const frame = (id: string, file: string, analysis = true): ReadFrame => ({
+      id,
+      file,
+      analysis,
+      texts: new Set(),
+      entered: new Set(),
+    });
+    const owes = ({ texts, entered }: ReadFrame) => [...texts, ...entered].sort();
+    /** The state of the analysis of `m`: a memo, what some pass came upon, a list, and a flag. */
+    const state = () => {
+      const fields = {
+        memo: new OwedMap<string, unknown>(),
+        rejected: new OwedSet<string>(),
+        list: [] as string[],
+        flag: false,
+        index: undefined as string[] | undefined,
+        checker: {},
+      };
+      oweFields(fields, 'm', new Set(['checker']), new Set(['memo']));
+      return fields;
+    };
+
+    it('who finds an entry owes the frame that made it; from outside the analysis, all of the analysis', () => {
+      const fields = state();
+      const [a, b] = [frame('summary@m', 'm'), frame('writes@m', 'm')];
+      const [link, other] = [frame('link:m', 'm', false), frame('n', 'n')];
+      within(a, () => (fields.memo.set('key', 'text'), fields.rejected.add('fn'), (fields.index = ['x'])));
+      for (const asker of [b, link, other])
+        within(asker, () => [fields.memo.get('key'), fields.rejected.has('fn'), fields.index]);
+      expect(owes(a)).toEqual([]);
+      expect(owes(b)).toEqual(['summary@m']);
+      expect([owes(link), owes(other)]).toEqual([['m'], ['m']]);
+    });
+
+    it('a frame that took something it can change is one that may have changed it', () => {
+      const fields = state();
+      const [a, b, c, d] = ['a@m', 'b@m', 'c@m', 'd@m'].map((id) => frame(id, 'm')) as [
+        ReadFrame,
+        ReadFrame,
+        ReadFrame,
+        ReadFrame,
+      ];
+      within(a, () => (fields.memo.set('array', []), fields.memo.set('text', '')));
+      within(b, () => [fields.memo.get('array'), fields.list]);
+      within(c, () => fields.memo.get('text'));
+      within(d, () => [fields.memo.get('array'), fields.memo.get('text'), fields.list]);
+      expect(owes(d).filter((id) => id !== 'm')).toEqual(['a@m', 'b@m']);
+    });
+
+    it('who finds nothing owes the whole analysis, but where it works out what it misses', () => {
+      const fields = state();
+      const found = (asker: ReadFrame, run: () => unknown) => {
+        within(asker, run);
+        return owes(asker);
+      };
+      const inside = () => frame('summary@m', 'm');
+      expect(found(inside(), () => fields.memo.get('key'))).toEqual([]);
+      expect(found(inside(), () => fields.index)).toEqual([]);
+      expect(found(inside(), () => fields.checker)).toEqual([]);
+      expect(found(inside(), () => fields.rejected.has('fn'))).toEqual(['m']);
+      expect(found(inside(), () => fields.rejected.size)).toEqual(['m']);
+      expect(found(inside(), () => [...fields.rejected])).toEqual(['m']);
+      expect(found(inside(), () => fields.flag)).toEqual(['m']);
+      // (Of the entries there are, that there is no other too.)
+      within(frame('writes@m', 'm'), () => fields.rejected.add('fn'));
+      expect(found(inside(), () => [...fields.rejected])).toEqual(['m', 'writes@m']);
+      for (const run of [() => fields.memo.get('key'), () => [...fields.memo], () => fields.index])
+        expect(found(frame('link:m', 'm', false), run)).toEqual(['m']);
+    });
+
+    it('an entry made with a record of its own is owed as that record says', () => {
+      const fields = state();
+      const [a, b] = [frame('a@m', 'm'), frame('b@m', 'm')];
+      within(a, () => {
+        readText('before');
+        expect(
+          fields.memo.make('key', null, () => {
+            readText('F');
+            expect(fields.memo.get('key'), 'asked for again while it is worked out').toBe(null);
+            return 'made';
+          }),
+        ).toBe('made');
+      });
+      expect(within(b, () => fields.memo.make('key', null, () => 'made again'))).toBe('made');
+      expect([owes(a), owes(b)]).toEqual([['F', 'before'], ['F']]);
+    });
   });
 
   it("every function in an analysis's results is Lazy: made by framed, run under its maker's frame", () => {

@@ -63,16 +63,11 @@ export function copyOf(mod: ModuleAnalysis, type: Sync.Type, depth = 0): readonl
 export function typeHolds(mod: ModuleAnalysis, type: Sync.Type): boolean {
   const { TypeFlags } = mod.host.backend.sync;
   if (!(type.flags & (TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection))) return false;
-  let holds = mod.holding.get(type.id);
-  if (holds === undefined) {
-    // (A member typed with some of a schema type's fields that holds a whole schema object, `todo: Pick<Todo, 'author'>`:
-    // see `projectedSlots`.)
-    holds = mod.facts.holding.get(type.id, () => type.flags & TypeFlags.Union
-      ? (type as Sync.UnionOrIntersectionType).getTypes().some((member) => typeHolds(mod, member))
-      : recordSlots(mod, type, true).length > 0 || indexHolds(mod, type) || projectedSlots(mod, type).length > 0);
-    mod.holding.set(type.id, holds);
-  }
-  return holds;
+  // (A member typed with some of a schema type's fields that holds a whole schema object, `todo: Pick<Todo, 'author'>`:
+  // see `projectedSlots`.)
+  return mod.facts.holding.get(type.id, () => type.flags & TypeFlags.Union
+    ? (type as Sync.UnionOrIntersectionType).getTypes().some((member) => typeHolds(mod, member))
+    : recordSlots(mod, type, true).length > 0 || indexHolds(mod, type) || projectedSlots(mod, type).length > 0);
 }
 
 /**
@@ -99,10 +94,8 @@ export function summaryOf(mod: ModuleAnalysis, fn: FnNode): readonly Returned[] 
   const known = mod.summaries.get(key);
   if (known) return known;
   const name = functionName(mod, fn) ?? 'this function';
-  if (mod.summarizing.has(key)) return [{ kind: 'opaque', why: `"${name}" returns the result of calling itself` }];
   // Operations get their names in source order, whichever module asks first.
   prepare(mod);
-  mod.summarizing.add(key);
   // What every function of the module returns, asked together the first time: callers ask for one summary after another.
   if (!mod.returnsFetched) {
     mod.returnsFetched = true;
@@ -112,12 +105,14 @@ export function summaryOf(mod: ModuleAnalysis, fn: FnNode): readonly Returned[] 
     prefetchSymbols(mod, values.map((node) => skipOuter(mod, node)));
     mod.facts.prefetchReturns(values.map((node) => typeAt(mod, node)));
   }
+  // (Asked for again while it is worked out, it is what calls itself.)
+  return mod.summaries.make(key, [{ kind: 'opaque', why: `"${name}" returns the result of calling itself` }], () => summaryNow(mod, fn, name));
+}
+
+function summaryNow(mod: ModuleAnalysis, fn: FnNode, name: string): readonly Returned[] {
   const returns = returnsOf(mod, fn).filter((node) => !primitiveOnly(mod, node));
   prefetchTypes(mod, returns);
-  const summary = withQueryTypes(mod, fn, name, summarize(mod, fn, name, returns, [], 0), []);
-  mod.summarizing.delete(key);
-  mod.summaries.set(key, summary);
-  return summary;
+  return withQueryTypes(mod, fn, name, summarize(mod, fn, name, returns, [], 0), []);
 }
 
 function isCallable(mod: ModuleAnalysis, node: Ast.Node): boolean {

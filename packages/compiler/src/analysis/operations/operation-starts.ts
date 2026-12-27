@@ -20,9 +20,10 @@ import { isGlobalObject } from '../spreads/held-values.ts';
 
 export function operationFor(mod: ModuleAnalysis, call: Ast.CallExpression): OperationIR | undefined {
   const key = keyOf(call);
-  let operation = mod.operationsByCall.get(key);
-  if (operation !== undefined) return operation ?? undefined;
-  mod.operationsByCall.set(key, null);
+  return mod.operationsByCall.make(key, null, () => operationNow(mod, call)) ?? undefined;
+}
+
+function operationNow(mod: ModuleAnalysis, call: Ast.CallExpression): OperationIR | undefined {
   const entry = mod.schema.queryType ? generatedEntry(mod, call) : undefined;
   if (entry === DEFINE_QUERY || entry === DEFINE_PAGES) return definitionOperation(mod, call, entry);
   // `startQuery(definition, arg)` and `startPages(definition, arg)` run the definition's operation.
@@ -40,7 +41,7 @@ export function operationFor(mod: ModuleAnalysis, call: Ast.CallExpression): Ope
     return operation;
   }
   if (entry === START_QUERY && call.arguments.length <= 1 && call.arguments[0]?.kind !== mod.kind.SpreadElement) {
-    operation = createOperation(mod, call, 'query', 'Query', mod.schema.queryType!);
+    const operation = createOperation(mod, call, 'query', 'Query', mod.schema.queryType!);
     mod.operationMeta.get(operation)!.options = call.arguments[0];
     readStableUnder(mod, operation, call.arguments[0], `${START_QUERY}()`);
     checkHookPlace(mod, call, entry);

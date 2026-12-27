@@ -485,7 +485,7 @@ export function calledFunctions(mod: ModuleAnalysis, expression: Ast.Node, depth
   // The `run` of a `useAction(fn)`, kept whole, destructured later or handed back by a hook (one of several, too).
   if (node.kind === k.Identifier || node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) {
     const actions = actionsOf(mod, node);
-    if (actions?.length) return actions;
+    if (actions?.length) return [...actions];
   }
   if (node.kind === k.Identifier) return fromDeclaration(declarationOf(mod, node));
   if (node.kind !== k.PropertyAccessExpression && node.kind !== k.ElementAccessExpression) return undefined;

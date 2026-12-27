@@ -24,6 +24,7 @@ import { resolveParameter } from '../bindings/parameters.ts';
 import { withFills } from '../bindings/list-fills.ts';
 import { isNullish } from '../contexts/context-readers.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
+import { OwedSet } from '../../checker/text-reads.ts';
 
 /**
  * The name of a library hook that keeps a value across renders (`useState`,
@@ -253,7 +254,7 @@ export function resolveDeclaration(mod: ModuleAnalysis, declaration: Ast.Node): 
   mod.inRounds = true;
   // Whatever it is asked from (the first assignment itself, say) is resolved in it like any other part of it: so what it
   // holds does not depend on where it is read first. (Not empty: what a round finds is not kept as complete.)
-  mod.resolving = new Set(['']);
+  mod.resolving = new OwedSet(['']);
   try {
     for (let count = 0; ; count++) {
       const round = mod.round = { known, found: new Map<string, Value>(), running: new Set<string>(), sources: new Map() };

@@ -56,6 +56,8 @@ export interface CheckedRead {
 export interface AnalysisHost {
   /** What this module's analysis read of other files' text and which frames it entered (see text-reads.ts). */
   readonly frame?: ReadFrame | undefined;
+  /** The frame of one of the questions other modules ask this one, which `frame` owes (see `QUESTIONS` in analysis-frames.ts). */
+  frameOfQuestion?(question: string): ReadFrame;
   readonly backend: Backend;
   readonly checker: Sync.Checker;
   readonly schema: SchemaModel;
