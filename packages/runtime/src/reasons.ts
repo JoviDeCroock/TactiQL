@@ -509,16 +509,30 @@ function again(state: Tagging, prior: Tag): Why {
   return { reason: 'cache', detail, page: prior.page };
 }
 
-/** The operation with a new tag. */
+/** What `tag` put `inParts` around: the `fetch` the operation had, `undefined` for the global one. */
+const fetches = new WeakMap<typeof globalThis.fetch, typeof globalThis.fetch | undefined>();
+
+/** The `fetch` an operation was asked with, without what `tag` put around it. */
+export const fetchOf = ({ context: { fetch } }: Operation): typeof globalThis.fetch | undefined => (fetch && fetches.has(fetch) ? fetches.get(fetch) : fetch);
+
+/**
+ * The operation with a new tag. It may be made of an earlier one (a result's, the one a cache asks
+ * again): the app's `url`, `fetchOptions` and `meta` stay, but not that the earlier one was answered
+ * by the cache or was a look at it (`peeking`), which this one's answer would be taken for.
+ */
 export function tag(state: Tagging, operation: Operation, why: Why): Operation {
   const tagged: Tag = { id: ++state.next, ...why };
   if (operation.context.requestPolicy === 'cache-and-network') state.cacheAndNetwork.add(tagged);
   if (tagged.page === undefined) delete (tagged as { page?: boolean }).page;
   const context: Operation['context'] = { ...operation.context, tactiql: tagged };
+  const read = context.meta?.cacheOutcome;
+  if (read === 'hit' || read === 'partial') context.meta = { ...context.meta, cacheOutcome: undefined } as typeof context.meta;
+  if (context.tactiqlPeek && context.requestPolicy !== 'cache-only') context.tactiqlPeek = undefined;
   // A query answered in parts: its fetch keeps what urql drops of the payloads (payloads.ts).
   if (operation.kind === 'query' && inPartsMaybe(operation.query)) {
-    const own = operation.context.fetch;
+    const own = fetchOf(operation);
     context.fetch = inParts((input, init) => (own ?? globalThis.fetch)(input, init), (payload) => told(state, result, payload));
+    fetches.set(context.fetch, own);
   }
   const result = makeOperation(operation.kind, operation, context);
   for (const listener of state.listeners) listener.tagged?.(result);

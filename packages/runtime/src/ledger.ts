@@ -546,9 +546,9 @@ function reread(client: Client, ledger: Ledger, operation: Operation): void {
     return;
   }
   ledger.reread.set(operation.key, ledger.wrote);
-  const { tactiql: _tag, tactiqlStamp: _stamp, tactiqlSent: _sent, meta: _meta, ...context } = operation.context as Operation['context'] & Record<string, unknown>;
-  // Through the client's own method: tagged as a request of its own (its line in the log).
-  client.reexecuteOperation(makeOperation('query', operation, { ...context, requestPolicy: 'network-only' }));
+  // Through the client's own method: tagged as a request of its own (its line in the log), with the
+  // context the cache asked it with, but for how the cache read it (see `tag` in reasons.ts).
+  client.reexecuteOperation(makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' }));
 }
 
 /**

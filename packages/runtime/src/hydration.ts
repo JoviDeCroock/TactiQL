@@ -413,13 +413,13 @@ export function serialize(result: OperationResult, at: number, hasNext = !!resul
  * request sent after them answers.
  */
 export function resultOf(operation: Operation, sent: SentResult, outcome: 'hit' | 'miss'): OperationResult {
-  const { tactiqlStamp: _, ...context } = operation.context as typeof operation.context & { tactiqlStamp?: unknown };
   const error = sent.error
     ? new CombinedError({ graphQLErrors: sent.error.graphQLErrors.map((each) => (typeof each === 'object' && each.part ? { message: each.message, path: each.path, extensions: each.extensions } : each)) as never, networkError: sent.error.networkError ? new Error(sent.error.networkError) : undefined })
     : undefined;
   // The errors parts brought are their `<Later>`'s here too (see parts.ts `pageError`).
   sent.error?.graphQLErrors.forEach((each, index) => typeof each === 'object' && each.part && markPartError(error!.graphQLErrors[index]!));
-  const restored = makeOperation(operation.kind, operation, { ...context, meta: { ...context.meta, cacheOutcome: outcome } });
+  // `undefined`, not left out: urql lays this context over the operation's own.
+  const restored = makeOperation(operation.kind, operation, { ...operation.context, tactiqlStamp: undefined, meta: { ...operation.context.meta, cacheOutcome: outcome } });
   markSentByServer(restored);
   if (sent.hasNext) markRestoredPart(restored);
   return {

@@ -1,15 +1,15 @@
 {
   "urql": 11200,
-  "query": 29800,
-  "connect": 35300,
-  "mutation": 47500,
-  "optimistic": 49800,
-  "lists": 55600,
-  "later": 34100,
-  "names": 30400,
-  "feed": 40600,
-  "normalized": 57200,
-  "hydrate": 41300,
-  "preact": 28900,
-  "live": 33600
+  "query": 29900,
+  "connect": 35500,
+  "mutation": 47700,
+  "optimistic": 50100,
+  "lists": 55800,
+  "later": 34200,
+  "names": 30500,
+  "feed": 40800,
+  "normalized": 57400,
+  "hydrate": 41500,
+  "preact": 29000,
+  "live": 33800
 }

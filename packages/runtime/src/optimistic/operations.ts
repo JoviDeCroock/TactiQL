@@ -4,7 +4,7 @@
  */
 import { type Client, makeOperation, type Operation, type OperationResult } from '@urql/core';
 import { onPush, pipe, type Source, subscribe } from 'wonka';
-import { because, listen, sentAfterMutation, skippedBy, tagOf } from '../reasons.ts';
+import { because, fetchOf, listen, sentAfterMutation, skippedBy, tagOf } from '../reasons.ts';
 import { dropRetired, retiredOf, screenOf, type View } from '../views.ts';
 import { withPromise } from '../ledger.ts';
 import { hasPlaces, heldStale, nullPlace, showsError } from '../refetch-rule.ts';
@@ -361,7 +361,7 @@ function mark(store: Store, operation: Operation): Operation {
   if (store.tracking) {
     // An operation made from a marked one (urql's refetches are) calls the fetch it had first.
     const before = operation.context.tactiqlSent as Sent | undefined;
-    const sent: Sent = { at: -1, fetch: before ? before.fetch : operation.context.fetch };
+    const sent: Sent = { at: -1, fetch: before ? before.fetch : fetchOf(operation) };
     context.tactiqlSent = sent;
     // The request's stamp: which request of `pending` an answer delivered with it is (see `answeredBy`).
     if (context.tactiqlStamp) stampOfSent.set(sent, context.tactiqlStamp as Stamp);
