@@ -124,6 +124,76 @@ const CLEAN: Record<string, readonly [parameters: string, body: string, read: st
     'f(() => todo).text',
   ],
 };
+/** A function typed any beside the data (`render: any`): what this call passes for it takes nothing, so nothing is read. */
+const UNREAD: Record<string, readonly [parameters: string, body: string, call: string]> = {
+  called: ['items: readonly T[], render: any', 'return items.map((x) => render(x));', 'f(todos, () => 1)'],
+  mapped: ['items: readonly T[], render: any', 'return items.map(render);', 'f(todos, () => 1)'],
+  leftOut: ['items: readonly T[], render?: any', 'return items.map((x) => render?.(x));', 'f(todos)'],
+  memberOfProps: [
+    'props: { items: readonly T[]; render: any }',
+    'return props.items.map((x) => props.render(x));',
+    'f({ items: todos, render: () => 1 })',
+  ],
+  taken: [
+    '{ items, render = (x: any) => x.done }: { items: readonly T[]; render?: any }',
+    'return items.map((x) => render(x));',
+    'f({ items: todos, render: () => 1 })',
+  ],
+  indexOnly: [
+    '{ items, render }: { items: readonly T[]; render: any }',
+    'return <ul>{items.map((x, i) => <li>{render(i, x)}</li>)}</ul>;',
+    '<F items={todos} render={(i: number) => i} />',
+  ],
+  element: [
+    '{ items, render }: { items: readonly T[]; render: any }',
+    'return <ul>{items.map((x) => <li>{render(x)}</li>)}</ul>;',
+    '<F items={todos} render={() => 1} />',
+  ],
+};
+/** The same, where the function may read of what it is given: an error at the call. */
+const READ_ANY: Record<string, readonly [parameters: string, body: string, call: string]> = {
+  takesIt: ['items: readonly T[], render: any', 'return items.map((x) => render(x));', 'f(todos, (x: any) => x.done)'],
+  takesRest: [
+    'items: readonly T[], render: any',
+    'return items.map((x) => render(x));',
+    'f(todos, (...x: any[]) => x[0].done)',
+  ],
+  byArguments: [
+    'items: readonly T[], render: any',
+    'return items.map((x) => render(x));',
+    'f(todos, function () { return arguments[0].done; })',
+  ],
+  defaulted: [
+    '{ items, render = (x: any) => x.done }: { items: readonly T[]; render?: any }',
+    'return items.map((x) => render(x));',
+    'f({ items: todos })',
+  ],
+  replaced: [
+    'items: readonly T[], render: any',
+    'render = (x: any) => x.done; return items.map((x) => render(x));',
+    'f(todos, () => 1)',
+  ],
+  replacedInPattern: [
+    'items: readonly T[], render: any',
+    '[render] = [(x: any) => x.done]; return items.map((x) => render(x));',
+    'f(todos, () => 1)',
+  ],
+  replacedInAlias: [
+    'props: { items: readonly T[]; render: any }',
+    'const p = props; p.render = (x: any) => x.done; return props.items.map((x) => props.render(x));',
+    'f({ items: todos, render: () => 1 })',
+  ],
+  spreadOver: [
+    '{ items, render }: { items: readonly T[]; render?: any }',
+    'return <ul>{items.map((x) => <li>{render(x)}</li>)}</ul>;',
+    '<F items={todos} render={() => 1} {...{ render: (x: any) => x.done }} />',
+  ],
+};
+const rendered = (parameters: string, body: string, call: string) => `${HEAD}
+function f<T>(${parameters}): any { ${body} }
+const F = f;
+export function Page() { const { todo, todos } = startQuery(); return <p>{String(${call})}{todo.id}{todos.length}</p>; }
+`;
 const page = (parameters: string, body: string, call: string) => `${HEAD}
 function f<T extends { text: string }${/\bK\b/.test(parameters) ? ', K extends keyof T' : ''}>(${parameters}): unknown { ${body} }
 export function Page() { const { todo, todos } = startQuery(); return [String(${call}), todo.id, todos.length]; }
@@ -143,10 +213,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the body of a generic functi
         '): unknown {',
         read.endsWith('.text') ? '): T {' : '): unknown {',
       );
+    for (const [name, given] of Object.entries({ ...UNREAD, ...READ_ANY })) modules[`${name}.tsx`] = rendered(...given);
     result = await checkProject(SDL, modules, backend);
   }, compileLimit(10));
   const said = (name: string) =>
-    result.diagnostics.filter((each) => each.file.endsWith(`/${name}.ts`)).map((each) => each.code);
+    result.diagnostics.filter((each) => new RegExp(`/${name}\\.tsx?$`).test(each.file)).map((each) => each.code);
   const asked = (name: string) =>
     result.operations.some((each) => each.name.startsWith(`${name}_`) && /\btext\b/.test(each.document));
 
@@ -166,5 +237,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the body of a generic functi
 
   it('says nothing of a use that reads no field, and follows data handed back', () => {
     expect(Object.keys(CLEAN).filter((name) => said(name).length || !asked(name))).toEqual([]);
+  });
+
+  it('says nothing of a function typed any that takes nothing of the data, and an error of one that may read it', () => {
+    expect(Object.keys(UNREAD).filter((name) => said(name).length)).toEqual([]);
+    expect(Object.keys(READ_ANY).filter((name) => !said(name).length)).toEqual([]);
   });
 });

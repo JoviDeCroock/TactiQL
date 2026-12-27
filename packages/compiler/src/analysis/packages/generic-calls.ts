@@ -36,6 +36,7 @@ import { selectPath } from './unnamed-fields.ts';
 import { listItem } from '../spreads/handed-functions.ts';
 import { structuredFlows, placedData, type Placed } from './structured-data.ts';
 import { libraryKeysOf } from '../callbacks/library-keys.ts';
+import { readsNone, withoutUnread } from './unread-functions.ts';
 
 /**
  * The functions of the project a call whose callee the checker does not name may run (`flag ? pick : other`), when
@@ -633,7 +634,7 @@ export function followGeneric(mod: ModuleAnalysis, input: Input, call: CallLike,
     }
   }
   if (!targets.length || !typenames.length) return false;
-  const { effects, said } = unfollowedByType(mod, walked, input, call, fn, flow, targets, typenames, placed?.type);
+  const { effects, said } = unfollowedByType(mod, withoutUnread(mod, walked, call, fn), input, call, fn, flow, targets, typenames, placed?.type);
   const callee = genericCalleeName(mod, call);
   const paths: string[][] = [];
   // Reads whose every step is a name written in the body (`x.author`): the analysis before this one follows them.
@@ -849,19 +850,6 @@ function unfollowedByType(mod: ModuleAnalysis, effects: Effects, input: Input, c
     said = true;
   }
   return { effects: decided.size ? { ...effects, unresolved: effects.unresolved.filter((each) => !decided.has(each)) } : effects, said };
-}
-
-/**
- * Whether the function a call passes at `index` reads nothing it is given: none is passed (an optional callback, `empty?:
- * (items: readonly T[]) => void`), or one written there that takes no parameter (`() => 'none'`).
- */
-function readsNone(mod: ModuleAnalysis, call: CallLike, index: number, given: Ast.Node | undefined, parameter: Ast.ParameterDeclaration | undefined): boolean {
-  const k = mod.kind;
-  if (call.kind !== k.CallExpression || (call as Ast.CallExpression).arguments.slice(0, index + 1).some((argument) => argument.kind === k.SpreadElement)) return false;
-  if (!given) return !!parameter && !parameter.initializer && !parameter.dotDotDotToken;
-  const inner = skipOuter(mod, given);
-  if (inner.kind === k.NullKeyword || (inner.kind === k.Identifier && (inner as Ast.Identifier).text === 'undefined')) return true;
-  return inner.kind === k.ArrowFunction && !(inner as Ast.ArrowFunction).parameters.length;
 }
 
 /**

@@ -1246,6 +1246,7 @@ analysis.
 | `constList` | 1 | own | what a list of keys of this module is made with, where nothing changes it |
 | `isWritten` | 1 | nodes | the object a const is made with, whose names are the keys `Object.keys` lists of it |
 | `sameValue` | 1 | identity | whether two expressions name one value |
+| `placeOf` | 1 | nodes | which parameter of a generic function, or member of one, it calls: its name in the pattern, and whether it has a default |
 | `plainOwnMember` | 1 | path | where the checker finds a property written or typed, and what kind of declaration that is: the project's own, not the schema's |
 | `plainPropLiteral` | 1 | path | only for a declaration in this module, checks the initializer and uses of a local constant passed in component options |
 | `outside` | 1 | path | whether the name a mock is made with (`jest` of `jest.fn()`) is declared outside the project, or by `declare` in it; a const only of this module |
