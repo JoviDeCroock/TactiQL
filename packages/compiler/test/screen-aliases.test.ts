@@ -25,7 +25,8 @@ export const useSelf: any = useSelf;
 export function Name() { return <b>{startQuery().viewer?.name}</b>; }
 export const Title = Name;
 `,
-  'screens.tsx': `import { useList as useItems, useSame, useSelf, kept } from './hooks';
+  'screens.tsx': `import type * as React from 'react';
+import { useList as useItems, useSame, useSelf, kept } from './hooks';
 import * as hooks from './hooks';
 import * as Parts from './Parts';
 import { Title as Heading } from './Parts';
@@ -37,6 +38,17 @@ export function Kept() { return [kept.useProfile()?.name, kept.useMine(1).map((t
 export function Tag() { return <Parts.Title />; }
 export function RenamedTag() { return <Heading />; }
 export function Self() { return useSelf(); }
+function Shell({ use }: { use: () => { name: string } | null | undefined }) { return <i>{use()?.name}</i>; }
+function Own({ use = hooks.useProfile }: { use?: typeof hooks.useProfile }) { return <i>{use()?.name}</i>; }
+function Group({ of }: { of: { use: typeof hooks.useProfile } }) { return <Shell use={of.use} />; }
+export function Handed() { return <Shell use={hooks.useProfile} />; }
+export function HandedAlias() { return <Shell use={useSame} />; }
+export function HandedEither({ me }: { me: boolean }) { return <Shell use={me ? useSame : () => null} />; }
+export function HandedIn() { return <Group of={{ use: useSame }} />; }
+export function HandedSpread() { return <Shell {...{ use: useSame }} />; }
+export function HandedComponent() { return <Frame of={Parts.Name} />; }
+function Frame({ of: Of }: { of: React.ComponentType }) { return <Of />; }
+export function Default() { return <Own />; }
 `,
 };
 
@@ -45,9 +57,9 @@ it.each<BackendName>(['typescript', 'tsrs'])(
   async (backend) => {
     const roots: Record<string, string[]> = {};
     await checkProject(SDL, MODULES, backend, (compiler) => {
-      for (const name of ['Mixed', 'Namespace', 'Local', 'Renamed', 'Kept', 'Tag', 'RenamedTag', 'Self']) {
-        const code = screenFixtureOf(compiler, name)?.code ?? '';
-        roots[name] = ['viewer', 'todos'].filter((field) => new RegExp(`\\b${field}\\b`).test(code));
+      for (const [, name] of MODULES['screens.tsx'].matchAll(/^export function (\w+)/gm)) {
+        const code = screenFixtureOf(compiler, name!)?.code ?? '';
+        roots[name!] = ['viewer', 'todos'].filter((field) => new RegExp(`\\b${field}\\b`).test(code));
       }
     });
     expect(roots).toEqual({
@@ -59,6 +71,13 @@ it.each<BackendName>(['typescript', 'tsrs'])(
       Tag: ['viewer'],
       RenamedTag: ['viewer'],
       Self: [],
+      Handed: ['viewer'],
+      HandedAlias: ['viewer'],
+      HandedEither: ['viewer'],
+      HandedIn: ['viewer'],
+      HandedSpread: ['viewer'],
+      HandedComponent: ['viewer'],
+      Default: ['viewer'],
     });
   },
   compileLimit(3),

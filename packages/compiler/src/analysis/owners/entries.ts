@@ -293,7 +293,7 @@ function valueOfType(mod: ModuleAnalysis, type: Sync.Type, name: string, depth =
 /**
  * For `print --fixture` of a screen: the operations started in the functions of this
  * module named `name`, and the functions and definitions they render or call (JSX tags,
- * callees, and what calls are given: `startQuery(todo, id)`), by the module and name
+ * callees, and what calls and elements are given: `startQuery(todo, id)`, `<Shell use={useProfile} />`), by the module and name
  * that declares them, to follow in turn. Undefined when no function has that name.
  */
 export function screenOf(mod: ModuleAnalysis, name: string): { operations: OperationIR[]; references: { file: string; name: string; definition: boolean }[] } | undefined {
@@ -346,20 +346,41 @@ export function screenOf(mod: ModuleAnalysis, name: string): { operations: Opera
       if (fnName) references.set(`${file}#${fnName}`, { file, name: fnName, definition: false });
     }
   };
+  /** What a call, an element or a default is given: a function by its name, also in a condition or an object written there. */
+  const given = (value: Ast.Node | undefined): void => {
+    const node = value && skipOuter(mod, value);
+    if (!node) return;
+    const named = nameNode(node);
+    if (named) return follow(named);
+    if (node.kind === k.ConditionalExpression) for (const arm of [(node as Ast.ConditionalExpression).whenTrue, (node as Ast.ConditionalExpression).whenFalse]) given(arm);
+    else if (node.kind === k.BinaryExpression) for (const side of [(node as Ast.BinaryExpression).left, (node as Ast.BinaryExpression).right]) given(side);
+    else if (node.kind === k.ObjectLiteralExpression) {
+      for (const property of (node as Ast.ObjectLiteralExpression).properties) {
+        if (property.kind === k.PropertyAssignment) given((property as Ast.PropertyAssignment).initializer);
+        else if (property.kind === k.ShorthandPropertyAssignment) given((property as Ast.ShorthandPropertyAssignment).name);
+      }
+    }
+  };
   const walk = (node: Ast.Node): void => {
     if (node.kind === k.JsxSelfClosingElement || node.kind === k.JsxOpeningElement) {
       const tag = nameNode((node as Ast.JsxOpeningElement).tagName);
       if (tag && (tag !== (node as Ast.JsxOpeningElement).tagName || /^[A-Z]/.test((tag as Ast.Identifier).text))) follow(tag);
     } else if (node.kind === k.CallExpression) {
       const call = node as Ast.CallExpression;
-      for (const each of [call.expression, ...call.arguments]) {
-        const named = nameNode(skipOuter(mod, each));
-        if (named) follow(named);
-      }
+      for (const each of [call.expression, ...call.arguments]) given(each);
+    } else if (node.kind === k.JsxExpression || node.kind === k.JsxSpreadAttribute) {
+      // `<Shell use={useProfile} />`: the element calls it, or renders it.
+      given((node as Ast.JsxExpression).expression);
+    } else if (node.kind === k.BindingElement || node.kind === k.Parameter) {
+      // `function Shell({ use = useProfile })`
+      given((node as Ast.BindingElement).initializer);
     }
     node.forEachChild(walk);
   };
-  for (const fn of fns) if (fn.body) walk(fn.body);
+  for (const fn of fns) {
+    if (fn.body) walk(fn.body);
+    fn.parameters.forEach(walk);
+  }
   return { operations, references: [...references.values()] };
 }
 
