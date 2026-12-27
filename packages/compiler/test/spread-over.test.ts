@@ -81,3 +81,34 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a field written after a spre
     expect(document('Adapted')).toMatch(/\btext\b/);
   });
 });
+
+/** `{ ...artist, [key]: 'x' }`: TypeScript keeps the name it saw last, and a callback has written another. */
+it.each<BackendName>(['typescript', 'tsrs'])(
+  'a key that a callback changes hides no field, on %s',
+  async (backend) => {
+    const { operations, diagnostics } = await checkProject(
+      SDL,
+      {
+        'App.tsx': `import { startQuery } from './graphql';
+const show = (a: { slug?: string | null; name?: string | null }) => a.slug ?? '';
+export function Changed() {
+  const account = startQuery().account;
+  let key: 'slug' | 'name' = 'slug';
+  ['a'].forEach(() => { key = 'name'; });
+  return <i>{show({ ...account, [key]: 'x' })}</i>;
+}
+export function Fixed() {
+  const account = startQuery().account;
+  const key = 'slug';
+  return <i>{show({ ...account, [key]: 'x' })}</i>;
+}`,
+      },
+      backend,
+    );
+    expect(diagnostics.map((each) => each.message)).toEqual([]);
+    const document = (name: string) => operations.find((each) => each.name === `App_${name}Query`)!.document;
+    expect(document('Changed')).toContain('slug');
+    expect(document('Fixed')).not.toContain('slug');
+  },
+  compileLimit(5),
+);

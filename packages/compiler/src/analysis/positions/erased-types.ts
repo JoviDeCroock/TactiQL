@@ -20,6 +20,7 @@ import { anyStands } from '../packages/any-places.ts';
 import { propertyValues } from '../spreads/held-values.ts';
 import { libraryType } from '../writes/opaque-calls.ts';
 import { primitiveType } from '../module/captures.ts';
+import { isConstName } from '../bindings/assignments.ts';
 import { functionsCalled } from '../callbacks/function-values.ts';
 import { boundOf } from '../places/called-writes.ts';
 import { returnsOf } from '../resolution/lost-reads.ts';
@@ -256,10 +257,24 @@ export function overwrittenKeys(mod: ModuleAnalysis, expression: Ast.Node): Set<
   const after = new Set<string>();
   for (const item of (spread.parent as Ast.JsxAttributes | Ast.ObjectLiteralExpression).properties) {
     if (item.pos < spread.end || item.kind === k.JsxSpreadAttribute || item.kind === k.SpreadAssignment) continue;
-    const name = nameOfProperty(mod, (item as Ast.PropertyAssignment).name);
-    if (name !== undefined) after.add(name);
+    const { name } = item as Ast.PropertyAssignment;
+    const written = mayChange(mod, name) ? undefined : nameOfProperty(mod, name);
+    if (written !== undefined) after.add(written);
   }
   return after;
+}
+
+/**
+ * Whether a key is a variable or a member that can change (`{ ...artist, [key]: x }` with `let key`): TypeScript keeps what
+ * it was last seen to be, also past a callback that writes another name to it, so which field it hides is not known.
+ */
+function mayChange(mod: ModuleAnalysis, name: Ast.Node | undefined): boolean {
+  const k = mod.kind;
+  if (name?.kind !== k.ComputedPropertyName) return false;
+  const key = skipOuter(mod, (name as Ast.ComputedPropertyName).expression);
+  if (key.kind !== k.Identifier) return key.kind === k.PropertyAccessExpression && !(typeAt(mod, key).flags & mod.host.backend.sync.TypeFlags.EnumLike);
+  const declaration = declarationOf(mod, key);
+  return declaration?.kind === k.VariableDeclaration && !isConstName(mod, (declaration as Ast.VariableDeclaration).name);
 }
 
 /** A primitive or an unconstrained T exposes no untyped fields to the function body. */
