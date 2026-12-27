@@ -339,10 +339,12 @@ export function spreadConsumers(mod: ModuleAnalysis, fn: FnNode): void {
       for (const consumer of consumers) {
         const name = consumerNameOn(consumer.base, path, split && target.set.type);
         const key = `${consumer.file}#${name}`;
-        if (!target.set.spreads.has(key)) {
+        const known = target.set.spreads.get(key);
+        if (known && target.late) known.late = true;
+        if (!known) {
           target.set.spreads.set(key, {
             name, file: consumer.file, cond: null, passed: NOTHING_PASSED, start, end: site.end,
-            ...(path.includes(CALLED) ? { optional: true as const } : {}), ...(writes.length ? { writes } : {}),
+            ...(path.includes(CALLED) ? { optional: true as const } : {}), ...(target.late ? { late: true as const } : {}), ...(writes.length ? { writes } : {}),
           });
         }
       }

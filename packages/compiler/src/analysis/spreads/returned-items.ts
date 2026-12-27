@@ -429,6 +429,7 @@ export function addSpread(mod: ModuleAnalysis, targets: readonly Target[], slot:
       if (at !== existing.start && !existing.sites?.some((other) => other.start === at)) existing.sites = [...(existing.sites ?? []), { start: at, end: site.end }];
       if (lazy && !existing.through) Object.assign(existing, lazy);
       existing.cond = mergeCondition(existing.cond, cond);
+      if (target.late) existing.late = true;
       const more = providers.filter((provider) => !existing.providers?.some((other) => other.start === provider.start));
       if (more.length) existing.providers = [...(existing.providers ?? []), ...more];
       const added = writes.filter((write) => !existing.writes?.some((other) => other.start === write.start && other.file === write.file));
@@ -438,7 +439,7 @@ export function addSpread(mod: ModuleAnalysis, targets: readonly Target[], slot:
       target.set.spreads.set(key, {
         name: slot.fragment, file: entry.file, cond, passed, start, end: site.end,
         ...(element !== undefined ? { elements: [element] } : {}),
-        ...(merge ? { merge: true as const } : {}), ...(providers.length ? { providers } : {}), ...(writes.length ? { writes } : {}),
+        ...(merge ? { merge: true as const } : {}), ...(target.late ? { late: true as const } : {}), ...(providers.length ? { providers } : {}), ...(writes.length ? { writes } : {}),
         ...lazy, ...(defer ? { defer } : {}),
       });
     }

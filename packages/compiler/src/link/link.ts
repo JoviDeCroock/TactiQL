@@ -320,7 +320,7 @@ export class Linker {
           if (passed?.kind !== 'slot') continue;
           const leaf = passed.defaults.at(-1)!;
           if (leaf.kind === 'dynamic') continue;
-          if (arg.use !== 'value' && !passed.timely) continue;
+          if (arg.use !== 'value' && (!passed.timely || spread.late)) continue;
           // One argument per slot, use, type and defaults: a slot this fragment reads
           // without a default and passes on to a child that has one is two arguments.
           const key = argumentKey({ use: arg.use, type: arg.type, slot: passed.slot, defaults: passed.defaults });

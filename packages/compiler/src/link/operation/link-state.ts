@@ -52,6 +52,8 @@ export abstract class LinkState {
   protected readonly sameLevel = new Map<string, boolean>();
   /** Each fragment's ambient values, bound to the operation's variables (see `ambientEnv`). */
   protected readonly ambientEnvs = new Map<FragmentIR, Map<string, ArgValue | undefined>>();
+  /** The fragments data of an earlier render reaches (see `isLate`). */
+  protected lateFragments: ReadonlySet<FragmentIR> | undefined;
   /** Spreads of the inline document linked under keys of their own. */
   protected readonly keyedNodes = new Set<SpreadNode>();
   /** Each spread of the inline document, with the spread of the analysis it was made from. */

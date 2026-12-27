@@ -165,6 +165,8 @@ export function spreadContextReaders(mod: ModuleAnalysis, calls: readonly CallLi
     // No value: the readers read `undefined`.
     if (!expression) continue;
     const source = memoized(mod, expression);
+    // (`value={useMemo(() => query.viewer, [])}`: what an earlier render provided, see `SpreadNode.late`.)
+    const kept = source !== expression;
     // A hook read of the context in the function that renders the provider sees the providers above it, never this one.
     const above = hookReadsAround(mod, element, context);
     const readers = mod.host.contextReadersOf(context.declaration).filter((reader) => reader.file !== mod.file || !above.has(reader.base));
@@ -192,11 +194,14 @@ export function spreadContextReaders(mod: ModuleAnalysis, calls: readonly CallLi
             for (const reader of readers) {
               const name = consumerName(reader.base, path);
               const key = `${reader.file}#${name}`;
-              if (!target.set.spreads.has(key)) {
+              const known = target.set.spreads.get(key);
+              if (known && (kept || target.late)) known.late = true;
+              if (!known) {
                 const providers = [...(around?.providers ?? []), ...(inside ??= providersInside(mod, element)).filter((each) => each.fns.some((fn) =>
                   fn.getSourceFile().fileName === reader.file && reader.start !== undefined && fn.pos <= reader.start && reader.start < fn.end)).map((each) => each.provider)];
                 target.set.spreads.set(key, {
                   name, file: reader.file, cond: null, passed: NOTHING_PASSED, start, end: element.end,
+                  ...(kept || target.late ? { late: true as const } : {}),
                   ...(providers.length ? { providers } : {}), ...(around?.writes.length ? { writes: around.writes } : {}),
                 });
               }

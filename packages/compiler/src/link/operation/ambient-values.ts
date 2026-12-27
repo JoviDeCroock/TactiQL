@@ -36,11 +36,37 @@ export abstract class AmbientBindings extends LinkProblems {
         { related: [{ file: operation.file, start: operation.start, end: operation.end, message: `${operation.name} starts here` }] });
     }
     for (const value of fragment.ambient ?? []) {
+      if (value.guard && this.isLate(fragment)) {
+        env.set(value.name, TRUE);
+        continue;
+      }
       const self = this.ownLive(value);
       if (self) env.set(value.name, value.guard ? TRUE : this.ownLiveArgument(value, self));
       else env.set(value.name, value.contexts.length && outside ? undefined : this.ambientVariable(value, own));
     }
     return env;
+  }
+
+  /**
+   * Whether data that may be of an earlier render reaches a fragment in this operation (`SpreadNode.late`, on the way to it):
+   * what a query computes for itself now (a context, a signal) says nothing of what that render's query asked for.
+   */
+  private isLate(fragment: FragmentIR): boolean {
+    if (!this.lateFragments) {
+      const late = new Set<FragmentIR>(), seen = new Set<FragmentIR>();
+      const walk = (set: SelectionSet, inLate: boolean): void => walkSelectionSets(set, (inner) => {
+        for (const spread of inner.spreads.values()) {
+          const child = this.host.fragmentOf(spread);
+          const into = inLate || spread.late === true;
+          if (!child || late.has(child) || (!into && seen.has(child))) continue;
+          (into ? late : seen).add(child);
+          walk(child.set, into);
+        }
+      });
+      walk(this.operation.set, false);
+      this.lateFragments = late;
+    }
+    return this.lateFragments.has(fragment);
   }
 
   /**
@@ -190,7 +216,7 @@ export abstract class AmbientBindings extends LinkProblems {
       }
       out.set(arg.name, arg.use === 'value'
         ? this.valueBinding(arg, passed, rootArgs, spread, child, root)
-        : this.guardBinding(arg, passed, rootArgs, root));
+        : this.guardBinding(arg, passed, rootArgs, root, spread));
       if (arg.use === 'value' && passed?.kind === 'unknown' && out.get(arg.name) === undefined) {
         this.unknownBound.set(spread, (this.unknownBound.get(spread) ?? new Set()).add(arg.name));
       }
@@ -213,8 +239,9 @@ export abstract class AmbientBindings extends LinkProblems {
   }
 
   /** Guards widen whenever the value is not known as the query starts: fetch regardless. */
-  private guardBinding(arg: FragmentArgument, passed: PassedValue | undefined, rootArgs: readonly FragmentArgument[], root: RootIR): ArgValue | undefined {
+  private guardBinding(arg: FragmentArgument, passed: PassedValue | undefined, rootArgs: readonly FragmentArgument[], root: RootIR, spread: SpreadNode): ArgValue | undefined {
     if (!passed) return undefined;
+    if (passed.kind !== 'literal' && (spread.late || (passed.kind === 'ambient' && root.kind === 'fragment' && this.isLate(root)))) return TRUE;
     const negate = arg.use === 'not';
     switch (passed.kind) {
       case 'literal':

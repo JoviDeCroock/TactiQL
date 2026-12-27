@@ -86,6 +86,7 @@ function mergeSpread(into: SpreadNode, from: SpreadNode): void {
   into.through ??= from.through;
   // A spread either call reads through for sure is not one that may select nothing.
   if (!from.optional) delete into.optional;
+  if (from.late) into.late = true;
   const providers = (from.providers ?? []).filter((provider) => !into.providers?.some((other) => other.start === provider.start));
   if (providers.length) into.providers = [...(into.providers ?? []), ...providers];
   const writes = (from.writes ?? []).filter((write) => !into.writes?.some((other) => other.start === write.start && other.file === write.file));

@@ -138,6 +138,11 @@ export interface SpreadNode {
    */
   optional?: true | undefined;
   /**
+   * The data spread on may be of an earlier render (`Target.late`: `useMemo(() => query.todo, [])`): a condition the fragment
+   * reads its fields under holds as of now, not as of the query that brought the data, so linking widens each that is not a literal.
+   */
+  late?: true | undefined;
+  /**
    * Context providers (`<Ctx.Provider value>`, `<Ctx value>`) the site is rendered inside
    * in the root's function: an ambient value of the fragment that reads one of those
    * contexts would differ from what the operation computes.
