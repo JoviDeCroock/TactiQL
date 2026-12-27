@@ -1080,6 +1080,7 @@ analysis.
 | `checkContextsThroughNamespaces` | 1 | nodes | a namespace member's initializer (`createContext`) |
 | `checkContextDefault` | 1 | nodes | a context's default value, the argument of its `createContext` |
 | `projectedFrom` | 2 | mixed | whether a property of a context's value type is declared in the generated module (path), and the name of the interface or alias it is declared in there (nodes) |
+| `isNamed` | 1 | mixed | whether what a tag names is a function or a class (nodes: its declaration's kind), and whether it is a package's (path) |
 | `isMemoSignature` | 2 | mixed | whether the function a call runs is a package's (path) and is named memo (nodes: its declaration's name) |
 | `comparatorWhy` | 1 | own | whether a name in the module is the comparator's own declaration |
 | `projectionBlocked` | 1 | own | whether a use of the prop is the component's own parameter (a binding of M's code) |
