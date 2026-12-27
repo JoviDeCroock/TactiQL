@@ -2,6 +2,7 @@
  * What a compiler keeps between checks and edits: the checker's snapshot, the modules' analyses and links, and the
  * indexes made of them, each with what empties it.
  */
+import { type KeptFunctionsFound } from './kept-functions.ts';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import '../analysis/analysis-frames.ts';
@@ -140,6 +141,8 @@ export abstract class CompilerState {
   readonly recordingWork = { planWalks: 0, testMatches: 0 };
   /** `functionsNaming` by declaration. */
   protected namingFunctions = new ReadingCache<string, readonly FnNode[]>();
+  /** `functionsKept`, by where the search starts. */
+  protected keptFunctions = new ReadingCache<string, KeptFunctionsFound>();
   protected callSites = new ReadingCache<string, readonly (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[]>();
   /** The references to a function, by its declaration (see `usagesOf`). */
   protected usages = new ReadingCache<string, readonly Sync.SignatureUsage[]>();

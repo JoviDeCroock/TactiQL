@@ -1225,7 +1225,16 @@ analysis.
 | `registryCall` | 2 | nodes | the kind of a held variable's declaration |
 | `spreadRegistry` | 1 | nodes | the kind of a held variable's declaration |
 | `functionsCalled` | 2 | nodes | a binding's source (an initializer or a parameter) |
-| `tableOf` | 1 | nodes | what the `const` a callee is taken out of is made with, a table, list or Map (`shows` of `shows[kind](todo)`), or the list a loop's name is an item of |
+| `foundFunction` | 1 | nodes | a function a name or member is declared as, with the code of its overloads |
+| `namedBy` | 2 | nodes | the member of a type that a function handed on as a prop, or assigned to a member, is called by |
+| `originsOf` | 1 | path | whether a method called is a library's (`accounts.map`) |
+| `ranBy` | 1 | nodes | whether a const called is made by a library (`create((set) => ({ ... }))`) |
+| `refersTo` | 2 | identity |  |
+| `signaturesIn` | 1 | path | whether an object's type is a library's |
+| `walkInstance` | 1 | nodes | the member of a class, or of its base class, that holds a function (`new Formats().show`) |
+| `walkMember` | 2 | nodes | the property or method a member is declared as; what it holds is asked of its own module (`originsMade`) |
+| `walkValue` | 2 | nodes | what a name is declared as; what it holds is asked of its own module (`originsMade`) |
+| `writtenAt` | 1 | nodes | the member of a type that a member of an object is written for (`add` of `{ add }`) |
 | `writtenFor` | 1 | nodes | where the member a call reads is declared |
 | `writtenForItsType` | 2 | nodes | the member of a type that a function value's own type is written at (`act` of `type Store = { act: (what: Known) => void }`) |
 | `writtenAs` | 3 | nodes | where a member is declared, and of a class that holds one of that name, what it extends and implements, and what its base classes do |
@@ -1425,6 +1434,7 @@ analysis.
 | `looseEffectsFor` | analyses: the function's file |
 | `handedOnFor` | analyses: the function's file |
 | `functionsNaming` | importers: the declaration's file; analyses: each function's |
+| `functionsKept` | importers: the file of each declaration the search goes through, and of each test that puts a function there; analyses: the modules asked what they put there |
 | `writesByType` | the files computing the answer read (a `ReadingCache`); asked after `membersNamed` for the same name, which records the rest |
 | `exportsNamed` | analyses: the loaded module |
 

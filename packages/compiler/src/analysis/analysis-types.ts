@@ -10,6 +10,8 @@ import type { Fix, RelatedLocation } from '../diagnostics/diagnostics.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from '../checker/facts.ts';
 import type { FieldWrites } from './field-writes.ts';
 import type { Called, Effects } from './generic-effects.ts';
+import type { Origins } from './callbacks/function-origins.ts';
+import type { KeptFunctionsFound } from '../compiler/kept-functions.ts';
 import type { HandedOn } from './positions/handed-on.ts';
 import type { AmbientBinding, AmbientLive, AmbientWrite, ArgSlot, ArgUse, OperationIR, RootIR, SelectionSet, SlotDefaults, VariableDef } from '../ir.ts';
 import type { SchemaModel } from '../schema/schema.ts';
@@ -134,6 +136,8 @@ export interface AnalysisHost {
   handedOnFor(fn: FnNode): readonly HandedOn[];
   /** The outermost functions of the project that name a function, a variable of a module or a class (see `Compiler.functionsNaming`). */
   functionsNaming(declaration: Ast.Node): readonly FnNode[];
+  /** The functions put, anywhere in the project, where a value comes from (see `Compiler.functionsKept`). */
+  functionsKept(origins: Origins, inTest?: boolean): KeptFunctionsFound;
   /** The declarations a module exports under a name (`default` too), for the component a loader takes (see `ModuleAnalysis.lazyComponent`). */
   exportsNamed(file: string, name: string): readonly Ast.Node[];
   /**

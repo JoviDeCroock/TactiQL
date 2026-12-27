@@ -11,9 +11,9 @@ import { identityFields, keyFieldsOf } from '../analysis/optimistic.ts';
 import { type FeedOrigin, type OperationIR, type SelectionSet } from '../ir.ts';
 import { keyFragmentsOf } from '../schema/schema.ts';
 import { type Source } from './compiler-types.ts';
-import { CallSites } from './call-sites.ts';
+import { KeptFunctions } from './kept-functions.ts';
 
-export abstract class FeedLists extends CallSites {
+export abstract class FeedLists extends KeptFunctions {
   /** Analyzes one module (in `Analyses`). */
   abstract analyze(file: string): ModuleAnalysis | undefined;
 

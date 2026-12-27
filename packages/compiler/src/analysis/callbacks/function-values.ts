@@ -31,7 +31,7 @@ import { mayHoldSchema } from './passed-through.ts';
 import { spreadEach } from './called-values.ts';
 import { assignedWrite } from '../spreads/list-writes.ts';
 import { importedRegistry } from '../spreads/picked-values.ts';
-import { functionsPutIn } from './filled-tables.ts';
+import { originsOf } from './function-origins.ts';
 import { writtenFor, writtenForItsType } from './declared-implementers.ts';
 import { implementationOf } from '../fragment-arguments.ts';
 import { comparatorMessage, isDeclarationName, isMemoSignature, memoComparator, outermost, projectedSlots } from '../owners/comparators.ts';
@@ -64,18 +64,27 @@ export function functionsCalled(mod: ModuleAnalysis, callee: Ast.Node, writes?: 
 }
 
 /**
- * `functionsCalled`, with what the callers of the function around pass where the callee is a parameter of it, and where
- * the callee is taken out of a table, the functions put there after it is made (and, where following it stops, those
- * written in it: see `functionsPutIn`).
+ * `functionsCalled`, with what the callers of the function around pass where the callee is a parameter of it, and what is put,
+ * anywhere in the project, in the table, class, context or store the callee is taken out of (see function-origins.ts).
  */
 export function functionsHeld(mod: ModuleAnalysis, callee: Ast.Node): readonly FnNode[] {
-  const { fns: found, params, unknown, shaped } = functionsCalled(mod, callee);
-  // (By its shape alone, a method of the same name of another type is one too.)
-  const near = shaped && writtenFor(mod, callee, shaped);
+  const { fns: found, params, shaped } = functionsCalled(mod, callee);
+  const { fns: put, open } = mod.host.functionsKept(originsOf(mod, callee));
+  const sure = put.filter(({ weak }) => !weak).map(({ fn }) => fn);
+  // (Of what code out of the project is given, the functions the callee can be by its type.)
+  const weak = put.filter((each) => each.weak).map(({ fn }) => fn);
+  const type = weak.length ? withoutNullish(mod, typeAt(mod, callee)) : undefined;
+  const kept = [...sure, ...(!type || isLoose(mod, type) ? weak : weak.filter((fn) => mod.checker.isTypeAssignableTo(typeAt(mod, fn), type)))];
+  // By its shape alone, a method of the same name of another type is one too: not where the compiler knows where it comes from.
+  const near = shaped && (!open && kept.length ? kept : writtenFor(mod, callee, shaped));
   const fns = near ? found.filter((fn) => near.some((other) => same(other, fn)) || !shaped.some((other) => same(other.fn, fn))) : found;
-  const all = [...fns, ...params.flatMap((param) => mod.host.bindersOf(param.fn, param.index, param.path).fns)];
-  const held = [...all, ...functionsPutIn(mod, callee, !!unknown || !all.length)];
+  const held = [...fns, ...params.flatMap((param) => mod.host.bindersOf(param.fn, param.index, param.path).fns), ...kept];
   return (held.length ? held : writtenForItsType(mod, callee)).filter((fn, index, every) => every.findIndex((other) => same(other, fn)) === index);
+}
+
+/** The functions of the project in a value made of others (`columns` of `useTable({ data, columns })`), put there anywhere in it. */
+export function functionsIn(mod: ModuleAnalysis, value: Ast.Node): readonly FnNode[] {
+  return mod.host.functionsKept(originsOf(mod, value)).fns.map(({ fn }) => fn);
 }
 
 /**

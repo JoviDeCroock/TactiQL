@@ -56,6 +56,8 @@ export class TypeFacts {
   private propertySymbols = new Map<string, Sync.Symbol | undefined>();
   private nonNullables = new Map<number | string, Sync.Type>();
   private callSignatures = new Map<number, readonly Sync.Signature[]>();
+  /** The signatures of the functions in a value of a type, by its id (see functions-in-types.ts). */
+  readonly signaturesIn = new Map<number, readonly Sync.Signature[]>();
   private constraints = new Map<number, Sync.Type>();
   private argumentsByType = new Map<number, readonly Sync.Type[]>();
   private childrenByType = new Map<number, readonly Sync.Type[]>();

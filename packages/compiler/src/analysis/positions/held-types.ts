@@ -5,6 +5,7 @@
 import type { Sync } from '../../checker/backend.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { constraintOf, withoutNullish } from '../callbacks/expected-types.ts';
+import { signaturesIn } from '../callbacks/functions-in-types.ts';
 import { listItemTypes } from '../packages/row-types.ts';
 import { NONE_OVER } from './handed-on.ts';
 
@@ -138,10 +139,13 @@ export function heldTypes(mod: ModuleAnalysis) {
   };
   const hasAny = below((given) => !!(given.flags & TypeFlags.Any), false);
   const hasFunction = below((given) => mod.facts.callSignaturesOf(given).length > 0, true);
+  /** Whether a value of the type has functions in it that take the data (the `cell` of `ColumnDef<Row>[]`). */
+  const runsWithHeld = (given: Sync.Type): boolean =>
+    signaturesIn(mod, given).some((signature) => signature.parameters.some((_, index) => holds(mod.facts.parameterType(signature, index), 0)));
   /** Whether two members of unions are of other types of the schema: no value is both. */
   const otherType = (given: Sync.Type, place: Sync.Type): boolean => {
     const [one, other] = [typenamesOf(given), typenamesOf(place)];
     return !!one && !!other && ![...one].some((name) => other.has(name));
   };
-  return { propertiesOf, held, types, names, loose, hold, holds, isLoose, membersOf, plain, namesOf, hasAny, hasFunction, otherType };
+  return { propertiesOf, held, types, names, loose, hold, holds, isLoose, membersOf, plain, namesOf, hasAny, hasFunction, runsWithHeld, otherType };
 }

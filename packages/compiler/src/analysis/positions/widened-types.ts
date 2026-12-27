@@ -75,7 +75,7 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
   const { TypeFlags } = mod.host.backend.sync;
   const queue = fns.filter((fn) => !!fn.body && !isExternalPath(fn.getSourceFile().fileName));
   if (!queue.length && !kept) return { widened: undefined, returned: false };
-  const { propertiesOf, held, types, names, loose, hold, holds, isLoose, membersOf, plain, namesOf, hasAny, hasFunction, otherType } = heldTypes(mod);
+  const { propertiesOf, held, types, names, loose, hold, holds, isLoose, membersOf, plain, namesOf, hasAny, hasFunction, runsWithHeld, otherType } = heldTypes(mod);
   hold(type, 0);
   if (!held.size) return { widened: undefined, returned: false };
   const out = new Map<number, Set<LetOut>>();
@@ -271,6 +271,13 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
       for (const each of handedOnOf(fn)) {
         if (each.parameter !== undefined) continue;
         const functions = mod.facts.callSignaturesOf(withoutNullish(mod, each.from)).length > 0;
+        // `useTable({ data, columns })`: the functions in the columns are run with the data by code that has both. (One of the project calls them itself.)
+        if (!functions && each.at && runsWithHeld(each.from) && !each.into().length) {
+          for (const into of each.held()) {
+            handed.add(keyOf(into));
+            reach(into);
+          }
+        }
         if (!functions && !holds(each.from, 0)) continue;
         if (!functions) {
           keep(each.kept());

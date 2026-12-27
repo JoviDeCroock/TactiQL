@@ -220,6 +220,12 @@ export abstract class Analyses extends Dependents {
         for (const fn of found) analyses.add(fileOf(fn));
         return found;
       },
+      functionsKept: (origins) => {
+        const found = compiler.functionsKept(origins, compiler.testOnlyForDispatch(file));
+        for (const each of found.searched) importers.add(each);
+        for (const each of found.asked) analyses.add(each);
+        return found;
+      },
       handedOnFor: (fn) => (analyses.add(fileOf(fn)), compiler.handedOnFor(fn)),
       // Asked after `membersNamed` for the same name, which records the modules writing one.
       writesByType: compiler.writesByType,

@@ -131,7 +131,7 @@ export abstract class CallSites extends Readers {
   }
 
   /** Every reference to a function's declaration, searched for in the whole program once per snapshot: each question about its callers starts from them. */
-  private usagesOf(declaration: Ast.Node): readonly Sync.SignatureUsage[] {
+  protected usagesOf(declaration: Ast.Node): readonly Sync.SignatureUsage[] {
     const key = `${declaration.getSourceFile().fileName}:${declaration.kind}:${declaration.pos}:${declaration.end}`;
     return this.usages.get(key, () => this.languageService.getSignatureUsage(declaration));
   }
@@ -147,7 +147,7 @@ export abstract class CallSites extends Readers {
   }
 
   /** Whether a reference to a function uses it: not its own name, an import or export of it, or `typeof` it. */
-  private notAUse(name: Ast.Node | undefined): boolean {
+  protected notAUse(name: Ast.Node | undefined): boolean {
     const k = this.backend.ast.SyntaxKind;
     const parent = name?.parent;
     if (!name || !parent) return true;

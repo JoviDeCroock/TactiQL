@@ -8,7 +8,7 @@ import { keyOf, same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { callbacksIn } from '../callbacks/bound-callbacks.ts';
 import { constraintOf, withoutNullish } from '../callbacks/expected-types.ts';
-import { functionsCalled, functionsHeld } from '../callbacks/function-values.ts';
+import { functionsCalled, functionsHeld, functionsIn } from '../callbacks/function-values.ts';
 import { isExternalPath } from '../builtins.ts';
 import { isFnNode, isFunctionBoundary, skipOuter, textOf } from '../syntax-helpers.ts';
 import { declarationOf, prefetchTypes, rootOf, signatureOf, typeAt } from '../checker-access.ts';
@@ -50,6 +50,8 @@ export interface HandedOn {
   readonly inside: Walk | undefined;
   /** The functions of the project the value is, where it is one (`accounts.map(image)`). */
   given(): readonly FnNode[];
+  /** The functions of the project in the value, where it is made of others (`[{ cell: ... }]`), put there anywhere. */
+  held(): readonly FnNode[];
   /** Set for no value but a parameter of the function whose type is written: which one, for data a place hands it by its type alone (`accounts.map((a: any) => a.imageUrl)`). */
   readonly parameter: number | undefined;
   /** Which argument of a call the value is, or which prop of a component: what a function reached by a type written apart from it (`const table: { run: (what: Known) => string } = { run: image }`) declares there counts too. */
@@ -190,7 +192,9 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
         // `Reflect.get(account, 'isPrivate')`: read by a key of any name.
         add(call.arguments?.[0], BY_KEY);
       } else (call.arguments ?? []).forEach((argument, index) => {
-        if (argument.kind !== k.SpreadElement) {
+        // `credit(...accounts)`, `sortBy(accounts, ...columns)`: each item, at the parameter there.
+        if (argument.kind === k.SpreadElement) add((argument as Ast.SpreadElement).expression, { to: () => undefined, into, also: () => declared(call.expression, index), part: 'items', at: { index }, byKey: keyed });
+        else {
           add(argument, { into, also: generic(argument, () => declared(call.expression, index)), at: { index }, untyped: 'handed', byKey: keyed, filled: once(() => filledIn(mod, call, index)), put: rootNamed(callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).expression : undefined) });
           // `new Map<string, any>([['a', account]])`: each value of the lists it is made of.
           if (node.kind === k.NewExpression) for (const leaf of leavesOf(mod, argument)) add(leaf, { untyped: 'handed', filled: once(() => filledIn(mod, call, index, leaf)) });
@@ -326,7 +330,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
       return effects;
     };
     return {
-      from: typeAt(mod, value), to, also: once(also), part, into, kept: once(keeps), returned, over, given, parameter: undefined, at,
+      from: typeAt(mod, value), to, also: once(also), part, into, kept: once(keeps), returned, over, given, held: once(() => functionsIn(mod, value)), parameter: undefined, at,
       get out() {
         return out() ? walk : undefined;
       },
@@ -339,7 +343,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
     if (!parameter.type) return;
     const walk: Walk = (path, items) => ({ fn, effects: looseEffects(mod, fn, index, path, items, 0) ?? NOTHING_DONE });
     kept.push({ from: typeAt(mod, parameter), to: () => undefined, also: () => [], part: undefined, into: none, kept: () => undefined, returned: false, over: NONE_OVER,
-      given: none, parameter: index, at: undefined, out: walk, inside: walk });
+      given: none, held: none, parameter: index, at: undefined, out: walk, inside: walk });
   });
   // What `widenedTypes` asks of each value's type first, in one round trip.
   mod.facts.prefetchInputs(kept.map((each) => each.from));
