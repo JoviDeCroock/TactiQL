@@ -55,7 +55,8 @@ import { lazyComponent } from '../callbacks/loaded-components.ts';
 import { literalBinders } from '../callbacks/function-values.ts';
 import { looseEffects } from '../packages/loose-places.ts';
 import { looseGifts, looseMemberErrors, looseName, looseNames, looseUses, widenedGifts, type IsLooseName, type LooseGift, type LooseGifts, type LooseMember, type LooseUse } from '../packages/unnamed-members.ts';
-import { handedOn, type HandedOn, type Widened } from '../positions/widened-types.ts';
+import { handedOn, type HandedOn } from '../positions/handed-on.ts';
+import type { Widened } from '../positions/widened-types.ts';
 import { parameterDefault } from '../module-syntax.ts';
 import { readsOfApi } from '../operations/executor-calls.ts';
 import { rendersAt } from '../spreads/rendered-sites.ts';
@@ -360,6 +361,8 @@ export class ModuleAnalysis {
   looseSummaries = new Map<string, Effects | null>();
   /** `handedOn` by function. */
   handedOnIn = new Map<string, readonly HandedOn[]>();
+  /** The names of this module's variables made by a cast (see handed-on.ts). */
+  castNames: ReadonlySet<string> | undefined;
   /** The functions of the project the data being handed over goes to (see `selectExpected`). */
   handingTo: readonly FnNode[] = [];
   /** `widenedTypes` by type and functions, and those of the type being selected now. */

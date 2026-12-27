@@ -33,6 +33,9 @@ import { skipOuterUp } from '../bindings/container-puts.ts';
 import { reportEscape } from './generic-calls.ts';
 import { keptLoosely } from './unnamed-members.ts';
 
+/** React's and Preact's hooks that give back what they are given. */
+const HOOKS_THAT_KEEP = new Set(['useState', 'useRef', 'useReducer', 'useDeferredValue']);
+
 export function looseUseOf(mod: ModuleAnalysis, fn: FnNode, node: Ast.Node, path: readonly string[] = [], items = false): Effects {
   const found = holderStarts(fn as GenericFn, node, path, items ? 'list' : 'item',
     { kind: mod.kind, uses: (name) => usesOf(mod, name), isConst: (name) => isConstName(mod, name) });
@@ -90,6 +93,9 @@ export function looseRelations(mod: ModuleAnalysis, depth: number): LooseRelatio
       const library = !!declaration && /[\\/]lib\.[\w.]+\.d\.ts$/.test(declaration.path);
       if (library && qualified !== undefined && (QUIET_ANY_CALLEES.has(qualified) || ownerName === 'console')) return 'quiet';
       // React's and Preact's hooks keep their dependencies to compare them.
+      // (What a state or a ref typed any keeps is read untyped where the hook is called, `useState<any>(todo)`.)
+      const kept = !owner || ownerName === 'React' ? HOOKS_THAT_KEEP.has(member ?? '') : false;
+      if (kept && call.arguments?.[0] && (mod.checker.getContextualType(call.arguments[0])?.flags ?? 0) & mod.host.backend.sync.TypeFlags.Any) return undefined;
       if (call.kind === k.CallExpression && (libraryHook(mod, call as Ast.CallExpression) || (member !== undefined && !owner && HOOKS_THAT_DO_NOT_THROW.has(member)))) return 'quiet';
       return packageCode(mod, call) ? `"${shortText(mod, callee)}"` : undefined;
     },
@@ -107,8 +113,10 @@ export function looseRelations(mod: ModuleAnalysis, depth: number): LooseRelatio
       if (!own) return 'quiet';
       const list = role === 'list';
       const item = list ? listItem(mod, withoutNullish(mod, own)) : undefined;
-      if (looselyTyped(mod, own) || (item && looselyTyped(mod, item))) {
-        const effects = looseEffectsOf(mod, fn, 0, [name], list && !looselyTyped(mod, own), depth + 1);
+      const { Any } = mod.host.backend.sync.TypeFlags;
+      const untyped = !!(own.flags & Any) || !!((item?.flags ?? 0) & Any);
+      if (untyped || looselyTyped(mod, own) || (item && looselyTyped(mod, item))) {
+        const effects = looseEffectsOf(mod, fn, 0, [name], list && !(own.flags & Any) && !looselyTyped(mod, own), depth + 1);
         return effects ? { effects } : undefined;
       }
       // Typed any there (read untyped), or by a type parameter: not followed. Typed otherwise, it takes the data only

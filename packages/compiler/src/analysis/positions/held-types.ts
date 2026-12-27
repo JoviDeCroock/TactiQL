@@ -1,0 +1,134 @@
+/**
+ * The types whose values may be the data `widenedTypes` follows, and what it asks of a type: whether a value of it is the
+ * data or holds it, whether anything in it is typed any or is a function.
+ */
+import type { Sync } from '../../checker/backend.ts';
+import type { ModuleAnalysis } from '../module/module-analysis.ts';
+import { constraintOf, withoutNullish } from '../callbacks/expected-types.ts';
+import { listItemTypes } from '../packages/row-types.ts';
+import { NONE_OVER } from './handed-on.ts';
+
+/** How far below a value its members are compared with those of the place (`{ page: { account } }`). */
+export const DEPTH = 4;
+
+/** As `DEPTH`, for the members of an object that is itself data of the schema. */
+export const DATA_DEPTH = 2;
+
+/** The types held, none at first, with what adds one (`hold`) and what asks. */
+export function heldTypes(mod: ModuleAnalysis) {
+  const { TypeFlags } = mod.host.backend.sync;
+  const membersOf = (given: Sync.Type): Sync.Type[] => {
+    const bare = withoutNullish(mod, constraintOf(mod, given));
+    const each = bare.flags & TypeFlags.Union ? [...(bare as Sync.UnionOrIntersectionType).getTypes()] : [bare];
+    return each.filter((member) => !!(member.flags & (TypeFlags.Object | TypeFlags.Intersection)));
+  };
+  const plain = (member: Sync.Type) => !mod.facts.isList(member) && !mod.facts.direct(member).length && !mod.facts.callSignaturesOf(member).length;
+  /** The properties of a type of the project's that can hold data. */
+  const namesOf = (member: Sync.Type) => new Set(mod.checker.getPropertiesOfType(member).map((property) => property.name));
+
+  // The types whose values may be the data, or a part of it, each with those its values come from: itself, and what was
+  // handed to a place typed so (`{ slug, name }` to `{ slug }`, handed on to `{ slug, imageUrl }`), and what was written
+  // over the data on every way there.
+  const held = new Map<number, Map<number, ReadonlySet<string>>>();
+  const types = new Map<number, Sync.Type>();
+  const names = new Map<number, ReadonlySet<string>>();
+  const hold = (given: Sync.Type, depth: number): void => {
+    for (const member of membersOf(given)) {
+      if (mod.facts.isList(member)) {
+        for (const item of listItemTypes(mod, member)) hold(item, depth);
+        continue;
+      }
+      if (!plain(member) || held.has(member.id)) continue;
+      const properties = mod.checker.getPropertiesOfType(member).filter((property) => mod.schema.isFieldName(property.name));
+      if (!properties.length) continue;
+      held.set(member.id, new Map([[member.id, NONE_OVER]]));
+      types.set(member.id, member);
+      names.set(member.id, namesOf(member));
+      if (depth >= DEPTH) continue;
+      for (const each of mod.facts.typesOfSymbols(properties)) hold(each, depth + 1);
+    }
+  };
+
+  // The types of data at a place that says nothing of it (`account: unknown`, `object`): a value typed so may be any of them.
+  const loose = new Map<number, Sync.Type>();
+  const isLoose = (given: Sync.Type): boolean => {
+    if (given.flags & TypeFlags.Unknown) return true;
+    const bare = withoutNullish(mod, constraintOf(mod, given));
+    if (bare.flags & (TypeFlags.Unknown | TypeFlags.NonPrimitive)) return true;
+    return !!(bare.flags & TypeFlags.Object) && plain(bare) && !mod.checker.getPropertiesOfType(bare).length;
+  };
+
+  const typenames = new Map<number, ReadonlySet<unknown> | undefined>();
+  /** The names of the schema's types a type says it is one of (`__typename?: 'User' | 'Bot'`). */
+  const typenamesOf = (given: Sync.Type): ReadonlySet<unknown> | undefined => {
+    if (typenames.has(given.id)) return typenames.get(given.id);
+    const typename = mod.facts.propertyType(given, '__typename');
+    const own = typename && withoutNullish(mod, typename);
+    const each = !own ? [] : own.flags & TypeFlags.Union ? (own as Sync.UnionOrIntersectionType).getTypes() : [own];
+    const names = each.length && each.every((name) => !!(name.flags & TypeFlags.StringLiteral)) ? new Set(each.map((name) => (name as Sync.LiteralType).value)) : undefined;
+    typenames.set(given.id, names);
+    return names;
+  };
+  /** What `holds` found, for as long as no type is held that was not. */
+  const found = new Map<string, boolean>();
+  let foundOf = 0;
+  /** Whether a value of the type is the data, or holds it: itself, an item of it, a member of an object made of it, what a function takes. */
+  const holds = (given: Sync.Type, depth: number, lists = 0): boolean => {
+    if (loose.size > 0 && isLoose(given)) return true;
+    if (foundOf !== held.size + loose.size) {
+      found.clear();
+      foundOf = held.size + loose.size;
+    }
+    return membersOf(given).some((member) => {
+      if (held.has(member.id)) return true;
+      const id = `${member.id}:${depth}:${lists}`;
+      let known = found.get(id);
+      if (known === undefined) found.set(id, (known = holdsBelow(member, depth, lists)));
+      return known;
+    });
+  };
+  const holdsBelow = (member: Sync.Type, depth: number, lists: number): boolean => {
+    if (mod.facts.direct(member).length) return false;
+    // (A list of lists has an end, but one of itself, `type Tree = Tree[]`.)
+    if (mod.facts.isList(member)) return lists < DEPTH && listItemTypes(mod, member).some((item) => holds(item, depth, lists + 1));
+    // (An object of the schema, `{ __typename: 'Expense', payee: { account } }`, is data of its own, not one made to hand this on.)
+    if (depth >= (typenamesOf(member) ? DATA_DEPTH : DEPTH) || mod.facts.callSignaturesOf(member).length) return false;
+    const properties = mod.checker.getPropertiesOfType(member);
+    // (An object of a library, an element or a map, with members by the dozen: no props or options object of the project.)
+    if (!properties.length || properties.length > 60) return false;
+    const types = mod.facts.typesOfSymbols(properties);
+    if (types.length > 1) mod.facts.prefetchInputs(types);
+    return types.some((each) => holds(each, depth + 1));
+  };
+  /** Whether a type, or one below it down to `DEPTH`, is of a kind: found once for a type at each depth. */
+  const below = (is: (given: Sync.Type) => boolean): (given: Sync.Type, depth: number) => boolean => {
+    const known = new Map<string, boolean>();
+    const ask = (given: Sync.Type, depth: number): boolean => {
+      if (is(given)) return true;
+      if (depth > DEPTH) return false;
+      const id = `${given.id}:${depth}`;
+      let answer = known.get(id);
+      if (answer === undefined) {
+        known.set(id, false);
+        answer = membersOf(given).some((member) => {
+          if (is(member)) return true;
+          if (mod.facts.isList(member)) return listItemTypes(mod, member).some((item) => ask(item, depth + 1));
+          if (mod.facts.direct(member).length || mod.facts.callSignaturesOf(member).length) return false;
+          const properties = mod.checker.getPropertiesOfType(member);
+          return properties.length <= 60 && mod.facts.typesOfSymbols(properties).some((each) => ask(each, depth + 1));
+        });
+        known.set(id, answer);
+      }
+      return answer;
+    };
+    return ask;
+  };
+  const hasAny = below((given) => !!(given.flags & TypeFlags.Any));
+  const hasFunction = below((given) => mod.facts.callSignaturesOf(given).length > 0);
+  /** Whether two members of unions are of other types of the schema: no value is both. */
+  const otherType = (given: Sync.Type, place: Sync.Type): boolean => {
+    const [one, other] = [typenamesOf(given), typenamesOf(place)];
+    return !!one && !!other && ![...one].some((name) => other.has(name));
+  };
+  return { held, types, names, loose, hold, holds, isLoose, membersOf, plain, namesOf, hasAny, hasFunction, otherType };
+}

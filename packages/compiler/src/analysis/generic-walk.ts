@@ -177,6 +177,9 @@ export class GenericWalk extends GenericValues {
       case k.AwaitExpression:
         return this.push(parent, role);
       case k.TemplateSpan:
+        // (Handed to the function before the template, as an argument.)
+        if (parent.parent?.parent?.kind === k.TaggedTemplateExpression) return this.fail(use, "it is handed to a template's function");
+        return;
       case k.TypeOfExpression:
       case k.VoidExpression:
       case k.ExpressionStatement:
@@ -449,11 +452,18 @@ export class GenericWalk extends GenericValues {
     if (parent.kind === k.JsxSpreadAttribute) opening = parent.parent?.parent;
     else {
       const attribute = parent.parent;
-      if (attribute?.kind !== k.JsxAttribute) return;
-      const written = (attribute as Ast.JsxAttribute).name;
-      name = written.kind === k.Identifier ? (written as Ast.Identifier).text : undefined;
-      if (name === undefined) return this.fail(use, 'it is handed to an attribute the compiler does not follow');
-      opening = attribute.parent?.parent;
+      if (attribute?.kind === k.JsxElement) {
+        // `<Slot>{account}</Slot>`: its prop `children`. (A package's component renders it.)
+        const found = relations.loose!.element((attribute as Ast.JsxElement).openingElement, 'children', role);
+        if (found && (found === 'quiet' || 'outside' in found)) return;
+        [opening, name] = [(attribute as Ast.JsxElement).openingElement, 'children'];
+      } else {
+        if (attribute?.kind !== k.JsxAttribute) return;
+        const written = (attribute as Ast.JsxAttribute).name;
+        name = written.kind === k.Identifier ? (written as Ast.Identifier).text : undefined;
+        if (name === undefined) return this.fail(use, 'it is handed to an attribute the compiler does not follow');
+        opening = attribute.parent?.parent;
+      }
     }
     if (!opening || (opening.kind !== k.JsxOpeningElement && opening.kind !== k.JsxSelfClosingElement)) return this.fail(use, 'it is used in a way the compiler does not follow');
     const found = relations.loose!.element(opening as Ast.JsxOpeningLikeElement, name, role);

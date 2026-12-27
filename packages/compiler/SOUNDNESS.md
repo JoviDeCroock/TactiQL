@@ -114,6 +114,12 @@ The **Takes** column says which of three things a place uses:
 | `checkUndeclaredProps` | 1 | type | The parameter type the checker's one declares, for each prop or object property that holds schema data: a type with properties and no index signature that lacks it is TACTIQL1160 (`declare-prop`). For a value of several functions the checker's one is a union's common parameter; a function that does not declare the prop cannot read it typed, and a cast to read it is judged by the checks of casts. Not probed for a value. | `soundness/src/soundness/untypedTags.tsx` |
 | `narrowsAs` | 1 | type | The type predicate of a call that is a statement of its own and is given the answer of another predicate (`assert(Array.isArray(todos))`): one that asserts that argument narrows what the answer is of, as the checker does with the same signature. For a value, the signature it resolves is the one that narrows. | `soundness/src/soundness/anyInsideErrors.ts` |
 
+### `analysis/positions/handed-on.ts`
+
+| Method | Sites | Takes | A callee that is a value | Pinned by |
+| --- | --- | --- | --- | --- |
+| `filledIn` | 2 | outside | Whether a call of a library's function or class takes data at a place typed `any`, or gives `any` for it, only by what it is run with (`rows.push(todo)` of an `any[]`, `useState<any>(todo)`, `Object.assign({} as any, todo)`), by the type its declaration writes there. A callee that is a value of several functions takes the checker's one signature; one of the project's is walked by the functions it may be (`functionsCalled`). | `soundness/src/soundness/filledAnyErrors.tsx` |
+
 ### `analysis/positions/erased-types.ts`
 
 | Method | Sites | Takes | A callee that is a value | Pinned by |
@@ -1118,6 +1124,7 @@ analysis.
 | `namedClass` | 1 | own |  |
 | `resolveUncached` | 3 | mixed | the declaration of a name (a live query's, in any file); whether a collection is a library's (path); this module's own copies |
 | `castFromData` | 1 | own |  |
+| `castKeys` | 2 | own | the initializer of a const of M's code, or the loop or call that gives a name its items: whether the code casts the key |
 | `keysOfType` | 1 | own |  |
 | `keysPassed` | 1 | own |  |
 | `impossibleCause` | 4 | nodes | a declaration's name and a callee's body (a message only) |
@@ -1131,8 +1138,10 @@ analysis.
 | `stateFunctionWhy` | 1 | own | the parameter a read starts from, a binding of M's code, and the function it belongs to (a message only) |
 | `originNodeOf` | 2 | mixed | whether a receiver is a library's (path); this module's own declarations |
 | `prototypeMethodWhy` | 1 | nodes | a class declaration's methods (a message only) |
-| `keptIn` | 1 | path |  |
+| `keptIn` | 2 | mixed | whether a declaration is of a library (path); whether what `new` makes is a class of the project (nodes) |
 | `madeInPlace` | 1 | own | the initializer of a const of the function walked, for whether it is an object written there |
+| `mayChange` | 1 | own | whether the variable a computed key names is a const |
+| `filledIn` | 1 | type | the type a library's declaration writes for the parameter or the result: whether that is `any` itself |
 | `keptFunctionWhy` | 1 | own |  |
 | `keptWrapperKeys` | 1 | type | the declaration of each overload of a method called on a library's wrapper kept in a const (lodash's `wrapped.map('text')`), for its declared parameter types: whether a literal there names a field |
 | `namedPaths` | 1 | nodes | a const's initializer, which may be another module's (a curried call kept in a const, `const authorName = fp.get('author.name')`), for the field names its arguments spell (a message only: the fix text's plain object) |

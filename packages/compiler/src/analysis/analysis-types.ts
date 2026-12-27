@@ -10,7 +10,7 @@ import type { Fix, RelatedLocation } from '../diagnostics/diagnostics.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from '../checker/facts.ts';
 import type { FieldWrites } from './field-writes.ts';
 import type { Called, Effects } from './generic-effects.ts';
-import type { HandedOn } from './positions/widened-types.ts';
+import type { HandedOn } from './positions/handed-on.ts';
 import type { AmbientBinding, AmbientLive, AmbientWrite, ArgSlot, ArgUse, OperationIR, RootIR, SelectionSet, SlotDefaults, VariableDef } from '../ir.ts';
 import type { SchemaModel } from '../schema/schema.ts';
 import type { Lazy, ReadFrame } from '../checker/text-reads.ts';

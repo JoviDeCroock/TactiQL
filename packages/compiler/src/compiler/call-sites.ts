@@ -12,7 +12,7 @@ import type { ClonedProps } from '../analysis/analysis-results.ts';
 import { CallerIndex } from '../project/callers.ts';
 import { type Ast, type Sync } from '../checker/backend.ts';
 import type { Called, Effects } from '../analysis/generic-effects.ts';
-import type { HandedOn } from '../analysis/positions/widened-types.ts';
+import type { HandedOn } from '../analysis/positions/handed-on.ts';
 import { ownFrame, within } from '../checker/text-reads.ts';
 import { same } from '../shared/node-keys.ts';
 import { Readers } from './readers.ts';
@@ -296,7 +296,13 @@ export abstract class CallSites extends Readers {
       const queue = [start];
       this.projectWideLookup = true;
       for (const each of queue) {
-        if (each.kind === k.ClassDeclaration) for (const member of (each as Ast.ClassDeclaration).members) if (isFn(member)) add(member as FnNode);
+        if (each.kind === k.ClassDeclaration) {
+          for (const member of (each as Ast.ClassDeclaration).members) {
+            // (`url = () => this.account.name`, too.)
+            const body = member.kind === k.PropertyDeclaration ? (member as Ast.PropertyDeclaration).initializer : member;
+            if (body && isFn(body)) add(body as FnNode);
+          }
+        }
         for (const usage of this.usagesOf(each)) {
           const name = usage.name.resolve();
           if (!name || this.notAUse(name)) continue;

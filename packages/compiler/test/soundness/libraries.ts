@@ -597,6 +597,12 @@ export function libraries(suite: Suite): void {
     expect(exported(name)).toHaveLength(8);
   });
 
+  it('says of a list, a map or a merge typed any only by what it is made with that it forgets the data', () => {
+    const name = 'filledAnyErrors.tsx';
+    expect(errors(name)).toEqual(['11:52 TACTIQL1007', '12:52 TACTIQL1007', '13:52 TACTIQL1007']);
+    expect(exported(name)).toHaveLength(4);
+  });
+
   it('selects what a function another call makes says by its type it reads, where rows go (ramda and remeda prop, library sweep G)', () => {
     // Was: `sortBy(prop('text'), todos)` and `indexBy(prop('text'), todos)` selected no text and said nothing (then TACTIQL1055).
     const name = 'byReferenceMade.ts';

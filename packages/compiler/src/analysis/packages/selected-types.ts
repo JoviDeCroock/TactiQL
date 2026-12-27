@@ -15,7 +15,8 @@ import { functionsCalled } from '../callbacks/function-values.ts';
 import { calleeMember, isFnNode, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { anyInside, anyQuietPlace, anyStands, dataArguments } from './any-places.ts';
 import { listItemTypes } from './row-types.ts';
-import { keptIn, widenedTypes, type Widened } from '../positions/widened-types.ts';
+import { keptIn } from '../positions/handed-on.ts';
+import { widenedTypes, type Widened } from '../positions/widened-types.ts';
 import { sayLoose } from './loose-uses.ts';
 import { pickHint, shortText } from '../provenance.ts';
 import { TAKES_INSIDE, unseenRecipe } from '../callbacks/unseen-code.ts';
@@ -38,6 +39,7 @@ import { isListValue } from '../resolution/member-types.ts';
 import { entryOf } from '../owners/entries.ts';
 import { functionName, nameOfProperty } from '../module-syntax.ts';
 import { untraceable } from '../resolution/untraced-reasons.ts';
+import { lineOf } from '../resolution/lost-reads.ts';
 
 export function isLoose(mod: ModuleAnalysis, expected: Sync.Type): boolean {
   const { TypeFlags } = mod.host.backend.sync;
@@ -92,6 +94,14 @@ function sayLetOut(mod: ModuleAnalysis, { out, handed }: Widened, id: number, ta
     const call = !handed.has(keyOf(fn)) && runs.some((run) => same(run, fn)) ? called : undefined;
     sayLoose(mod, effects, { expression: site, typenames, targets, name: name ? `"${name}"` : 'a function',
       lead: `"${shortText(mod, site)}" ${list ? 'holds' : 'is'} ${typenames.join(' | ')} data handed on typed ${typeText}`, typeText, list: false, fn, read, ...(call ? { call } : {}) });
+    // (Given back untyped, `(account: Known): any => account`: what its callers read of it is in no type.)
+    if (effects.transfers.length) {
+      reportAt(mod, 'error', codes.slotNotTraceable, site,
+        `"${shortText(mod, site)}" ${list ? 'holds' : 'is'} ${typenames.join(' | ')} data handed on typed ${typeText}, and ${name ? `"${name}"` : 'a function'} gives it back without that type ` +
+          `("${shortText(mod, effects.transfers[0]!)}", ${fn.getSourceFile().fileName === mod.file ? `line ${lineOf(mod, effects.transfers[0]!)}` : mod.host.position(effects.transfers[0]!)}), ` +
+          `so what is read of it there is not fetched. Give what it returns the data's type (${typenames.join(' | ')}), or return the fields that are read.`,
+        { recipe: 'type-with-fields' });
+    }
   }
 }
 
