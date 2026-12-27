@@ -558,7 +558,7 @@ export function whyOfModule(compiler: Compiler, file: string, options: WhyOption
 
 /** `why` for every read of a module, schema data or structural, in source order; each one's line and column point at its name. */
 export function whyFile(compiler: Compiler, file: string, options: WhyOptions = {}): WhyResult[] | undefined {
-  const analysis = compiler.analyze(file);
+  const analysis = compiler.forReads(file);
   if (!analysis) return undefined;
   const context = new Why(compiler, analysis, options);
   return context.readsIn(0, analysis.sourceText.length).map((offset) => context.at(context.position(offset).line, offset, true));
@@ -574,7 +574,7 @@ export function structuralSites(
   file: string,
   options: WhyOptions = {},
 ): { file: string; line: number; column: number; text: string; field: string; operations: WhyInclusion[] }[] {
-  const analysis = compiler.analyze(file);
+  const analysis = compiler.forReads(file);
   if (!analysis) return [];
   const context = new Why(compiler, analysis, options);
   return analysis.structural.flatMap((selection) => {

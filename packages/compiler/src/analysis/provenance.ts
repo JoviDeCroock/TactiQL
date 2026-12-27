@@ -15,7 +15,7 @@ import { isRequiredInput } from '../schema/schema-defaults.ts';
 import type { ModuleAnalysis } from './module/module-analysis.ts';
 import { callOf, calleeMember, isFnNode, isWrapper, reportAt, skipOuter, textOf } from './syntax-helpers.ts';
 import { nodeAt } from './owners/owner-guards.ts';
-import { declarationOf, prefetchTypes, symbolAt, typeAt } from './checker-access.ts';
+import { declarationOf, prefetchSymbols, prefetchTypes, symbolAt, typeAt } from './checker-access.ts';
 import { updatedState } from './bindings/reducers.ts';
 import { heldState } from './bindings/held-state.ts';
 import { run } from './module/drive.ts';
@@ -304,7 +304,8 @@ export function firstReads(mod: ModuleAnalysis): ReadonlyMap<SelectionSet, numbe
   return (mod.firstReadsOf = out);
 }
 
-export function ownerOf(mod: ModuleAnalysis, fragment: FragmentIR): {
+/** What a fragment belongs to (see `ownerOf`). */
+export interface FragmentOwner {
   function: string | undefined;
   readsFrom: string | undefined;
   /** `readsFrom` is a definition (`defineQuery()`), not a function. */
@@ -316,7 +317,9 @@ export function ownerOf(mod: ModuleAnalysis, fragment: FragmentIR): {
   /** `readsFrom` is a module-level `computed()` signal of another module, merged into its function's query. */
   signal?: true;
   calledBy?: { function: string; as: string } | undefined;
-} {
+}
+
+export function ownerOf(mod: ModuleAnalysis, fragment: FragmentIR): FragmentOwner {
   const readsFrom = mod.consumers.get(fragment);
   let fn = mod.fragmentFns.get(fragment);
   const bound = fn && callbackOf(mod, fn)?.bound;
@@ -493,24 +496,30 @@ export function shortText(mod: ModuleAnalysis, node: Ast.Node): string {
 /**
  * Property reads in a range that no query or fragment selects, with the declarations
  * of the property they read: inside a function typed structurally (`{ name: string }`),
- * `why` matches these against the `structural` selections of the callers.
+ * `why` matches these against the `structural` selections of the callers. With `fields`, only reads of these names.
  */
-export function plainReadsIn(mod: ModuleAnalysis, start: number, end: number): { start: number; end: number; at: number; callEnd: number | undefined; field: string; declarations: string[] }[] {
+export function plainReadsIn(mod: ModuleAnalysis, start: number, end: number, fields?: ReadonlySet<string>): { start: number; end: number; at: number; callEnd: number | undefined; field: string; declarations: string[] }[] {
   const k = mod.kind;
   const out: { start: number; end: number; at: number; callEnd: number | undefined; field: string; declarations: string[] }[] = [];
+  const asked = (name: string): boolean => !fields || fields.has(name);
   // The destructured names' types and properties in a few round trips, not two per name.
   const named: { element: Ast.BindingElement; field: string }[] = [];
+  const members: Ast.Node[] = [];
   const collect = (node: Ast.Node): void => {
     if (node.end < start || node.getStart(mod.sourceFile) > end) return;
     if (node.kind === k.BindingElement && node.parent.kind === k.ObjectBindingPattern && !mod.provenance.has(keyOf(node))) {
       const element = node as Ast.BindingElement;
       const key: Ast.Node | undefined = element.propertyName ?? element.name;
       const field = element.dotDotDotToken || !key ? undefined : nameOfProperty(mod, key);
-      if (field !== undefined && key!.getStart(mod.sourceFile) >= start && key!.getStart(mod.sourceFile) <= end) named.push({ element, field });
+      if (field !== undefined && asked(field) && key!.getStart(mod.sourceFile) >= start && key!.getStart(mod.sourceFile) <= end) named.push({ element, field });
+    } else if (fields && node.kind === k.PropertyAccessExpression && !mod.provenance.has(keyOf(node))) {
+      const { name } = node as Ast.PropertyAccessExpression;
+      if (asked(name.text) && name.getStart(mod.sourceFile) >= start && name.getStart(mod.sourceFile) <= end) members.push(name);
     }
     node.forEachChild(collect);
   };
   collect(mod.sourceFile);
+  if (members.length > 1) prefetchSymbols(mod, members);
   if (named.length > 1) {
     prefetchTypes(mod, named.map(({ element }) => element.parent));
     mod.facts.prefetchProperties(named.map(({ element, field }) => ({ type: typeAt(mod, element.parent), name: field })));
@@ -520,7 +529,7 @@ export function plainReadsIn(mod: ModuleAnalysis, start: number, end: number): {
     if (node.kind === k.PropertyAccessExpression && !mod.provenance.has(keyOf(node))) {
       const name = (node as Ast.PropertyAccessExpression).name;
       const at = name.getStart(mod.sourceFile);
-      const symbol = at >= start && at <= end ? symbolAt(mod, name) : undefined;
+      const symbol = at >= start && at <= end && asked(name.text) ? symbolAt(mod, name) : undefined;
       if (symbol && symbol.flags & mod.host.backend.sync.SymbolFlags.Property) {
         out.push({ start: node.getStart(mod.sourceFile), end: node.end, at, callEnd: callOf(mod, node)?.end, field: name.text, declarations: declarationKeys(symbol) });
       }
@@ -530,7 +539,7 @@ export function plainReadsIn(mod: ModuleAnalysis, start: number, end: number): {
       const key: Ast.Node | undefined = element.propertyName ?? element.name;
       const field = element.dotDotDotToken || !key ? undefined : nameOfProperty(mod, key);
       const at = key ? key.getStart(mod.sourceFile) : -1;
-      if (field !== undefined && at >= start && at <= end) {
+      if (field !== undefined && asked(field) && at >= start && at <= end) {
         const symbol = mod.facts.propertySymbol(mod.facts.nonNullable(typeAt(mod, element.parent)), field);
         if (symbol && symbol.flags & mod.host.backend.sync.SymbolFlags.Property) {
           out.push({ start: node.getStart(mod.sourceFile), end: node.end, at, callEnd: undefined, field, declarations: declarationKeys(symbol) });

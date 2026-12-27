@@ -28,10 +28,11 @@ import { ambientImports, ambientVariables, importEdits } from './compiled-import
 import { ambientOf } from '../ambient-values.ts';
 import { argumentsIn, renderWrites } from '../argument-sites.ts';
 import { askedAt, failurePlace, markFailed, run } from './drive.ts';
+import { handsLooseObject } from '../callbacks/loose-objects.ts';
 import { callbacksPassed, contextFeeds, feedOriginOf, feedsPassed } from '../callbacks/feed-callbacks.ts';
 import { calledFunctions } from '../returns/returned-values.ts';
 import { callersOf, consumerBase } from '../returns/consumers.ts';
-import { callsIn, carriedTypesAt, firstReads, fixtureSlotOf, liveFixtureOf, ownerOf, plainReadsIn, readAt, readsIn, readsLandingAt, readsOf, stateOf, untracedTypes, untypedReadsIn, variableOrigin } from '../provenance.ts';
+import { callsIn, carriedTypesAt, firstReads, fixtureSlotOf, liveFixtureOf, ownerOf, plainReadsIn, readAt, readsIn, readsLandingAt, readsOf, stateOf, untracedTypes, untypedReadsIn, variableOrigin, type FragmentOwner } from '../provenance.ts';
 import { clonedProps, memberFunctions, membersNamed } from '../callbacks/member-writes.ts';
 import { computedOf, computedReadersOf, liveAliasOf, liveOf, liveReadersOf, livesOf, moduleLives } from '../queries-as-signals.ts';
 import { contextFunctions, contextReadersOf, dataContext, dataContextOf, providesContext } from '../contexts/context-shapes.ts';
@@ -835,19 +836,7 @@ export class ModuleAnalysis {
     return refersTo(this, name, declaration);
   }
 
-  ownerOf(fragment: FragmentIR): {
-    function: string | undefined;
-    readsFrom: string | undefined;
-    /** `readsFrom` is a definition (`defineQuery()`), not a function. */
-    definition?: true;
-    /** `readsFrom` is a context its providers' queries select for. */
-    context?: true;
-    /** Read from a live query (`api.live(definition)`, the definition is `readsFrom`) held by ModuleAnalysis name. */
-    live?: string;
-    /** `readsFrom` is a module-level `computed()` signal of another module, merged into its function's query. */
-    signal?: true;
-    calledBy?: { function: string; as: string } | undefined;
-  } {
+  ownerOf(fragment: FragmentIR): FragmentOwner {
     return ownerOf(this, fragment);
   }
 
@@ -859,8 +848,17 @@ export class ModuleAnalysis {
     return passedReason(this, root, start, end);
   }
 
-  plainReadsIn(start: number, end: number): { start: number; end: number; at: number; callEnd: number | undefined; field: string; declarations: string[] }[] {
-    return plainReadsIn(this, start, end);
+  /** Whether anything of the schema landed here so far: a read, a fragment, or data handed to a type of the project's own. */
+  holdsData(): boolean {
+    return this.provenance.size > 0 || this.fragments.size > 0 || this.structural.length > 0;
+  }
+
+  handsLooseObject(): boolean {
+    return handsLooseObject(this);
+  }
+
+  plainReadsIn(start: number, end: number, fields?: ReadonlySet<string>): { start: number; end: number; at: number; callEnd: number | undefined; field: string; declarations: string[] }[] {
+    return plainReadsIn(this, start, end, fields);
   }
 
   propsOf(name: string): { name: string; type: string; value?: string }[] {

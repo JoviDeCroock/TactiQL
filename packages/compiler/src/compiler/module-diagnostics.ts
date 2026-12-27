@@ -103,7 +103,7 @@ export abstract class ModuleDiagnostics extends ServerNotes {
     }))];
   }
 
-  /** What a module no schema data can be in still says (see `schemaModules`): the checks of its text, without its analysis. */
+  /** What a module no type of the schema can be in still says (see `schemaModules`): the checks of its text, without its analysis. */
   protected textDiagnostics(analysis: ModuleAnalysis, parsed: ReadonlyMap<string, readonly Sync.Diagnostic[]>, stripDocuments: boolean | 'production'): Diagnostic[] {
     return within(this.outputFrame(analysis.file), () => [
       ...this.parseDiagnostics(analysis, parsed), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis),
@@ -257,7 +257,7 @@ export abstract class ModuleDiagnostics extends ServerNotes {
    * The topics of the agents' guide the given modules use (all source files without them),
    * from their syntax: what `tactiql check` points at. No type is asked for, and no module is
    * analysed that a check of the project does not analyse (`schemaModules`): in a large app most
-   * modules hold no schema data, and to analyse each one for this line took more memory than Node has.
+   * modules hold no type of it, and to analyse each one for this line took more memory than Node has.
    */
   topics(files?: readonly string[]): Topic[] {
     const region = files ? undefined : new Set(this.schemaModules());
