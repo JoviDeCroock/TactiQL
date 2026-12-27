@@ -15,6 +15,7 @@ import type { ArgumentSite, ClonedProps, DataContext, Edit, ElementReach, Entry,
 import type { FieldWriteCycles, FieldWrites } from '../field-writes.ts';
 import type { CopyHooks, LeafHooks } from '../builtins.ts';
 import { OwedMap, OwedSet, oweFields, type Lazy } from '../../checker/text-reads.ts';
+import { APART, WORKED } from './owed-fields.ts';
 import type { HandedCall } from '../bindings/container-puts.ts';
 import type { FillNames } from '../bindings/fill-names.ts';
 import type { BindingRound } from '../bindings/held-state.ts';
@@ -69,40 +70,6 @@ import { signalRead } from '../returns/settled-bindings.ts';
 import type { Place as StructurePlace } from '../packages/structured-data.ts';
 import { summaryOf } from '../returns/summaries.ts';
 import { CLONE, FOLLOWING, NO_KEYS } from '../analyze-tables.ts';
-
-/**
- * The fields no frame owes anything for finding (see `oweFields`): each holds nothing read of a file, or only what the
- * code running now put there.
- */
-const APART: ReadonlySet<string> = new Set([
-  // What the analysis is made with.
-  'file', 'moduleName', 'sourceFile', 'kind', 'host', 'checker', 'schema', 'facts',
-  // Has records of its own.
-  'writeCycles',
-  // Where a failure of the checker is said.
-  'lastAsked',
-  // What the checker answered: types, signatures and symbols, whose nodes are recorded where they resolve.
-  'types', 'signatures', 'symbols', 'receiverTypes',
-  // Whether what will be asked was asked for ahead.
-  'returnsFetched', 'calleesFetched',
-  // Compared before and after one computation, or set while it runs.
-  'cycles', 'unknownYet', 'heldPartials', 'anewPartials', 'inRounds', 'preparing', 'throwingWalk',
-]);
-
-/**
- * The maps and sets a frame that finds nothing in owes nothing for (see `oweFields`): it works the answer out there and
- * then, reading what that takes, or they hold what is being worked out now. Finding nothing in any other owes the whole
- * analysis: they record what some other part of it came upon (`rejectedPages`), which an edit elsewhere can make it come upon.
- */
-const WORKED: ReadonlySet<string> = new Set([
-  'ambientReads', 'anewSettled', 'callbacks', 'changeables', 'comparators', 'containedBindings', 'copies', 'copyTypes', 'dataContexts',
-  'dataPut', 'dataTypes', 'definitionUses', 'erasures', 'escapes', 'fieldSites', 'fieldSummaries', 'filledByOthers', 'fillSearches',
-  'handedOnIn', 'heldStates', 'hoistable', 'lazyComponents', 'lives', 'looseSummaries', 'opaqueRuns', 'passedCache', 'places',
-  'reassignments', 'reducerUses', 'refChanges', 'replacedPaths', 'sealed', 'settledBindings', 'signalMembers', 'staleWrites', 'summaries', 'takenIn',
-  'throwingBodies', 'throwingCalls', 'values', 'variableNames', 'windowCalls', 'writes',
-  // What is being worked out.
-  'bodiesInProgress', 'checkingListWrites', 'helpersFilling', 'opaqueComputing', 'resolving', 'statesResolving', 'throwingWaiting',
-]);
 
 /** What is known of one module: the state its analysis fills in, and the ways into the analysis from outside it. */
 export class ModuleAnalysis {

@@ -179,6 +179,8 @@ export abstract class CompilerState {
   protected analysisUses = new Map<string, Uses>();
   /** The snapshot (`generation`) of the last change that was more than edits of files of the program (see `readsNothingOf`). */
   protected everythingAt = 0;
+  /** By file, the snapshot of the last edit of it an update took. */
+  protected readonly editedAt = new Map<string, number>();
   /** The snapshot of the last edit of each file that changed what it declares, or left it with a syntax error. */
   protected readonly declaredAt = new Map<string, number>();
   /** The snapshot of the last edit of each file that changed what it imports. */

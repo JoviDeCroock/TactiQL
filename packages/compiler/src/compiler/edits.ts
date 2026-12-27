@@ -173,6 +173,7 @@ export abstract class Edits extends Snapshots {
     this.noCodeInUpdate = noCode;
     this.editRest = undefined;
     this.edit = pending && within(ownFrame(), () => this.editAfter({ ...pending, inert: this.inertInUpdate }));
+    for (const file of edited) this.editedAt.set(file, this.generation);
     for (const file of importing) this.importedAt.set(file, this.generation);
     // Edits of files of the program, each known for what it changed: other changes stay the last that were not.
     if (this.edit && !this.edit.everything) {
@@ -313,10 +314,12 @@ export abstract class Edits extends Snapshots {
   /**
    * Whether an edited file is one an output depends on by its types alone (`dependencyOf` lists it, as each file they can
    * come from): the output was made without its text, and each change since was an edit of files of the program that left
-   * what this file declares as it was.
+   * what this file declares as it was. Never for a change the compiler was not told of as such an edit (the schema's).
    */
   readsNothingOf(file: string, reads: OutputReads): boolean {
-    return !reads.files.has(file) && this.everythingAt <= reads.generation && (this.declaredAt.get(this.knownName(file)) ?? 0) <= reads.generation;
+    const name = this.knownName(file);
+    return !reads.files.has(file) && this.everythingAt <= reads.generation && (this.editedAt.get(name) ?? 0) > reads.generation &&
+      (this.declaredAt.get(name) ?? 0) <= reads.generation;
   }
 
   /**

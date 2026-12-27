@@ -30,6 +30,10 @@ const MODULES: Readonly<Record<string, string>> = {
 export function trim(text: string): string { return text.trim(); }
 export function open(): number { return page; }
 `,
+  // What a query selects changes with the schema: the key of each type, a field that is gone.
+  'Me.ts': `import { startQuery } from './graphql';
+export function Me(): string { const me = startQuery().me; return (me?.name ?? '') + (me?.email ?? ''); }
+`,
   'page.ts': `import { open } from './shared';
 export const page: number = 1;
 export function again(): number { return open(); }
@@ -248,6 +252,41 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a save in a session on %s', 
             cold.session.close();
           }
         }
+      } finally {
+        session.close();
+      }
+    },
+    compileLimit(4),
+  );
+
+  it(
+    'compiles every module a new schema changes, whose text none of them reads',
+    async () => {
+      const opened = await open(backend);
+      const { session, root } = opened;
+      try {
+        const names = Object.keys(MODULES);
+        const served = serve(opened, names);
+        const schema = join(root, 'schema.graphql');
+        // (The key of a type that had none is selected wherever the type is; a field that goes is an error where it is read.)
+        for (const text of [
+          SCHEMA.replace('email: String', ''),
+          SCHEMA.replace('type User { id: ID!', 'type User {'),
+          SCHEMA,
+        ]) {
+          writeFileSync(schema, text);
+          const sent = session
+            .changed([{ file: schema, event: 'update' }])
+            .map((id) => id.slice(root.length + '/src/'.length));
+          serve(opened, sent, served);
+          const cold = await open(backend, root);
+          try {
+            expect(served, text).toEqual(serve(cold, names));
+          } finally {
+            cold.session.close();
+          }
+        }
+        expect(opened.compiled()).toContain('Me.ts');
       } finally {
         session.close();
       }

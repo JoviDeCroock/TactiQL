@@ -1451,6 +1451,8 @@ every module. So for each module it handed out, the session keeps what the outpu
 entered, and the names that were searched for across the project. An edited file that `depends`
 lists is passed over when all of this holds:
 
+- **The compiler took the change as an edit of a file of its program.** A change it learns of in any
+  other way (the schema's) compiles every module that `depends` names.
 - **Its text was not read** for the output (`readsNothingOf`).
 - **It declares what it did.** Types come from declarations, and no node tells which file a type
   came from. An edit that changes declarations, or any change that is not an edit of the program's
@@ -1472,7 +1474,7 @@ that state remembers which frame made each entry:
   each frame that took it since.
 - Finding nothing owes the whole module: a function not in `rejectedPages` is one no part of the
   analysis rejected, and an edit can change that. The exceptions are the fields listed in `WORKED`
-  (`module-analysis.ts`), where the code that misses works out the entry itself, or which hold what
+  (`owed-fields.ts`), where the code that misses works out the entry itself, or which hold what
   is being worked out now. A field goes in that list only when every place that reads it does so.
 - A link, or another module's analysis, that reads the state owes the whole module.
 

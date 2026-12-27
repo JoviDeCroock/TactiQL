@@ -120,6 +120,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   'compiler/compiler-state.ts': {
     baseNamesOfChanged: 'file names',
     declaredAt: 'the snapshot of an edit, by file name',
+    editedAt: 'the snapshot of an edit, by file name',
     importedAt: 'the snapshot of an edit, by file name',
     linkBindings: 'keyed by a linked operation, which its taker had from `link`, which enters the link',
     emptied: 'IR made from the key, which its taker had from an analysis it entered',

@@ -24,13 +24,14 @@ export abstract class ProjectFiles extends CompilerStart {
   /** Re-reads the schema and regenerates the schema module. */
   reloadSchema(): void {
     this.schema = SchemaModel.fromFiles(this.config.schema, this.config.later, this.config.root);
-    if (!this.writes) {
-      this.update({ overlay: this.generateInMemory() });
-      return;
+    if (!this.writes) this.update({ overlay: this.generateInMemory() });
+    else {
+      this.writeSchemaModule();
+      // The companions (graphql.cache.ts) change with the schema too.
+      this.update({ changed: generatedFiles(this.config, this.schema).map((file) => file.path).filter((path) => existsSync(path)) });
     }
-    this.writeSchemaModule();
-    // The companions (graphql.cache.ts) change with the schema too.
-    this.update({ changed: generatedFiles(this.config, this.schema).map((file) => file.path).filter((path) => existsSync(path)) });
+    // (To the program an edit of the generated modules; to every output, of what it is made from.)
+    this.everythingAt = this.generation;
   }
 
   /**
