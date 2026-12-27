@@ -560,6 +560,76 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
     compileLimit(2),
   );
 
+  it(
+    'asks the checker no more to follow data handed on beside an object with four times the members',
+    async () => {
+      const wide = (members: number) =>
+        Array.from(
+          { length: members },
+          (_, i) =>
+            `export interface Part${i} { at?: { deep${i}: { name: string } | null }; list: { item${i}: number }[] }\n`,
+        ).join('') +
+        `export interface Options {\n${Array.from({ length: members }, (_, i) => `  m${i}?: Part${i} | null;\n`).join('')}}\n`;
+      const page =
+        `import { startQuery } from './graphql';\nimport type { Options } from './options';\n` +
+        `interface Known { text: string }\ninterface Wider { text: string; done: boolean }\n` +
+        `function last(props: { options: Options; todo: Wider }) { return props.todo.done ? props.todo.text : ''; }\n` +
+        `function first(props: { options: Options; todo: Known }) { return last(props as { options: Options; todo: Wider }); }\n` +
+        `export function Page({ options }: { options: Options }) {\n  const todo = startQuery().todo({ id: 'x' });\n` +
+        `  return todo ? first({ options, todo }) : '';\n}\n`;
+      const counted = async (members: number) => {
+        const { root, compiler } = await compilerFor({ 'options.ts': wide(members), 'Page.ts': page });
+        try {
+          const counter = countRequests(compiler);
+          expect(compiler.transform(join(root, 'src', 'Page.ts'))!.operations).toHaveLength(1);
+          return counter.requests;
+        } finally {
+          compiler.close();
+        }
+      };
+      const small = await counted(5);
+      const large = await counted(20);
+      expect(large, `${small} round trips with 5 members, ${large} with 20`).toBeLessThanOrEqual(small + 20);
+    },
+    compileLimit(2),
+  );
+
+  it(
+    'looks once at the types many values share when one of them says nothing of what it holds',
+    async () => {
+      // 442 walks looked at 420,000 types in a real application: each at all that is below its value, again.
+      const LEVELS = 40;
+      const shared =
+        Array.from(
+          { length: LEVELS },
+          (_, i) => `export interface Level${i} { id${i}: string; next: Level${i + 1} }\n`,
+        ).join('') + `export interface Level${LEVELS} { rest: unknown }\n`;
+      const looked = async (values: number) => {
+        const files = {
+          'shared.ts': shared,
+          'Page.ts':
+            `import { startQuery } from './graphql';\nimport type { Level0 } from './shared';\n` +
+            `export function Page(props: { ${Array.from({ length: values }, (_, i) => `v${i}: { own${i}: string; at: Level0; ${Array.from({ length: 20 }, (_, n) => `p${n}: { q${i}: string }`).join('; ')} }`).join('; ')} }) {\n` +
+            Array.from({ length: values }, (_, i) => `  void (props.v${i} as any).flag;\n`).join('') +
+            `  return startQuery().viewer?.name;\n}\n`,
+        };
+        const { root, compiler } = await compilerFor(files);
+        try {
+          const { libraryType } = await countCalls(['libraryType'], () => {
+            compiler.transform(join(root, 'src', 'Page.ts'));
+          });
+          return libraryType!;
+        } finally {
+          compiler.close();
+        }
+      };
+      const [few, many] = [await looked(4), await looked(16)];
+      // (Each value's own type, and one it shares.)
+      expect(many - few, `${few} types looked at for 4 values, ${many} for 16`).toBeLessThanOrEqual(2 * 12);
+    },
+    compileLimit(2),
+  );
+
 
   it(
     'asks the checker no more about a module that imports a package making no form, with react-hook-form in the program or not',

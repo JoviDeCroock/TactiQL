@@ -70,7 +70,8 @@ export function page() {
 }`);
       expect(result.diagnostics).toEqual([]);
       expect(result.operations[0]!.document).toMatch(/\btext\b/);
-      expect(requests('getTypeOfPropertyOfType', 'batchRequests')).toBeLessThan(16);
+      // (19 of 145 round trips: 12 of 149 before lists asked for their symbol, items and kind in one.)
+      expect(requests('getTypeOfPropertyOfType', 'batchRequests')).toBeLessThan(22);
     },
     compileLimit(1),
   );
@@ -439,7 +440,8 @@ declare function boxOf<T>(rows: readonly T[]): Box<T>;
 function show(box: Box<Todo>) { return box.f63().text; }
 export function page() { return show(boxOf(startQuery().todos({ limit: 1 }))); }`);
       expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1001', 'TACTIQL1001']);
-      expect(requests('getSignaturesOfType', 'getReturnTypeOfSignature', 'batchRequests')).toBeLessThan(24);
+      // (24 of 70 round trips: 22 of 71 before lists asked for their symbol, items and kind in one.)
+      expect(requests('getSignaturesOfType', 'getReturnTypeOfSignature', 'batchRequests')).toBeLessThan(27);
     },
     compileLimit(1),
   );
@@ -669,7 +671,7 @@ describe('type arguments', () => {
 // costs every app. Held within 5% either way of what is recorded here (MEASURES holds the soundness project to 1.5
 // times, which let a rise of a fifth through); a change that moves a count further records the new numbers here and
 // says why in its commit message. Both checkers, since the requests follow their answers; today they make the same.
-const TODOS_CHECK = { roundTrips: 4244, requests: 7391 };
+const TODOS_CHECK = { roundTrips: 3670, requests: 7087 };
 
 describe.each<BackendName>(['typescript', 'tsrs'])('a whole check of the todos example on %s', (backend) => {
   it(
