@@ -18,7 +18,7 @@ import { nameOfProperty } from '../module-syntax.ts';
 import { computedNames } from '../places/passed-arguments.ts';
 import { isGlobalObject } from '../spreads/held-values.ts';
 import { returnedExpressions } from '../spreads/returned-items.ts';
-import { calleeMember, isFnNode, isFunctionLiteral, isWrapper, skipOuter } from '../syntax-helpers.ts';
+import { calleeMember, isFnNode, isFunctionLiteral, isWrapper, literalKey, skipOuter } from '../syntax-helpers.ts';
 import { valuesPut } from '../written-places.ts';
 import { argumentsAt } from './bound-callbacks.ts';
 import { withoutNullish } from './expected-types.ts';
@@ -102,8 +102,13 @@ class Walk {
       case k.AwaitExpression:
       case k.SpreadElement:
         return next((node as Ast.AwaitExpression).expression);
-      case k.ArrayLiteralExpression:
-        return (node as Ast.ArrayLiteralExpression).elements.forEach((item) => next(item));
+      case k.ArrayLiteralExpression: {
+        const { elements } = node as Ast.ArrayLiteralExpression;
+        // `new Map([['done', showDone]])`: under its key. (Of two entries the first is a list, no key.)
+        const key = path.length && elements.length === 2 && elements[0]!.kind !== k.SpreadElement ? elements[0] : undefined;
+        if (key && !mod.facts.isList(typeAt(mod, key))) this.walkEntry(key, elements[1]!, path, weak, depth);
+        return elements.forEach((item) => next(item));
+      }
       case k.ObjectLiteralExpression:
         return this.walkObject(node as Ast.ObjectLiteralExpression, path, weak, depth);
       case k.CallExpression:
@@ -134,6 +139,13 @@ class Walk {
       default:
         this.open = true;
     }
+  }
+
+  /** A value put somewhere under a key: any of what is looked for, where the compiler cannot tell the key. */
+  walkEntry(key: Ast.Node, value: Ast.Node, path: readonly string[], weak: boolean, depth: number): void {
+    const name = literalKey(this.mod, key);
+    const at = name === undefined ? 1 : path.indexOf(name) + 1;
+    if (!path.length || at) this.walkValue(value, path.slice(at), weak, depth + 1);
   }
 
   private foundFunction(fn: FnNode, path: readonly string[], weak: boolean): void {
@@ -217,7 +229,9 @@ class Walk {
     const run = ranBy(mod, callee);
     if (run.length) return run.forEach((fn) => this.hold(fn, path, weak, 'returned'));
     // Out of the project: what it is given, what is made by a function it is given, what it is a method of.
-    if (member) next(member.receiver);
+    // `shows.get('done')`
+    const key = member?.name === 'get' && given.length === 1 ? literalKey(mod, given[0]!) : undefined;
+    if (member) this.walkValue(member.receiver, key === undefined ? path : under(key, path), weak, depth + 1);
     for (const each of given) this.handedOut(each, path, depth);
     // `const useStore = create((set) => ({ show: ... })); useStore()`
     if (!member && !given.some((each) => isFunctionLiteral(mod, skipOuter(mod, each)))) next(callee, true);
@@ -373,9 +387,14 @@ export function originsGiven(mod: ModuleAnalysis, name: Ast.Node, { declaration,
     else if (method !== undefined && !RUNS.has(method)) {
       const into = inside(at.slice(0, -1));
       if (!into) return walk.origins;
-      if (PUTS.has(method)) for (const each of given) walk.walkValue(each, into, false);
+      if (method === 'set' && given.length === 2) walk.walkEntry(given[0]!, given[1]!, into, false, 0);
+      else if (PUTS.has(method)) for (const each of given) walk.walkValue(each, into, false);
       // (A method of the project's own puts what it is given somewhere itself.)
-      else if (!ranBy(mod, place).length) for (const each of given) walk.handedOut(each, into, 0);
+      else if (!ranBy(mod, place).length) {
+        for (const each of given) walk.handedOut(each, into, 0);
+        // `formats.register('done', showDone)`
+        if (into.length && given.length === 2) walk.walkEntry(given[0]!, given[1]!, into, true, 0);
+      }
     }
     return walk.origins;
   }

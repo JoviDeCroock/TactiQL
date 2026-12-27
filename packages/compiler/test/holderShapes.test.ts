@@ -147,7 +147,7 @@ const EXPECTED: Record<string, string> = {
   'iface-any': 'TACTIQL1352',
   'global-any': 'TACTIQL1160',
   'member-any': 'TACTIQL1160',
-  // unknown and object say as little as any; a method or member another module may replace is no body the compiler knows.
+  // unknown and object say as little as any; a method another module may replace is no body the compiler knows, a member it replaces is.
   'registry-unknown': 'TACTIQL1352',
   'on-unknown': 'TACTIQL1352',
   'context-unknown': 'TACTIQL1160',
@@ -158,7 +158,7 @@ const EXPECTED: Record<string, string> = {
   'proto-unknown': 'secret',
   'iface-unknown': 'TACTIQL1352',
   'global-unknown': 'TACTIQL1096',
-  'member-unknown': 'TACTIQL1096',
+  'member-unknown': 'secret',
   'registry-obj': 'TACTIQL1352',
   'on-obj': 'TACTIQL1007',
   'context-obj': 'TACTIQL1160',
@@ -169,7 +169,7 @@ const EXPECTED: Record<string, string> = {
   'proto-obj': 'secret',
   'iface-obj': 'TACTIQL1352',
   'global-obj': 'TACTIQL1096',
-  'member-obj': 'TACTIQL1096',
+  'member-obj': 'secret',
   // A type that names the field: selected; cast to never on the way, said.
   'registry-row': 'secret',
   'on-row': 'secret',

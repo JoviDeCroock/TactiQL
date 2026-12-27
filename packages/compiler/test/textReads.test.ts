@@ -132,6 +132,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
       'assignables',
       'propertySymbols',
       'callSignatures',
+      'signaturesIn',
       'constraints',
       'argumentsByType',
       'childrenByType',

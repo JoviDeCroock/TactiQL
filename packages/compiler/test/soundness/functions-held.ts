@@ -558,4 +558,11 @@ export function functionsHeld(suite: Suite): void {
       "mockClient({ query: { todos: [{ author: { name: 'name' } }] } })",
     );
   });
+
+  it('follows a function kept by a generic class, or handed beside the data, with what is handed where the type says T', async () => {
+    expect(errors('keptGenericBus.ts')).toEqual([]);
+    expect((await run('keptGenericBus.ts', 'KgbEmitted')).value).toBe('todo 1');
+    expect((await run('keptGenericBus.ts', 'KgbShown')).value).toEqual(['todo 1']);
+    expect(flat(documents('keptGenericBus.ts').keptGenericBus_KgbApartQuery!)).not.toMatch(/\bdone\b|\btext\b/);
+  });
 }

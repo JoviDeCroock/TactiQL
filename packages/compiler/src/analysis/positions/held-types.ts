@@ -2,12 +2,14 @@
  * The types whose values may be the data `widenedTypes` follows, and what it asks of a type: whether a value of it is the
  * data or holds it, whether anything in it is typed any or is a function.
  */
+import type { FnNode } from '../analysis-types.ts';
 import type { Sync } from '../../checker/backend.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { constraintOf, withoutNullish } from '../callbacks/expected-types.ts';
 import { signaturesIn } from '../callbacks/functions-in-types.ts';
+import { ELEMENT } from '../analyze-tables.ts';
 import { listItemTypes } from '../packages/row-types.ts';
-import { NONE_OVER } from './handed-on.ts';
+import { handedOn, NONE_OVER, type HandedOn } from './handed-on.ts';
 
 /** How far below a value its members are compared with those of the place (`{ page: { account } }`). */
 export const DEPTH = 4;
@@ -60,6 +62,29 @@ export function heldTypes(mod: ModuleAnalysis) {
 
   // The types of data at a place that says nothing of it (`account: unknown`, `object`): a value typed so may be any of them.
   const loose = new Map<number, Sync.Type>();
+  // The same for a type parameter that says nothing (`T` of `run<T>(shows: ((item: T) => string)[], item: T)`): by its id, the
+  // types of the data handed to a place typed so.
+  const filled = new Map<number, Map<number, Sync.Type>>();
+  let fillings = 0;
+  const parameterOf = (given: Sync.Type): Sync.Type | undefined => {
+    const bare = withoutNullish(mod, given);
+    return bare.flags & TypeFlags.TypeParameter && !membersOf(bare).length ? bare : undefined;
+  };
+  /** Adds data of a type to a type parameter: whether it was not there. */
+  const fill = (parameter: Sync.Type, given: Sync.Type): boolean => {
+    let into = filled.get(parameter.id);
+    if (!into) filled.set(parameter.id, (into = new Map()));
+    if (into.has(given.id)) return false;
+    into.set(given.id, given);
+    fillings++;
+    return true;
+  };
+  /** The types a value may be of: of one typed loosely, or by a type parameter, those of the data handed there. */
+  const valuesOf = (given: Sync.Type): readonly Sync.Type[] => {
+    if (loose.size && isLoose(given)) return [...loose.values()];
+    const parameter = fillings ? parameterOf(given) : undefined;
+    return parameter ? [...(filled.get(parameter.id)?.values() ?? [])] : membersOf(given);
+  };
   const isLoose = (given: Sync.Type): boolean => {
     if (given.flags & TypeFlags.Unknown) return true;
     const bare = withoutNullish(mod, constraintOf(mod, given));
@@ -85,9 +110,10 @@ export function heldTypes(mod: ModuleAnalysis) {
   /** Whether a value of the type is the data, or holds it: itself, an item of it, a member of an object made of it, what a function takes. */
   const holds = (given: Sync.Type, depth: number, lists = 0): boolean => {
     if (loose.size > 0 && isLoose(given)) return true;
-    if (foundOf !== held.size + loose.size) {
+    if (fillings && filled.has(parameterOf(given)?.id ?? -1)) return true;
+    if (foundOf !== held.size + loose.size + fillings) {
       found.clear();
-      foundOf = held.size + loose.size;
+      foundOf = held.size + loose.size + fillings;
     }
     return membersOf(given).some((member) => {
       if (held.has(member.id)) return true;
@@ -147,5 +173,33 @@ export function heldTypes(mod: ModuleAnalysis) {
     const [one, other] = [typenamesOf(given), typenamesOf(place)];
     return !!one && !!other && ![...one].some((name) => other.has(name));
   };
-  return { propertiesOf, held, types, names, loose, hold, holds, isLoose, membersOf, plain, namesOf, hasAny, hasFunction, runsWithHeld, otherType };
+  /** What a function hands on, in whichever file it is. */
+  const handedOnOf = (fn: FnNode) => (fn.getSourceFile().fileName === mod.file ? handedOn(mod, fn) : mod.host.handedOnFor(fn));
+  /** The part of a value that is handed on: all of it, its items, a member. */
+  const partOf = ({ from, part }: HandedOn): readonly Sync.Type[] => {
+    if (!part) return [from];
+    if (part === 'items') return listItemTypes(mod, from);
+    return membersOf(from).flatMap((member) => mod.facts.propertyType(member, part.member) ?? []);
+  };
+  /** Where in a value of a type the data may be: itself, an item of a list, or a member down to `DEPTH`. */
+  const placesIn = (given: Sync.Type, path: readonly string[], items: boolean): { path: readonly string[]; items: boolean; id: number }[] => {
+    if (loose.size && isLoose(given)) return [...loose.keys()].map((id) => ({ path, items, id }));
+    return valuesOf(given).flatMap((member) => {
+      if (held.has(member.id)) return [{ path, items, id: member.id }];
+      if (mod.facts.direct(member).length || mod.facts.callSignaturesOf(member).length) return [];
+      if (path.length >= 2 * DEPTH) return [];
+      if (mod.facts.isList(member)) return listItemTypes(mod, member).flatMap((item) => placesIn(item, items ? [...path, ELEMENT] : path, true));
+      if (items) return placesIn(member, [...path, ELEMENT], false);
+      const properties = propertiesOf(member);
+      const types = mod.facts.typesOfSymbols(properties);
+      return properties.flatMap((property, index) => (types[index] && holds(types[index], Math.min(path.length, DEPTH)) ? placesIn(types[index], [...path, property.name], false) : []));
+    });
+  };
+  /** Whether a function a value typed `T` may be handed to can take what `T` stands for: others of the kind are for other data. */
+  const takesOne = (fn: FnNode, { index, prop }: NonNullable<HandedOn['at']>, values: readonly Sync.Type[]): boolean => handedOnOf(fn).every((own) => {
+    if (own.parameter !== index) return true;
+    const takes = prop === undefined ? own.from : mod.facts.propertyType(withoutNullish(mod, own.from), prop);
+    return !takes || !membersOf(takes).length || !!parameterOf(takes) || values.some((each) => mod.checker.isTypeAssignableTo(each, takes) || mod.checker.isTypeAssignableTo(takes, each));
+  });
+  return { handedOnOf, partOf, placesIn, takesOne, propertiesOf, held, types, names, loose, hold, holds, isLoose, parameterOf, fill, valuesOf, membersOf, plain, namesOf, hasAny, hasFunction, runsWithHeld, otherType };
 }

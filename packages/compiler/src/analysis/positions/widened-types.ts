@@ -22,8 +22,9 @@ import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
 import { isExternalPath } from '../builtins.ts';
 import { listItemTypes } from '../packages/row-types.ts';
+import { isFnNode } from '../syntax-helpers.ts';
 import { ELEMENT } from '../analyze-tables.ts';
-import { handedOn, NONE_OVER, type HandedOn, type LetOut, type Walk } from './handed-on.ts';
+import { NONE_OVER, type HandedOn, type LetOut, type Walk } from './handed-on.ts';
 import { DEPTH, heldTypes } from './held-types.ts';
 
 /** A type values are handed on to, and the names of it that are written there over what they hold (see `HandedOn.over`). */
@@ -59,9 +60,11 @@ export interface Start {
  */
 export function widenedTypes(mod: ModuleAnalysis, type: Sync.Type, { fns, around, kept, at }: Start): Widened | undefined {
   const inside = !around || fns.some((fn) => same(fn, around));
-  const id = `${type.id}:${fns.map(keyOf).join(',')}:${inside && around ? keyOf(around) : ''}:${kept ? keyOf(kept) : ''}:${at ?? ''}`;
+  // (What a type parameter of the function stands for is in the call: `show<Known>(account)` of `show<T>(item: T)`.)
+  const queue = !inside && fns.some((fn) => isGeneric(mod, fn)) ? [...fns, around] : fns;
+  const id = `${type.id}:${queue.map(keyOf).join(',')}:${inside && around ? keyOf(around) : ''}:${kept ? keyOf(kept) : ''}:${at ?? ''}`;
   let known = mod.widened.get(id);
-  if (!known) mod.widened.set(id, (known = findWidened(mod, type, fns, inside ? around : undefined, kept, at)));
+  if (!known) mod.widened.set(id, (known = findWidened(mod, type, queue, inside ? around : undefined, kept, at)));
   if (inside || !known.returned) return known.widened;
   // What it is handed to gives it back (`image(known(account))`): the function that hands it there may hand that on.
   const back = `${id}:${keyOf(around)}`;
@@ -70,30 +73,25 @@ export function widenedTypes(mod: ModuleAnalysis, type: Sync.Type, { fns, around
   return given.widened;
 }
 
+/** Whether a function has type parameters, or is in a class or a function that has. */
+function isGeneric(mod: ModuleAnalysis, fn: FnNode): boolean {
+  const k = mod.kind;
+  for (let at: Ast.Node | undefined = fn; at; at = at.parent) {
+    if ((isFnNode(mod, at) || at.kind === k.ClassDeclaration || at.kind === k.ClassExpression) && (at as Ast.ClassDeclaration).typeParameters?.length) return true;
+  }
+  return false;
+}
+
 /** `origin` is the function of `fns` the data is made in: what it returns goes to its callers. */
 function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[], origin: FnNode | undefined, kept: Ast.Node | undefined, at: number | undefined): { widened: Widened | undefined; returned: boolean } {
   const { TypeFlags } = mod.host.backend.sync;
   const queue = fns.filter((fn) => !!fn.body && !isExternalPath(fn.getSourceFile().fileName));
   if (!queue.length && !kept) return { widened: undefined, returned: false };
-  const { propertiesOf, held, types, names, loose, hold, holds, isLoose, membersOf, plain, namesOf, hasAny, hasFunction, runsWithHeld, otherType } = heldTypes(mod);
+  const { propertiesOf, held, types, names, loose, hold, holds, isLoose, partOf, placesIn, takesOne, handedOnOf, parameterOf, fill, valuesOf, membersOf, plain, namesOf, hasAny, hasFunction, runsWithHeld, otherType } = heldTypes(mod);
   hold(type, 0);
   if (!held.size) return { widened: undefined, returned: false };
   const out = new Map<number, Set<LetOut>>();
   const handed = new Set<string>();
-  /** Where in a value of a type the data may be: itself, an item of a list, or a member down to `DEPTH`. */
-  const placesIn = (given: Sync.Type, path: readonly string[], items: boolean): { path: readonly string[]; items: boolean; id: number }[] => {
-    if (loose.size && isLoose(given)) return [...loose.keys()].map((id) => ({ path, items, id }));
-    return membersOf(given).flatMap((member) => {
-      if (held.has(member.id)) return [{ path, items, id: member.id }];
-      if (mod.facts.direct(member).length || mod.facts.callSignaturesOf(member).length) return [];
-      if (path.length >= 2 * DEPTH) return [];
-      if (mod.facts.isList(member)) return listItemTypes(mod, member).flatMap((item) => placesIn(item, items ? [...path, ELEMENT] : path, true));
-      if (items) return placesIn(member, [...path, ELEMENT], false);
-      const properties = propertiesOf(member);
-      const types = mod.facts.typesOfSymbols(properties);
-      return properties.flatMap((property, index) => (types[index] && holds(types[index], Math.min(path.length, DEPTH)) ? placesIn(types[index], [...path, property.name], false) : []));
-    });
-  };
   const letOutBy = (walk: Walk, from: Sync.Type, at: readonly string[]): void => {
     // (The members of a union have the data at the same places: each place once, with the types it is of.)
     const places = new Map<string, { path: readonly string[]; items: boolean; ids: Set<number> }>();
@@ -141,7 +139,7 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
   };
   /** Compares a value's type with its place's, member by member: the place holds what the value does, but for what is written over it. */
   const compare = (from: Sync.Type, to: Sync.Type, depth: number, over = NONE_OVER, each?: HandedOn, path: readonly string[] = []): void => {
-    const values = loose.size && isLoose(from) ? [...loose.values()] : membersOf(from);
+    const values = valuesOf(from);
     // (A member of the place typed any, of a value that is the data or holds it: let out there.)
     if (path.length && to.flags & TypeFlags.Any) {
       if (each && holds(from, 0) && each.inside) letOutBy(each.inside, from, path);
@@ -155,6 +153,11 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
         loose.set(given.id, given);
         grown = true;
       }
+      return;
+    }
+    const parameter = parameterOf(to);
+    if (parameter) {
+      for (const given of values) if (held.has(given.id) && fill(parameter, given)) grown = true;
       return;
     }
     for (const given of values) {
@@ -223,11 +226,6 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
     }
   };
 
-  const partOf = ({ from, part }: HandedOn): readonly Sync.Type[] => {
-    if (!part) return [from];
-    if (part === 'items') return listItemTypes(mod, from);
-    return membersOf(from).flatMap((member) => mod.facts.propertyType(member, part.member) ?? []);
-  };
   const reached: FnNode[] = [];
   const reach = (fn: FnNode): void => {
     if (!fn.body || isExternalPath(fn.getSourceFile().fileName) || reached.some((each) => same(each, fn))) return;
@@ -241,6 +239,20 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
     reach(fn);
     if (!origins.some((each) => same(each.fn, fn))) origins.push({ fn, asked: false });
   };
+  /** Whether the data is of its own type in a function, `Account`, until a place there names less of it. */
+  const starts = (fn: FnNode): boolean => queue.some((each) => same(each, fn)) || origins.some((each) => same(each.fn, fn));
+  /** `bus.emit(query.account)` of `emit(item: T)`: what the place there is typed, `Known`, is what `T` stands for in the function. */
+  const handGeneric = (each: HandedOn): void => {
+    if (!each.at || !membersOf(each.from).length) return;
+    const into = each.into().filter((fn) => isGeneric(mod, fn));
+    const to = into.length ? each.to() : undefined;
+    if (!to || !holds(to, 0)) return;
+    for (const fn of into) {
+      handed.add(keyOf(fn));
+      reach(fn);
+      handTo({ ...each, from: to }, fn, each.at);
+    }
+  };
   const keeping: Ast.Node[] = [];
   const keep = (declaration: Ast.Node | undefined): void => {
     if (!declaration || keeping.some((each) => same(each, declaration))) return;
@@ -248,7 +260,6 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
     grown = true;
     for (const fn of mod.host.functionsNaming(declaration)) originate(fn);
   };
-  const handedOnOf = (fn: FnNode) => (fn.getSourceFile().fileName === mod.file ? handedOn(mod, fn) : mod.host.handedOnFor(fn));
   /** Whether a type is one of the data's, or a function's that gives it (`return () => known`). */
   const gives = (given: Sync.Type | undefined): boolean => !!given && (holds(given, 0) ||
     mod.facts.callSignaturesOf(withoutNullish(mod, given)).some((signature) => holds(mod.checker.getReturnTypeOfSignature(signature), 0)));
@@ -278,12 +289,15 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
             reach(into);
           }
         }
-        if (!functions && !holds(each.from, 0)) continue;
+        if (!functions && !holds(each.from, 0)) {
+          if (starts(fn)) handGeneric(each);
+          continue;
+        }
+        const to = each.to();
         if (!functions) {
           keep(each.kept());
           letOut(each);
         }
-        const to = each.to();
         for (const more of each.also()) {
           // (`let w: any; for (w of accounts)`.)
           if (each.part === 'items' && each.inside && more.flags & TypeFlags.Any) letOutBy(each.inside, each.from, []);
@@ -294,7 +308,9 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
         else if (!each.also().length) continue;
         if (functions && !(to ? mod.facts.callSignaturesOf(withoutNullish(mod, to)) : []).some((signature) =>
           signature.parameters.some((_, index) => holds(mod.facts.parameterType(signature, index), 0)))) continue;
+        const filled = parameterOf(each.from) ? valuesOf(each.from) : [];
         for (const into of each.into()) {
+          if (filled.length && each.at && !takesOne(into, each.at, filled)) continue;
           handed.add(keyOf(into));
           reach(into);
           // (Called by a type written apart from it: what it takes itself may name more of the data, or let it out as any.)
