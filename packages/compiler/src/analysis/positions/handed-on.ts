@@ -8,7 +8,7 @@ import { keyOf, same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { callbacksIn } from '../callbacks/bound-callbacks.ts';
 import { constraintOf, withoutNullish } from '../callbacks/expected-types.ts';
-import { functionsCalled } from '../callbacks/function-values.ts';
+import { functionsCalled, functionsHeld } from '../callbacks/function-values.ts';
 import { isExternalPath } from '../builtins.ts';
 import { isFnNode, isFunctionBoundary, isFunctionLiteral, skipOuter, textOf } from '../syntax-helpers.ts';
 import { declarationOf, prefetchTypes, rootOf, signatureOf, typeAt } from '../checker-access.ts';
@@ -50,6 +50,8 @@ export interface HandedOn {
   given(): readonly FnNode[];
   /** Set for no value but a parameter of the function whose type is written: which one, for data a place hands it by its type alone (`accounts.map((a: any) => a.imageUrl)`). */
   readonly parameter: number | undefined;
+  /** Which argument of a call the value is, or which prop of a component: what a function reached by a type written apart from it (`const table: { run: (what: Known) => string } = { run: image }`) declares there counts too. */
+  readonly at: { readonly index: number; readonly prop?: string } | undefined;
 }
 
 /** What the function does with the data at `path` in a value of it, or in the items of the list there. */
@@ -87,6 +89,8 @@ interface Handing {
   readonly filled?: () => boolean;
   /** Whether it is let out as itself alone: an object that holds the data keeps its type (`throw new Missing(account)`, caught with `instanceof`). */
   readonly whole?: boolean;
+  /** See `HandedOn.at`. */
+  readonly at?: HandedOn['at'];
   /** The name of the variable the value is put in, where it is: see `typedByUse`. */
   readonly put?: Ast.Node | undefined;
 }
@@ -171,7 +175,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
       if (list) add(list, { into, also: () => declared(target), part: 'items' });
     } else if (node.kind === k.CallExpression || node.kind === k.NewExpression) {
       const call = node as Ast.CallExpression;
-      const into = () => functionsCalled(mod, call.expression).fns;
+      const into = once(() => functionsHeld(mod, call.expression));
       const callee = skipOuter(mod, call.expression);
       // `get(account, name as keyof Known)`: a function given a key the code says is one of the type's.
       if (call.arguments?.some((argument) => isKeyCast(mod, argument) || (argument.kind === k.Identifier && saidKey(argument)))) {
@@ -182,7 +186,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
         add(call.arguments?.[0], BY_KEY);
       } else (call.arguments ?? []).forEach((argument, index) => {
         if (argument.kind !== k.SpreadElement) {
-          add(argument, { into, also: generic(argument, () => declared(call.expression, index)), untyped: 'handed', filled: once(() => filledIn(mod, call, index)), put: rootNamed(callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).expression : undefined) });
+          add(argument, { into, also: generic(argument, () => declared(call.expression, index)), at: { index }, untyped: 'handed', filled: once(() => filledIn(mod, call, index)), put: rootNamed(callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).expression : undefined) });
           // `new Map<string, any>([['a', account]])`: each value of the lists it is made of.
           if (node.kind === k.NewExpression) for (const leaf of leavesOf(mod, argument)) add(leaf, { untyped: 'handed', filled: once(() => filledIn(mod, call, index, leaf)) });
         }
@@ -193,19 +197,19 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
       if (!(tag.kind === k.Identifier && /^[a-z]/.test((tag as Ast.Identifier).text))) {
         const into = () => {
           const component = tagComponent(mod, element);
-          return component.fn && !component.packaged ? [component.fn] : functionsCalled(mod, tag).fns;
+          return component.fn && !component.packaged ? [component.fn] : functionsHeld(mod, tag);
         };
         const { properties } = element.attributes;
         for (const [index, attribute] of properties.entries()) {
           if (attribute.kind === k.JsxSpreadAttribute) {
             const after = new Set(namesAfter(properties, index));
-            add((attribute as Ast.JsxSpreadAttribute).expression, { to: contextual(element.attributes), into, also: () => declared(tag, 0), over: after });
+            add((attribute as Ast.JsxSpreadAttribute).expression, { to: contextual(element.attributes), into, also: () => declared(tag, 0), at: { index: 0 }, over: after });
           } else {
             const { initializer, name } = attribute as Ast.JsxAttribute;
             const value = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : undefined;
             if (value) {
               const prop = (name as Ast.Identifier).text;
-              add(value, { to: () => propPlace(value, tag, prop), into, also: generic(value, () => propTypes(tag, prop)), untyped: 'handed' });
+              add(value, { to: () => propPlace(value, tag, prop), into, also: generic(value, () => propTypes(tag, prop)), at: { index: 0, prop }, untyped: 'handed' });
             }
           }
         }
@@ -213,7 +217,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
         const children = element.parent.kind === k.JsxElement ? (element.parent as Ast.JsxElement).children : [];
         for (const child of children) if (child.kind === k.JsxExpression) {
           const { expression } = child as Ast.JsxExpression;
-          add(expression, { to: () => propPlace(expression!, tag, 'children'), into, untyped: 'handed' });
+          add(expression, { to: () => propPlace(expression!, tag, 'children'), into, at: { index: 0, prop: 'children' }, untyped: 'handed' });
         }
       }
     } else if (node.kind === k.TaggedTemplateExpression) {
@@ -294,7 +298,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
   for (const [name, declaration] of names) if (receivers.has(name)) narrowed(declaration, receivers.get(name)!);
   for (const reads of members.values()) narrowed(reads[0]!.expression, reads, { member: reads[0]!.name.text });
   prefetchTypes(mod, found.map((each) => each.value));
-  const kept = found.map(({ value, to: asked, into: runs = none, kept: keeps, returned = false, also = () => [], part, untyped, over = NONE_OVER, filled = () => false, given, put, whole }): HandedOn => {
+  const kept = found.map(({ value, to: asked, into: runs = none, kept: keeps, returned = false, also = () => [], part, untyped, over = NONE_OVER, filled = () => false, given, put, whole, at }): HandedOn => {
     const [to, into] = [once(asked!), once(runs)];
     const typed = once(() => !!put && typedByUse(mod, put as Ast.Identifier));
     const letsOut = () => {
@@ -315,7 +319,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
       return effects;
     };
     return {
-      from: typeAt(mod, value), to, also: once(also), part, into, kept: once(keeps), returned, over, given, parameter: undefined,
+      from: typeAt(mod, value), to, also: once(also), part, into, kept: once(keeps), returned, over, given, parameter: undefined, at,
       get out() {
         return out?.() ? walk : undefined;
       },
@@ -328,7 +332,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
     if (!parameter.type) return;
     const walk: Walk = (path, items) => ({ fn, effects: looseEffects(mod, fn, index, path, items, 0) ?? NOTHING_DONE });
     kept.push({ from: typeAt(mod, parameter), to: () => undefined, also: () => [], part: undefined, into: none, kept: () => undefined, returned: false, over: NONE_OVER,
-      given: none, parameter: index, out: walk, inside: walk });
+      given: none, parameter: index, at: undefined, out: walk, inside: walk });
   });
   // What `widenedTypes` asks of each value's type first, in one round trip.
   mod.facts.prefetchInputs(kept.map((each) => each.from));

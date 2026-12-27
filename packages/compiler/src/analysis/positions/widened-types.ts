@@ -49,27 +49,29 @@ export interface Start {
   readonly around: FnNode | undefined;
   /** What keeps the data, where the place is in no function (see `keptIn`). */
   readonly kept: Ast.Node | undefined;
+  /** The parameter of `fns` that takes the data as any, where the type they are called by names its fields. */
+  readonly at?: number | undefined;
 }
 
 /**
  * For data handed to a place typed `type`: by the id of `type` and of each type below it, the types its values are handed
  * on to that name a field of the schema it does not. Undefined where there is none.
  */
-export function widenedTypes(mod: ModuleAnalysis, type: Sync.Type, { fns, around, kept }: Start): Widened | undefined {
+export function widenedTypes(mod: ModuleAnalysis, type: Sync.Type, { fns, around, kept, at }: Start): Widened | undefined {
   const inside = !around || fns.some((fn) => same(fn, around));
-  const id = `${type.id}:${fns.map(keyOf).join(',')}:${inside && around ? keyOf(around) : ''}:${kept ? keyOf(kept) : ''}`;
+  const id = `${type.id}:${fns.map(keyOf).join(',')}:${inside && around ? keyOf(around) : ''}:${kept ? keyOf(kept) : ''}:${at ?? ''}`;
   let known = mod.widened.get(id);
-  if (!known) mod.widened.set(id, (known = findWidened(mod, type, fns, inside ? around : undefined, kept)));
+  if (!known) mod.widened.set(id, (known = findWidened(mod, type, fns, inside ? around : undefined, kept, at)));
   if (inside || !known.returned) return known.widened;
   // What it is handed to gives it back (`image(known(account))`): the function that hands it there may hand that on.
   const back = `${id}:${keyOf(around)}`;
   let given = mod.widened.get(back);
-  if (!given) mod.widened.set(back, (given = findWidened(mod, type, [...fns, around], around, kept)));
+  if (!given) mod.widened.set(back, (given = findWidened(mod, type, [...fns, around], around, kept, at)));
   return given.widened;
 }
 
 /** `origin` is the function of `fns` the data is made in: what it returns goes to its callers. */
-function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[], origin: FnNode | undefined, kept: Ast.Node | undefined): { widened: Widened | undefined; returned: boolean } {
+function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[], origin: FnNode | undefined, kept: Ast.Node | undefined, at: number | undefined): { widened: Widened | undefined; returned: boolean } {
   const { TypeFlags } = mod.host.backend.sync;
   const queue = fns.filter((fn) => !!fn.body && !isExternalPath(fn.getSourceFile().fileName));
   if (!queue.length && !kept) return { widened: undefined, returned: false };
@@ -121,7 +123,7 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
   const compared = new Map<string, number>();
   /** The parameters `handOver` compared in this round. */
   const handedOver = new Set<string>();
-  /** A function handed to a place that runs it: what the place declares for a parameter the function types any, or any below it. */
+  /** A function handed to a place that runs it: what the place declares for each parameter, and what the function types it as. */
   const handOver = (each: HandedOn, to: Sync.Type): void => {
     for (const signature of mod.facts.callSignaturesOf(withoutNullish(mod, to))) {
       for (const fn of each.given()) {
@@ -132,7 +134,7 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
           if (handedOver.has(id) || !holds(handed, 0)) continue;
           handedOver.add(id);
           if (own.from.flags & TypeFlags.Any) letOut({ ...own, from: handed });
-          else if (hasAny(own.from, 0)) compare(handed, own.from, 0, NONE_OVER, own);
+          else compare(handed, own.from, 0, NONE_OVER, hasAny(own.from, 0) ? own : undefined);
         }
       }
     }
@@ -210,6 +212,17 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
     }
   };
 
+  /** A value handed to a function the callee may be, at what that function's own parameter declares there. */
+  const handTo = (each: HandedOn, fn: FnNode, { index, prop }: NonNullable<HandedOn['at']>): void => {
+    for (const own of handedOnOf(fn)) {
+      if (own.parameter !== index) continue;
+      const takes = prop === undefined ? own.from : mod.facts.propertyType(withoutNullish(mod, own.from), prop);
+      if (!takes) continue;
+      if (prop === undefined && takes.flags & TypeFlags.Any) letOut({ ...own, from: each.from });
+      else compare(each.from, takes, 0, each.over, takes.flags & TypeFlags.Any || hasAny(takes, 0) ? own : undefined, prop === undefined ? [] : [prop]);
+    }
+  };
+
   const partOf = ({ from, part }: HandedOn): readonly Sync.Type[] => {
     if (!part) return [from];
     if (part === 'items') return listItemTypes(mod, from);
@@ -242,6 +255,7 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
   const returnsHeld = (fn: FnNode): boolean => !isExternalPath(fn.getSourceFile().fileName) &&
     handedOnOf(fn).some((each) => each.returned && membersOf(each.from).length > 0 && (gives(each.from) || gives(each.to())));
   for (const fn of queue) reach(fn);
+  if (at !== undefined) for (const fn of queue) for (const own of handedOnOf(fn)) if (own.parameter === at) letOut({ ...own, from: type });
   if (origin) originate(origin);
   keep(kept);
   while (grown) {
@@ -276,6 +290,8 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
         for (const into of each.into()) {
           handed.add(keyOf(into));
           reach(into);
+          // (Called by a type written apart from it: what it takes itself may name more of the data, or let it out as any.)
+          if (each.at && !functions && to && !(to.flags & TypeFlags.Any)) handTo(each, into, each.at);
         }
       }
     }

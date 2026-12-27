@@ -1,12 +1,12 @@
 /**
  * The fragments a call spreads on what it is given (`spreadsFor`): the inputs of each call and the slots they fill.
  */
-import type { CallLike, Input, ParamPath, SinkContext } from '../analysis-types.ts';
+import type { CallLike, FnNode, Input, ParamPath, SinkContext } from '../analysis-types.ts';
 import { REPORTED } from '../analyze-tables.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import type { Ast } from '../../checker/backend.ts';
 import { ERRORS_OF, IS_REFRESHING, IS_STALE, REFETCH, START_PAGES, START_QUERY } from '../../schema/codegen.ts';
-import { keyOf } from '../../shared/node-keys.ts';
+import { keyOf, same } from '../../shared/node-keys.ts';
 import { calleeMember, isCallLike, isFunctionLiteral, isWrapper, literalKey, skipOuter } from '../syntax-helpers.ts';
 import { jsxChildren } from './held-values.ts';
 import { addSpread, madeHolds, packageCode, spreadItems, unreadArguments, unreadSpreads } from './returned-items.ts';
@@ -19,16 +19,17 @@ import { checkRefetch } from './refetch-calls.ts';
 import { contextReadAt, dataContext, providerNamed } from '../contexts/context-shapes.ts';
 import { isConsumerElement, spreadConsumerChild } from '../contexts/context-readers.ts';
 import { bindsData, checkErasedArguments } from './tag-spreads.ts';
-import { spreadInvoked } from '../callbacks/function-values.ts';
+import { functionsHeld, mayBeProjectFunction, spreadInvoked } from '../callbacks/function-values.ts';
 import { registryCall, spreadRegistry } from '../callbacks/parameter-paths.ts';
 import { madeAround } from '../resolution/lost-reads.ts';
-import { dataCopyFor, withoutNullish } from '../callbacks/expected-types.ts';
+import { dataCopyFor, expectedAt, withoutNullish } from '../callbacks/expected-types.ts';
 import { listItemTypes } from '../packages/row-types.ts';
 import { typeHolds } from '../returns/summaries.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
 import { mayHoldSchema, spreadOn, spreadPassThrough } from '../callbacks/passed-through.ts';
 import { looseData } from '../packages/loose-places.ts';
-import { untracedProjectionIn } from '../packages/sinks.ts';
+import { sink, untracedProjectionIn } from '../packages/sinks.ts';
+import { isLoose } from '../packages/selected-types.ts';
 import { followCalledGeneric, memberHandOut } from '../packages/generic-calls.ts';
 import { dispatchesByType } from '../callbacks/member-writes.ts';
 import { spreadCallees } from '../callbacks/called-values.ts';
@@ -253,6 +254,7 @@ export function spreadsFor(mod: ModuleAnalysis, node: CallLike): void {
         // Properties written after a spread override what it passes.
         const later = new Set(inputs.slice(inputs.indexOf(input) + 1).filter((other) => other.index === input.index).map((other) => other.name));
         spreadPassThrough(mod, input, later, context);
+        spreadInto(mod, input, later, context);
         continue;
       }
       const slot = slotAt(input.index, input.name === undefined ? [] : [input.name]);
@@ -290,6 +292,7 @@ export function spreadsFor(mod: ModuleAnalysis, node: CallLike): void {
       sinkInput(mod, input, reaches ? context : { node, fn: undefined, entry: undefined });
       mod.handingTo = handingTo;
     }
+    if (node.kind === mod.kind.CallExpression && !invoked) handPastType(mod, node as Ast.CallExpression, fn, inputs, relevant);
   }
   if (fn?.body) checkErasedArguments(mod, node, fn, inputs);
   else if (node.kind === mod.kind.NewExpression) {
@@ -299,3 +302,51 @@ export function spreadsFor(mod: ModuleAnalysis, node: CallLike): void {
   }
 }
 
+/** Data spread into an argument of a function (`credit({ ...todo })` of `(what: { id: string })`): a copy of it, read past the type as the data itself is (see `widenedTypes`). */
+function spreadInto(mod: ModuleAnalysis, input: Input, later: ReadonlySet<string | undefined>, context: SinkContext): void {
+  const { fn } = context;
+  if (!fn?.body || input.name !== undefined || !mod.facts.direct(withoutNullish(mod, typeAt(mod, input.expression))).length) return;
+  const expected = expectedAt(mod, context, input.index, undefined, input.expression);
+  if (!expected || isLoose(mod, expected) || mod.facts.carried(expected).length) return;
+  const { handingTo } = mod;
+  mod.handingTo = [fn];
+  sink(mod, input.expression, expected, undefined, new Set([...later].filter((name) => name !== undefined)));
+  mod.handingTo = handingTo;
+}
+
+/**
+ * A call through a function type written apart from its functions (`table.run(todo)` of `{ run: (what: { id: string }) =>
+ * string }`): the type says what the call may hand over, not all that a function there reads. TypeScript takes one that
+ * names more of it as optional members, or any, and one may cast what it is given. So the data is handed to each function
+ * the callee may be as when it is called by name, besides what the type names. (One the compiler cannot find is held to
+ * the type. A parameter of a schema type is followed by `spreadCallees`, which says where it cannot.)
+ */
+function handPastType(mod: ModuleAnalysis, call: Ast.CallExpression, declared: FnNode | undefined, inputs: readonly Input[], relevant: readonly Input[]): void {
+  if (!mayBeProjectFunction(mod, call.expression)) return;
+  const others = functionsHeld(mod, call.expression).filter((fn) => fn.body && !(declared && same(declared, fn)));
+  if (!others.length) return;
+  const { handingTo } = mod;
+  for (const fn of others) {
+    const context: SinkContext = { node: call, fn, entry: mod.host.entryFor(fn) };
+    mod.handingTo = [fn];
+    for (const input of relevant) {
+      if (input.index >= fn.parameters.length && !fn.parameters.some((parameter) => !!parameter.dotDotDotToken)) continue;
+      if (input.spread) {
+        const later = new Set(inputs.slice(inputs.indexOf(input) + 1).filter((other) => other.index === input.index).map((other) => other.name));
+        spreadPassThrough(mod, input, later, context);
+        spreadInto(mod, input, later, context);
+        continue;
+      }
+      // (One that types it any: followed by the names its body reads, as data let out of its type is. The type of the call says what the data is.)
+      const parameter = fn.parameters[input.index];
+      const given = input.name === undefined && parameter && typeAt(mod, parameter).flags & mod.host.backend.sync.TypeFlags.Any ? expectedAt(mod, { node: call, fn: undefined, entry: undefined }, input.index, undefined, input.expression) : undefined;
+      if (given && !isLoose(mod, given)) {
+        mod.handingAt = input.index;
+        sink(mod, input.expression, given, undefined);
+        mod.handingAt = undefined;
+      } else sinkInput(mod, input, context);
+    }
+    checkErasedArguments(mod, call, fn, inputs);
+  }
+  mod.handingTo = handingTo;
+}

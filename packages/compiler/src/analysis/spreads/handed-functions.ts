@@ -636,13 +636,21 @@ export function followHanded(mod: ModuleAnalysis, node: CallLike, input: Input, 
     }
     if (isLoose(mod, own)) {
       const casts = castTypesOfParameter(mod, fn, index);
-      for (const cast of casts) selectExpected(mod, rows, cast, expression, undefined, 0);
+      for (const cast of casts) selectHandedTo(mod, fn, rows, cast, expression);
       if (casts.length) continue;
       if (own.flags & TypeFlags.Unknown) mod.serialized.push({ expression, targets: rows });
       continue;
     }
-    selectExpected(mod, rows, own, expression, undefined, 0);
+    selectHandedTo(mod, fn, rows, own, expression);
   }
+}
+
+/** What the type of a function's parameter names, and what the function does with it past that type (see `widenedTypes`). */
+function selectHandedTo(mod: ModuleAnalysis, fn: FnNode, rows: readonly Target[], type: Sync.Type, expression: Ast.Node): void {
+  const { handingTo } = mod;
+  mod.handingTo = [fn];
+  selectExpected(mod, rows, type, expression, undefined, 0);
+  mod.handingTo = handingTo;
 }
 
 /**
@@ -733,7 +741,7 @@ export function selectHanded(mod: ModuleAnalysis, node: CallLike, rows: readonly
   }
   if (isLoose(mod, mine)) {
     const casts = castTypesOfParameter(mod, fn, index, path);
-    for (const cast of casts) selectExpected(mod, here, cast, expression, undefined, 0);
+    for (const cast of casts) selectHandedTo(mod, fn, here, cast, expression);
     // (Followed into this function; where it hands on what holds the data, see `keptLoosely`.)
     if (casts.length) {
       mod.followedLoosely.add(expression);
@@ -744,7 +752,7 @@ export function selectHanded(mod: ModuleAnalysis, node: CallLike, rows: readonly
     if (!casts.length && mine.flags & TypeFlags.Unknown) mod.serialized.push({ expression, targets: here });
     return;
   }
-  selectExpected(mod, here, own, expression, undefined, 0);
+  selectHandedTo(mod, fn, here, own, expression);
 }
 
 /** ` (import type { Issue } from '../graphql')`: how the module of `file` names the generated types of `type`; empty when it names none. */

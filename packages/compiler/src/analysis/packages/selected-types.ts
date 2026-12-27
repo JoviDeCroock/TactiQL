@@ -67,7 +67,7 @@ export function selectExpected(mod: ModuleAnalysis, targets: readonly Target[], 
   // The place's own type is not all that is read of the data there: see `widenedTypes`.
   const around = functionAround(mod, site);
   const handed = mod.handingTo.length > 0;
-  mod.widening = widenedTypes(mod, expected, { fns: handed ? mod.handingTo : around ? [around] : [], around, kept: handed ? undefined : keptIn(mod, site) });
+  mod.widening = widenedTypes(mod, expected, { fns: handed ? mod.handingTo : around ? [around] : [], around, kept: handed ? undefined : keptIn(mod, site), at: handed ? mod.handingAt : undefined });
   mod.nesting = new Set();
   try {
     selectInto(mod, targets, expected, site, unseen, depth, 0, [], given);

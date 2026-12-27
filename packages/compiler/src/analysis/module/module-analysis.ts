@@ -365,6 +365,8 @@ export class ModuleAnalysis {
   castNames: ReadonlySet<string> | undefined;
   /** The functions of the project the data being handed over goes to (see `selectExpected`). */
   handingTo: readonly FnNode[] = [];
+  /** The parameter of `handingTo` it is handed at, where that one types it any and the type the call is made by does not (see `handPastType`). */
+  handingAt: number | undefined;
   /** `widenedTypes` by type and functions, and those of the type being selected now. */
   widened = new Map<string, { widened: Widened | undefined; returned: boolean }>();
   widening: Widened | undefined;

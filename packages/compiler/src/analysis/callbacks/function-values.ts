@@ -31,6 +31,7 @@ import { mayHoldSchema } from './passed-through.ts';
 import { spreadEach } from './called-values.ts';
 import { assignedWrite } from '../spreads/list-writes.ts';
 import { importedRegistry } from '../spreads/picked-values.ts';
+import { functionsPutIn } from './filled-tables.ts';
 import { implementationOf } from '../fragment-arguments.ts';
 import { comparatorMessage, isDeclarationName, isMemoSignature, memoComparator, outermost, projectedSlots } from '../owners/comparators.ts';
 import { unionMembers } from '../packages/row-types.ts';
@@ -59,6 +60,17 @@ export function functionsCalled(mod: ModuleAnalysis, callee: Ast.Node, writes?: 
     if (source) return functionsAlong(mod, source.expression, source.path);
   }
   return callbacksIn(mod, node, writes ? { fns: [], params: [], writes } : undefined);
+}
+
+/**
+ * `functionsCalled`, with what the callers of the function around pass where the callee is a parameter of it, and where
+ * the callee is taken out of a table, the functions put there after it is made (and, where following it stops, those
+ * written in it: see `functionsPutIn`).
+ */
+export function functionsHeld(mod: ModuleAnalysis, callee: Ast.Node): readonly FnNode[] {
+  const { fns, params, unknown } = functionsCalled(mod, callee);
+  const all = [...fns, ...params.flatMap((param) => mod.host.bindersOf(param.fn, param.index, param.path).fns)];
+  return [...all, ...functionsPutIn(mod, callee, !!unknown || !all.length)].filter((fn, index, every) => every.findIndex((other) => same(other, fn)) === index);
 }
 
 /**

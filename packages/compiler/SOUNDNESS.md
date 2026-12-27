@@ -1225,6 +1225,7 @@ analysis.
 | `registryCall` | 2 | nodes | the kind of a held variable's declaration |
 | `spreadRegistry` | 1 | nodes | the kind of a held variable's declaration |
 | `functionsCalled` | 2 | nodes | a binding's source (an initializer or a parameter) |
+| `tableOf` | 1 | nodes | what the `const` a callee is taken out of is made with, a table, list or Map (`shows` of `shows[kind](todo)`), or the list a loop's name is an item of |
 | `providedFunctions` | 3 | nodes | a const's initializer |
 | `mayBeProjectFunction` | 1 | path |  |
 | `valueCallees` | 3 | nodes | the kind of a callee's declaration, and the function a call runs |
