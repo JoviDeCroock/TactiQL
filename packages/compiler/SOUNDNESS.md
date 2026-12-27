@@ -1371,6 +1371,7 @@ the checker hands out. `update` drops every analysis.
 | Member | Records |
 | --- | --- |
 | `frame` | not a question: the frame its reads of other files' text are recorded in (text-reads.ts) |
+| `frameOfQuestion` | not a question: the frame the reads of one question to the module are recorded in (`QUESTIONS`, analysis-frames.ts) |
 | `backend` | nothing: every module depends on the program and the config |
 | `checker` | nothing: answers are of types (see **type** above) |
 | `schema` | nothing: every module depends on the schema |
