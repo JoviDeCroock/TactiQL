@@ -37,6 +37,8 @@ export const viaMember = (options: { account: Known }) => String((options.accoun
 export const viaHolder = (options: { account: Known }) => String((options as any).account.isPrivate);
 export const viaList = (accounts: readonly Known[]) => accounts.map(cast).join();
 export const viaItems = (accounts: readonly Known[]) => accounts.map((each) => String((each as any).isPrivate)).join();
+export const untyped = (value: any) => String(value.isPrivate);
+export const viaUntyped = (account: Known) => untyped(account);
 export function Loose({ account }: { account: Known }) { return <i>{String((account as any).isPrivate)}</i>; }
 export function ViaElement({ account }: { account: Known }) { return <Loose account={account} />; }
 /** Handed on by its type beside the cast: the cast is what lets it out, not the call. */
@@ -59,6 +61,7 @@ const READS: Record<string, string> = {
   Record: 'viaRecord(account)',
   AsObject: 'viaObject(account)',
   Const: 'viaConst(account)',
+  Untyped: 'viaUntyped(account)',
   Member: 'viaMember({ account })',
   Holder: 'viaHolder({ account })',
   List: 'viaList([account])',
@@ -70,7 +73,6 @@ const READS: Record<string, string> = {
 /** What lets the data go where no field is named: an error, wherever it is. */
 const LOST: Record<string, string> = {
   Written: 'JSON.stringify(known as any)',
-  Untyped: 'untyped(known)',
   Again: "again(known, 'slug')",
 };
 
@@ -86,7 +88,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('data let out of its type fur
       {
         'helpers.tsx': HELPERS,
         'App.tsx': `import { startQuery } from './graphql';
-import { anyObject, Both, cast, index, other, viaCall, viaConst, ViaElement, viaHeld, viaHolder, viaIndex, viaItems, viaKey, viaList, viaMember, viaObject, viaRecord, viaReflect, viaTest } from './helpers';
+import { anyObject, Both, cast, index, other, viaCall, viaConst, ViaElement, viaHeld, viaHolder, viaIndex, viaItems, viaKey, viaList, viaMember, viaObject, viaRecord, viaReflect, viaTest, viaUntyped } from './helpers';
 ${reads.join('\n')}
 export function Direct_() { return <i>{cast(startQuery().account)}</i>; }
 export function DirectCall_() { return <i>{cast(startQuery().one({ id: '1' })!)}</i>; }
@@ -113,7 +115,6 @@ export function ${name}() { return <i>{via${name}(startQuery().account)}</i>; }`
       {
         'App.tsx': `import { startQuery } from './graphql';
 type Known = { slug?: string | null; name?: string | null };
-const untyped = (value: any) => String(value.isPrivate);
 /** Runs itself with another key than the one its caller gives. */
 const again = (known: Known, key: string): string => (key === 'isPrivate' ? '' : again(known, 'isPrivate')) + String((known as Record<string, unknown>)[key]);
 export function Twice() { return <i>{again(startQuery().account, 'slug')}</i>; }
@@ -141,13 +142,7 @@ ${loses.join('\n')}`,
   });
 
   it('is an error where the field cannot be told, naming the function that loses it', () => {
-    expect(lost!.diagnostics.map((each) => each.code)).toEqual([
-      'TACTIQL1013',
-      'TACTIQL1351',
-      'TACTIQL1007',
-      'TACTIQL1013',
-    ]);
+    expect(lost!.diagnostics.map((each) => each.code)).toEqual(['TACTIQL1013', 'TACTIQL1351', 'TACTIQL1013']);
     expect(lost!.diagnostics[1]!.message).toContain('"loseWritten" hands it whole to JSON.stringify()');
-    expect(lost!.diagnostics[2]!.message).toContain('in "loseUntyped" it is handed to a function');
   });
 });
