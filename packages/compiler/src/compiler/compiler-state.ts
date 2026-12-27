@@ -142,7 +142,14 @@ export abstract class CompilerState {
   /** `functionsNaming` by declaration. */
   protected namingFunctions = new ReadingCache<string, readonly FnNode[]>();
   /** `functionsKept`, by where the search starts. */
-  protected keptFunctions = new ReadingCache<string, KeptFunctionsFound>();
+  protected readonly keptFunctions = new CyclicCache<string, KeptFunctionsFound>(() => ({
+    fns: [],
+    cast: false,
+    names: [],
+    open: true,
+    searched: new Set(),
+    asked: new Set(),
+  }));
   protected callSites = new ReadingCache<string, readonly (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[]>();
   /** The references to a function, by its declaration (see `usagesOf`). */
   protected usages = new ReadingCache<string, readonly Sync.SignatureUsage[]>();

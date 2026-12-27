@@ -17,6 +17,7 @@ import { isConstName } from '../bindings/assignments.ts';
 import { writesName } from '../written-places.ts';
 import { lineOf } from './lost-reads.ts';
 import { constraintOf } from '../callbacks/expected-types.ts';
+import { namesForced } from '../positions/cast-keys.ts';
 
 /**
  * The field names a computed key can stand for: a literal, or an expression typed as
@@ -32,6 +33,12 @@ export function keysOf(mod: ModuleAnalysis, expression: Ast.Node, at: Ast.Node, 
   // A key whose type names many fields, or one that brings a selection or a list: see `reportWideKey`.
   if (report && keys && !mod.typeDispatchedBy.has(expression)) reportWideKey(mod, expression, at, keys);
   return keys;
+}
+
+/** `keysOf` where schema data is read by the key: with the names the project casts to its type (`'imageUrl' as keyof Known`). */
+export function keysRead(mod: ModuleAnalysis, expression: Ast.Node, at: Ast.Node): string[] | undefined {
+  const keys = keysOf(mod, expression, at);
+  return keys && literalKey(mod, expression) === undefined ? [...new Set([...keys, ...namesForced(mod, expression)])] : keys;
 }
 
 /**

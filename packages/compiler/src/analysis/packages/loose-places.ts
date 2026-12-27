@@ -92,15 +92,16 @@ export function loosePlaces(mod: ModuleAnalysis, given: Sync.Type, own: Sync.Typ
   return found;
 }
 
-/** For `bodyRelations`' callee: whether `fn` takes data handed at parameter `index` (a list of it: `list`) typed loosely. */
+/** For `bodyRelations`' callee: whether `fn` takes data handed at parameter `index` (a list of it: `list`) typed loosely or any. */
 export function loosePlace(mod: ModuleAnalysis, fn: FnNode, index: number, list: boolean): boolean {
   if (narrows(mod, fn)) return false;
   const parameter = fn.parameters[index];
   if (!parameter || parameter.dotDotDotToken || parameter.name.kind !== mod.kind.Identifier) return false;
   const own = withoutNullish(mod, typeAt(mod, parameter));
-  if (looselyTyped(mod, own)) return true;
+  const says = (type: Sync.Type) => !(type.flags & mod.host.backend.sync.TypeFlags.Any) && !looselyTyped(mod, type);
+  if (!says(own)) return true;
   const item = list ? listItem(mod, own) : undefined;
-  return !!item && looselyTyped(mod, item);
+  return !!item && !says(item);
 }
 
 /**

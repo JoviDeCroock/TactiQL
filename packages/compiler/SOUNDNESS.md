@@ -1097,7 +1097,6 @@ analysis.
 | `namedClass` | 1 | own |  |
 | `resolveUncached` | 3 | mixed | the declaration of a name (a live query's, in any file); whether a collection is a library's (path); this module's own copies |
 | `castFromData` | 1 | own |  |
-| `castAt` | 2 | host | what a name declares, only to ask the module it is in whether the code casts the key it holds (`castAt` of the host, for a file that is not M's), and whether a name is a module's (`import * as`) |
 | `keysOfType` | 1 | own |  |
 | `keysPassed` | 1 | own |  |
 | `impossibleCause` | 4 | nodes | a declaration's name and a callee's body (a message only) |
@@ -1398,15 +1397,13 @@ analysis.
 | `testOnlyForDispatch` | importers: the file, when it is a test |
 | `signalsFix` | nothing: the config |
 | `keysPassed` | importers: the function's file; analyses: each caller |
-| `castAt` | analyses: the file of the value |
-| `castByCallers` | importers: the function's file; analyses: each caller |
 | `returnedUse` | importers: the function's file |
 | `returnedValues` | analyses: the function's file |
 | `genericEffectsFor` | analyses: the function's file |
 | `looseEffectsFor` | analyses: the function's file |
 | `handedOnFor` | analyses: the function's file |
 | `functionsNaming` | importers: the declaration's file; analyses: each function's |
-| `functionsKept` | importers: the file of each declaration the search goes through, and of each test that puts a function there; analyses: the modules asked what they put there |
+| `functionsKept` | importers: the file of each declaration the search goes through, and of each test that puts a function or a cast key there; analyses: the modules asked what they put there |
 | `writesByType` | the files computing the answer read (a `ReadingCache`); asked after `membersNamed` for the same name, which records the rest |
 | `exportsNamed` | analyses: the loaded module |
 

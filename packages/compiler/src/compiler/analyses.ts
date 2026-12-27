@@ -202,11 +202,6 @@ export abstract class Analyses extends Dependents {
         for (const caller of callers) analyses.add(caller);
         return keys;
       },
-      castAt: (node, path, seen) => (analyses.add(fileOf(node)), compiler.castAt(node, path, seen)),
-      castByCallers: (fn, index, path, seen) => {
-        importers.add(fileOf(fn));
-        return compiler.castByCallers(fn, index, path, seen, (caller) => analyses.add(caller));
-      },
       returnedUse: (fn) => {
         importers.add(fileOf(fn));
         return compiler.returnedUse(fn);

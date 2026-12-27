@@ -18,11 +18,12 @@ import { nameOfProperty } from '../module-syntax.ts';
 import { computedNames } from '../places/passed-arguments.ts';
 import { isGlobalObject } from '../spreads/held-values.ts';
 import { returnedExpressions } from '../spreads/returned-items.ts';
-import { calleeMember, isCallLike, isFnNode, isFunctionLiteral, isWrapper, literalKey, skipOuter } from '../syntax-helpers.ts';
+import { calleeMember, isCallLike, isFnNode, isFunctionLiteral, isWrapper, literalKey, makesElement, skipOuter } from '../syntax-helpers.ts';
 import { valuesPut } from '../written-places.ts';
 import { argumentsAt } from './bound-callbacks.ts';
 import { withoutNullish } from './expected-types.ts';
 import { mayHoldFunctions } from './functions-in-types.ts';
+import { forcedNames, forcesKey, mayHoldKeys } from '../positions/key-types.ts';
 import { functionsCalled } from './function-values.ts';
 
 /** Something of the project that holds the function, and the members it is under there, outermost first (what a list or a Map holds has no name). */
@@ -33,11 +34,17 @@ export interface Holder {
   readonly only?: 'made' | 'given' | 'returned' | 'result' | 'called' | undefined;
   /** Whether it may hold others too: what a function out of the project is given may be what it gives back. */
   readonly weak: boolean;
+  /** Whether what is looked for is a key the code casts (`'imageUrl' as keyof Known`, see positions/cast-keys.ts), not a function. */
+  readonly keys: boolean;
 }
 
 export interface Origins {
   readonly fns: readonly { readonly fn: FnNode; readonly weak: boolean }[];
   readonly holders: readonly Holder[];
+  /** Whether a key looked for is cast there. */
+  readonly cast: boolean;
+  /** The names such a cast is written of that its type does not have: `imageUrl` of `'imageUrl' as keyof Known`. */
+  readonly names: readonly string[];
   /** Whether it may come from where the compiler does not look. */
   readonly open: boolean;
 }
@@ -55,15 +62,19 @@ class Walk {
   readonly fns: { fn: FnNode; weak: boolean }[] = [];
   readonly holders: Holder[] = [];
   open = false;
+  cast = false;
+  readonly names: string[] = [];
 
   private readonly mod: ModuleAnalysis;
+  private readonly keys: boolean;
 
-  constructor(mod: ModuleAnalysis) {
+  constructor(mod: ModuleAnalysis, keys: boolean) {
     this.mod = mod;
+    this.keys = keys;
   }
 
   hold(declaration: Ast.Node, path: readonly string[], weak: boolean, only?: Holder['only']): void {
-    if (!isExternalPath(declaration.getSourceFile().fileName) && declaration.getSourceFile().fileName !== this.mod.host.generatedPath) this.holders.push({ declaration, path, weak, only });
+    if (!isExternalPath(declaration.getSourceFile().fileName) && declaration.getSourceFile().fileName !== this.mod.host.generatedPath) this.holders.push({ declaration, path, weak, only, keys: this.keys });
   }
 
   /** What a value may be, or hold under `path`. */
@@ -75,15 +86,22 @@ class Walk {
       this.open = true;
       return;
     }
-    if (primitiveOnly(mod, node)) return;
+    if (this.keys) {
+      if (!path.length && forcesKey(mod, value)) {
+        this.cast = true;
+        this.names.push(...forcedNames(mod, value));
+        return;
+      }
+      if (depth && !mayHoldKeys(mod, typeAt(mod, node), path)) return;
+    } else if (primitiveOnly(mod, node)) return;
     const next = (each: Ast.Node, at = path, less = weak) => this.walkValue(each, at, less, depth + 1);
     if (isFunctionLiteral(mod, node)) {
-      if (!path.length) this.fns.push({ fn: node, weak });
+      if (!path.length && !this.keys) this.fns.push({ fn: node, weak });
       return;
     }
     const member = calleeMember(mod, node);
     // (The rows beside the columns, an id: nothing to follow.)
-    if (depth && (member || node.kind === k.Identifier) && !mayHoldFunctions(mod, typeAt(mod, node))) return;
+    if (!this.keys && depth && (member || node.kind === k.Identifier) && !mayHoldFunctions(mod, typeAt(mod, node))) return;
     if (member) return this.walkMember(member, path, weak, depth);
     switch (node.kind) {
       case k.Identifier: {
@@ -150,14 +168,14 @@ class Walk {
   }
 
   private foundFunction(fn: FnNode, path: readonly string[], weak: boolean): void {
-    if (path.length) return;
+    if (path.length || this.keys) return;
     // (An overload: the one with the code is what runs.)
     const withCode = fn.body ? fn : (symbolAt(this.mod, (fn as Ast.FunctionDeclaration).name ?? fn)?.declarations ?? []).map((each) => each.resolve() as FnNode | undefined).find((each) => !!each?.body);
     if (withCode && !isExternalPath(withCode.getSourceFile().fileName)) this.fns.push({ fn: withCode, weak });
   }
 
   /** `box.show`, `shows[kind]`: the member where the project declares it in one place, else what the object holds. */
-  private walkMember({ receiver, name, nameNode }: NonNullable<ReturnType<typeof calleeMember>>, path: readonly string[], weak: boolean, depth: number): void {
+  private walkMember({ name, nameNode }: NonNullable<ReturnType<typeof calleeMember>>, path: readonly string[], weak: boolean, depth: number): void {
     const { mod } = this;
     const k = mod.kind;
     const declarations = name === undefined ? [] : symbolAt(mod, nameNode)?.declarations ?? [];
@@ -172,9 +190,9 @@ class Walk {
     }
     // (`ref.current`, the `row` a library's types declare: no name the project gives. An index is no name either.)
     const names = name === undefined ? computedNames(mod, nameNode) : undefined;
-    if (names) return names.forEach((each) => this.walkValue(receiver, under(each, path), weak, depth + 1));
+    if (names) return names.forEach((each) => this.walkValue(castReceiver(mod, nameNode.parent), under(each, path), weak, depth + 1));
     const said = name !== undefined && !/^\d+$/.test(name) && (own.length > 0 || !declarations.length);
-    this.walkValue(receiver, said ? under(name, path) : path, weak, depth + 1);
+    this.walkValue(castReceiver(mod, nameNode.parent), said ? under(name, path) : path, weak, depth + 1);
   }
 
   private walkObject(node: Ast.ObjectLiteralExpression, path: readonly string[], weak: boolean, depth: number): void {
@@ -226,7 +244,7 @@ class Walk {
     const member = calleeMember(mod, callee);
     const next = (each: Ast.Node, less = weak) => this.walkValue(each, path, less, depth + 1);
     // `Object.values(shows)`, `Array.from(shows)`, `Object.assign({}, shows)`
-    if (member && ['Object', 'Array'].some((name) => isGlobalObject(mod, member.receiver, name))) return given.forEach((each) => next(each));
+    if (member && ['Object', 'Array'].some((name) => isGlobalObject(mod, member.receiver, name))) return given.forEach((each) => this.walkValue(each, path, weak, this.keys ? 0 : depth + 1));
     const run = ranBy(mod, callee);
     if (run.length) {
       // (`make()(todo)`)
@@ -236,7 +254,7 @@ class Walk {
     // Out of the project: what it is given, what is made by a function it is given, what it is a method of.
     // `shows.get('done')`
     const key = member?.name === 'get' && given.length === 1 ? literalKey(mod, given[0]!) : undefined;
-    if (member) this.walkValue(member.receiver, key === undefined ? path : under(key, path), weak, depth + 1);
+    if (member) this.walkValue(castReceiver(mod, callee), key === undefined ? path : under(key, path), weak, depth + 1);
     for (const each of given) this.handedOut(each, path, depth);
     // `const useStore = create((set) => ({ show: ... })); useStore()`
     if (!member && !given.some((each) => isFunctionLiteral(mod, skipOuter(mod, each)))) next(callee, true);
@@ -245,13 +263,20 @@ class Walk {
   /** What code out of the project may give back of what it is given. */
   handedOut(value: Ast.Node, path: readonly string[], depth: number): void {
     const plain = skipOuter(this.mod, value);
-    this.walkValue(plain, path, true, depth + 1);
+    this.walkValue(value, path, true, depth + 1);
     if (isFunctionLiteral(this.mod, plain)) this.walkReturned(plain, path, true, depth);
   }
 
   get origins(): Origins {
-    return { fns: this.fns, holders: this.holders, open: this.open };
+    return { fns: this.fns, holders: this.holders, open: this.open, cast: this.cast, names: this.names };
   }
+}
+
+/** What a member is read of, as it is written: the list a cast makes one of keys (`(['imageUrl'] as (keyof Known)[]).map(...)`). */
+function castReceiver(mod: ModuleAnalysis, access: Ast.Node): Ast.Node {
+  let node = access;
+  while (node.kind !== mod.kind.PropertyAccessExpression && node.kind !== mod.kind.ElementAccessExpression) node = isWrapper(mod, node) ? (node as Ast.ParenthesizedExpression).expression : node.parent;
+  return (node as Ast.PropertyAccessExpression).expression;
 }
 
 /** Whether a name is of a library's or a `.d.ts` file's, which hold no code of the project: known by the path, without reading the file. */
@@ -276,21 +301,21 @@ function ranBy(mod: ModuleAnalysis, callee: Ast.Node): FnNode[] {
 }
 
 /** What a value of this module may be, or hold under `path`. */
-export function originsOf(mod: ModuleAnalysis, value: Ast.Node, path: readonly string[] = []): Origins {
-  const walk = new Walk(mod);
+export function originsOf(mod: ModuleAnalysis, value: Ast.Node, keys = false): Origins {
+  const walk = new Walk(mod, keys);
   // (`accounts.map(...)`: a method the language or a library declares, whatever it is a method of.)
   const { SymbolFlags } = mod.host.backend.sync;
-  const symbol = !path.length ? calleeMember(mod, value)?.nameNode : undefined;
+  const symbol = keys ? undefined : calleeMember(mod, value)?.nameNode;
   const method = symbol && symbolAt(mod, symbol);
   if (method && method.flags & SymbolFlags.Method && method.declarations.length && method.declarations.every((each) => isExternalPath(each.path) || each.path === mod.host.generatedPath)) return walk.origins;
-  walk.walkValue(value, path, false);
+  walk.walkValue(value, [], false);
   return walk.origins;
 }
 
 /** What a declaration of this module is made with: its initializer, what a loop or a pattern takes, the list a callback is given the items of. */
-function originsMade(mod: ModuleAnalysis, { declaration, path, weak, only }: Holder): Origins {
+function originsMade(mod: ModuleAnalysis, { declaration, path, weak, only, keys }: Holder): Origins {
   const k = mod.kind;
-  const walk = new Walk(mod);
+  const walk = new Walk(mod, keys);
   if (only === 'returned' || only === 'result') {
     walk.walkReturned(declaration as FnNode, path, weak, 0);
     return walk.origins;
@@ -333,7 +358,7 @@ function originsMade(mod: ModuleAnalysis, { declaration, path, weak, only }: Hol
       const member = calleeMember(mod, run.expression);
       // (`Array.from(shows, (show) => ...)`, a hook's callback: from the rest of what is given.)
       const receiver = member && !['Object', 'Array'].some((name) => isGlobalObject(mod, member.receiver, name)) ? member.receiver : undefined;
-      if (receiver) walk.walkValue(receiver, path, weak);
+      if (receiver) walk.walkValue(castReceiver(mod, run.expression), path, weak);
       else if (ranBy(mod, run.expression).length) walk.open = true;
       else {
         if (!member) walk.walkValue(run.expression, path, weak);
@@ -354,9 +379,9 @@ export function refersTo(mod: ModuleAnalysis, name: Ast.Node, declaration: Ast.N
 }
 
 /** What is put in what a declaration names, at a reference to it in this module: `shows.push(show)`, `this.shows[kind] = show`, `<Ctx.Provider value={show}>`. */
-function originsGiven(mod: ModuleAnalysis, name: Ast.Node, { declaration, path, only }: Holder): Origins {
+function originsGiven(mod: ModuleAnalysis, name: Ast.Node, { declaration, path, only, keys }: Holder): Origins {
   const k = mod.kind;
-  const walk = new Walk(mod);
+  const walk = new Walk(mod, keys);
   let place: Ast.Node = name;
   // (The `shows` of `this.shows`.)
   if (place.parent?.kind === k.PropertyAccessExpression && (place.parent as Ast.PropertyAccessExpression).name === place) place = place.parent;
@@ -410,7 +435,12 @@ function originsGiven(mod: ModuleAnalysis, name: Ast.Node, { declaration, path, 
     }
     return walk.origins;
   }
-  if (only === 'called') return walk.origins;
+  if (only === 'called') {
+    // The setter handed on (`<Pick set={setKey} />`, `const { set } = props`): what it is called with by that name.
+    const named = parent.kind === k.BindingElement ? parent : at.length ? undefined : namedBy(mod, place);
+    if (named) walk.hold(named, path, true, 'called');
+    return walk.origins;
+  }
   const into = inside(at);
   if (!into) return walk.origins;
   if (parent.kind === k.CallExpression) {
@@ -441,9 +471,9 @@ function attributeValue(mod: ModuleAnalysis, walk: Walk, { initializer }: Ast.Js
 }
 
 /** What a call or an element of this module passes for a parameter of the function it runs. */
-function originsPassed(mod: ModuleAnalysis, site: CallLike, { declaration, path }: Holder): Origins {
+function originsPassed(mod: ModuleAnalysis, site: CallLike, { declaration, path, keys }: Holder): Origins {
   const k = mod.kind;
-  const walk = new Walk(mod);
+  const walk = new Walk(mod, keys);
   const parameters = (declaration.parent as FnNode).parameters.filter((each) => (each.name as Ast.Identifier).text !== 'this');
   const index = parameters.findIndex((each) => same(each, declaration));
   if (site.kind === k.JsxOpeningElement || site.kind === k.JsxSelfClosingElement) {
@@ -460,6 +490,12 @@ function originsPassed(mod: ModuleAnalysis, site: CallLike, { declaration, path 
     return walk.origins;
   }
   const call = site as Ast.CallExpression;
+  if (makesElement(k, call)) {
+    const [, props, ...children] = call.arguments;
+    if (!index && props) walk.walkValue(props, path, false);
+    if (!index && path[0] === 'children') for (const each of children) walk.walkValue(each, path.slice(1), false);
+    return walk.origins;
+  }
   const passed = (declaration as Ast.ParameterDeclaration).dotDotDotToken ? (call.arguments ?? []).slice(index) : argumentsAt(mod, call, index);
   for (const each of passed) walk.walkValue(each, path, false);
   return walk.origins;

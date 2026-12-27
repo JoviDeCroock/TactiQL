@@ -20,7 +20,7 @@ import { castKeys } from './cast-keys.ts';
 import { looseUseOf } from '../packages/loose-uses.ts';
 import { isAssignment } from '../bindings/assignments.ts';
 import { usesOf } from '../argument-sites.ts';
-import { keyNames } from './listed-keys.ts';
+import { forcesKey, isCast } from './key-types.ts';
 
 /** A value in a function's body handed to a place with a type of its own. */
 export interface HandedOn {
@@ -166,8 +166,9 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
   /** `declared`, where the place the checker gives says no more than the value (a type parameter filled in with it). */
   const generic = (value: Ast.Node, types: () => Sync.Type[]) => () => {
     const to = contextual(value)();
-    // (An object made for the place, `{ account }`, has a type of its own whatever its members are.)
-    const same = !to || to.id === typeAt(mod, value).id || skipOuter(mod, value).kind === k.ObjectLiteralExpression;
+    // (A list is handed as `readonly Account[]`: by what it holds. An object made for the place, `{ account }`, has a type of its own whatever its members are.)
+    const itself = (type: Sync.Type) => (mod.facts.isList(type) ? listItemTypes(mod, type)[0] : type)?.id;
+    const same = !to || itself(to) === itself(typeAt(mod, value)) || skipOuter(mod, value).kind === k.ObjectLiteralExpression;
     return same ? types() : [];
   };
   /** The names declared in the function, and what a member is read of: each name, and each member of an object. */
@@ -257,6 +258,8 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
       // `const { [key]: url } = account`, with such a key.
       const taken = node.parent.parent.parent;
       if (taken.kind === k.VariableDeclaration) add((taken as Ast.VariableDeclaration).initializer, keyedBy((node as Ast.ComputedPropertyName).expression));
+      // (`({ [key]: url }: Known) => ...`)
+      else if (taken.kind === k.Parameter) found.push({ ...keyedBy((node as Ast.ComputedPropertyName).expression), value: taken, into: none, kept: () => undefined, given: none });
     } else if (node.kind === k.ObjectLiteralExpression || node.kind === k.ArrayLiteralExpression) {
       // `{ ...rows, [account.id]: account }`, `[...rows, account]`, with `rows` typed any: so is what is made of it.
       const parts = node.kind === k.ObjectLiteralExpression ? (node as Ast.ObjectLiteralExpression).properties : (node as Ast.ArrayLiteralExpression).elements;
@@ -349,28 +352,6 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
   mod.facts.prefetchInputs(kept.map((each) => each.from));
   mod.handedOnIn.set(id, kept);
   return kept;
-}
-
-/** Whether a value is a cast, but `as const`. */
-export function isCast(mod: ModuleAnalysis, value: Ast.Node | undefined): boolean {
-  const k = mod.kind;
-  let at = value;
-  while (at?.kind === k.ParenthesizedExpression) at = (at as Ast.ParenthesizedExpression).expression;
-  return (at?.kind === k.AsExpression || at?.kind === k.TypeAssertionExpression) && textOf(mod, (at as Ast.AsExpression).type) !== 'const';
-}
-
-/** Whether a value is a cast that may make a key of a name the type does not have: not `['slug'] as (keyof Known)[]`, whose names are the type's. */
-export function forcesKey(mod: ModuleAnalysis, value: Ast.Node | undefined): boolean {
-  if (!isCast(mod, value)) return false;
-  const k = mod.kind;
-  const plain = skipOuter(mod, value!);
-  const written = plain.kind === k.ArrayLiteralExpression ? (plain as Ast.ArrayLiteralExpression).elements.map((each) => skipOuter(mod, each)) : [plain];
-  if (!written.length || !written.every((each) => each.kind === k.StringLiteral)) return true;
-  let cast = value!;
-  while (cast.kind === k.ParenthesizedExpression) cast = (cast as Ast.ParenthesizedExpression).expression;
-  const type = typeAt(mod, cast);
-  const names = keyNames(mod, type);
-  return !written.every((each) => names.has((each as Ast.StringLiteral).text));
 }
 
 /** Whether a value may be a key by its type: a name, a number, `keyof T`. (`get(account, 'slug')`: an account a caller casts is none.) */

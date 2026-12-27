@@ -55,7 +55,6 @@ import { lazyComponent } from '../callbacks/loaded-components.ts';
 import { literalBinders } from '../callbacks/function-values.ts';
 import { looseEffects } from '../packages/loose-places.ts';
 import { looseGifts, looseMemberErrors, looseName, looseNames, looseUses, widenedGifts, type IsLooseName, type LooseGift, type LooseGifts, type LooseMember, type LooseUse } from '../packages/unnamed-members.ts';
-import { castAt, castGiven } from '../positions/cast-keys.ts';
 import { namedBy, originsAt, refersTo, type Holder, type Origins } from '../callbacks/function-origins.ts';
 import { handedOn, type HandedOn } from '../positions/handed-on.ts';
 import type { Widened } from '../positions/widened-types.ts';
@@ -738,14 +737,6 @@ export class ModuleAnalysis {
 
   keysAt(call: Ast.CallExpression, index: number, fallback: Ast.Node | undefined): string[] | undefined {
     return keysAt(this, call, index, fallback);
-  }
-
-  castAt(node: Ast.Node, path: readonly string[], seen: Set<string>): boolean {
-    return castAt(this, node, path, seen);
-  }
-
-  castGiven(site: Parameters<typeof castGiven>[1], index: number, path: readonly string[], seen: Set<string>): boolean {
-    return castGiven(this, site, index, path, seen);
   }
 
   laterEdits(edits: readonly Edit[], keysOf: (site: LaterSite) => readonly (readonly string[])[]): Edit[] {

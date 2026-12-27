@@ -3,7 +3,7 @@
  * class, context, store or prop that holds it (see function-origins.ts), and to each place that puts one there.
  */
 import '../analysis/analysis-frames.ts';
-import { isWrapperOf } from '../analysis/syntax-helpers.ts';
+import { isWrapperOf, makesElement } from '../analysis/syntax-helpers.ts';
 import type { CallLike, FnNode } from '../analysis/analysis-types.ts';
 import type { Holder, Origins } from '../analysis/callbacks/function-origins.ts';
 import type { Ast } from '../checker/backend.ts';
@@ -12,6 +12,10 @@ import { CallSites } from './call-sites.ts';
 
 export interface KeptFunctionsFound {
   readonly fns: readonly { readonly fn: FnNode; readonly weak: boolean }[];
+  /** Whether a key that was looked for is cast there. */
+  readonly cast: boolean;
+  /** The names of such keys, where they are written there. */
+  readonly names: readonly string[];
   /** Whether one may come from where the compiler does not look. */
   readonly open: boolean;
   /** The files of what was searched for: a module that names it anew may put another there. */
@@ -23,6 +27,8 @@ export interface KeptFunctionsFound {
 /** How many holders one search goes through: more, and what is left counts as `open`. */
 const MOST = 400;
 
+const idOf = ({ declaration, path, weak, only, keys }: Holder) => `${keyOf(declaration)}:${path.join('.')}:${weak ? 'weak' : ''}:${only ?? ''}:${keys}`;
+
 export abstract class KeptFunctions extends CallSites {
   /** Whether only tests import a file (in `Dependents`). */
   abstract testOnlyForDispatch(file: string): boolean;
@@ -30,65 +36,70 @@ export abstract class KeptFunctions extends CallSites {
   /** `inTest`: whether what only tests put there counts. */
   functionsKept(origins: Origins, inTest = false): KeptFunctionsFound {
     if (!origins.holders.length) return { ...origins, searched: new Set(), asked: new Set() };
-    const id = ({ declaration, path, weak, only }: Holder) => `${keyOf(declaration)}:${path.join('.')}:${weak ? 'weak' : ''}:${only ?? ''}`;
-    const found = this.keptFunctions.get(`${inTest}:${origins.holders.map(id).join('|')}`, () => {
-      const fns = new Map<string, { fn: FnNode; weak: boolean }>();
-      const seen = new Set<string>();
-      const queue: Holder[] = [];
-      const [searched, asked] = [new Set<string>(), new Set<string>()];
-      let open = false;
-      const add = (each: Origins | undefined, weak: boolean) => {
-        if (!each || each.open) open = true;
-        for (const one of each?.fns ?? []) {
-          const key = keyOf(one.fn);
-          if (!fns.get(key) || fns.get(key)!.weak) fns.set(key, { fn: one.fn, weak: weak || one.weak });
-        }
-        for (const one of each?.holders ?? []) {
-          const holder = weak && !one.weak ? { ...one, weak } : one;
-          // (Followed as a sure one before: nothing more to find.)
-          if (seen.has(id(holder)) || seen.has(id({ ...holder, weak: false }))) continue;
-          seen.add(id(holder));
-          if (queue.length < MOST) queue.push(holder);
-          else open = true;
-        }
-      };
-      add({ fns: [], holders: origins.holders, open: false }, false);
-      this.projectWideLookup = true;
-      const k = this.backend.ast.SyntaxKind;
-      const ask = (node: Ast.Node) => {
-        const { fileName } = node.getSourceFile();
-        if (!inTest && this.testOnlyForDispatch(fileName)) {
-          searched.add(fileName);
-          return undefined;
-        }
-        asked.add(fileName);
-        return this.analysisOf(fileName);
-      };
-      for (const holder of queue) {
-        const { declaration, only, weak } = holder;
-        searched.add(declaration.getSourceFile().fileName);
-        if (only !== 'given' && only !== 'called') add(ask(declaration)?.originsAt(holder), weak);
-        if (declaration.kind === k.Parameter && only !== 'given') {
-          const { sites, all } = this.sitesOf(declaration.parent as FnNode, searched);
-          if (!all) open = true;
-          for (const site of sites) {
-            const analysis = ask(site);
-            if (analysis) add(analysis.originsAt(holder, site), weak);
-          }
-          // (`constructor(private readonly show: Show)`: what is put in the member, too.)
-          if (!(declaration as Ast.ParameterDeclaration).modifiers?.length) continue;
-        }
-        if (only === 'made' || only === 'result') continue;
-        for (const name of this.namesOf(declaration)) {
-          if (!name || this.notAUse(name)) continue;
-          const analysis = ask(name);
-          if (analysis?.refersTo(name, declaration)) add(analysis.originsAt(holder, name), weak);
-        }
-      }
-      return { fns: [...fns.values()], open, searched, asked };
-    });
+    // (May be asked for on the way to its own answer: `shows[key](key)`.)
+    const { value: found } = this.keptFunctions.get(`${inTest}:${origins.holders.map(idOf).join('|')}`, () => this.searchKept(origins, inTest));
     const direct = origins.fns.filter(({ fn }) => !found.fns.some((each) => keyOf(each.fn) === keyOf(fn)));
-    return { ...found, fns: [...direct, ...found.fns], open: found.open || origins.open };
+    return { ...found, fns: [...direct, ...found.fns], open: found.open || origins.open, cast: found.cast || origins.cast, names: [...new Set([...origins.names, ...found.names])] };
+  }
+
+  private searchKept(origins: Origins, inTest: boolean): KeptFunctionsFound {
+    const fns = new Map<string, { fn: FnNode; weak: boolean }>();
+    const seen = new Set<string>();
+    const queue: Holder[] = [];
+    const [searched, asked] = [new Set<string>(), new Set<string>()];
+    let [open, cast] = [false, false];
+    const names = new Set<string>();
+    const add = (each: Origins | undefined, weak: boolean) => {
+      if (!each || each.open) open = true;
+      if (each?.cast) cast = true;
+      for (const name of each?.names ?? []) names.add(name);
+      for (const one of each?.fns ?? []) {
+        const key = keyOf(one.fn);
+        if (!fns.get(key) || fns.get(key)!.weak) fns.set(key, { fn: one.fn, weak: weak || one.weak });
+      }
+      for (const one of each?.holders ?? []) {
+        const holder = weak && !one.weak ? { ...one, weak } : one;
+        // (Followed as a sure one before: nothing more to find.)
+        if (seen.has(idOf(holder)) || seen.has(idOf({ ...holder, weak: false }))) continue;
+        seen.add(idOf(holder));
+        if (queue.length < MOST) queue.push(holder);
+        else open = true;
+      }
+    };
+    add({ ...origins, fns: [], cast: false, names: [], open: false }, false);
+    this.projectWideLookup = true;
+    const k = this.backend.ast.SyntaxKind;
+    const ask = (node: Ast.Node) => {
+      const { fileName } = node.getSourceFile();
+      if (!inTest && this.testOnlyForDispatch(fileName)) {
+        searched.add(fileName);
+        return undefined;
+      }
+      asked.add(fileName);
+      return this.analysisOf(fileName);
+    };
+    for (const holder of queue) {
+      const { declaration, only, weak } = holder;
+      searched.add(declaration.getSourceFile().fileName);
+      if (only !== 'given' && only !== 'called') add(ask(declaration)?.originsAt(holder), weak);
+      if (declaration.kind === k.Parameter && only !== 'given') {
+        const { sites, all } = this.sitesOf(declaration.parent as FnNode, searched);
+        if (!all) open = true;
+        for (const site of sites) {
+          const analysis = ask(site);
+          if (analysis) add(analysis.originsAt(holder, site), weak);
+        }
+        // (`constructor(private readonly show: Show)`: what is put in the member, too.)
+        if (!(declaration as Ast.ParameterDeclaration).modifiers?.length) continue;
+      }
+      if (only === 'made' || only === 'result') continue;
+      for (const name of this.namesOf(declaration)) {
+        if (!name || this.notAUse(name)) continue;
+        const analysis = ask(name);
+        if (analysis?.refersTo(name, declaration)) add(analysis.originsAt(holder, name), weak);
+      }
+    }
+    return { fns: [...fns.values()], open, cast, names: [...names], searched, asked };
   }
 
   /** Each reference to what a declaration names. */
@@ -127,7 +138,9 @@ export abstract class KeptFunctions extends CallSites {
       else all = false;
     };
     // (A callback handed to a call: what it is run with is asked of the call.)
-    if (this.handedToCall(fn)) return { sites: [], all: true };
+    // One of the project runs it by the name of its parameter.
+    const named = this.analysisOf(fn.getSourceFile().fileName)?.namedBy(fn);
+    if (named?.kind !== k.Parameter && this.handedToCall(fn)) return { sites: [], all: true };
     follow(fn);
     for (const declaration of queue) {
       searched.add(declaration.getSourceFile().fileName);
@@ -161,7 +174,8 @@ export abstract class KeptFunctions extends CallSites {
           // Handed on by that name (`{ add }`, `<Row onAdd={add} />`, `const put = this.add`).
           let value = parent.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).name === name ? parent : name;
           while (value.parent && isWrapperOf(k, value.parent)) value = value.parent;
-          if (value.parent?.kind !== k.PropertyAccessExpression) follow(value);
+          if (makesElement(k, value.parent) && (value.parent as Ast.CallExpression).arguments[0] === value) sites.set(keyOf(value.parent), value.parent as Ast.CallExpression);
+          else if (value.parent?.kind !== k.PropertyAccessExpression) follow(value);
         }
       }
     }

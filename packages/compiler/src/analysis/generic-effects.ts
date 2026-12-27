@@ -167,6 +167,11 @@ export interface Relations {
   /** What a project function the body calls does with its argument at `index` (undefined: not followed). */
   callee(call: Ast.CallExpression, index: number, items: boolean): Effects | undefined;
   /**
+   * What functions of the project handed to a list's method by name (`items.map(label)`) do with an item, given at each of
+   * `places`: undefined where one is not followed, or its type says what it reads.
+   */
+  runs(callback: Ast.Node, places: readonly number[]): readonly Effects[] | undefined;
+  /**
    * Set where the data is typed loosely where the function takes it (`unknown`, `object`, `{}`): its type says nothing,
    * so where it goes decides (see loose-flows.ts). Absent for data typed by a type parameter, whose walk is unchanged.
    */

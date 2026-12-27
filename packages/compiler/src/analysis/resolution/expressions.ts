@@ -10,7 +10,7 @@ import { declarationOf, nameNodeOf, symbolAt, typeAt } from '../checker-access.t
 import { foreignComputedValue, liveValue, looksLive, signalSites } from '../queries-as-signals.ts';
 import { resolveDeclaration } from '../returns/settled-bindings.ts';
 import { resolveMember } from './object-members.ts';
-import { keysOf, unionValues } from './read-keys.ts';
+import { keysOf, keysRead, unionValues } from './read-keys.ts';
 import { isListValue, namedClass } from './member-types.ts';
 import { mergeValues, resolve, union } from './traced-values.ts';
 import { heldTypenames, libraryResult } from './loose-values.ts';
@@ -53,7 +53,7 @@ export function resolveUncached(mod: ModuleAnalysis, node: Ast.Node): Value {
     case k.ElementAccessExpression: {
       const access = node as Ast.ElementAccessExpression;
       if (mod.facts.direct(typeAt(mod, access.expression)).length) {
-        const keys = keysOf(mod, access.argumentExpression, access);
+        const keys = keysRead(mod, access.argumentExpression, access);
         return keys ? unionValues(mod, keys.map((key) => resolveMember(mod, access, access.expression, key))) : EMPTY;
       }
       if (!isListValue(mod, access.expression)) {

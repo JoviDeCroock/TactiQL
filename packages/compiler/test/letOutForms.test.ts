@@ -25,6 +25,8 @@ export function G() { return <Pic account={startQuery().account} />; }
 
 /** The query asks for the field. */
 const ASKED: Record<string, string> = {
+  callbackAny: `function useImage(account: Known) { const f = React.useCallback((a: any) => a.imageUrl, []); return f(account); }
+const image = useImage;`,
   byIndexCast: `function image(account: Known) { const rows = []; rows[0] = account; return (rows[0] as Pictured).imageUrl; }`,
   byIndexAny: `function image(account: Known) { const rows = []; rows[0] = account; return (rows[0] as any).imageUrl; }`,
   byLengthCast: `function image(account: Known) { const rows = []; rows[rows.length] = account; return (rows as Pictured[]).map((r) => r.imageUrl); }`,
@@ -319,11 +321,6 @@ function image(account: Known) { for (const k of KEYS) return account[k]; return
   memo: [
     'TACTIQL1007',
     `function useImage(account: Known) { const w = React.useMemo<any>(() => account, [account]); return w.imageUrl; }
-const image = useImage;`,
-  ],
-  callbackAny: [
-    'TACTIQL1007',
-    `function useImage(account: Known) { const f = React.useCallback((a: any) => a.imageUrl, []); return f(account); }
 const image = useImage;`,
   ],
   entriesAny: [

@@ -244,6 +244,38 @@ export class GenericWalk extends GenericValues {
     }
   }
 
+  /** What a function handed on by name to be run with an item does with it: it is given no key, and may give the item back (`items.map(same)`). */
+  private ran(call: Ast.CallExpression, name: string, effects: Effects): void {
+    const named = effects.reads.filter((each) => each.path.every((step) => 'names' in step));
+    this.reads.push(...named.map(({ path }) => ({ path, at: call })));
+    this.unresolved.push(...effects.unresolved.filter((each) => each.parameter === undefined));
+    if (effects.transfers.length && (name === 'map' || name === 'flatMap')) this.push(call, 'box');
+    if (effects.recursive || named.length < effects.reads.length || effects.unresolved.some((each) => each.parameter !== undefined)) {
+      this.fail(call, 'it hands the items to a function the compiler does not follow', 'unfollowed');
+    }
+  }
+
+  /** A promise of the data: what awaits it there has the data, and so has what `then` runs. False where it goes anywhere else. */
+  private promised(call: Ast.Node, role: 'item' | 'list' | 'box'): boolean {
+    const { k, callbacks, relations } = this;
+    let promise = call;
+    while (promise.parent?.kind === k.ParenthesizedExpression) promise = promise.parent;
+    if (promise.parent?.kind === k.AwaitExpression) {
+      this.push(promise.parent, role);
+      return true;
+    }
+    const then = promise.parent?.kind === k.PropertyAccessExpression && (promise.parent as Ast.PropertyAccessExpression).name.text === 'then' ? promise.parent.parent as Ast.CallExpression : undefined;
+    if (then?.kind !== k.CallExpression || !then.arguments[0]) return false;
+    const each = this.callbackFns(then.arguments[0]);
+    const ran = each || role !== 'item' ? undefined : relations.runs(this.skipOuter(then.arguments[0]), [0]);
+    for (const one of each ?? []) {
+      callbacks.set(one, { call: then, method: 'map' });
+      if (one.parameters[0]) this.bind(one.parameters[0].name, role, one.parameters[0]);
+    }
+    for (const effects of ran ?? []) this.ran(then, 'map', effects);
+    return !!each || !!ran;
+  }
+
   /** `receiver.name(...)` with the receiver a list or a container. */
   private method(call: Ast.CallExpression, name: string, role: Role) {
     const { fn, relations, putIn } = this;
@@ -284,7 +316,10 @@ export class GenericWalk extends GenericValues {
         // is the list, its third argument, typed so.)
         const loose = callback && relations.looseCallback(callback, name === 'sort' || name === 'toSorted' ? [0, 1] : [0, 2]);
         const parameter = callback && relations.keyParameter(fn, callback);
-        if (loose && parameter !== undefined) this.handedTo(callback, call, why);
+        const ran = loose || typed || !callback ? undefined : relations.runs(callback, name === 'sort' || name === 'toSorted' ? [0, 1] : [0]);
+        if (ran) {
+          for (const effects of ran) this.ran(call, name, effects);
+        } else if (loose && parameter !== undefined) this.handedTo(callback, call, why);
         else if (loose) this.fail(call, 'it hands it to a place typed to take any value', 'loose', { reader: loose.callee, place: loose.place, typed: loose.typed });
         else if (!typed || name === 'sort' || name === 'toSorted') return this.fail(call, why);
       }
@@ -361,6 +396,7 @@ export class GenericWalk extends GenericValues {
         putIn.push(builtin.receiver, ...(call.arguments ?? []).filter((each: Ast.Node) => each !== use));
         return this.push(call, role === 'box' ? 'box' : 'list');
       }
+      if (builtin.name === 'Promise.resolve' && index === 0 && role !== 'pairs' && role !== 'pair' && this.promised(call, role)) return;
       const whole = WHOLE[builtin.name];
       if (whole && index === 0 && (role === 'item' || (!whole.lists && role !== 'pairs' && role !== 'pair'))) {
         return this.fail(use, `it hands it to ${whole.reader}`, 'whole', whole);
@@ -377,6 +413,8 @@ export class GenericWalk extends GenericValues {
         const mapper = builtin.name === 'Array.from' ? call.arguments?.[1] : undefined;
         if (mapper) {
           const each = this.callbackFns(mapper);
+          const ran = each || role !== 'list' ? undefined : relations.runs(this.skipOuter(mapper), [0]);
+          if (ran) return ran.forEach((effects) => this.ran(call as Ast.CallExpression, 'map', effects));
           if (!each) return this.fail(call, '"Array.from" is handed a function the compiler does not follow');
           for (const one of each) {
             callbacks.set(one, { call: call as Ast.CallExpression, method: 'map' });

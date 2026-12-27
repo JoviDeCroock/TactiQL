@@ -60,6 +60,14 @@ export function isFunctionBoundary(mod: ModuleAnalysis, node: Ast.Node): boolean
   );
 }
 
+/** Whether a node is a call that makes an element (`createElement(Row, { todo })`): what follows the component is its props. */
+export function makesElement(k: typeof Ast.SyntaxKind, node: Ast.Node): boolean {
+  if (node.kind !== k.CallExpression) return false;
+  const { expression } = node as Ast.CallExpression;
+  const name = expression.kind === k.PropertyAccessExpression ? (expression as Ast.PropertyAccessExpression).name : expression;
+  return name.kind === k.Identifier && (name as Ast.Identifier).text === 'createElement';
+}
+
 export function isCallLike(mod: ModuleAnalysis, node: Ast.Node): node is Ast.CallExpression | Ast.NewExpression {
   return node.kind === mod.kind.CallExpression || node.kind === mod.kind.NewExpression;
 }

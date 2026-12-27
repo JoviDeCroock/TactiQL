@@ -25,7 +25,7 @@ import { isExternalCall } from '../spreads/actions.ts';
 import { typeHolds } from '../returns/summaries.ts';
 import { bindingMember, resolveParameter } from './parameters.ts';
 import { memberOf } from '../resolution/member-types.ts';
-import { keysOf, unionValues } from '../resolution/read-keys.ts';
+import { keysRead, unionValues } from '../resolution/read-keys.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 import { isNullish } from '../contexts/context-readers.ts';
 
@@ -210,7 +210,7 @@ function takenApart(mod: ModuleAnalysis, element: Ast.BindingElement): Value {
   const typenames = mod.facts.direct(typeAt(mod, pattern));
   const property = element.propertyName;
   if (property && property.kind === k.ComputedPropertyName && typenames.length) {
-    const keys = keysOf(mod, (property as Ast.ComputedPropertyName).expression, element);
+    const keys = keysRead(mod, (property as Ast.ComputedPropertyName).expression, element);
     return keys ? unionValues(mod, keys.map((key) => bindingMember(mod, element, source, typenames, key))) : EMPTY;
   }
   const name = nameOfProperty(mod, property ?? element.name);

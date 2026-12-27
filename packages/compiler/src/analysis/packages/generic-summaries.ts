@@ -149,6 +149,36 @@ function handedMaker(mod: ModuleAnalysis, walked: Effects, others: readonly Unre
  * data, `grew` hears the height of each function the data is handed on to, `loose` is set for data typed loosely.
  */
 export function bodyRelations(mod: ModuleAnalysis, fn: FnNode, depth: number, isItem: (node: Ast.Node) => boolean, grew: (height: number) => void, loose?: LooseRelations): Relations {
+  /** Whether what the caller passes for a parameter of `owner` is typed to take the data there by its own type parameter: followed at the caller. */
+  const takesOwn = (owner: FnNode, index: number, at: number): boolean => {
+    const signatures = mod.facts.callSignaturesOf(withoutNullish(mod, typeAt(mod, owner.parameters[index]!)));
+    return signatures.length > 0 && signatures.every((signature) => at < signature.parameters.length && ownTypeParameterAt(mod, owner, mod.facts.parameterType(signature, at)));
+  };
+  /** What functions of the project do with the data at a parameter typed by a type parameter, or by nothing that names a field: undefined where one is out of sight, or its type says what it reads. */
+  const effectsIn = (fns: readonly FnNode[], at: number, list: boolean): Effects | undefined => {
+    const all: Effects[] = [];
+    for (const fn of fns) {
+      if (!fn.body || isExternalPath(fn.getSourceFile().fileName)) return undefined;
+      const flow = genericFlow(mod, fn, at);
+      const place = !flow && loosePlace(mod, fn, at, list);
+      if (!place && (!flow || flow.items !== list)) return undefined;
+      const effects = place ? looseEffectsOf(mod, fn, at, [], list, depth + 1)
+        : fn.getSourceFile().fileName === mod.file ? genericEffects(mod, fn, at, list, depth + 1) : mod.host.genericEffectsFor(fn, at, list, depth + 1);
+      if (!effects) return undefined;
+      grew((effects.height ?? 0) + 1);
+      all.push(effects);
+    }
+    return all.length < 2 ? all[0] : {
+      reads: all.flatMap((each) => each.reads), transfers: all.flatMap((each) => each.transfers),
+      sources: [...new Set(all.flatMap((each) => each.sources))], unresolved: all.flatMap((each) => each.unresolved),
+    };
+  };
+  /** The functions of the project a value is: also beside one the caller gives, which is followed there (`render ?? showName`). */
+  const functionsOf = (owner: FnNode, value: Ast.Node, at: number): readonly FnNode[] | undefined => {
+    const found = functionsCalled(mod, value);
+    if (found.unknown || found.untyped || !found.params.every((param) => same(param.fn, owner) && !param.path.length && takesOwn(owner, param.index, at))) return undefined;
+    return found.fns.map((fn) => implementationOf(mod, fn) ?? fn);
+  };
   return {
     isItem,
     kind: mod.kind,
@@ -229,9 +259,7 @@ export function bodyRelations(mod: ModuleAnalysis, fn: FnNode, depth: number, is
       if (index === undefined) return undefined;
       // (Given the list: by the type written there, `show: (items: readonly T[]) => R`, see `callbackTypedByOwn`.)
       if (list) return owner.parameters[index]!.type && callbackTypedByOwn(mod, owner, owner.parameters[index]!.type!, at, true) ? index : undefined;
-      const signatures = mod.facts.callSignaturesOf(withoutNullish(mod, typeAt(mod, owner.parameters[index]!)));
-      return signatures.length && signatures.every((signature) =>
-        at < signature.parameters.length && ownTypeParameterAt(mod, owner, mod.facts.parameterType(signature, at))) ? index : undefined;
+      return takesOwn(owner, index, at) ? index : undefined;
     },
     holdsNothing: (node) => {
       if (primitiveOnly(mod, node)) return true;
@@ -257,30 +285,14 @@ export function bodyRelations(mod: ModuleAnalysis, fn: FnNode, depth: number, is
       const target = calleeFunction(mod, call);
       const direct = !!target && (same(named, target) || (named?.kind === mod.kind.VariableDeclaration && isConstName(mod, (named as Ast.VariableDeclaration).name) &&
           !!(named as Ast.VariableDeclaration).initializer && same(skipOuter(mod, (named as Ast.VariableDeclaration).initializer!), target)));
-      let fns: FnNode[] = direct ? [target!] : [];
-      if (!direct) {
-        const found = functionsCalled(mod, call.expression);
-        if (found.unknown || found.untyped || found.params.length) return undefined;
-        fns = found.fns.map((fn) => implementationOf(mod, fn) ?? fn);
-      }
-      if (!fns.length) return undefined;
-      const all: Effects[] = [];
-      for (const fn of fns) {
-        if (!fn.body || isExternalPath(fn.getSourceFile().fileName)) return undefined;
-        const flow = genericFlow(mod, fn, at);
-        // (Data typed loosely handed on to a parameter typed loosely too: that function's walk, from there.)
-        const place = !flow && loose ? loosePlace(mod, fn, at, list) : undefined;
-        if (!place && (!flow || flow.items !== list)) return undefined;
-        const effects = place ? looseEffectsOf(mod, fn, at, [], list, depth + 1)
-          : fn.getSourceFile().fileName === mod.file ? genericEffects(mod, fn, at, list, depth + 1) : mod.host.genericEffectsFor(fn, at, list, depth + 1);
-        if (!effects) return undefined;
-        grew((effects.height ?? 0) + 1);
-        all.push(effects);
-      }
-      return all.length === 1 ? all[0] : {
-        reads: all.flatMap((each) => each.reads), transfers: all.flatMap((each) => each.transfers),
-        sources: [...new Set(all.flatMap((each) => each.sources))], unresolved: all.flatMap((each) => each.unresolved),
-      };
+      const fns = direct ? [target!] : functionsOf(fn, call.expression, at);
+      return fns?.length ? effectsIn(fns, at, list) : undefined;
+    },
+    runs: (callback, places) => {
+      const fns = functionsOf(fn, callback, places[0]!);
+      if (!fns?.length || fns.some((each) => each.parameters.some((parameter, index) => parameter.dotDotDotToken || (index > 1 && !places.includes(index))))) return undefined;
+      const all = places.flatMap((at) => (fns.some((each) => !!each.parameters[at]) ? [effectsIn(fns.filter((each) => !!each.parameters[at]), at, false)] : []));
+      return all.includes(undefined) ? undefined : (all as Effects[]);
     },
     ...(loose ? { loose } : {}),
   };
