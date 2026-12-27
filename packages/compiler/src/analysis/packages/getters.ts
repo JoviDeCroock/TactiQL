@@ -19,8 +19,8 @@ import { argumentsAt } from '../callbacks/bound-callbacks.ts';
 import { builtinCalled } from './sinks.ts';
 import { boundOf } from '../places/called-writes.ts';
 import { functionsAlong, getterAliases, getterSources, ownParamPath, paramPathOf } from '../callbacks/parameter-paths.ts';
-import { functionsCalled } from '../callbacks/function-values.ts';
-import { calleeTarget } from '../returns/settled-bindings.ts';
+import { functionsCalled, functionsHeld } from '../callbacks/function-values.ts';
+import { calleeTarget, hookName } from '../returns/settled-bindings.ts';
 import { writtenValue } from '../resolution/lost-reads.ts';
 import { declarationOf, typeAt } from '../checker-access.ts';
 import { nameOfProperty } from '../module-syntax.ts';
@@ -33,12 +33,18 @@ import { typeHolds } from '../returns/summaries.ts';
 
 /** For a field read from a particular instance, site is the call that made it. */
 type GetterParameter = ParamPath & { site?: number };
+/** Where the function a call runs comes from. `unsaid`: only where the type of its result says nothing of the data; of
+ * a type that names the fields, they are in the query. */
+type GetterSource = (GetterParameter | { owner: FnNode }) & { unsaid?: boolean };
 
 /** A caller passing a getter can hide its query result behind unknown.
  * A test of its identity needs no fields, but reading through a cast does. */
 export function checkLooseGetter(mod: ModuleAnalysis, call: Ast.CallExpression, type: Sync.Type): void {
   const { TypeFlags } = mod.host.backend.sync;
-  if (call.arguments.length) checkBuiltinGetters(mod, call, type);
+  if (call.arguments.length) {
+    checkBuiltinGetters(mod, call, type);
+    checkHookGetter(mod, call, type);
+  }
   if (type.flags & TypeFlags.Object && isExternalCall(mod, call)) return;
   // A field with arguments (todo.comments(...)) is a call of a member
   // of a parameter too. Its result has its own schema type and readers.
@@ -62,17 +68,36 @@ function checkBuiltinGetters(mod: ModuleAnalysis, call: Ast.CallExpression, type
   }
 }
 
-function checkGetter(mod: ModuleAnalysis, call: Ast.CallExpression, type: Sync.Type, callee: Ast.Node, implicit: boolean): void {
+/** The argument a hook calls, whose result it returns: alone, or (`useState`, `useReducer`) as the first of a pair. */
+const CALLED_BY_HOOK: ReadonlyMap<string, number> = new Map([['useMemo', 0], ['useState', 0], ['useReducer', 2], ['useSyncExternalStore', 1]]);
+
+/** `useMemo(get, [get])`: the hook calls the getter, and gives back what it returned. */
+function checkHookGetter(mod: ModuleAnalysis, call: Ast.CallExpression, type: Sync.Type): void {
+  const index = CALLED_BY_HOOK.get(calleeTarget(mod, call.expression)?.text ?? '');
+  if (index === undefined || !CALLED_BY_HOOK.has(hookName(mod, call.expression) ?? '') || !isExternalCall(mod, call)) return;
+  for (const arg of argumentsAt(mod, call, index)) if (!isFunctionLiteral(mod, skipOuter(mod, arg))) checkGetter(mod, call, type, arg, true, true);
+}
+
+/** Whether the type of a call's result says nothing of what it is, or of something in it. */
+function saysNothing(mod: ModuleAnalysis, type: Sync.Type): boolean {
+  const result = withoutNullish(mod, mod.checker.getAwaitedType(type) ?? type);
+  return !!(result.flags & mod.host.backend.sync.TypeFlags.Any) || looselyTyped(mod, result) || holdsUnknown(mod, result);
+}
+
+function checkGetter(mod: ModuleAnalysis, call: Ast.CallExpression, type: Sync.Type, callee: Ast.Node, implicit: boolean, unsaid = false): void {
   const value = boundOf(mod, callee)?.fn ?? callee;
   getterDefaults(mod, call, type, value);
   const direct = paramPathOf(mod, value) ?? restGetter(mod, value);
-  if (direct) return checkGetterResult(mod, call, type, direct);
+  if (direct) return checkGetterResult(mod, call, type, { ...direct, unsaid });
   // A direct call has consumer fragments. A built-in calling the same
   // function has no call site of its own to link to those fragments.
-  if (implicit) for (const owner of functionsCalled(mod, value).fns) checkGetterResult(mod, call, type, { owner });
+  if (implicit) for (const owner of functionsCalled(mod, value).fns) checkGetterResult(mod, call, type, { owner, unsaid });
   const target = calleeTarget(mod, value);
-  for (const param of getterAliases(mod, value, target)) checkGetterResult(mod, call, type, param);
-  for (const param of storedGetters(mod, target)) checkGetterResult(mod, call, type, param);
+  for (const param of getterAliases(mod, value, target)) checkGetterResult(mod, call, type, { ...param, unsaid });
+  for (const param of storedGetters(mod, target)) checkGetterResult(mod, call, type, { ...param, unsaid });
+  // Taken out of a list, a Map or a store: what is put in there, anywhere in the project.
+  // (Asked for only where it can matter: the answer makes the module depend on every one of the project.)
+  if (saysNothing(mod, type)) for (const owner of functionsHeld(mod, value)) checkGetterResult(mod, call, type, { owner, unsaid: true });
 }
 
 /** A default can supply the getter at the binding itself or on any object above it. */
@@ -174,7 +199,7 @@ function getterIgnored(mod: ModuleAnalysis, use: Unresolved): boolean {
   });
 }
 
-function checkGetterResult(mod: ModuleAnalysis, call: Ast.CallExpression, type: Sync.Type, source: GetterParameter | { owner: FnNode }): void {
+function checkGetterResult(mod: ModuleAnalysis, call: Ast.CallExpression, type: Sync.Type, source: GetterSource): void {
   const param = 'fn' in source ? source : undefined;
   const fn = 'fn' in source ? source.fn : source.owner;
   const { body } = fn;
@@ -219,7 +244,7 @@ function checkGetterResult(mod: ModuleAnalysis, call: Ast.CallExpression, type: 
       // supplies. Only a getter that hides the result itself loses that link.
       const result = type.flags & TypeFlags.TypeParameter
         ? mod.checker.getReturnTypeOfSignature(mod.facts.declaredSignature(owner)) : type;
-      const place = hiddenGetterPath(mod, result, path, !!(type.flags & TypeFlags.Any));
+      const place = hiddenGetterPath(mod, result, path, !!(type.flags & TypeFlags.Any), !!source.unsaid);
       if (!place) return;
       read = !awaited && !place.path.length && !place.list ||
         (awaited ?? [call]).some((node) => used(looseUseOf(mod, reader, node, place.path, place.list)));
@@ -284,7 +309,7 @@ function restGetter(mod: ModuleAnalysis, value: Ast.Node): ParamPath | undefined
 
 /** A query summary names members but does not include list indices. The
  * type at the call says where an index can appear and what it exposes. */
-function hiddenGetterPath(mod: ModuleAnalysis, result: Sync.Type, path: readonly string[], cast: boolean): { path: string[]; list: boolean } | undefined {
+function hiddenGetterPath(mod: ModuleAnalysis, result: Sync.Type, path: readonly string[], cast: boolean, unsaid: boolean): { path: string[]; list: boolean } | undefined {
   const { TypeFlags, IndexKind } = mod.host.backend.sync;
   let type = withoutNullish(mod, mod.checker.getAwaitedType(result) ?? result);
   const keys: string[] = [];
@@ -303,7 +328,7 @@ function hiddenGetterPath(mod: ModuleAnalysis, result: Sync.Type, path: readonly
   }
   const list = throughList();
   if (cast || looselyTyped(mod, type) ||
-      type.flags & TypeFlags.Object && !mod.facts.direct(type).length && !typeHolds(mod, type)) return { path: keys, list };
+      !unsaid && type.flags & TypeFlags.Object && !mod.facts.direct(type).length && !typeHolds(mod, type)) return { path: keys, list };
   return undefined;
 }
 
