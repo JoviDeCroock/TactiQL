@@ -85,7 +85,7 @@ export function orphanReads(
     origins.push({ key, handed, fn });
   }
 
-  const out: Diagnostic[] = [...elementReads(analyses), ...looseMembers(analyses, outside)];
+  const out: Diagnostic[] = [...elementReads(analyses, outside), ...looseMembers(analyses, outside)];
   const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
   const errorsAt = new Map<string, Ast.Node[]>();
   /**
@@ -291,9 +291,10 @@ function firstRead(
 }
 
 /** Reads through the props of an element that another module gives its data (`children.map((tab) => tab.props.todo.text)`). */
-function elementReads(analyses: readonly ModuleAnalysis[]): Diagnostic[] {
+function elementReads(analyses: readonly ModuleAnalysis[], outside: readonly ModuleAnalysis[]): Diagnostic[] {
   let given: Set<string> | undefined;
-  return analyses.flatMap((analysis) => {
+  // (One that can name no type of the schema reads the element just the same: typed any, it says nothing of the data.)
+  return [...analyses, ...outside].flatMap((analysis) => {
     if (!analysis.readsElementProps()) return [];
     given ??= new Set(analyses.flatMap((each) => [...each.dataProps()]));
     return analysis.elementPropErrors(given);
