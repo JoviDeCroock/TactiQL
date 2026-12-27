@@ -248,7 +248,7 @@ The **Takes** column says which of three things a place uses:
 
 | Method | Sites | Takes | A callee that is a value | Pinned by |
 | --- | --- | --- | --- | --- |
-| `expectedAt` | 2 | type | The parameter type the checker's one declares for an input. For a value of several, `spreadEach` also selects by each function's own parameter types. | `app/src/soundness/declared.ts` |
+| `expectedAt` | 2 | type | The parameter type the checker's one declares for an input. For an element typed by React's own types (`React.FC<{ row?: any }>`, a class's `Component<any>`) that is their type parameter: what the element's signature puts there counts where it says nothing of the data. For a value of several, `spreadEach` also selects by each function's own parameter types. | `app/src/soundness/declared.ts` |
 
 ### `analysis/callbacks/passed-through.ts`
 
@@ -996,6 +996,7 @@ analysis.
 | `consumedWhole` | 3 | path | whether the callee's file is the language's, the runtime or the generated module, and the package it is declared in (the directory under node_modules of its file, or the module a `declare module` names), for a test's assertion package; whether every declaration of a type the result holds is in the language's library (`lib.*.d.ts`), for its own containers |
 | `codeUnseen` | 3 | mixed | whether the callee's file is the runtime or the generated module (path); the declaration a call or tag names, for whether it is a function without a body and without an implementation, or a const declared without a value in an ambient context (nodes) |
 | `returnedToAnything` | 1 | nodes | the declaration a name handed to code out of sight names, for whether it may be a function: a function declaration, or a const whose value is a function, a conditional, a reference or a `useCallback` (kinds and initializer) |
+| `ownMembers` | 1 | path | whether a member of an object is declared in the generated module: a field of the schema's, not a name the code gave the data |
 | `handedByName` | 1 | type | the callee's declaration, for its generic signature: its type parameters and the declared type of the prop or member a function is given at, and of the prop or member typed by a type parameter that a member comes through |
 | `typedFunction` | 1 | path | whether a value's type is the language's own `Function` |
 | `handedBackToPackage` | 4 | path | the package a spread parameter's type and the element or call it is spread into are declared in: the directory under node_modules of each declaration's file, or the module a `declare module` names |

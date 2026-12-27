@@ -17,6 +17,8 @@ import { mayHoldSchema } from './passed-through.ts';
 import { resolve } from '../resolution/traced-values.ts';
 import { declarationOf, signatureOf, typeAt } from '../checker-access.ts';
 import { isLoose } from '../packages/selected-types.ts';
+import { readsAnything } from '../packages/unnamed-fields.ts';
+import { isProvider } from '../packages/unnamed-members.ts';
 import { outermost, projectedSlots, projectionBlock } from '../owners/comparators.ts';
 import { shortText } from '../provenance.ts';
 import { isWithin } from '../resolution/kept-data.ts';
@@ -102,6 +104,17 @@ export function expectedAt(mod: ModuleAnalysis, context: SinkContext, index: num
       if (!(instantiated.flags & mod.host.backend.sync.TypeFlags.TypeParameter)) {
         return name === undefined ? instantiated : mod.facts.propertyType(withoutNullish(mod, instantiated), name);
       }
+    }
+    // A component typed by React's own types (`React.FC<{ row?: any }>`, a class's `Component<any>`, what `forwardRef` or
+    // `memo` gives a package): its parameter is the type argument, and where that says nothing of the data, that is what
+    // counts. (A context's provider hands its value to the project: said of the context.)
+    if (!isCallLike(mod, node) && isExternalPath(declaration.getSourceFile().fileName) &&
+        own.flags & mod.host.backend.sync.TypeFlags.TypeParameter && !isProvider(mod, node.tagName)) {
+      const instantiated = mod.facts.parameterType(signature, index);
+      const { TypeFlags } = mod.host.backend.sync;
+      const whole = name === undefined || !!(instantiated.flags & (TypeFlags.Any | TypeFlags.Unknown));
+      const at = whole ? instantiated : mod.facts.propertyType(withoutNullish(mod, instantiated), name);
+      if (at && !(at.flags & TypeFlags.TypeParameter) && readsAnything(mod, at, 0)) return at;
     }
     // A function value whose type a library declares in a generic type it handed out
     // (`run` of `useAction<A, R>`: `(...args: A) => ...`, a `debounce` result): it is

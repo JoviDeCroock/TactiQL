@@ -9,9 +9,10 @@ import type { Ast, Sync } from '../../checker/backend.ts';
 import { isExternalPath } from '../builtins.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
 import { nearestNames } from '../../shared/nearest-names.ts';
-import { keyOf } from '../../shared/node-keys.ts';
+import { keyOf, same } from '../../shared/node-keys.ts';
 import { tactiqlPackageOf } from '../../shared/own-packages.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
+import { nameOfProperty } from '../module-syntax.ts';
 import { anyStateCall } from './any-places.ts';
 import { isCallLike, isFunctionLiteral, literalKey, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { heldData, listItemTypes, rowsNames } from './row-types.ts';
@@ -22,6 +23,7 @@ import { shortText } from '../provenance.ts';
 import { importNote } from '../spreads/handed-functions.ts';
 import { assertionPackage } from '../callbacks/passed-through.ts';
 import { mentionsTypeParameter } from '../resolution/loose-values.ts';
+import { isProvider } from './unnamed-members.ts';
 import { expectedAt, withoutNullish } from '../callbacks/expected-types.ts';
 import { libraryHook } from '../hoisting/quiet-code.ts';
 import { foreignText } from '../places/storage.ts';
@@ -59,7 +61,7 @@ export function libraryReadsAnything(mod: ModuleAnalysis, input: Input, context:
   // (Given to a setter of this module's state typed with any: TACTIQL1160 says it, with the state's type to write.)
   if (anyStateCall(mod, node)) return false;
   // (Spread into an object written in the call, `isEqual({ ...todo }, {})`, it hands every field it has, as itself would.)
-  if (input.spread && (!isCallLike(mod, node) || input.name !== undefined)) return false;
+  if (input.spread && input.name !== undefined) return false;
   // (Also data typed so that it says nothing of it where it is handed, `rows as readonly unknown[]`, a const annotated
   // so: still the data, and whatever the library's own type, what it is handed tells it nothing of the fields.)
   const typed = heldData(mod, typeAt(mod, input.expression), 0);
@@ -213,6 +215,32 @@ function codeUnseen(mod: ModuleAnalysis, node: CallLike): boolean {
   return bodiless(declaration.resolve());
 }
 
+/** The functions written below the top of an object or list literal handed to a call or element (`opts={{ get: () => todo }}`), methods included. */
+function functionsWithin(mod: ModuleAnalysis, expression: Ast.Node, name?: string, depth = 0): { name: string | undefined; expression: Ast.Node }[] {
+  const k = mod.kind;
+  const value = skipOuter(mod, expression);
+  if (depth > 4) return [];
+  if (value.kind === k.ArrayLiteralExpression) return (value as Ast.ArrayLiteralExpression).elements.flatMap((element) => functionsWithin(mod, element, name, depth + 1));
+  if (value.kind === k.ObjectLiteralExpression) {
+    return (value as Ast.ObjectLiteralExpression).properties.flatMap((property) => {
+      if (property.kind !== k.MethodDeclaration && property.kind !== k.PropertyAssignment) return [];
+      const own = nameOfProperty(mod, (property as Ast.PropertyAssignment).name);
+      if (property.kind === k.MethodDeclaration) return [{ name: own, expression: property as Ast.Node }];
+      return functionsWithin(mod, (property as Ast.PropertyAssignment).initializer, own, depth + 1);
+    });
+  }
+  return depth && isFunctionLiteral(mod, value) ? [{ name, expression: value }] : [];
+}
+
+/** The type the place of an object literal gives one of its methods. */
+function methodExpected(mod: ModuleAnalysis, method: Ast.MethodDeclaration): Sync.Type | undefined {
+  const { TypeFlags } = mod.host.backend.sync;
+  const holder = mod.checker.getContextualType(method.parent as Ast.Expression);
+  if (!holder || holder.flags & (TypeFlags.Any | TypeFlags.Unknown)) return holder;
+  const name = nameOfProperty(mod, method.name);
+  return name === undefined ? undefined : mod.facts.propertyType(withoutNullish(mod, holder), name);
+}
+
 /**
  * Schema data that a function handed to code out of sight returns where that code's type lets it read anything
  * (react-virtualized's `rowGetter: (info: Index) => any`, whose rows come back to a `<Column cellRenderer>` typed any, or
@@ -241,7 +269,8 @@ export function returnedToAnything(mod: ModuleAnalysis, node: CallLike, inputs: 
   const candidates = inputs.filter((input) => {
     if (input.spread) return false;
     const value = skipOuter(mod, input.expression);
-    return isFunctionLiteral(mod, value) || (value.kind === k.Identifier && mayBeFunction(value));
+    // (A call's result, `useGet()`: a function where its type is one, asked below only for code out of sight.)
+    return isFunctionLiteral(mod, value) || value.kind === k.CallExpression || (value.kind === k.Identifier && mayBeFunction(value));
   });
   // (A call's function literals are not among its inputs: each at its place, up to a spread, after which places are not known.)
   if (isCallLike(mod, node)) {
@@ -250,18 +279,30 @@ export function returnedToAnything(mod: ModuleAnalysis, node: CallLike, inputs: 
       if (isFunctionLiteral(mod, skipOuter(mod, argument))) candidates.push({ index, name: undefined, expression: argument, spread: false });
     }
   }
-  if (!candidates.length || !codeUnseen(mod, node)) return;
+  const written = isCallLike(mod, node) ? [...(node.arguments ?? [])] : inputs.filter((input) => !input.spread).map((input) => input.expression);
+  const within = written.flatMap((expression) => functionsWithin(mod, expression));
+  if ((!candidates.length && !within.length) || !codeUnseen(mod, node) || anyStateCall(mod, node)) return;
+  // (A context hands its value to the project's own code: said of the context, TACTIQL1160.)
+  const tag = isCallLike(mod, node) ? node.arguments?.[0] : node.tagName;
+  if (tag && isProvider(mod, tag)) return;
+  for (const each of within) {
+    if (!candidates.some((input) => same(skipOuter(mod, input.expression), each.expression))) candidates.push({ index: 0, spread: false, ...each });
+  }
   const { TypeFlags } = mod.host.backend.sync;
   const context: SinkContext = { node, fn: undefined, entry: undefined };
   const callee = shortText(mod, isCallLike(mod, node) ? (node as Ast.CallExpression).expression : (node as Ast.JsxOpeningLikeElement).tagName);
   for (const input of candidates) {
     const value = skipOuter(mod, input.expression);
-    const fns = isFunctionLiteral(mod, value) ? [value as FnNode] : followedFunctions(mod, value);
+    if (value.kind === k.CallExpression && !mod.facts.callSignaturesOf(withoutNullish(mod, typeAt(mod, value))).length) continue;
+    const fns = isFunctionLiteral(mod, value) || value.kind === k.MethodDeclaration ? [value as FnNode] : followedFunctions(mod, value);
     if (!fns?.length) continue;
     // (As the checker types the function where it stands: a prop's type with the element's type arguments, `(info) => any`.)
-    const expected = mod.checker.getContextualType(input.expression as Ast.Expression) ?? expectedAt(mod, context, input.index, input.name, input.expression);
+    const expected = value.kind === k.MethodDeclaration ? methodExpected(mod, value as Ast.MethodDeclaration)
+      : mod.checker.getContextualType(input.expression as Ast.Expression) ?? expectedAt(mod, context, input.index, input.name, input.expression);
     if (!expected) continue;
-    const returns = mod.facts.callSignaturesOf(withoutNullish(mod, expected)).map((signature) => mod.checker.getReturnTypeOfSignature(signature));
+    // (A place typed any or unknown takes the function, and what it returns, for anything.)
+    const returns = expected.flags & (TypeFlags.Any | TypeFlags.Unknown) ? [expected]
+      : mod.facts.callSignaturesOf(withoutNullish(mod, expected)).map((signature) => mod.checker.getReturnTypeOfSignature(signature));
     const loose = returns.find((type) => !(type.flags & (TypeFlags.Void | TypeFlags.Undefined | TypeFlags.Never)) && readsAnything(mod, type, 0));
     if (!loose) continue;
     const leaves = (at: Ast.Node, into: Ast.Node[]): Ast.Node[] => {
@@ -333,7 +374,7 @@ function asksForNothing(mod: ModuleAnalysis, expression: Ast.Node): boolean {
 }
 
 /** Whether a library's declared type lets it read any field of what it is handed (see `libraryReadsAnything`). */
-function readsAnything(mod: ModuleAnalysis, expected: Sync.Type, depth: number): boolean {
+export function readsAnything(mod: ModuleAnalysis, expected: Sync.Type, depth: number): boolean {
   if (depth > 3) return false;
   const { TypeFlags } = mod.host.backend.sync;
   // A type parameter is the library's promise that it does not know the fields (see `libraryKeys`).

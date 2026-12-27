@@ -35,6 +35,7 @@ import { dispatchesByType } from '../callbacks/member-writes.ts';
 import { spreadCallees } from '../callbacks/called-values.ts';
 import { bindCallbacks, callbackSlot, passCallbacks, spreadBinders } from '../callbacks/bound-callbacks.ts';
 import { spreadsByReference } from './handed-functions.ts';
+import { followHolder } from '../packages/loose-holders.ts';
 import { looseLiterals } from '../packages/loose-uses.ts';
 import { returnedToAnything } from '../packages/unnamed-fields.ts';
 import { formReturned } from '../packages/form-values.ts';
@@ -227,6 +228,8 @@ export function spreadsFor(mod: ModuleAnalysis, node: CallLike): void {
   // (A call of each function a list or object holds is no call of the one the checker names.)
   const fn = slot && !slot.param ? undefined : calleeFunction(mod, node);
 
+  // Objects holding data, at places of the project that say nothing of it (`track('opened', { todo })`).
+  const held = fn?.body ? inputs.filter((input) => followHolder(mod, input, { node, fn, entry: undefined })) : [];
   if (relevant.length) {
     const entry = fn && mod.host.entryFor(fn);
     const slotAt = (index: number, path: readonly string[]) =>
@@ -243,7 +246,7 @@ export function spreadsFor(mod: ModuleAnalysis, node: CallLike): void {
       if (copy !== REPORTED) addSpread(mod, copy.targets, copy.slot, entry!, copy.literal, node);
     }
     for (const input of relevant) {
-      if (copied.has(input.index)) continue;
+      if (copied.has(input.index) || held.includes(input)) continue;
       if (input.spread) {
         // Properties written after a spread override what it passes.
         const later = new Set(inputs.slice(inputs.indexOf(input) + 1).filter((other) => other.index === input.index).map((other) => other.name));

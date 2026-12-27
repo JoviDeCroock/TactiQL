@@ -19,7 +19,7 @@ import { selectPath, UNSEEN_FIELD, unseenNote } from '../packages/unnamed-fields
 import { calleeText } from '../owners/record-slots.ts';
 import { shortText } from '../provenance.ts';
 import { isPlainOperand } from '../packages/sinks.ts';
-import { listItemTypes, typeMentions, unionMembers } from '../packages/row-types.ts';
+import { listItemTypes, ownMembers, typeMentions, unionMembers } from '../packages/row-types.ts';
 import { isGlobalObject } from '../spreads/held-values.ts';
 import { isExternalCall } from '../spreads/actions.ts';
 
@@ -122,6 +122,38 @@ function wholePart(mod: ModuleAnalysis, value: Ast.Node): string[] | undefined {
 }
 
 /**
+ * For `checkWholeReads`: the schema types an object made around the data holds by its type (`{ todo: Todo }`, a list of
+ * those), under names the code gave it. Not under the data's own fields (`Omit<Todo, 'note'>`): what is read of such a part
+ * is said where it is handed on.
+ */
+function heldBeside(mod: ModuleAnalysis, type: Sync.Type, depth = 0): string[] {
+  const { TypeFlags } = mod.host.backend.sync;
+  const held = unionMembers(mod, [type]).flatMap((member) => {
+    if (mod.facts.isList(member)) return listItemTypes(mod, member).flatMap((item) => heldAt(mod, item, depth));
+    if (!(member.flags & (TypeFlags.Object | TypeFlags.Intersection)) || mod.facts.callSignaturesOf(member).length) return [];
+    return mod.facts.typesOfSymbols(ownMembers(mod, member)).flatMap((each) => heldAt(mod, each, depth));
+  });
+  return [...new Set(held)].sort();
+}
+
+function heldAt(mod: ModuleAnalysis, type: Sync.Type, depth: number): readonly string[] {
+  const carried = mod.facts.carried(type);
+  return carried.length || depth > 2 ? carried : heldBeside(mod, type, depth + 1);
+}
+
+/** For TACTIQL1351's fix: the member of an object made around the data that is the data (`todo` of `{ todo }`, of each such item of a list). */
+function holdingMember(mod: ModuleAnalysis, expression: Ast.Node): string | undefined {
+  const members = unionMembers(mod, [typeAt(mod, expression)]).flatMap((member) => (mod.facts.isList(member) ? listItemTypes(mod, member) : [member]));
+  return members.flatMap((member) => ownMembers(mod, withoutNullish(mod, member)))
+    .find((property) => mod.facts.typesOfSymbols([property]).some((type) => mod.facts.direct(withoutNullish(mod, type)).length))?.name;
+}
+
+/** A library's result of an object it is told the keys of (`pick({ row: todo }, ['row.text'])`): those are what it holds. */
+function namesKeys(mod: ModuleAnalysis, value: Ast.Node): boolean {
+  return value.kind === mod.kind.CallExpression && (value as Ast.CallExpression).arguments.length > 1 && isExternalCall(mod, value as Ast.CallExpression);
+}
+
+/**
  * Schema data handed whole to a library function that reads every field the object has: `JSON.stringify`,
  * `Response.json`, `Object.keys`, `values`, `entries`, `getOwnPropertyNames`, `Reflect.ownKeys`, a `for...in`,
  * `Object.assign` into an object that is not a literal made there. Not `structuredClone` or `Object.assign({}, todo)`:
@@ -150,7 +182,11 @@ export function checkWholeReads(mod: ModuleAnalysis, calls: readonly CallLike[])
     if (carried.length) return mod.facts.carried(typeAt(mod, value)).length ? [...carried] : [];
     const part = wholePart(mod, value);
     if (part) return part;
-    if (!lists) return copiedData(mod, value);
+    if (!lists) {
+      const copied = copiedData(mod, value);
+      // (A name, a call or a member whose type holds the data: `const body = { todo }`, `wrap(todo)`, a component's props.)
+      return copied.length || namesKeys(mod, value) ? copied : heldBeside(mod, typeAt(mod, value));
+    }
     if (value.kind === k.ObjectLiteralExpression) {
       return [...new Set((value as Ast.ObjectLiteralExpression).properties.flatMap((property) =>
         property.kind === k.SpreadAssignment ? data((property as Ast.SpreadAssignment).expression, true) : []))];
@@ -172,8 +208,19 @@ export function checkWholeReads(mod: ModuleAnalysis, calls: readonly CallLike[])
         ? `${operand}.map((${item}) => ({ ${named.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
         : `{ ${named.map((field) => `${field}: ${operand}.${field}`).join(', ')} }`;
     };
-    let fix = fieldsOf(expression);
     const literal = skipOuter(mod, expression);
+    // A name, a call or a member that is no data itself (`const body = { todo }`): the member of it that holds the data.
+    const around = !lists && ![k.ObjectLiteralExpression, k.ArrayLiteralExpression].includes(literal.kind) && !mod.facts.carried(typeAt(mod, expression)).length &&
+      !copiedData(mod, literal).length;
+    const member = around ? holdingMember(mod, expression) : undefined;
+    const aroundFix = () => {
+      const text = shortText(mod, expression);
+      const operand = isPlainOperand(mod, expression) ? text : `(${text})`;
+      const listed = mod.facts.isList(withoutNullish(mod, typeAt(mod, expression)));
+      const one = `{ ${member}: { ${UNSEEN_FIELD}: ${listed ? 'each' : operand}.${member}.${UNSEEN_FIELD} } }`;
+      return listed ? `${operand}.map((each) => (${one}))` : one;
+    };
+    let fix = member === undefined ? fieldsOf(expression) : aroundFix();
     if (literal.kind === k.ObjectLiteralExpression) {
       for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
         if (property.kind === k.SpreadAssignment && carriedAt(mod, (property as Ast.SpreadAssignment).expression).length) {
@@ -188,7 +235,7 @@ export function checkWholeReads(mod: ModuleAnalysis, calls: readonly CallLike[])
         }
       }
     }
-    const holds = literal.kind === k.ObjectLiteralExpression || literal.kind === k.ArrayLiteralExpression;
+    const holds = around || literal.kind === k.ObjectLiteralExpression || literal.kind === k.ArrayLiteralExpression;
     // The data itself handed to a call (`JSON.stringify(row.author, ['name'])`, `_.omitBy(todo, f)` read by
     // `get(..., 'author.name')`): the call as written, the data replaced by a plain object of the paths the code names
     // around it (see `namedPaths`), else of two fields, null where the data may be null. Reading the fields by name
@@ -229,8 +276,8 @@ export function checkWholeReads(mod: ModuleAnalysis, calls: readonly CallLike[])
     reportAt(mod, 'error', codes.wholeRead, expression,
       `"${name}" ${holds ? 'holds' : 'is'} ${typenames.join(' | ')} data handed whole to ${reader}, which ${lists ? 'lists' : 'reads'} every field the object has. The query ` +
         'selects the fields code reads by name, and "every field" is no selection (fields with arguments, objects that refer back), so it would get ' +
-        `only what other code happens to read. Name the fields: ${remade ?? (lists ? `read them by name (${fix})` : `${reader.replace(/\(\)$/, '')}(${before}${fix})`)}.` +
-        unseenNote(mod, remade ?? fix, 'the code reads'),
+        `only what other code happens to read. ` + (around && member === undefined ? `Hand it an object of the fields it needs, each read by name from "${name}".` : `Name the fields: ${remade ?? (lists ? `read them by name (${fix})` : `${reader.replace(/\(\)$/, '')}(${before}${fix})`)}.` +
+        unseenNote(mod, remade ?? fix, 'the code reads')),
       { recipe: lists ? 'read-fields-by-name' : 'name-the-fields' });
   };
   // The arguments' types and their symbols in two round trips to the checker, not one per argument (`libraryCopy` asks

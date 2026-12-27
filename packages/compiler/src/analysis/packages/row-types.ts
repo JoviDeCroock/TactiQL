@@ -103,6 +103,11 @@ export function heldData(mod: ModuleAnalysis, type: Sync.Type, depth: number): r
   return [...held].sort();
 }
 
+/** The members of an object made around the data that may hold it: names the code gave them, no fields of the schema's (`Omit<Todo, 'note'>`). */
+export function ownMembers(mod: ModuleAnalysis, type: Sync.Type): readonly Sync.Symbol[] {
+  return mod.facts.mayHold(mod.checker.getPropertiesOfType(type).filter((property) => !property.declarations.some((handle) => handle.path === mod.host.generatedPath)));
+}
+
 /** Whether a type is built from a type parameter: it, a type or alias applied to it, `keyof` it, a list of it. */
 export function typeMentions(mod: ModuleAnalysis, type: Sync.Type, parameter: number, depth: number): boolean {
   if (depth > 6) return false;

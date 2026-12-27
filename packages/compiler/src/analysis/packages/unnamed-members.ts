@@ -573,7 +573,7 @@ function componentGiven(mod: ModuleAnalysis, value: Ast.Node): Ast.JsxOpeningLik
 }
 
 /** `<Location.Provider value={loc}>`, `<Location value={loc}>`: a context hands its value to the project's own code. */
-function isProvider(mod: ModuleAnalysis, tag: Ast.Node): boolean {
+export function isProvider(mod: ModuleAnalysis, tag: Ast.Node): boolean {
   const symbol = typeAt(mod, tag).getSymbol();
   return !!symbol && /^(?:Provider|Context)/.test(symbol.name) && symbol.declarations.some((each) => REACT.test(each.path));
 }
