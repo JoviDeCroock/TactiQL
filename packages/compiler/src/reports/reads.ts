@@ -127,7 +127,7 @@ class Asking {
 
 /** The innermost read at an offset of a module; undefined where nothing is read. */
 export function readAt(compiler: Compiler, file: string, offset: number, options: ReadOptions = {}): ReadAt | undefined {
-  const analysis = compiler.analyze(file);
+  const analysis = compiler.forReads(file);
   return analysis && readAtIn(analysis, offset, new Asking(compiler, analysis), options);
 }
 
@@ -315,13 +315,13 @@ function hoverMarkdown(hover: Omit<ReadHover, 'markdown'>, why: string): string 
  * read's name (`at`), in the text its module was analysed from.
  */
 function whyCommand(compiler: Compiler, read: ReadAt): string {
-  const above = (compiler.analyze(read.file)?.sourceText ?? '').slice(0, read.at);
+  const above = (compiler.forReads(read.file)?.sourceText ?? '').slice(0, read.at);
   return `tactiql why ${relative(compiler.config.root, read.file).split(sep).join('/')}:${above.split('\n').length}:${read.at - above.lastIndexOf('\n')}`;
 }
 
 /** Every read that starts in a range of a module (a selection, a component), in source order. */
 export function readsIn(compiler: Compiler, file: string, start: number, end: number, options: ReadOptions = {}): ReadAt[] {
-  const analysis = compiler.analyze(file);
+  const analysis = compiler.forReads(file);
   if (!analysis) return [];
   const asking = new Asking(compiler, analysis);
   const out: ReadAt[] = [];
@@ -577,7 +577,7 @@ function fieldReadIndex(compiler: Compiler): ReadonlyMap<string, readonly FieldR
     const index = new Map<string, FieldRead[]>();
     compiler.check();
     for (const file of compiler.readingModules()) {
-      const analysis = compiler.analyze(file);
+      const analysis = compiler.forReads(file);
       if (!analysis || analysis.file !== file) continue;
       const text = analysis.sourceText;
       for (const read of readsIn(compiler, file, 0, text.length, { operations: true })) {

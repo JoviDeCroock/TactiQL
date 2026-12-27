@@ -32,7 +32,7 @@ import { handsLooseObject } from '../callbacks/loose-objects.ts';
 import { callbacksPassed, contextFeeds, feedOriginOf, feedsPassed } from '../callbacks/feed-callbacks.ts';
 import { calledFunctions } from '../returns/returned-values.ts';
 import { callersOf, consumerBase } from '../returns/consumers.ts';
-import { callsIn, carriedTypesAt, firstReads, fixtureSlotOf, liveFixtureOf, ownerOf, plainReadsIn, readAt, readsIn, readsLandingAt, readsOf, stateOf, untracedTypes, untypedReadsIn, variableOrigin } from '../provenance.ts';
+import { callsIn, carriedTypesAt, firstReads, fixtureSlotOf, liveFixtureOf, ownerOf, plainReadsIn, readAt, readsIn, readsLandingAt, readsOf, stateOf, untracedTypes, untypedReadsIn, variableOrigin, type FragmentOwner } from '../provenance.ts';
 import { clonedProps, memberFunctions, membersNamed } from '../callbacks/member-writes.ts';
 import { computedOf, computedReadersOf, liveAliasOf, liveOf, liveReadersOf, livesOf, moduleLives } from '../queries-as-signals.ts';
 import { contextFunctions, contextReadersOf, dataContext, dataContextOf, providesContext } from '../contexts/context-shapes.ts';
@@ -836,19 +836,7 @@ export class ModuleAnalysis {
     return refersTo(this, name, declaration);
   }
 
-  ownerOf(fragment: FragmentIR): {
-    function: string | undefined;
-    readsFrom: string | undefined;
-    /** `readsFrom` is a definition (`defineQuery()`), not a function. */
-    definition?: true;
-    /** `readsFrom` is a context its providers' queries select for. */
-    context?: true;
-    /** Read from a live query (`api.live(definition)`, the definition is `readsFrom`) held by ModuleAnalysis name. */
-    live?: string;
-    /** `readsFrom` is a module-level `computed()` signal of another module, merged into its function's query. */
-    signal?: true;
-    calledBy?: { function: string; as: string } | undefined;
-  } {
+  ownerOf(fragment: FragmentIR): FragmentOwner {
     return ownerOf(this, fragment);
   }
 

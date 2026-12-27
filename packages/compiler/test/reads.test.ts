@@ -677,17 +677,16 @@ describe('reads on tsrs', () => {
         const made = () => [...counted.values()].reduce((sum, count) => sum + count, 0);
         try {
           own.check();
+          // A module the check had no need to analyse whole is analysed by the first hover that asks about it.
+          for (const file of own.sourceFiles()) own.analyze(file);
           const check = made();
           let hovered = 0;
           for (const file of own.sourceFiles()) {
-            const analysis = own.analyze(file);
-            if (!analysis || analysis.file !== file) continue;
-            for (const read of readsIn(own, file, 0, analysis.sourceText.length))
+            for (const read of readsIn(own, file, 0, readFileSync(file, 'utf8').length))
               if (hoverAt(own, file, read.at)) hovered++;
           }
           expect(hovered).toBeGreaterThan(100);
-          // Measured: 193 requests for 121 hovers after a check of 3942, on both backends. A second whole check would
-          // ask about as many as the first.
+          // A second whole check would ask about as many as the first.
           expect(made() - check, `${hovered} hovers after a check of ${check} requests`).toBeLessThan(check / 10);
         } finally {
           own.close();

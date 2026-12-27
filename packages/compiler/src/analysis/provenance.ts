@@ -304,7 +304,8 @@ export function firstReads(mod: ModuleAnalysis): ReadonlyMap<SelectionSet, numbe
   return (mod.firstReadsOf = out);
 }
 
-export function ownerOf(mod: ModuleAnalysis, fragment: FragmentIR): {
+/** What a fragment belongs to (see `ownerOf`). */
+export interface FragmentOwner {
   function: string | undefined;
   readsFrom: string | undefined;
   /** `readsFrom` is a definition (`defineQuery()`), not a function. */
@@ -316,7 +317,9 @@ export function ownerOf(mod: ModuleAnalysis, fragment: FragmentIR): {
   /** `readsFrom` is a module-level `computed()` signal of another module, merged into its function's query. */
   signal?: true;
   calledBy?: { function: string; as: string } | undefined;
-} {
+}
+
+export function ownerOf(mod: ModuleAnalysis, fragment: FragmentIR): FragmentOwner {
   const readsFrom = mod.consumers.get(fragment);
   let fn = mod.fragmentFns.get(fragment);
   const bound = fn && callbackOf(mod, fn)?.bound;
