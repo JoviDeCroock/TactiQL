@@ -126,6 +126,9 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     noted: 'keyed by a linked operation, which its taker had from `link`',
     notesOf: 'keyed by a linked operation, which its taker had from `link`',
   },
+  'checker/property-names.ts': Object.fromEntries(
+    ['own', 'deep'].map((name) => [name, 'names and types of the checker, by type id: no node']),
+  ),
   'checker/facts.ts': Object.fromEntries(
     [
       'declaredSignatures',
@@ -150,8 +153,6 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
       'symbolTypes',
       'parameterTypes',
       'aliases',
-      'ownNames',
-      'deepNamesOf',
       'definitions',
       'apis',
       'nonNullables',

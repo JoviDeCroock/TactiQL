@@ -7,6 +7,7 @@ import { isExternalPath } from '../analysis/builtins.ts';
 import { API, MUTATION_EXECUTOR, PAGES_DEFINITION, PREVIOUS_PAGES_DEFINITION, SESSION_API, QUERY_DEFINITION, SUBSCRIPTION_EXECUTOR, SUBSCRIPTION_STREAM } from '../schema/codegen.ts';
 import type { SchemaModel } from '../schema/schema.ts';
 import { tactiqlPackageOf } from '../shared/own-packages.ts';
+import { DeepNames } from './property-names.ts';
 import { ReadingCache, readText } from './text-reads.ts';
 
 export type ExecutorKind = 'mutation' | 'subscription';
@@ -22,17 +23,6 @@ export interface PropertyNames {
   readonly index?: boolean;
   readonly any?: boolean;
 }
-
-/** What one type holds directly: its property names, and the types of what they hold. */
-interface OwnNames {
-  readonly names: readonly string[];
-  readonly index: boolean;
-  readonly any: boolean;
-  readonly children: readonly Sync.Type[];
-}
-
-/** Types visited for one answer before the compiler gives up and says any name. */
-const MAX_NAMED_TYPES = 2000;
 
 /** A walk that asks the checker as it goes, for `api.batch` to run beside others. */
 // oxlint-disable-next-line no-explicit-any -- each request it makes is answered with a type of its own
@@ -92,8 +82,7 @@ export class TypeFacts {
   private parameterTypes = new Map<number, Map<number, Sync.Type>>();
   private aliases = new WeakMap<Sync.Symbol, Sync.Symbol>();
   private assignables = new Map<string, boolean>();
-  private ownNames = new Map<number, OwnNames>();
-  private deepNamesOf = new Map<number, PropertyNames>();
+  private readonly names: DeepNames;
   private definitions = new Map<number, boolean>();
   private apis = new Map<number, boolean>();
 
@@ -103,6 +92,7 @@ export class TypeFacts {
     this.api = api;
     this.schema = schema;
     this.generatedPath = generatedPath;
+    this.names = new DeepNames(backend, api, checker, this);
   }
 
   /** The checker's array test is remote. Its tuple test reads a flag on the type. (No array is anything but an object.) */
@@ -247,6 +237,12 @@ export class TypeFacts {
     if (missing.length < 2) return;
     const members = this.api.batch(...missing.map((type) => this.checker.getTypeOfPropertyOfType.gen(type, name)));
     missing.forEach((type, index) => this.propertyTypes.set(`${type.id}:${name}`, members[index]));
+  }
+
+  /** Which of these are arrays, in one round trip (`isArray` then answers). */
+  prefetchArrays(types: readonly Sync.Type[]): void {
+    const missing = types.filter((type) => type.flags & this.backend.sync.TypeFlags.Object && !this.arrays.has(type.id));
+    if (missing.length > 1) this.api.batch(...missing.map((type) => this.prefetchArray(type)));
   }
 
   /** The type arguments of the references among these, in one round trip (`typeArguments` then answers). */
@@ -939,78 +935,8 @@ export class TypeFacts {
     return out;
   }
 
-  /**
-   * Every property name a value of this type may hold, at any depth: what a write must
-   * not touch for the value to stay as it was. A list holds `index` and `length`; an
-   * index signature, `any`, `unknown` or a type parameter may hold any name.
-   */
+  /** Every property name a value of this type may hold, at any depth (see `DeepNames`). */
   deepNames(type: Sync.Type): PropertyNames {
-    const known = this.deepNamesOf.get(type.id);
-    if (known) return known;
-    const names = new Set<string>();
-    let index = false;
-    let any = false;
-    const seen = new Set<number>([type.id]);
-    const queue: Sync.Type[] = [type];
-    while (queue.length && !any) {
-      if (seen.size > MAX_NAMED_TYPES) {
-        any = true;
-        break;
-      }
-      const next = queue.pop()!;
-      if (queue.length && !this.ownNames.has(next.id)) this.prefetchNames([next, ...queue]);
-      const own = this.namesOf(next);
-      for (const name of own.names) names.add(name);
-      index ||= own.index;
-      any ||= own.any;
-      for (const child of own.children) {
-        if (seen.has(child.id)) continue;
-        seen.add(child.id);
-        queue.push(child);
-      }
-    }
-    const out: PropertyNames = { names, ...(index ? { index } : {}), ...(any ? { any } : {}) };
-    this.deepNamesOf.set(type.id, out);
-    return out;
-  }
-
-  /** What `namesOf` asks of each of these types, in a few round trips for all of them. It decides nothing. */
-  private prefetchNames(types: readonly Sync.Type[]): void {
-    const { TypeFlags } = this.backend.sync;
-    const missing = types.filter((type) => !this.ownNames.has(type.id));
-    const mixed = missing.filter((type) => type.flags & (TypeFlags.Union | TypeFlags.Intersection)) as Sync.UnionOrIntersectionType[];
-    if (mixed.length > 1) this.api.batch(...mixed.map((type) => type.getTypes.gen()));
-    const objects = missing.filter((type) => type.flags & TypeFlags.Object);
-    if (objects.length < 2) return;
-    const unknown = objects.filter((type) => !this.arrays.has(type.id));
-    if (unknown.length > 1) this.api.batch(...unknown.map((type) => this.prefetchArray(type)));
-    this.prefetchArguments(objects.filter((type) => this.isList(type)));
-    const records = objects.filter((type) => !this.isList(type));
-    if (records.length < 2) return;
-    this.api.batch(...records.map((type) => this.checker.getIndexInfosOfType.gen(type)));
-    const closed = records.filter((type) => !this.checker.getIndexInfosOfType(type).length);
-    if (closed.length) this.typesOfSymbols(this.propertiesOfTypes(closed).flat());
-  }
-
-  private namesOf(type: Sync.Type): OwnNames {
-    let own = this.ownNames.get(type.id);
-    if (own) return own;
-    const { TypeFlags, ObjectFlags } = this.backend.sync;
-    const loose = TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter | TypeFlags.NonPrimitive |
-      TypeFlags.IndexedAccess | TypeFlags.Conditional | TypeFlags.Substitution;
-    if (type.flags & loose) own = { names: [], index: false, any: true, children: [] };
-    else if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
-      own = { names: [], index: false, any: false, children: (type as Sync.UnionOrIntersectionType).getTypes() };
-    } else if (!(type.flags & TypeFlags.Object)) own = { names: [], index: false, any: false, children: [] };
-    else if (this.isList(type)) {
-      const reference = (type as Sync.ObjectType).objectFlags & ObjectFlags.Reference;
-      own = { names: ['length'], index: true, any: false, children: reference ? this.typeArguments(type) : [] };
-    } else if (this.checker.getIndexInfosOfType(type).length) own = { names: [], index: false, any: true, children: [] };
-    else {
-      const properties = this.checker.getPropertiesOfType(type);
-      own = { names: properties.map((property) => property.name), index: false, any: false, children: properties.length ? this.typesOfSymbols(properties) : [] };
-    }
-    this.ownNames.set(type.id, own);
-    return own;
+    return this.names.of(type);
   }
 }
