@@ -652,7 +652,6 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
     compileLimit(2),
   );
 
-
   it(
     'asks the checker no more about a module that imports a package making no form, with react-hook-form in the program or not',
     async () => {
