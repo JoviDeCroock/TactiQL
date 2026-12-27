@@ -129,10 +129,15 @@ export type Lazy<T> = (() => T) & { readonly [lazyBrand]: true };
  * made it, and by the one that runs it, which enters that frame.
  */
 export function framed<T>(run: () => T): Lazy<T> {
+  const here = underMaker();
+  return (() => here(run)) as Lazy<T>;
+}
+
+/** Runs what it is given later under the frame running now, as `framed` does: for a function that is told something. */
+export function underMaker(): <T>(run: () => T) => T {
   // (Not a computation's own record: what it read was handed on when it ended, so a later read would be owed by no one.)
   const made = namedFrame();
-  if (!made) return run as Lazy<T>;
-  return (() => within(made, run)) as Lazy<T>;
+  return (run) => (made ? within(made, run) : run());
 }
 
 /**

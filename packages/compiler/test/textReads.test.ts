@@ -23,11 +23,13 @@ import {
 } from '../src/index.ts';
 import {
   currentFrame,
+  framed,
   OwedMap,
   OwedSet,
   oweFields,
   ReadingCache,
   readText,
+  underMaker,
   within,
   type ReadFrame,
 } from '../src/checker/text-reads.ts';
@@ -478,6 +480,23 @@ describe('text reads', () => {
       expect(found(inside(), () => [...fields.rejected])).toEqual(['m', 'writes@m']);
       for (const run of [() => fields.memo.get('key'), () => [...fields.memo], () => fields.index])
         expect(found(frame('link:m', 'm', false), run)).toEqual(['m']);
+    });
+
+    it('a function handed out to be run later owes its maker each time, also when it kept its answer', () => {
+      const maker = frame('handedOn@m', 'm');
+      let kept: string | undefined;
+      const { later, told } = within(maker, () => {
+        const here = underMaker();
+        return {
+          later: framed(() => (kept ??= (readText('F'), 'read once'))),
+          told: (name: string) => here(() => (readText(name), name)),
+        };
+      });
+      const [first, second] = [frame('n', 'n'), frame('o', 'o')];
+      for (const asker of [first, second]) expect(within(asker, later)).toBe('read once');
+      expect([owes(first), owes(second)]).toEqual([['handedOn@m'], ['handedOn@m']]);
+      within(second, () => told('G'));
+      expect([owes(maker), owes(second)]).toEqual([['F', 'G'], ['handedOn@m']]);
     });
 
     it('an entry made with a record of its own is owed as that record says', () => {

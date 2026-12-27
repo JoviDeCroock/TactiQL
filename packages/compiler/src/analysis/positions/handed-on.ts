@@ -11,6 +11,7 @@ import { constraintOf, withoutNullish } from '../callbacks/expected-types.ts';
 import { functionsCalled, functionsHeld, functionsIn } from '../callbacks/function-values.ts';
 import { isExternalPath } from '../builtins.ts';
 import { isFnNode, isFunctionBoundary, skipOuter, textOf } from '../syntax-helpers.ts';
+import { framed, underMaker, type Lazy } from '../../checker/text-reads.ts';
 import { declarationOf, prefetchTypes, rootOf, signatureOf, typeAt } from '../checker-access.ts';
 import { listItemTypes, unionMembers } from '../packages/row-types.ts';
 import { looseEffects, looselyTyped } from '../packages/loose-places.ts';
@@ -28,23 +29,23 @@ export interface HandedOn {
   /** The type of the value. */
   readonly from: Sync.Type;
   /** The type of the place, asked only of values that can hold the data. */
-  to(): Sync.Type | undefined;
+  readonly to: Lazy<Sync.Type | undefined>;
   /**
    * More the value is read as: what the function handed it declares, where the checker says of the place only what it is
    * given (`<T extends Pictured>(account: T)`), and for a name typed loosely, its type at each read (`isPictured(account) &&
    * account.imageUrl`).
    */
-  also(): readonly Sync.Type[];
+  readonly also: Lazy<readonly Sync.Type[]>;
   /** What of the value `also` is about, where not the value: its items (`image.apply(null, accounts)`), or a member of it (`'imageUrl' in options.account`). */
   readonly part: Part | undefined;
   /** The functions of the project the place is in, or the value is. */
-  into(): readonly FnNode[];
+  readonly into: Lazy<readonly FnNode[]>;
   /** What keeps the value for other functions, where the place is in none (see `keptIn`). */
-  kept(): Ast.Node | undefined;
+  readonly kept: Lazy<Ast.Node | undefined>;
   /** Whether it is what the function itself returns. */
   readonly returned: boolean;
   /** Whether it is an object written there (see `madeInPlace`). */
-  made(): boolean;
+  readonly made: Lazy<boolean>;
   /** The names written after it where it is spread (`{ ...plain(todo), author }`): the place has those from there. */
   readonly over: ReadonlySet<string>;
   /** Where the function gives the value a type that says nothing of its fields (`account as any`, `as Record<string, unknown>`): what it does with the data at `path` in it. */
@@ -52,9 +53,9 @@ export interface HandedOn {
   /** As `out`, for a part of the value the place types any (`const box: { w?: any } = { w: account }`). */
   readonly inside: Walk | undefined;
   /** The functions of the project the value is, where it is one (`accounts.map(image)`). */
-  given(): readonly FnNode[];
+  readonly given: Lazy<readonly FnNode[]>;
   /** The functions of the project in the value, where it is made of others (`[{ cell: ... }]`), put there anywhere. */
-  held(): readonly FnNode[];
+  readonly held: Lazy<readonly FnNode[]>;
   /** Set for no value but a parameter of the function whose type is written: which one, for data a place hands it by its type alone (`accounts.map((a: any) => a.imageUrl)`). */
   readonly parameter: number | undefined;
   /** Which argument of a call the value is, or which prop of a component: what a function reached by a type written apart from it (`const table: { run: (what: Known) => string } = { run: image }`) declares there counts too. */
@@ -115,8 +116,8 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
   const known = mod.handedOnIn.get(id);
   if (known) return known;
   const k = mod.kind;
-  const found: (Handing & { readonly value: Ast.Node; readonly kept: () => Ast.Node | undefined; readonly given: () => readonly FnNode[] })[] = [];
-  const none = (): readonly FnNode[] => [];
+  const found: (Handing & { readonly value: Ast.Node; readonly kept: () => Ast.Node | undefined; readonly given: Lazy<readonly FnNode[]> })[] = [];
+  const none = once((): readonly FnNode[] => []);
   /** The name a value is put in, `rows` of `rows.push(...)`, `rows[0] = ...` and `rows = ...`. */
   const rootNamed = (place: Ast.Node | undefined): Ast.Node | undefined => {
     const plain = place && skipOuter(mod, place);
@@ -316,8 +317,10 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
   for (const [name, declaration] of names) if (receivers.has(name)) narrowed(declaration, receivers.get(name)!);
   for (const reads of members.values()) narrowed(reads[0]!.expression, reads, { member: reads[0]!.name.text });
   prefetchTypes(mod, found.map((each) => each.value));
-  const kept = found.map(({ value, to: asked, into: runs = none, kept: keeps, returned = false, also = () => [], part, untyped, byKey = () => false, over = NONE_OVER, filled = () => false, given, put, whole, at }): HandedOn => {
-    const [to, into] = [once(asked!), once(runs)];
+  // Other modules call the functions of what this gives, long after it did.
+  const here = underMaker();
+  const kept = found.map(({ value, to: asked, into: runs = none, kept: keepsNow, returned = false, also = () => [], part, untyped, byKey: keyed = () => false, over = NONE_OVER, filled = () => false, given, put, whole, at }): HandedOn => {
+    const [to, into, keeps, byKey] = [once(asked!), once(runs), once(keepsNow), once(keyed)];
     const typed = once(() => !!put && typedByUse(mod, put as Ast.Identifier));
     const letsOut = () => {
       const place = to();
@@ -330,15 +333,15 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
     const outOfType = untyped ? once(() => untyped === 'key' || (letsOut() && inProject())) : undefined;
     const out = () => !!outOfType?.() || byKey();
     const walked = new Map<string, LetOut>();
-    const walk: Walk = (path, items) => {
+    const walk: Walk = (path, items) => here(() => {
       if (whole && (path.length || items)) return { fn, effects: NOTHING_DONE };
       const id = `${path.join('.')}:${items}`;
       let effects = walked.get(id);
       if (!effects) walked.set(id, (effects = { fn, effects: looseUseOf(mod, fn, value, path, items), grown: put && grownList(mod, put as Ast.Identifier, value) }));
       return effects;
-    };
+    });
     return {
-      from: typeAt(mod, value), to, also: once(also), part, into, kept: once(keeps), returned, over, given, held: once(() => functionsIn(mod, value)), made: () => madeInPlace(mod, value), parameter: undefined, at,
+      from: typeAt(mod, value), to, also: once(also), part, into, kept: keeps, returned, over, given, held: once(() => functionsIn(mod, value)), made: once(() => madeInPlace(mod, value)), parameter: undefined, at,
       get out() {
         return out() ? walk : undefined;
       },
@@ -347,11 +350,12 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
       },
     };
   });
+  const nothing = once(() => undefined);
   fn.parameters?.forEach((parameter, index) => {
     if (!parameter.type) return;
-    const walk: Walk = (path, items) => ({ fn, effects: looseEffects(mod, fn, index, path, items, 0) ?? NOTHING_DONE });
-    kept.push({ from: typeAt(mod, parameter), to: () => undefined, also: () => [], part: undefined, into: none, kept: () => undefined, returned: false, over: NONE_OVER,
-      given: none, held: none, made: () => false, parameter: index, at: undefined, out: walk, inside: walk });
+    const walk: Walk = (path, items) => here(() => ({ fn, effects: looseEffects(mod, fn, index, path, items, 0) ?? NOTHING_DONE }));
+    kept.push({ from: typeAt(mod, parameter), to: nothing, also: once(() => []), part: undefined, into: none, kept: nothing, returned: false, over: NONE_OVER,
+      given: none, held: none, made: once(() => false), parameter: index, at: undefined, out: walk, inside: walk });
   });
   // What `widenedTypes` asks of each value's type first, in one round trip.
   mod.facts.prefetchInputs(kept.map((each) => each.from));
@@ -542,7 +546,8 @@ const WRAPS = ['ObjectLiteralExpression', 'PropertyAssignment', 'ShorthandProper
 export const NOTHING_HELD = ['StringLiteral', 'NoSubstitutionTemplateLiteral', 'TemplateExpression', 'NumericLiteral', 'TrueKeyword', 'FalseKeyword', 'NullKeyword',
   'JsxElement', 'JsxSelfClosingElement', 'JsxFragment', 'PrefixUnaryExpression', 'TypeOfExpression', 'VoidExpression'] as const satisfies readonly (keyof typeof Ast.SyntaxKind)[];
 
-function once<T>(make: () => T): () => T {
+/** (Each call owes what the first one read, whichever module's analysis makes it: see `framed`.) */
+function once<T>(make: () => T): Lazy<T> {
   let made: { value: T } | undefined;
-  return () => (made ??= { value: make() }).value;
+  return framed(() => (made ??= { value: make() }).value);
 }

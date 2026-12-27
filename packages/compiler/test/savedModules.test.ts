@@ -59,6 +59,29 @@ export { each as every };
 import { trim } from './shared';
 export function Text(): string { return each((todo) => trim(todo.text)); }
 `,
+  // Data two modules hand to a function that hands it on to one that lets it out of its type.
+  'cast.ts': `export const describe = (what: { id: string }): string => String((what as any).text);
+`,
+  'castToo.ts': `export const credit = (what: { id: string }): string => String((what as any).done);
+`,
+  // (Which of them runs is only in this text: both have one type, and that is all it declares.)
+  'table.ts': `import { describe } from './cast';
+import { credit } from './castToo';
+export const table = { run: describe };
+void credit;
+`,
+  'relay.ts': `import { describe } from './cast';
+import { table } from './table';
+export const relay = (what: { id: string }): string => describe(what) + table.run(what);
+`,
+  'First.ts': `import { startQuery } from './graphql';
+import { relay } from './relay';
+export function First(): string { const todo = startQuery().todo({ id: '5' }); return todo ? relay(todo) : ''; }
+`,
+  'Second.ts': `import { startQuery } from './graphql';
+import { relay } from './relay';
+export function Second(): string { const todo = startQuery().todo({ id: '6' }); return todo ? relay(todo) : ''; }
+`,
   // Imports what it may use, and uses none of it yet. (No module is called what it exports: a search by name would find the
   // path here, and with it this file.)
   'Late.ts': `import { startQuery } from './graphql';
@@ -194,6 +217,42 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a save in a session on %s', 
       }
     },
     compileLimit(12),
+  );
+
+  it(
+    'compiles every module whose data a function lets out of its type, when the function reads another field of it',
+    async () => {
+      const opened = await open(backend);
+      const { session, file } = opened;
+      try {
+        const names = Object.keys(MODULES);
+        const served = serve(opened, names);
+        const cases = [
+          ['cast.ts', '.text', '.note'],
+          ['cast.ts', '.text', '.author.name'],
+          ['cast.ts', '.text', '.text'],
+          ['table.ts', 'run: describe', 'run: credit'],
+          ['table.ts', 'run: describe', 'run: describe'],
+        ] as const;
+        for (const [name, from, read] of cases) {
+          writeFileSync(file(name), MODULES[name]!.replace(from, read));
+          const sent = session
+            .changed([{ file: file(name), event: 'update' }])
+            .map((id) => id.slice(opened.root.length + '/src/'.length));
+          expect(sent, read).toEqual(expect.arrayContaining(['First.ts', 'Second.ts']));
+          serve(opened, [name, ...sent], served);
+          const cold = await open(backend, opened.root);
+          try {
+            expect(served, read).toEqual(serve(cold, names));
+          } finally {
+            cold.session.close();
+          }
+        }
+      } finally {
+        session.close();
+      }
+    },
+    compileLimit(4),
   );
 
   it(
