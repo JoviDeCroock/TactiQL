@@ -144,6 +144,8 @@ export type Returned =
       readonly steps: readonly ReturnStep[];
       /** The fields a copy of it writes itself (`{ ...run, status: run.other }`, see `Target.over`). */
       readonly over?: readonly string[] | undefined;
+      /** It may be what an earlier call passed, kept by a render hook (`useMemo(() => todo, [])`, see `Target.late`). */
+      readonly late?: true | undefined;
     }
   /** An object literal, or a list of them (`todos.map((todo) => ({ todo }))`) read like the pages of a feed. */
   | {
@@ -151,7 +153,7 @@ export type Returned =
       readonly members: ReadonlyMap<string, readonly Returned[]>;
       readonly list?: true | undefined;
       /** The parameter, or what is below it, spread into the object (`({ ...props, wide: true })`): its other members are what the call passes there. */
-      readonly from?: { readonly index: number; readonly path: readonly string[] } | undefined;
+      readonly from?: { readonly index: number; readonly path: readonly string[]; readonly late?: true | undefined } | undefined;
     }
   /**
    * Data of the function's own operation (a query, a mutation, a subscription): each

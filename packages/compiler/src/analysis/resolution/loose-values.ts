@@ -3,7 +3,7 @@
  * code makes.
  */
 import { type FnNode, type ParamPath, type Target, type Value } from '../analysis-types.ts';
-import { dedupeTargets } from '../analyze-functions.ts';
+import { dedupeTargets, lateTargets } from '../analyze-functions.ts';
 import { CYCLE, EMPTY } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { ELEMENT_KEEPERS, isExternalPath } from '../builtins.ts';
@@ -19,7 +19,7 @@ import { libraryCopy } from '../callbacks/whole-reads.ts';
 import { returnSources } from '../owners/record-slots.ts';
 import { isEmptyLiteral, mergeValues, resolve, saysNothingYet, union } from './traced-values.ts';
 import { madeHere } from './written-objects.ts';
-import { typeHolds } from '../returns/summaries.ts';
+import { keptByRenderHook, typeHolds } from '../returns/summaries.ts';
 import { compatible, returnsOf } from './lost-reads.ts';
 import { isExternalCall } from '../spreads/actions.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
@@ -121,7 +121,9 @@ export function libraryResult(mod: ModuleAnalysis, call: Ast.CallExpression | As
   // puts data in it (`quietPlace`; not `const group = helper.group(); group.add(...todos)`): it holds none either.
   if (receiver && sealedHelper(mod, receiver) && !given.targets.length && !given.why && quietPlace(mod, call, (node) => sealedHelper(mod, node), 0) &&
     passed.every((node) => resolve(mod, node).sealed || !heldTypenames(mod, typeAt(mod, node)).length)) return { targets: EMPTY.targets, sealed: true };
-  const targets = compatible(mod, boxedTargets(mod, given, 0), typenames);
+  const boxed = compatible(mod, boxedTargets(mod, given, 0), typenames);
+  // (`ids.map(find)` of `const find = useCallback(...)`: what a function of an earlier render returns.)
+  const targets = (call.arguments ?? []).some((argument) => keptByRenderHook(mod, argument)) ? lateTargets(boxed) : boxed;
   // Given a value that is being worked out (`m.get(key)` while `m` is filled with what it returns): that path adds nothing.
   if (!targets.length && !given.why && [receiver, ...passed].some((node) => node && resolve(mod, node) === CYCLE)) return CYCLE;
   // Given data that cannot be traced (`new Set(getRows())`): what it hands back cannot either, for the same reason.

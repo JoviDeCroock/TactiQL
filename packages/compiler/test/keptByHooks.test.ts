@@ -1,7 +1,7 @@
 /**
  * A function `useCallback` or `useMemo` keeps, called by the name of what holds it (`const pick = useCallback(() => q.account, [q])`,
  * `pick().imageUrl`), also handed out by a hook of another module: what is read of what it returns is asked for, as of the plain
- * function. Where the compiler cannot tell which function runs, the read is an error.
+ * function, and under no condition, since it may be of an earlier render. Where the compiler cannot tell which function runs, the read is an error.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
@@ -299,12 +299,165 @@ const REFUSED_ACROSS: Record<string, Form> = {
   ],
 };
 
+/** Read behind `n &&`: asked for whatever `n` is, for what the hook keeps may have come while it was false. */
+const KEPT: Record<string, Form> = {
+  plainFn: ['', 'const f = () => q.account;', 'f().imageUrl'],
+  memoData: ['', 'const a = React.useMemo(() => q.account, []);', 'a.imageUrl'],
+  cb: ['', 'const f = React.useCallback(() => q.account, []);', 'f().imageUrl'],
+  cbNamed: ['', 'const g = () => q.account; const f = React.useCallback(g, []);', 'f().imageUrl'],
+  cbOuter: ['', 'function g() { return q.account; } const f = React.useCallback(g, []); const h = f;', 'h().imageUrl'],
+  memoFn: ['', 'const f = React.useMemo(() => () => q.account, []);', 'f().imageUrl'],
+  memoObj: ['', 'const o = React.useMemo(() => ({ get: () => q.account }), []);', 'o.get().imageUrl'],
+  objCb: ['', 'const o = { get: React.useCallback(() => q.account, []) };', 'o.get().imageUrl'],
+  objCbNamed: [
+    '',
+    'const g = () => q.account; const get = React.useCallback(g, []); const o = { get };',
+    'o.get().imageUrl',
+  ],
+  cbInCb: ['', 'const f = React.useCallback(() => q.account, []); const h = () => f();', 'h().imageUrl'],
+  hook: [
+    'const useGet = () => { const q = startQuery(); return React.useCallback(() => q.account, []); };',
+    'const f = useGet();',
+    'f().imageUrl',
+  ],
+  hookNamed: [
+    'const useGet = () => { const q = startQuery(); const g = () => q.account; return React.useCallback(g, []); };',
+    'const f = useGet();',
+    'f().imageUrl',
+  ],
+  hookObj: [
+    'const useGet = () => { const q = startQuery(); const get = React.useCallback(() => q.account, []); return { get }; };',
+    'const { get } = useGet();',
+    'get().imageUrl',
+  ],
+  hookPlainObj: [
+    'const useGet = () => { const q = startQuery(); const get = () => q.account; return { get }; };',
+    'const { get } = useGet();',
+    'get().imageUrl',
+  ],
+  hookData: [
+    'const useGet = () => { const q = startQuery(); return React.useMemo(() => q.account, []); };',
+    'const a = useGet();',
+    'a.imageUrl',
+  ],
+  hookDataObj: [
+    'const useGet = () => { const q = startQuery(); return React.useMemo(() => ({ a: q.account }), []); };',
+    'const o = useGet();',
+    'o.a.imageUrl',
+  ],
+  memoDataObj: ['', 'const o = React.useMemo(() => ({ a: q.account }), []);', 'o.a.imageUrl'],
+  mapPass: ['', 'const f = React.useCallback((m: number) => q.accounts[m], []);', '[1].map(f).map((a) => a?.imageUrl)'],
+  mapPass2: [
+    '',
+    'const f = React.useCallback((m: number) => q.accounts[m], []); const xs = [1].map(f);',
+    'xs.map((a) => a?.imageUrl)',
+  ],
+  giveHook: [
+    "const useS = (a: import('./graphql').Account) => React.useCallback(() => a, []);",
+    'const f = useS(q.account);',
+    'f().imageUrl',
+  ],
+  giveHookData: [
+    "const useS = (a: import('./graphql').Account) => React.useMemo(() => a, []);",
+    'const f = useS(q.account);',
+    'f.imageUrl',
+  ],
+  giveGeneric: [
+    'const useS = <T,>(a: T) => React.useCallback(() => a, []);',
+    'const f = useS(q.account);',
+    'f().imageUrl',
+  ],
+  giveHookObj: [
+    "const useS = (a: import('./graphql').Account) => React.useMemo(() => ({ a }), []);",
+    'const o = useS(q.account);',
+    'o.a.imageUrl',
+  ],
+  giveHookObjIn: [
+    "const useS = (p: { a: import('./graphql').Account }) => React.useMemo(() => p, []);",
+    'const o = useS({ a: q.account });',
+    'o.a.imageUrl',
+  ],
+  giveHookFnIn: [
+    "const useS = (p: { a: import('./graphql').Account }) => React.useCallback(() => p, []);",
+    'const f = useS({ a: q.account });',
+    'f().a.imageUrl',
+  ],
+  giveHookGet: [
+    "const useS = (a: import('./graphql').Account) => React.useMemo(() => ({ get: () => a }), []);",
+    'const o = useS(q.account);',
+    'o.get().imageUrl',
+  ],
+  giveSpread: [
+    "const useS = (p: { a: import('./graphql').Account }) => React.useMemo(() => ({ ...p, n: 1 }), []);",
+    'const o = useS({ a: q.account });',
+    'o.a.imageUrl',
+  ],
+  giveDeferred: [
+    "const useS = (a: import('./graphql').Account) => React.useDeferredValue(a);",
+    'const o = useS(q.account);',
+    'o.imageUrl',
+  ],
+  giveConst: [
+    "const useS = (a: import('./graphql').Account) => { const m = React.useMemo(() => a, []); return m; };",
+    'const o = useS(q.account);',
+    'o.imageUrl',
+  ],
+  giveOwner: [
+    "const useS = (a: import('./graphql').Account) => { const m = React.useMemo(() => a, []); return m.owner; };",
+    'const o = useS(q.account);',
+    'o?.imageUrl',
+  ],
+  giveGenericList: [
+    'const useS = <T,>(a: readonly T[]) => React.useMemo(() => [...a], [a]);',
+    'const o = useS(q.accounts);',
+    'o.map((a) => a.imageUrl)',
+  ],
+  giveGenericSame: [
+    'const useS = <T,>(a: T) => React.useMemo(() => a, [a]);',
+    'const o = useS(q.account);',
+    'o.imageUrl',
+  ],
+  giveList: [
+    "const useS = (a: readonly import('./graphql').Account[]) => React.useMemo(() => [...a], []);",
+    'const o = useS(q.accounts);',
+    'o.map((a) => a.imageUrl)',
+  ],
+  giveRef: [
+    "const useS = (a: import('./graphql').Account) => { const r = React.useRef(a); return r.current; };",
+    'const o = useS(q.account);',
+    'o.imageUrl',
+  ],
+};
+/** The same of what no hook keeps: asked for only while it is shown. */
+const SHOWN: Record<string, Form> = {
+  plainRead: ['', '', 'q.account.imageUrl'],
+  param: [
+    '',
+    "const f = React.useCallback((a: import('./graphql').Account) => a.owner, []);",
+    'f(q.account)?.imageUrl',
+  ],
+  givePlain: ["const useS = (a: import('./graphql').Account) => a;", 'const o = useS(q.account);', 'o.imageUrl'],
+  givePlainObj: [
+    "const useS = (a: import('./graphql').Account) => ({ a });",
+    'const o = useS(q.account);',
+    'o.a.imageUrl',
+  ],
+};
+
 const together: Record<string, string> = {};
 for (const [name, [declared, body, shown]] of Object.entries({ ...ASKED, ...REFUSED })) {
   together[`${name}.tsx`] = `import * as React from 'react';
 import { startQuery } from './graphql';
 ${declared}
 export function G({ n }: { n?: boolean }) { const q = startQuery(); ${body} void [q, n]; return <b>${shown}</b>; }
+void React;
+`;
+}
+for (const [name, [declared, body, shown]] of Object.entries({ ...KEPT, ...SHOWN })) {
+  together[`when_${name}.tsx`] = `import * as React from 'react';
+import { startQuery } from './graphql';
+${declared}
+export function G({ n }: { n: boolean }) { const q = startQuery(); ${body} void q; return <b>{n && ${shown}}</b>; }
 void React;
 `;
 }
@@ -348,6 +501,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a function a hook of React k
   });
   it.each(Object.keys(REFUSED_ACROSS))('%s is an error in the module that reads', (name) => {
     expect(errors(`of_${name}.ts`, `${name}_reads.tsx`)).toEqual([expect.stringMatching(/^TACTIQL1001 /)]);
+  });
+
+  it.each(Object.keys(KEPT))('%s: asked for under no condition', (name) => {
+    expect(errors(`when_${name}.tsx`)).toEqual([]);
+    expect(asked(`when_${name}_`)).toContain('imageUrl');
+    expect(asked(`when_${name}_`)).not.toContain('@include');
+  });
+  it.each(Object.keys(SHOWN))('%s: asked for where it is shown', (name) => {
+    expect(errors(`when_${name}.tsx`)).toEqual([]);
+    expect(asked(`when_${name}_`)).toMatch(/@include/);
   });
 
   it('says where a function without a name is, and to name it', () => {

@@ -3,7 +3,7 @@
  */
 import type { Lost, Returned, ReturnStep } from '../analysis-results.ts';
 import { ANY_FIELD, type ComputedMember, type FnNode, type Value } from '../analysis-types.ts';
-import { lazyValue, within } from '../analyze-functions.ts';
+import { lateTargets, lazyValue, within } from '../analyze-functions.ts';
 import { CALLED, COMPUTED, EMPTY, REPORTED } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import type { Called, Unresolved } from '../generic-effects.ts';
@@ -100,7 +100,7 @@ export function returned(mod: ModuleAnalysis,
         `where "${name}" is called, in place of the call, or give it arguments in "${name}" that do not depend on its parameters`);
       continue;
     }
-    out.push({ kind: 'slot', index: slot.index, path: slot.path, steps, ...(target.over?.size ? { over: [...target.over] } : {}) });
+    out.push({ kind: 'slot', index: slot.index, path: slot.path, steps, ...(target.over?.size ? { over: [...target.over] } : {}), ...(target.late ? { late: true } : {}) });
   }
   if (own) out.push({ kind: 'query', on: '' });
   // A parameter spread into the object (`({ ...props, wide: true })`), with the members written beside it, see below.
@@ -375,6 +375,25 @@ function writtenOnto(mod: ModuleAnalysis, base: Value, written: ReadonlyMap<stri
 
 /** What a call passes at the place a function returns (see `Returned`), and the fields it reads from there. */
 function slotValue(mod: ModuleAnalysis, returned: Returned & { kind: 'slot' }, call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode, args?: readonly Ast.Node[]): Value {
+  const value = passedValue(mod, returned, call, fn, args);
+  return returned.late ? lateValue(mod, value) : value;
+}
+
+/** A value, and all it holds, as an earlier render may have had it (see `Target.late`). */
+function lateValue(mod: ModuleAnalysis, value: Value): Value {
+  const lazy = new Map<string, Lazy<Value>>();
+  for (const [name, nodes] of value.members ?? []) lazy.set(name, lazyValue(() => lateValue(mod, union(mod, nodes))));
+  for (const [name, get] of value.lazy ?? []) lazy.set(name, lazyValue(() => lateValue(mod, get())));
+  const { result } = value;
+  return {
+    ...value,
+    targets: lateTargets(value.targets),
+    ...(lazy.size ? { members: undefined, lazy } : {}),
+    ...(result ? { result: lazyValue(() => lateValue(mod, result())) } : {}),
+  };
+}
+
+function passedValue(mod: ModuleAnalysis, returned: Returned & { kind: 'slot' }, call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode, args?: readonly Ast.Node[]): Value {
   const placed = placedArguments(mod, args ?? writtenArguments(mod, call));
   // (After a spread the compiler cannot read, that spread: which argument is where is not known.)
   const arg = placed[returned.index] ?? (placed.at(-1)?.kind === mod.kind.SpreadElement ? placed.at(-1) : undefined);
