@@ -20,7 +20,8 @@ type PythonError { message: String! causes: [Cause!]! }
 type NotFoundError { message: String! }
 type Cause { text: String! }
 type Settings { theme: String! }
-type KeyedError { id: ID! message: String! }
+type KeyedError { id: ID! message: String! origin: Origin! }
+type Origin { text: String! }
 union Failure = PythonError | NotFoundError
 type Sync { id: ID! lastError: NotFoundError }
 union Report = Settings | KeyedError
@@ -54,7 +55,7 @@ export function Sync() {
 }
 export function Report() {
   const { report } = startQuery();
-  return <p>{report.__typename === 'Settings' ? report.theme : report.message}</p>;
+  return <p>{report.__typename === 'Settings' ? report.theme : report.origin.text}</p>;
 }
 export function Stop() {
   const mutation = startMutation();
@@ -71,8 +72,8 @@ export function Stop() {
           App_LastErrorQuery: ['PythonError', 'Schedule'],
           App_FailureQuery: ['NotFoundError', 'PythonError'],
           App_SyncQuery: ['NotFoundError', 'Sync'],
-          // An error with key fields is an object like any other.
-          App_ReportQuery: ['KeyedError', 'Settings'],
+          // An error with key fields is an object like any other, and so is what it holds: a mutation may change either.
+          App_ReportQuery: ['KeyedError', 'Origin', 'Settings'],
           // What a mutation can return stays whole.
           App_Stop_stopMutation: ['NotFoundError', 'PythonError', 'Schedule'],
         });
