@@ -10,16 +10,17 @@ import { callbacksIn } from '../callbacks/bound-callbacks.ts';
 import { constraintOf, withoutNullish } from '../callbacks/expected-types.ts';
 import { functionsCalled, functionsHeld } from '../callbacks/function-values.ts';
 import { isExternalPath } from '../builtins.ts';
-import { isFnNode, isFunctionBoundary, isFunctionLiteral, skipOuter, textOf } from '../syntax-helpers.ts';
+import { isFnNode, isFunctionBoundary, skipOuter, textOf } from '../syntax-helpers.ts';
 import { declarationOf, prefetchTypes, rootOf, signatureOf, typeAt } from '../checker-access.ts';
 import { listItemTypes } from '../packages/row-types.ts';
 import { looseEffects, looselyTyped } from '../packages/loose-places.ts';
 import { tagComponent } from '../spreads/returned-items.ts';
 import type { Effects } from '../generic-effects.ts';
+import { castKeys } from './cast-keys.ts';
 import { looseUseOf } from '../packages/loose-uses.ts';
 import { isAssignment } from '../bindings/assignments.ts';
 import { usesOf } from '../argument-sites.ts';
-import { keyNames, listedKey, listsOtherKeys } from './listed-keys.ts';
+import { keyNames } from './listed-keys.ts';
 
 /** A value in a function's body handed to a place with a type of its own. */
 export interface HandedOn {
@@ -94,6 +95,8 @@ interface Handing {
   readonly whole?: boolean;
   /** See `HandedOn.at`. */
   readonly at?: HandedOn['at'];
+  /** Whether it is read by a key the code casts, asked only of values that can hold the data. */
+  readonly byKey?: () => boolean;
   /** The name of the variable the value is put in, where it is: see `typedByUse`. */
   readonly put?: Ast.Node | undefined;
 }
@@ -115,7 +118,8 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
     const name = plain?.kind === k.ElementAccessExpression ? skipOuter(mod, (plain as Ast.ElementAccessExpression).expression) : plain;
     return name?.kind === k.Identifier ? name : undefined;
   };
-  const saidKey = castKeys(mod, fn);
+  const saidKey = castKeys(mod);
+  const keyedBy = (key: Ast.Node): Handing => ({ to: () => undefined, byKey: once(() => saidKey(key)) });
   const contextual = (node: Ast.Node) => () => mod.checker.getContextualType(node as Ast.Expression);
   const add = (value: Ast.Node | undefined, how: Handing = {}) => {
     if (!value) return;
@@ -180,16 +184,14 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
       const call = node as Ast.CallExpression;
       const into = once(() => functionsHeld(mod, call.expression));
       const callee = skipOuter(mod, call.expression);
-      // `get(account, name as keyof Known)`: a function given a key the code says is one of the type's.
-      if (call.arguments?.some((argument) => isKeyCast(mod, argument) || (argument.kind === k.Identifier && saidKey(argument)))) {
-        for (const argument of call.arguments) if (!saidKey(argument)) add(argument, BY_KEY);
-      }
+      // `get(account, name as keyof Known)`: a function given a key the code says is one of the type's. (One of the project that writes the types it takes is asked itself what it reads by it.)
+      const keyed = once(() => !into().some((each) => !!each.body && !each.typeParameters && each.parameters.every((parameter) => !!parameter.type) && !isExternalPath(each.getSourceFile().fileName)) && !!call.arguments?.some((argument) => isKeyCast(mod, argument) || (argument.kind === k.Identifier && saidKey(argument))));
       if (callee.kind === k.PropertyAccessExpression && READ_BY_KEY.has(textOf(mod, callee))) {
         // `Reflect.get(account, 'isPrivate')`: read by a key of any name.
         add(call.arguments?.[0], BY_KEY);
       } else (call.arguments ?? []).forEach((argument, index) => {
         if (argument.kind !== k.SpreadElement) {
-          add(argument, { into, also: generic(argument, () => declared(call.expression, index)), at: { index }, untyped: 'handed', filled: once(() => filledIn(mod, call, index)), put: rootNamed(callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).expression : undefined) });
+          add(argument, { into, also: generic(argument, () => declared(call.expression, index)), at: { index }, untyped: 'handed', byKey: keyed, filled: once(() => filledIn(mod, call, index)), put: rootNamed(callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).expression : undefined) });
           // `new Map<string, any>([['a', account]])`: each value of the lists it is made of.
           if (node.kind === k.NewExpression) for (const leaf of leavesOf(mod, argument)) add(leaf, { untyped: 'handed', filled: once(() => filledIn(mod, call, index, leaf)) });
         }
@@ -243,13 +245,14 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
       add(expression, { to: () => undefined, also: () => [typeAt(mod, initializer)], part: 'items', untyped: 'here', put: rootNamed(initializer) });
     } else if (node.kind === k.AsExpression || node.kind === k.TypeAssertionExpression) {
       add((node as Ast.AsExpression).expression, { to: () => typeAt(mod, node), untyped: 'here' });
-    } else if (node.kind === k.ElementAccessExpression && saidKey((node as Ast.ElementAccessExpression).argumentExpression)) {
+    } else if (node.kind === k.ElementAccessExpression) {
       // `account['isPrivate' as keyof Known]`: a key the code says is one of the type's.
-      add((node as Ast.ElementAccessExpression).expression, BY_KEY);
-    } else if (node.kind === k.ComputedPropertyName && node.parent.kind === k.BindingElement && saidKey((node as Ast.ComputedPropertyName).expression)) {
+      const { expression, argumentExpression: key } = node as Ast.ElementAccessExpression;
+      if (key.kind !== k.StringLiteral && key.kind !== k.NumericLiteral) add(expression, keyedBy(key));
+    } else if (node.kind === k.ComputedPropertyName && node.parent.kind === k.BindingElement) {
       // `const { [key]: url } = account`, with such a key.
       const taken = node.parent.parent.parent;
-      if (taken.kind === k.VariableDeclaration) add((taken as Ast.VariableDeclaration).initializer, BY_KEY);
+      if (taken.kind === k.VariableDeclaration) add((taken as Ast.VariableDeclaration).initializer, keyedBy((node as Ast.ComputedPropertyName).expression));
     } else if (node.kind === k.ObjectLiteralExpression || node.kind === k.ArrayLiteralExpression) {
       // `{ ...rows, [account.id]: account }`, `[...rows, account]`, with `rows` typed any: so is what is made of it.
       const parts = node.kind === k.ObjectLiteralExpression ? (node as Ast.ObjectLiteralExpression).properties : (node as Ast.ArrayLiteralExpression).elements;
@@ -301,7 +304,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
   for (const [name, declaration] of names) if (receivers.has(name)) narrowed(declaration, receivers.get(name)!);
   for (const reads of members.values()) narrowed(reads[0]!.expression, reads, { member: reads[0]!.name.text });
   prefetchTypes(mod, found.map((each) => each.value));
-  const kept = found.map(({ value, to: asked, into: runs = none, kept: keeps, returned = false, also = () => [], part, untyped, over = NONE_OVER, filled = () => false, given, put, whole, at }): HandedOn => {
+  const kept = found.map(({ value, to: asked, into: runs = none, kept: keeps, returned = false, also = () => [], part, untyped, byKey = () => false, over = NONE_OVER, filled = () => false, given, put, whole, at }): HandedOn => {
     const [to, into] = [once(asked!), once(runs)];
     const typed = once(() => !!put && typedByUse(mod, put as Ast.Identifier));
     const letsOut = () => {
@@ -312,7 +315,8 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
     };
     // (Handed to a package, its reads are the type's it is given: `console.log(account)`.)
     const inProject = () => untyped === 'here' || filled() || (value.parent.kind === k.NewExpression && keeps()?.kind === k.ClassDeclaration) || into().some((each) => !isExternalPath(each.getSourceFile().fileName));
-    const out = untyped && (untyped === 'here' || !madeInPlace(mod, value) || filled()) ? once(() => untyped === 'key' || (letsOut() && inProject())) : undefined;
+    const outOfType = untyped && (untyped === 'here' || !madeInPlace(mod, value) || filled()) ? once(() => untyped === 'key' || (letsOut() && inProject())) : undefined;
+    const out = () => !!outOfType?.() || byKey();
     const walked = new Map<string, LetOut>();
     const walk: Walk = (path, items) => {
       if (whole && (path.length || items)) return { fn, effects: NOTHING_DONE };
@@ -324,7 +328,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
     return {
       from: typeAt(mod, value), to, also: once(also), part, into, kept: once(keeps), returned, over, given, parameter: undefined, at,
       get out() {
-        return out?.() ? walk : undefined;
+        return out() ? walk : undefined;
       },
       get inside() {
         return untyped && untyped !== 'key' && inProject() && !typed() ? walk : undefined;
@@ -343,77 +347,8 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
   return kept;
 }
 
-/** Whether a key of the function is one the code casts, there or where the const it names is made (`const key = name as keyof Known`). */
-function castKeys(mod: ModuleAnalysis, fn: FnNode): (key: Ast.Node) => boolean {
-  const k = mod.kind;
-  const itemNames = new Set<string>();
-  /** The names given the items of a list, found before the keys are looked at. */
-  const nameItems = (node: Ast.Node): void => {
-    if ((node.kind === k.Parameter || node.kind === k.VariableDeclaration) && (node as Ast.VariableDeclaration).name.kind === k.Identifier && listOf(mod, node)) {
-      itemNames.add(((node as Ast.VariableDeclaration).name as Ast.Identifier).text);
-    }
-    node.forEachChild(nameItems);
-  };
-  nameItems(fn);
-  /** What a variable is made with, and what a `let` is given later. */
-  const valuesOf = ({ name, initializer }: Ast.VariableDeclaration): Ast.Node[] => [
-    ...(initializer ? [initializer] : []),
-    ...usesOf(mod, name as Ast.Identifier).flatMap((use) => (isAssignment(mod, use.parent) && same(use.parent.left, use) ? [use.parent.right] : [])),
-  ];
-  const saidKey = (key: Ast.Node): boolean => {
-    if (skipOuter(mod, key) !== key) return !listedKey(mod, key, (declaration) => listOf(mod, declaration));
-    if (key.kind !== k.Identifier || !(castNames(mod).has((key as Ast.Identifier).text) || itemNames.has((key as Ast.Identifier).text))) return false;
-    const declaration = declarationOf(mod, key);
-    if (declaration?.kind !== k.VariableDeclaration && declaration?.kind !== k.Parameter) return false;
-    const list = listOf(mod, declaration);
-    return list ? saidList(list) : declaration.kind === k.VariableDeclaration && valuesOf(declaration as Ast.VariableDeclaration).some((value) => forcesKey(mod, value));
-  };
-  /** Whether a list is cast, there or where the const it names is made (`['imageUrl'] as (keyof Known)[]`). What `Object.keys` lists is there. */
-  const saidList = (list: Ast.Node): boolean => {
-    if (isCast(mod, list)) return forcesKey(mod, list) && (!textOf(mod, skipOuter(mod, list)).startsWith('Object.keys(') || listsOtherKeys(mod, list, typeAt(mod, list)));
-    if (list.kind !== k.Identifier || !castNames(mod).has((list as Ast.Identifier).text)) return false;
-    const declaration = declarationOf(mod, list) as Ast.VariableDeclaration | undefined;
-    return declaration?.kind === k.VariableDeclaration && !!declaration.initializer && isCast(mod, declaration.initializer) && saidList(declaration.initializer);
-  };
-  return saidKey;
-}
-
-/** The names of this module's variables made by a cast (`const key = name as keyof Known`): which keys to look at, before the checker is asked. */
-function castNames(mod: ModuleAnalysis): ReadonlySet<string> {
-  if (mod.castNames) return mod.castNames;
-  const k = mod.kind;
-  const names = new Set<string>();
-  const visit = (node: Ast.Node): void => {
-    if (node.kind === k.VariableDeclaration) {
-      const { name, initializer } = node as Ast.VariableDeclaration;
-      if (name.kind === k.Identifier && isCast(mod, initializer)) names.add((name as Ast.Identifier).text);
-    }
-    node.forEachChild(visit);
-  };
-  visit(mod.sourceFile);
-  return mod.castNames = names;
-}
-
-/** The list a name is given the items of: `for (const key of keys)`, `keys.map((key) => ...)`. */
-function listOf(mod: ModuleAnalysis, declaration: Ast.Node): Ast.Node | undefined {
-  const k = mod.kind;
-  if (declaration.kind === k.VariableDeclaration) {
-    const loop = declaration.parent.parent;
-    return loop?.kind === k.ForOfStatement ? (loop as Ast.ForOfStatement).expression : undefined;
-  }
-  const fn = declaration.parent;
-  if (declaration.kind !== k.Parameter || !isFunctionLiteral(mod, fn) || (declaration as Ast.ParameterDeclaration).type) return undefined;
-  const call = fn.parent;
-  if (call?.kind !== k.CallExpression || (call as Ast.CallExpression).arguments[0] !== fn) return undefined;
-  let callee: Ast.Node = (call as Ast.CallExpression).expression;
-  if (callee.kind !== k.PropertyAccessExpression) return undefined;
-  callee = (callee as Ast.PropertyAccessExpression).expression;
-  while (callee.kind === k.ParenthesizedExpression) callee = (callee as Ast.ParenthesizedExpression).expression;
-  return callee;
-}
-
 /** Whether a value is a cast, but `as const`. */
-function isCast(mod: ModuleAnalysis, value: Ast.Node | undefined): boolean {
+export function isCast(mod: ModuleAnalysis, value: Ast.Node | undefined): boolean {
   const k = mod.kind;
   let at = value;
   while (at?.kind === k.ParenthesizedExpression) at = (at as Ast.ParenthesizedExpression).expression;
@@ -421,7 +356,7 @@ function isCast(mod: ModuleAnalysis, value: Ast.Node | undefined): boolean {
 }
 
 /** Whether a value is a cast that may make a key of a name the type does not have: not `['slug'] as (keyof Known)[]`, whose names are the type's. */
-function forcesKey(mod: ModuleAnalysis, value: Ast.Node | undefined): boolean {
+export function forcesKey(mod: ModuleAnalysis, value: Ast.Node | undefined): boolean {
   if (!isCast(mod, value)) return false;
   const k = mod.kind;
   const plain = skipOuter(mod, value!);

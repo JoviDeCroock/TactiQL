@@ -176,7 +176,7 @@ function image(account: Known) { return <Box account={account} title="a" />; }`,
     `function image(account: Known) { const key = 'imageUrl' as keyof Known; return account[key]; }`,
   ],
   keyFn: [
-    'TACTIQL1007',
+    'TACTIQL1013',
     `const get = (a: Known, k: keyof Known) => a[k];
 function image(account: Known) { return get(account, 'imageUrl' as keyof Known); }`,
   ],

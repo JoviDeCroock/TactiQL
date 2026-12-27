@@ -116,6 +116,10 @@ export interface AnalysisHost {
   memberFunctions(member: Member): Passed;
   /** The keys every call of a function passes for a parameter, or undefined (see `Compiler.keysPassed`). */
   keysPassed(fn: FnNode, index: number): string[] | undefined;
+  /** Whether a value of another module may be a key the code casts, asked of its module (see `castAt` in positions/cast-keys.ts). */
+  castAt(node: Ast.Node, path: readonly string[], seen: Set<string>): boolean;
+  /** The same of what any call or element of the project gives a parameter of a function (see `Compiler.castByCallers`). */
+  castByCallers(fn: FnNode, index: number, path: readonly string[], seen: Set<string>): boolean;
   /** Whether a module (`file`) that imports these specifiers may make a react-hook-form form; never when react-hook-form is not in the program (see `Compiler.formImports`). */
   formImports(file: string, specifiers: readonly string[]): boolean;
   /** Where what a function returns may be changed out of sight: a reference to it other than a call, or a call whose result is (see `Compiler.returnedUse`). */

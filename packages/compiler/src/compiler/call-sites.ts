@@ -117,6 +117,19 @@ export abstract class CallSites extends Readers {
     }
   }
 
+  castAt(node: Ast.Node, path: readonly string[], seen: Set<string>): boolean {
+    return this.analysisOf(node.getSourceFile().fileName)?.castAt(node, path, seen) ?? false;
+  }
+
+  /** Whether a call or an element of the project gives a parameter of `fn`, at `path` in it, a key the code casts. `asked` is told each caller's file. */
+  castByCallers(fn: FnNode, index: number, path: readonly string[], seen: Set<string>, asked?: (caller: string) => void): boolean {
+    return this.callSitesOf(fn).some((site) => {
+      const { fileName } = site.getSourceFile();
+      asked?.(fileName);
+      return this.analysisOf(fileName)?.castGiven(site, index, path, seen);
+    });
+  }
+
   /** Every reference to a function's declaration, searched for in the whole program once per snapshot: each question about its callers starts from them. */
   private usagesOf(declaration: Ast.Node): readonly Sync.SignatureUsage[] {
     const key = `${declaration.getSourceFile().fileName}:${declaration.kind}:${declaration.pos}:${declaration.end}`;

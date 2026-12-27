@@ -55,6 +55,7 @@ import { lazyComponent } from '../callbacks/loaded-components.ts';
 import { literalBinders } from '../callbacks/function-values.ts';
 import { looseEffects } from '../packages/loose-places.ts';
 import { looseGifts, looseMemberErrors, looseName, looseNames, looseUses, widenedGifts, type IsLooseName, type LooseGift, type LooseGifts, type LooseMember, type LooseUse } from '../packages/unnamed-members.ts';
+import { castAt, castGiven } from '../positions/cast-keys.ts';
 import { handedOn, type HandedOn } from '../positions/handed-on.ts';
 import type { Widened } from '../positions/widened-types.ts';
 import { parameterDefault } from '../module-syntax.ts';
@@ -362,8 +363,6 @@ export class ModuleAnalysis {
   looseSummaries = new Map<string, Effects | null>();
   /** `handedOn` by function. */
   handedOnIn = new Map<string, readonly HandedOn[]>();
-  /** The names of this module's variables made by a cast (see handed-on.ts). */
-  castNames: ReadonlySet<string> | undefined;
   /** The functions of the project the data being handed over goes to (see `selectExpected`). */
   handingTo: readonly FnNode[] = [];
   /** The parameter of `handingTo` it is handed at, where that one types it any and the type the call is made by does not (see `handPastType`). */
@@ -740,6 +739,14 @@ export class ModuleAnalysis {
 
   keysAt(call: Ast.CallExpression, index: number, fallback: Ast.Node | undefined): string[] | undefined {
     return keysAt(this, call, index, fallback);
+  }
+
+  castAt(node: Ast.Node, path: readonly string[], seen: Set<string>): boolean {
+    return castAt(this, node, path, seen);
+  }
+
+  castGiven(site: Parameters<typeof castGiven>[1], index: number, path: readonly string[], seen: Set<string>): boolean {
+    return castGiven(this, site, index, path, seen);
   }
 
   laterEdits(edits: readonly Edit[], keysOf: (site: LaterSite) => readonly (readonly string[])[]): Edit[] {
