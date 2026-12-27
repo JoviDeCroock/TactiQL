@@ -213,7 +213,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the body of a generic functi
         '): unknown {',
         read.endsWith('.text') ? '): T {' : '): unknown {',
       );
-    for (const [name, given] of Object.entries({ ...UNREAD, ...READ_ANY })) modules[`${name}.tsx`] = rendered(...given);
+    for (const forms of [UNREAD, READ_ANY]) {
+      for (const [name, given] of Object.entries(forms)) modules[`${name}.tsx`] = rendered(...given);
+    }
     result = await checkProject(SDL, modules, backend);
   }, compileLimit(10));
   const said = (name: string) =>

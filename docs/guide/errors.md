@@ -103,7 +103,7 @@ Jump to [following data](#following-data),
 | TACTIQL1012 | A value passed for an argument is not known when the query starts | Pass a literal or a prop, after any `{...spread}`. For a value from the query's data or a list index, let the child start its own query |
 | TACTIQL1014 | Two reads get the same response key | Read one of them in its own query, in a child component |
 | TACTIQL1015 | An argument's condition is not known when the query starts | Use a condition known before `startQuery()`, or pass the value to a child that starts its own query |
-| TACTIQL1016 | A field with arguments is read through a structural type | Call the field where the data is and pass the result |
+| TACTIQL1016 | A field with arguments is read through a structural type | Call the field where the data is and pass the result, or type the parameter as the schema type (`todo: Todo`) |
 | TACTIQL1040 | A component passes too many props on for the query to follow | Compute the value in the component that starts the query, and render the child from there |
 | TACTIQL1101 | The condition around a root field can't be decided when the query starts, so the query is sent (warning) | Compute it into a `const` before `startQuery()` |
 | TACTIQL1342 | A condition can't be decided when the query starts, so what it covers is always fetched (note) | [Compute it earlier, or give the part its own query](data-flow.md#when-a-condition-saves-a-fetch). To keep it: `// tactiql-ignore TACTIQL1342` |
