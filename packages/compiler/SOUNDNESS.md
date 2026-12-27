@@ -1226,6 +1226,10 @@ analysis.
 | `spreadRegistry` | 1 | nodes | the kind of a held variable's declaration |
 | `functionsCalled` | 2 | nodes | a binding's source (an initializer or a parameter) |
 | `tableOf` | 1 | nodes | what the `const` a callee is taken out of is made with, a table, list or Map (`shows` of `shows[kind](todo)`), or the list a loop's name is an item of |
+| `writtenFor` | 1 | nodes | where the member a call reads is declared |
+| `writtenForItsType` | 2 | nodes | the member of a type that a function value's own type is written at (`act` of `type Store = { act: (what: Known) => void }`) |
+| `writtenAs` | 3 | nodes | where a member is declared, and of a class that holds one of that name, what it extends and implements, and what its base classes do |
+| `ownMember` | 1 | path | whether a member named as a list's method (`column.sort`) is one a type of the project declares |
 | `providedFunctions` | 3 | nodes | a const's initializer |
 | `mayBeProjectFunction` | 1 | path |  |
 | `valueCallees` | 3 | nodes | the kind of a callee's declaration, and the function a call runs |

@@ -32,6 +32,7 @@ import { spreadEach } from './called-values.ts';
 import { assignedWrite } from '../spreads/list-writes.ts';
 import { importedRegistry } from '../spreads/picked-values.ts';
 import { functionsPutIn } from './filled-tables.ts';
+import { writtenFor, writtenForItsType } from './declared-implementers.ts';
 import { implementationOf } from '../fragment-arguments.ts';
 import { comparatorMessage, isDeclarationName, isMemoSignature, memoComparator, outermost, projectedSlots } from '../owners/comparators.ts';
 import { unionMembers } from '../packages/row-types.ts';
@@ -68,9 +69,13 @@ export function functionsCalled(mod: ModuleAnalysis, callee: Ast.Node, writes?: 
  * written in it: see `functionsPutIn`).
  */
 export function functionsHeld(mod: ModuleAnalysis, callee: Ast.Node): readonly FnNode[] {
-  const { fns, params, unknown } = functionsCalled(mod, callee);
+  const { fns: found, params, unknown, shaped } = functionsCalled(mod, callee);
+  // (By its shape alone, a method of the same name of another type is one too.)
+  const near = shaped && writtenFor(mod, callee, shaped);
+  const fns = near ? found.filter((fn) => near.some((other) => same(other, fn)) || !shaped.some((other) => same(other.fn, fn))) : found;
   const all = [...fns, ...params.flatMap((param) => mod.host.bindersOf(param.fn, param.index, param.path).fns)];
-  return [...all, ...functionsPutIn(mod, callee, !!unknown || !all.length)].filter((fn, index, every) => every.findIndex((other) => same(other, fn)) === index);
+  const held = [...all, ...functionsPutIn(mod, callee, !!unknown || !all.length)];
+  return (held.length ? held : writtenForItsType(mod, callee)).filter((fn, index, every) => every.findIndex((other) => same(other, fn)) === index);
 }
 
 /**

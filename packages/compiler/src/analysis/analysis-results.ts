@@ -107,6 +107,8 @@ export interface Passed {
    * call of it is refused where it is passed (`bindCallbacks`), a component rendered by it is not (see `spreadTagged`).
    */
   untyped?: Ast.Node | undefined;
+  /** Those of `fns` found by the shape of what holds them alone, with the member they were found at (see `writtenFor`). */
+  shaped?: { fn: FnNode; at: Member }[] | undefined;
 }
 
 /** A direct call of a function that returns data of its own query, in another module or this one. */

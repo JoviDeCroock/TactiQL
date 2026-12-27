@@ -101,7 +101,10 @@ export function memberImplementations(mod: ModuleAnalysis, callee: Ast.Node): Pa
     for (const [index, candidate] of candidates.entries()) {
       if (!admitted.has(index)) continue;
       const found = mod.host.memberFunctions(candidate);
-      for (const fn of found.fns) add(fn);
+      for (const fn of found.fns) {
+        if (!out.fns.some((other) => same(other, fn)) || out.shaped?.some((other) => same(other.fn, fn))) (out.shaped ??= []).push({ fn, at: candidate });
+        add(fn);
+      }
       out.params.push(...found.params);
       out.unknown ??= found.unknown;
     }

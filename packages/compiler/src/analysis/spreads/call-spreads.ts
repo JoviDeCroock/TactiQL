@@ -4,7 +4,7 @@
 import type { CallLike, FnNode, Input, ParamPath, SinkContext } from '../analysis-types.ts';
 import { REPORTED } from '../analyze-tables.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
-import type { Ast } from '../../checker/backend.ts';
+import type { Ast, Sync } from '../../checker/backend.ts';
 import { ERRORS_OF, IS_REFRESHING, IS_STALE, REFETCH, START_PAGES, START_QUERY } from '../../schema/codegen.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import { calleeMember, isCallLike, isFunctionLiteral, isWrapper, literalKey, skipOuter } from '../syntax-helpers.ts';
@@ -326,10 +326,14 @@ function handPastType(mod: ModuleAnalysis, call: Ast.CallExpression, declared: F
   const others = functionsHeld(mod, call.expression).filter((fn) => fn.body && !(declared && same(declared, fn)));
   if (!others.length) return;
   const { handingTo } = mod;
+  const isAny = (type: Sync.Type | undefined) => !!type && !!(type.flags & mod.host.backend.sync.TypeFlags.Any);
+  const typed = relevant.map((input) => ({ input, given: input.spread ? undefined : expectedAt(mod, { node: call, fn: undefined, entry: undefined }, input.index, input.name, input.expression) }))
+    // (Typed any by the call's own type: said of the call.)
+    .filter(({ given }) => !isAny(given));
   for (const fn of others) {
     const context: SinkContext = { node: call, fn, entry: mod.host.entryFor(fn) };
     mod.handingTo = [fn];
-    for (const input of relevant) {
+    for (const { input, given } of typed) {
       if (input.index >= fn.parameters.length && !fn.parameters.some((parameter) => !!parameter.dotDotDotToken)) continue;
       if (input.spread) {
         const later = new Set(inputs.slice(inputs.indexOf(input) + 1).filter((other) => other.index === input.index).map((other) => other.name));
@@ -339,8 +343,8 @@ function handPastType(mod: ModuleAnalysis, call: Ast.CallExpression, declared: F
       }
       // (One that types it any: followed by the names its body reads, as data let out of its type is. The type of the call says what the data is.)
       const parameter = fn.parameters[input.index];
-      const given = input.name === undefined && parameter && typeAt(mod, parameter).flags & mod.host.backend.sync.TypeFlags.Any ? expectedAt(mod, { node: call, fn: undefined, entry: undefined }, input.index, undefined, input.expression) : undefined;
-      if (given && !isLoose(mod, given)) {
+      const loose = parameter && input.name === undefined && isAny(typeAt(mod, parameter));
+      if (loose && given && !isLoose(mod, given)) {
         mod.handingAt = input.index;
         sink(mod, input.expression, given, undefined);
         mod.handingAt = undefined;

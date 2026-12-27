@@ -738,6 +738,7 @@ export function callbacksIn(mod: ModuleAnalysis, expression: Ast.Node, out: Pass
         return out;
       }
       out.fns.push(...implemented.fns);
+      if (implemented.shaped) (out.shaped ??= []).push(...implemented.shaped);
       out.params.push(...implemented.params);
       if (implemented.unknown) unseenPart(mod, out, implemented.unknown);
       return out;

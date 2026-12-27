@@ -45,7 +45,7 @@ const ASKED: Record<string, Form> = {
     '{table.run(account)}',
   ],
   tableRecord: ['const table: Record<string, F> = { run: wide };', '{table.run!(account)}'],
-  tableSet: ['const table: { go: F } = { go: plain }; table.go = credit;', '{table.go(account)}'],
+  tableSet: ['const table: { run: F } = { run: plain }; table.run = credit;', '{table.run(account)}'],
   tableSetKey: [
     'const table: Record<string, F> = {}; const add = (k: string, g: F) => { table[k] = g; }; add("x", credit);',
     '{table.x!(account)}',
@@ -56,6 +56,22 @@ const ASKED: Record<string, Form> = {
   setLooped: [
     'const shows = new Set<F>(); shows.add(credit); const all = (x: Id) => { for (const g of shows) g(x); return ""; };',
     '{all(account)}',
+  ],
+  tableAssigned: [
+    'const table: { run: F } = { run: plain }; Object.assign(table, { run: credit });',
+    '{table.run(account)}',
+  ],
+  storePicked: [
+    'declare function create<T>(): (make: (set: (next: Partial<T>) => void) => T) => { (): T; <U>(pick: (state: T) => U): U; getState(): T }; type S = { last: string; seen: (o: Id) => void }; const use = create<S>()((set) => ({ last: "", seen: (o) => set({ last: credit(o) + (o as any).imageUrl }) })); const Pick = (p: { x: Id }) => { const seen = use((s) => s.seen); return <i onClick={() => seen(p.x)} />; };',
+    '<Pick x={account} />',
+  ],
+  storeNested: [
+    'declare function create<T>(): (make: (set: (next: Partial<T>) => void) => T) => { (): T; <U>(pick: (state: T) => U): U; getState(): T }; type S = { last: string; acts: { noted: (o: Id) => void } }; const use = create<S>()((set) => ({ last: "", acts: { noted: (o) => set({ last: (o as any).imageUrl }) } }));',
+    '{(() => { const { noted } = use((s) => s.acts); return <i onClick={() => noted(account)} />; })()}',
+  ],
+  registered: [
+    'type P = { badge?: (o: Id) => string }; const ps: P[] = []; const register = (p: P) => { ps.push(p); }; register({ badge: (o) => String((o as any).imageUrl) });',
+    '{ps.map((p) => p.badge?.(account)).join()}',
   ],
   tableUnknown: [
     'const table: { run: F } = { run: (what: unknown) => (what as any).imageUrl };',
@@ -71,6 +87,14 @@ const ASKED: Record<string, Form> = {
   listed: ['const list: F[] = [credit]; const pick = (x: Id) => list.map((g) => g(x)).join();', '{pick(account)}'],
   listedWide: ['const list: F[] = [wide]; const pick = (x: Id) => list[0]!(x);', '{pick(account)}'],
   classField: ['class K { run: F = credit; } const table = new K();', '{table.run(account)}'],
+  implementedFar: [
+    'interface S { show(what: Id): string } class K1 { show(what: Id) { return what.id; } } class K2 extends K1 implements S { override show(what: Id) { return String((what as any).imageUrl); } } const box: { current: S | null } = { current: null }; export const init = () => { box.current = new K2(); };',
+    '{box.current!.show(account)}',
+  ],
+  implementedUnsaid: [
+    'interface S { draw(what: Id): string } class K { draw(what: Id) { return String((what as any).imageUrl); } } const box: { current: S | null } = { current: null }; export const init = () => { box.current = new K(); };',
+    '{box.current!.draw(account)}',
+  ],
   implemented: [
     'interface R { run(what: Id): string } class K implements R { run(what: Id) { return String((what as any).imageUrl); } } const table: R = new K();',
     '{table.run(account)}',
@@ -89,8 +113,8 @@ const ASKED: Record<string, Form> = {
     '{[account].sort(by).length}',
   ],
   sDefaultConst: [
-    'const Cx = React.createContext<{ aim: F }>({ aim: credit });',
-    '{React.useContext(Cx).aim(account)}',
+    'const Cx = React.createContext<{ run: F }>({ run: credit });',
+    '{React.useContext(Cx).run(account)}',
   ],
   fcWide: ['const Show: React.FC<{ x: Id }> = Wide;', '<Show x={account} />'],
   fcCast: ['const Show: C = Cast;', '<Show x={account} />'],
@@ -176,6 +200,18 @@ const NOTHING: Record<string, Form> = {
   aWalkOk: [
     'const table: { run: F } = { run: (w: any) => w.id }; const pick = (x: Id) => table.run(x);',
     '{pick(account)}',
+  ],
+  otherType: [
+    'interface S { paint(what: Id): string } class K implements S { paint(what: Id) { return what.id; } } interface Log { paint(what: any): string } class L implements Log { paint(what: any) { return JSON.stringify(what); } } const logs: Log[] = [new L(), { paint: (what: any) => JSON.stringify(what) }]; const box: { current: S | null } = { current: null }; export const init = () => { box.current = new K(); return logs; };',
+    '{box.current!.paint(account)}',
+  ],
+  otherStore: [
+    'declare function create<T>(): (make: (set: (next: Partial<T>) => void) => T) => { (): T; <U>(pick: (state: T) => U): U; getState(): T }; type S = { last: string; seen: (o: Id) => void }; const use = create<S>()((set) => ({ last: "", seen: (o) => set({ last: o.id }) }));',
+    '{(() => { const seen = use((s) => s.seen); return <i onClick={() => { seen(account); use.getState().seen(account); }} />; })()}',
+  ],
+  sortMember: [
+    'type Col<T> = { key: string; cell: (row: T) => React.ReactNode; sort?: (a: T, b: T) => number }; const columns: Col<Row>[] = [{ key: "id", cell: (o) => o.id, sort: (a, b) => a.id.localeCompare(b.id) }]; function Table<T extends { id: string }>({ rows, columns }: { rows: readonly T[]; columns: readonly Col<T>[] }) { const c = columns.find((x) => x.key === "id"); const sorted = c?.sort ? [...rows].sort(c.sort) : rows; return <>{sorted.map((r) => <p key={r.id}>{columns.map((x) => <i key={x.key}>{x.cell(r)}</i>)}</p>)}</>; }',
+    '<Table rows={q.accounts} columns={columns} />',
   ],
   otherMember: ['const table: { run: F; more: F } = { run: plain, more: credit };', '{table.run(account)}'],
   otherSet: [

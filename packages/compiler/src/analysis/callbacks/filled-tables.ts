@@ -47,6 +47,10 @@ export function functionsPutIn(mod: ModuleAnalysis, callee: Ast.Node, whole: boo
   for (const reference of namesOf(mod, variable) ?? []) {
     let place: Ast.Node = reference;
     let at: string | undefined;
+    // `Object.assign(shows, { done: showDone })`
+    const into = place.parent?.kind === k.CallExpression ? place.parent as Ast.CallExpression : undefined;
+    const assigns = into?.arguments[0] === place ? calleeMember(mod, into.expression) : undefined;
+    if (assigns?.name === 'assign' && isGlobalObject(mod, assigns.receiver, 'Object')) for (const given of into!.arguments.slice(1)) written(given, 0);
     for (;;) {
       while (place.parent && isWrapper(mod, place.parent)) place = place.parent;
       const member = place.parent && calleeMember(mod, place.parent);

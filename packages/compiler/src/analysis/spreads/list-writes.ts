@@ -4,7 +4,7 @@
  */
 import type { FnNode } from '../analysis-types.ts';
 import type { Ast } from '../../checker/backend.ts';
-import { ARRAY_MUTATORS, ARRAY_READS, ITEM_RESULTS, OBJECT_MUTATORS, REFLECT_MUTATORS } from '../builtins.ts';
+import { ARRAY_MUTATORS, ARRAY_READS, isExternalPath, ITEM_RESULTS, OBJECT_MUTATORS, REFLECT_MUTATORS } from '../builtins.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { namesOf } from './variable-names.ts';
@@ -100,7 +100,7 @@ function assignedThrough(mod: ModuleAnalysis, references: readonly Ast.Node[], d
       if (!parent) break;
       if ((parent.kind === k.PropertyAccessExpression || parent.kind === k.ElementAccessExpression) && same((parent as Ast.PropertyAccessExpression).expression, node)) {
         // `columns.push(...)`
-        if (parent.kind === k.PropertyAccessExpression && ARRAY_MUTATORS.has((parent as Ast.PropertyAccessExpression).name.text) &&
+        if (parent.kind === k.PropertyAccessExpression && ARRAY_MUTATORS.has((parent as Ast.PropertyAccessExpression).name.text) && !ownMember(mod, parent) &&
             parent.parent?.kind === k.CallExpression && same((parent.parent as Ast.CallExpression).expression, parent)) return parent.parent;
         node = parent;
         continue;
@@ -338,6 +338,12 @@ function unreadPlain(mod: ModuleAnalysis, node: Ast.Node): boolean {
   return mod.facts.callSignaturesOf(type).length > 0 && !mod.checker.getPropertiesOfType(type).length;
 }
 
+/** Whether a member is one a type of the project declares, not a list's method of that name (`column.sort` of `{ sort?: (a: T, b: T) => number }`). */
+function ownMember(mod: ModuleAnalysis, access: Ast.Node): boolean {
+  const declarations = symbolAt(mod, calleeMember(mod, access)!.nameNode)?.declarations ?? [];
+  return declarations.length > 0 && declarations.every((each) => !isExternalPath(each.path));
+}
+
 /** For `unreadUse`: a member read or called of the value (`columns[0]`, `list.push(x)`, `fns[i](todo)`). */
 function unreadMember(mod: ModuleAnalysis, u: UnreadWalk, node: Ast.Node, parent: Ast.Node): Ast.Node | undefined {
   const k = mod.kind;
@@ -347,7 +353,7 @@ function unreadMember(mod: ModuleAnalysis, u: UnreadWalk, node: Ast.Node, parent
   let outer: Ast.Node = parent;
   while (outer.parent && isWrapper(mod, outer.parent)) outer = outer.parent;
   const call = outer.parent?.kind === k.CallExpression && same((outer.parent as Ast.CallExpression).expression, outer) ? outer.parent as Ast.CallExpression : undefined;
-  if (name !== undefined && ARRAY_MUTATORS.has(name)) return call ?? parent;
+  if (name !== undefined && ARRAY_MUTATORS.has(name) && !ownMember(mod, parent)) return call ?? parent;
   if (!call) {
     // `columns.at(0)!.cell = other` is written at its member; a member that cannot hold items is a read.
     if (writtenAt(mod, outer)) return writtenAt(mod, outer);
