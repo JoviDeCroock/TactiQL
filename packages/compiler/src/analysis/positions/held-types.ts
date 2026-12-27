@@ -220,6 +220,12 @@ export function heldTypes(mod: ModuleAnalysis) {
   };
   /** What a function hands on, in whichever file it is. */
   const handedOnOf = (fn: FnNode) => (fn.getSourceFile().fileName === mod.file ? handedOn(mod, fn) : mod.host.handedOnFor(fn));
+  /** Of those, what is not its parameter, with what `holds` asks of each asked for all of them together. */
+  const ownHandedOn = (fn: FnNode): readonly HandedOn[] => {
+    const own = handedOnOf(fn).filter((each) => each.parameter === undefined);
+    askHeld(own.map((each) => each.from));
+    return own;
+  };
   /** The part of a value that is handed on: all of it, its items, a member. */
   const partOf = ({ from, part }: HandedOn): readonly Sync.Type[] => {
     if (!part) return [from];
@@ -246,5 +252,5 @@ export function heldTypes(mod: ModuleAnalysis) {
     const takes = prop === undefined ? own.from : mod.facts.propertyType(withoutNullish(mod, own.from), prop);
     return !takes || !membersOf(takes).length || !!parameterOf(takes) || values.some((each) => mod.checker.isTypeAssignableTo(each, takes) || mod.checker.isTypeAssignableTo(takes, each));
   });
-  return { handedOnOf, partOf, placesIn, takesOne, propertiesOf, held, types, names, loose, hold, holds, askHeld, isLoose, parameterOf, fill, valuesOf, membersOf, plain, namesOf, hasAny, hasFunction, runsWithHeld, otherType };
+  return { handedOnOf, ownHandedOn, partOf, placesIn, takesOne, propertiesOf, held, types, names, loose, hold, holds, isLoose, parameterOf, fill, valuesOf, membersOf, plain, namesOf, hasAny, hasFunction, runsWithHeld, otherType };
 }

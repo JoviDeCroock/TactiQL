@@ -88,7 +88,7 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
   const { TypeFlags } = mod.host.backend.sync;
   const queue = fns.filter((fn) => !!fn.body && !isExternalPath(fn.getSourceFile().fileName));
   if (!queue.length && !kept) return { widened: undefined, returned: false };
-  const { propertiesOf, held, types, names, loose, hold, holds, askHeld, isLoose, partOf, placesIn, takesOne, handedOnOf, parameterOf, fill, valuesOf, membersOf, plain, namesOf, hasAny, hasFunction, runsWithHeld, otherType } = heldTypes(mod);
+  const { propertiesOf, held, types, names, loose, hold, holds, isLoose, partOf, placesIn, takesOne, handedOnOf, ownHandedOn, parameterOf, fill, valuesOf, membersOf, plain, namesOf, hasAny, hasFunction, runsWithHeld, otherType } = heldTypes(mod);
   hold(type, 0);
   if (!held.size) return { widened: undefined, returned: false };
   const out = new Map<number, Set<LetOut>>();
@@ -285,9 +285,7 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
       for (const fn of mod.host.functionsNaming(each.fn)) originate(fn);
     }
     for (const fn of [...reached]) {
-      askHeld(handedOnOf(fn).filter((each) => each.parameter === undefined).map((each) => each.from));
-      for (const each of handedOnOf(fn)) {
-        if (each.parameter !== undefined) continue;
+      for (const each of ownHandedOn(fn)) {
         const functions = mod.facts.callSignaturesOf(withoutNullish(mod, each.from)).length > 0;
         // `useTable({ data, columns })`: the functions in the columns are run with the data by code that has both. (One of the project calls them itself.)
         if (!functions && each.at && runsWithHeld(each.from) && !each.into().length) {
