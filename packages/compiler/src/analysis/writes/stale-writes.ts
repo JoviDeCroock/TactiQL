@@ -62,12 +62,12 @@ function argumentWrite(mod: ModuleAnalysis, reference: Ast.Node, meta: Operation
  * itself, or a signal a computed read there is computed from (see `computedWrite`).
  */
 function writeOf(mod: ModuleAnalysis, target: Ast.Node, reference: Ast.Node, meta: OperationMeta): StaleWrite | undefined {
+  // Most functions write nothing after the query starts: then neither what the value holds nor where it is matters.
+  const sites = windowSites(mod, readRoots(mod, target), meta.boundary).filter((site) => !site.binding && !site.assumed);
+  if (!sites.length) return undefined;
   // A value with no property on the way or inside (a number) no field write changes.
   const names = namesRead(mod, target);
   if (!names.names.size && !names.index && !names.any) return undefined;
-  // Most functions write nothing after the query starts: then where the value is does not matter.
-  const sites = windowSites(mod, readRoots(mod, target), meta.boundary).filter((site) => !site.binding && !site.assumed);
-  if (!sites.length) return undefined;
   const deep = readPlace(mod, target);
   // Where the read starts, before members of a literal are followed (`filter.limit` of
   // `const filter = { limit: size }` is the slot of the literal, which `filter.limit++`

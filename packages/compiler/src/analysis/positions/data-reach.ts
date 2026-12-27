@@ -44,6 +44,7 @@ export function dataReach(mod: ModuleAnalysis, root: Sync.Type): DataReach {
     };
     const unions = [...new Set(level.map((each) => each.type))].filter((type) => type.flags & TypeFlags.Union) as Sync.UnionOrIntersectionType[];
     if (unions.length) mod.host.batch(unions.map((type) => type.getTypes.gen()));
+    facts.prefetchConstraints(level.map((each) => withoutNullish(mod, each.type)));
     const inside: { type: Sync.Type; argument: boolean }[] = [];
     for (const { type: given, argument } of level) {
       const type = constraintOf(mod, withoutNullish(mod, given));
@@ -64,6 +65,10 @@ export function dataReach(mod: ModuleAnalysis, root: Sync.Type): DataReach {
     facts.prefetchCarried(inside.map((each) => each.type));
     const open: { type: Sync.Type; argument: boolean }[] = [];
     const calls: { signature: Sync.Signature; argument: boolean }[] = [];
+    const lists = inside.filter(({ type }) => !mod.checker.isTupleType(type) && facts.isList(type));
+    const items = new Map(lists.length ? mod.host.batch(lists.map(({ type }) => mod.checker.getIndexTypeOfType.gen(type, IndexKind.Number))).map((item, index) => [lists[index]!.type, item]) : []);
+    const named = inside.filter(({ type }) => type.getAliasSymbol());
+    if (named.length) mod.host.batch(named.map(({ type }) => type.getAliasTypeArguments.gen()));
     for (const each of inside) {
       const { type, argument } = each;
       if (facts.carried(type).length) return data();
@@ -72,7 +77,7 @@ export function dataReach(mod: ModuleAnalysis, root: Sync.Type): DataReach {
         continue;
       }
       if (facts.isList(type)) {
-        push([mod.checker.getIndexTypeOfType(type, IndexKind.Number)], argument);
+        push([items.get(type)], argument);
         continue;
       }
       const alias = type.getAliasSymbol();

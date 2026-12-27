@@ -30,7 +30,7 @@ import { shortText } from '../provenance.ts';
 import { foreignText } from '../places/storage.ts';
 import { holdsInMembers, importNote } from '../spreads/handed-functions.ts';
 import { resolve } from '../resolution/traced-values.ts';
-import { dataReach } from './data-reach.ts';
+import { dataReach, type DataReach } from './data-reach.ts';
 import { erasure } from './flow-positions.ts';
 import { untraceable } from '../resolution/untraced-reasons.ts';
 
@@ -118,10 +118,12 @@ export function erasedDataPath(mod: ModuleAnalysis,
   if (seen.has(key)) return undefined;
   // Past the first few types, whether there is anything to find below this one is asked first: the paths can be without end.
   // (Of a type seen beside one that says nothing of what it holds, that it reaches no data is enough here.)
-  const dataless = mod.facts.dataless.has(source.id);
-  if (seen.size >= FEW || dataless || mod.facts.dataReaches.has(source.id)) {
-    const reach = mod.facts.dataReaches.get(source.id) ?? (dataless ? 'unknown' : dataReach(mod, source));
-    if (reach === 'nothing' || (reach === 'unknown' && !typeOnly && !values?.().length)) return undefined;
+  const reached = (): DataReach => mod.facts.dataReaches.get(source.id) ?? (mod.facts.dataless.has(source.id) ? 'unknown' : dataReach(mod, source));
+  const nothingBelow = (reach: DataReach): boolean => reach === 'nothing' || (reach === 'unknown' && !typeOnly && !values?.().length);
+  const asked = seen.size >= FEW || mod.facts.dataless.has(source.id) || mod.facts.dataReaches.has(source.id);
+  if (asked) {
+    const reach = reached();
+    if (nothingBelow(reach)) return undefined;
     // (All of it any from here on, data included: named by the path so far, before the stack ends.)
     if (reach === 'data' && erased && walk.depth > DEEP) return '';
   }
@@ -214,7 +216,12 @@ export function erasedDataPath(mod: ModuleAnalysis,
     members = members.filter((member) => visible.has(member.name));
   }
   if (!members.length) return undefined;
+  // Asked for each of many members, `dataReach` looks at the same types again: `window as any` has a thousand. One answer for
+  // all of them says it of each.
+  if (!asked && members.length > FEW && nothingBelow(reached())) return undefined;
   const fields = mod.facts.typesOfSymbols(members);
+  // (What a value holds at each of them is looked up by name below.)
+  mod.facts.knowProperties(source, members);
   if (!erased) mod.facts.prefetchPropertyTypes(members.filter(({ name }, i) => !overwritten?.has(name) && !(fields[i]!.flags & TypeFlags.Any) && !primitiveType(mod, fields[i]!)), undefined, target);
   for (const [i, member] of members.entries()) {
     if (overwritten?.has(member.name)) continue;

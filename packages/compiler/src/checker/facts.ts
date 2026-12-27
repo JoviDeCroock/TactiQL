@@ -184,6 +184,24 @@ export class TypeFacts {
     return base;
   }
 
+  /** The constraints of the type parameters among these, in one round trip (`constraintOf` then answers). */
+  prefetchConstraints(types: readonly Sync.Type[]): void {
+    const missing = [...new Map(types.filter((type) => type.isTypeParameter() && !this.constraints.has(type.id)).map((type) => [type.id, type])).values()];
+    if (missing.length > 1) this.api.batch(...missing.map((type) => this.prefetchConstraint(type)));
+  }
+
+  private *prefetchConstraint(type: Sync.Type) {
+    if (!this.constraints.has(type.id)) this.constraints.set(type.id, (yield* this.checker.getBaseConstraintOfType.gen(type)) ?? type);
+  }
+
+  /** The properties of a type that is no union, known from asking for all of them: `propertySymbol` then answers for each. */
+  knowProperties(type: Sync.Type, properties: readonly Sync.Symbol[]): void {
+    for (const property of properties) {
+      const key = `${type.id}:${property.name}`;
+      if (!this.propertySymbols.has(key)) this.propertySymbols.set(key, property);
+    }
+  }
+
   /**
    * The property of each type without null and undefined, by name, for many reads at once (the destructured names of a
    * module, see `plainReadsIn`): two round trips, not two per read. `nonNullable` and `propertySymbol` then answer.
@@ -280,13 +298,24 @@ export class TypeFacts {
    * API keeps symbols and call signatures on the type. Only isArrayType needs our cache.
    */
   prefetchInputs(inputs: readonly Sync.Type[]): void {
-    const objects = [...new Set(inputs)].filter((type) => type.flags & this.backend.sync.TypeFlags.Object);
-    if (!objects.length) return;
+    const { TypeFlags } = this.backend.sync;
+    const objects = [...new Set(inputs)].filter((type) => type.flags & TypeFlags.Object);
+    // Of an intersection its signatures, and which of its members is a list.
+    const mixed = [...new Set(inputs)].filter((type) => type.flags & TypeFlags.Intersection) as Sync.UnionOrIntersectionType[];
+    if (!objects.length && !mixed.length) return;
     this.api.batch(
       ...objects.map((type) => type.getSymbol.gen()),
       ...objects.map((type) => type.getCallSignatures.gen()),
       ...objects.filter((type) => !this.arrays.has(type.id)).map((type) => this.prefetchArray(type)),
+      ...mixed.map((type) => this.prefetchMixed(type)),
     );
+  }
+
+  private *prefetchMixed(type: Sync.UnionOrIntersectionType): Asking {
+    const { TypeFlags, SignatureKind, all } = this.backend.sync;
+    if (!this.callSignatures.has(type.id)) this.callSignatures.set(type.id, yield* this.checker.getSignaturesOfType.gen(type, SignatureKind.Call));
+    const members = (yield* type.getTypes.gen()).filter((member) => member.flags & TypeFlags.Object && !this.arrays.has(member.id));
+    if (members.length) yield* all(...members.map((member) => this.prefetchArray(member)));
   }
 
   private *prefetchArray(type: Sync.Type) {
@@ -704,6 +733,11 @@ export class TypeFacts {
       if (!this.arrays.has(type.id)) yield* this.prefetchArray(type);
       if (type.isTypeReference() && !this.argumentsByType.has(type.id)) this.argumentsByType.set(type.id, yield* this.checker.getTypeArguments.gen(type));
       inside = this.argumentsByType.get(type.id) ?? [];
+    } else if (type.flags & TypeFlags.TypeParameter) {
+      // (`direct` answers for a type parameter by what it extends.)
+      yield* this.prefetchConstraint(type);
+      const constraint = this.constraints.get(type.id)!;
+      if (constraint.flags & TypeFlags.Object) yield* constraint.getSymbol.gen();
     }
     if (depth < 4 && inside.length) yield* all(...inside.map((each) => this.fetchCarried(each, depth + 1, met)));
   }

@@ -501,6 +501,67 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
   );
 
   it(
+    'asks the checker no more for a cast to any of an object with four times the members',
+    async () => {
+      // `(window as any).x`: of each of the thousand members of `window` it was asked apart whether data is below it, in 7,600
+      // round trips for one module.
+      const wide = (members: number) =>
+        `interface Inner { name: string; next?: Inner; run(inner: Inner): Inner[] }\ninterface Wide {\n` +
+        Array.from(
+          { length: members },
+          (_, i) => `  m${i}: { at: Inner; on${i}<T extends Inner>(event: T): Inner };\n`,
+        ).join('') +
+        `}\ndeclare const wide: Wide;\n`;
+      const page =
+        `import { startQuery } from './graphql';\nexport const flag = (wide as any).flag;\n` +
+        `export function Page() { return startQuery().viewer?.name; }\n`;
+      const counted = async (members: number) => {
+        const { root, compiler } = await compilerFor({ 'wide.d.ts': wide(members), 'Page.ts': page });
+        try {
+          const counter = countRequests(compiler);
+          expect(compiler.transform(join(root, 'src', 'Page.ts'))!.diagnostics).toEqual([]);
+          return counter.requests;
+        } finally {
+          compiler.close();
+        }
+      };
+      const small = await counted(40);
+      const large = await counted(160);
+      expect(large, `${small} round trips with 40 members, ${large} with 160`).toBeLessThanOrEqual(small + 5);
+    },
+    compileLimit(2),
+  );
+
+  it(
+    'asks the checker nothing of what an argument holds where nothing is written after the query starts',
+    async () => {
+      const deep = (levels: number) =>
+        Array.from(
+          { length: levels },
+          (_, i) => `export interface Level${i} { done?: boolean; id: string; next: Level${i + 1} }\n`,
+        ).join('') + `export interface Level${levels} { id: string }\n`;
+      const page =
+        `import { startQuery } from './graphql';\nimport type { Level0 } from './deep';\n` +
+        `export function Page({ at }: { at: Level0 }) { return startQuery().todos({ filter: at }).map((todo) => todo.text); }\n`;
+      const counted = async (levels: number) => {
+        const { root, compiler } = await compilerFor({ 'deep.ts': deep(levels), 'Page.ts': page });
+        try {
+          const counter = countRequests(compiler);
+          expect(compiler.transform(join(root, 'src', 'Page.ts'))!.operations).toHaveLength(1);
+          return counter.requests;
+        } finally {
+          compiler.close();
+        }
+      };
+      const small = await counted(4);
+      const large = await counted(16);
+      expect(large, `${small} round trips with 4 levels, ${large} with 16`).toBe(small);
+    },
+    compileLimit(2),
+  );
+
+
+  it(
     'asks the checker no more about a module that imports a package making no form, with react-hook-form in the program or not',
     async () => {
       // The form rule asks of a module only where it imports react-hook-form or a package that depends on it (`formPackages`,
