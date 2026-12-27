@@ -336,6 +336,79 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.5);
   });
 
+  it(
+    'walks a module once to find what is handed to memo, not once for each of its functions',
+    async () => {
+      // Every node of a module four times as long is met by each of four times as many functions otherwise: sixteen times.
+      const visits = async (n: number): Promise<number> => {
+        const { root, compiler } = await compilerFor({
+          'Rows.tsx':
+            `import type { Todo } from './graphql';\n` +
+            Array.from(
+              { length: n },
+              (_, i) =>
+                `export function Row${i}({ todo }: { todo: Todo }) {\n  return <li title={todo.id}>{todo.text}</li>;\n}\n`,
+            ).join(''),
+        });
+        try {
+          const file = join(root, 'src', 'Rows.tsx');
+          const { program } = compiler as unknown as {
+            program: { getSourceFile(file: string): { forEachChild(visit: (node: unknown) => void): void } };
+          };
+          const source = program.getSourceFile(file);
+          let walks = 0;
+          const walk = source.forEachChild.bind(source);
+          source.forEachChild = (visit) => {
+            walks++;
+            walk(visit);
+          };
+          compiler.transform(file, readFileSync(file, 'utf8'));
+          return walks;
+        } finally {
+          compiler.close();
+        }
+      };
+      expect(await visits(24)).toBe(await visits(6));
+    },
+    compileLimit(6),
+  );
+
+  it(
+    'looks up once what an import that resolves nowhere may name, not once for each module that reaches it',
+    async () => {
+      const lookups = async (n: number): Promise<number> => {
+        const files: Record<string, string> = {
+          'Shared.ts': `import type { Todo } from './graphql';\nimport './missing';\nexport const text = (todo: Todo) => todo.text;\n`,
+        };
+        for (let i = 0; i < n; i++)
+          files[`Page${i}.ts`] =
+            `import { startQuery } from './graphql';\nimport { text } from './Shared';\nexport function page${i}() { return text(startQuery().todo({ id: 'x' })!); }\n`;
+        const { root, compiler } = await compilerFor(files);
+        try {
+          const index = (
+            compiler as unknown as { callerIndex(): { unresolvedImportsOf(file: string): unknown } }
+          ).callerIndex();
+          const asked: string[] = [];
+          const ask = index.unresolvedImportsOf.bind(index);
+          index.unresolvedImportsOf = (file) => {
+            asked.push(file);
+            return ask(file);
+          };
+          for (const name of Object.keys(files)) {
+            const file = join(root, 'src', name);
+            const { dependencies } = compiler.transform(file, files[name])!;
+            expect(dependencies).toContain(join(root, 'src', 'missing.ts'));
+          }
+          return asked.filter((file) => file.endsWith('Shared.ts')).length;
+        } finally {
+          compiler.close();
+        }
+      };
+      expect(await lookups(4)).toBe(1);
+    },
+    compileLimit(3),
+  );
+
   it('asks the checker no more for a function a factory returns than for a function called by name', async () => {
     // `count` factories each returning a closure (`make7()(todo)`), against as many functions
     // called by name (`cell7(todo)`): following what a factory returns reads its body, which

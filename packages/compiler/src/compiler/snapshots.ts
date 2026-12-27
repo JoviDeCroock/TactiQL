@@ -77,6 +77,7 @@ export abstract class Snapshots extends Analyses {
     if (this.serverGraph) this.serverSignatures = this.serverGraph.signatures();
     this.serverGraph = undefined;
     this.closures.clear();
+    this.unresolved.clear();
     this.reverseImports = undefined;
     this.analysisUses.clear();
     this.linkUses.clear();

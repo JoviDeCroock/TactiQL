@@ -49,6 +49,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   testFiles: 'whether only tests import a file: from the import index, by file name',
   testModules: "whether a file is a test: the config's globs",
   closures: 'import closures: from the import index, by file name (the importers clause)',
+  unresolved: 'imports that resolve nowhere: from the import index, by file name (the importers clause)',
   reverseImports: 'the importers of each module: from the import index, by file name',
   keyFields: 'from the schema and the config',
   keyFragments: 'from the schema and the config',
@@ -192,6 +193,9 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     pathsOutside:
       'paths the files of installed packages name: a change of what is installed changes the program and empties it',
     nonlocalReferences: 'a flag of a source file its asker read, recorded where it took the file',
+  },
+  'analysis/owners/comparators.ts': {
+    secondArgumentsOf: 'keyed by a source file, which its taker had: getting it is the read (`getSourceFile`)',
   },
   'project/namespace-names.ts': {
     wholeNames:

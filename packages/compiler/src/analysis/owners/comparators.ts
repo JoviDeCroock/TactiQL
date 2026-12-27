@@ -82,6 +82,34 @@ export function comparatorMessage(mod: ModuleAnalysis, row: Ast.Node, name?: str
     `own where the data is passed (authorId={todo.author?.id}) and compare that`;
 }
 
+const secondArgumentsOf = new WeakMap<Ast.SourceFile, ReadonlyMap<string, readonly Ast.Identifier[]>>();
+
+/** The names a file hands to a call as its second argument (`memo(Row, sameAuthor)`), in order: one walk for all its functions. */
+function secondArguments(mod: ModuleAnalysis, file: Ast.SourceFile): ReadonlyMap<string, readonly Ast.Identifier[]> {
+  const known = secondArgumentsOf.get(file);
+  if (known) return known;
+  const k = mod.kind;
+  const found = new Map<string, Ast.Identifier[]>();
+  const visit = (node: Ast.Node): void => {
+    if (node.kind === k.CallExpression) {
+      const argument = (node as Ast.CallExpression).arguments[1];
+      const name = argument && unwrapped(mod, argument);
+      if (name?.kind === k.Identifier) {
+        const text = (name as Ast.Identifier).text;
+        const names = found.get(text);
+        if (names) names.push(name as Ast.Identifier);
+        else found.set(text, [name as Ast.Identifier]);
+      }
+    }
+    node.forEachChild(visit);
+  };
+  file.forEachChild(visit);
+  // (Of a call in a call's first argument, the inner one's comes first in the text.)
+  for (const names of found.values()) names.sort((a, b) => a.pos - b.pos);
+  secondArgumentsOf.set(file, found);
+  return found;
+}
+
 /**
  * Why a function's parameters hold data the compiler cannot trace when it is memo's comparator (`memo(Row, (before, after)
  * => ...)`, or a function of this module handed there by name): React calls it with the component's props, and what it
@@ -105,20 +133,14 @@ export function comparatorWhy(mod: ModuleAnalysis, fn: FnNode): string | undefin
   if (!call && !name && holder?.kind === k.VariableDeclaration && (holder as Ast.VariableDeclaration).name.kind === k.Identifier) name = ((holder as Ast.VariableDeclaration).name as Ast.Identifier).text;
   if (!call && name) {
     const declared = fn.kind === k.FunctionDeclaration ? fn : holder;
-    const find = (node: Ast.Node): void => {
-      if (call) return;
-      if (node.kind === k.Identifier && (node as Ast.Identifier).text === name) {
-        // A call's second argument first, by syntax, then what the name is: a module that uses its functions otherwise
-        // (`todos.map(label)`) asks the checker nothing here.
-        const outer = outermost(mod, node);
-        const parent = outer.parent;
-        if (parent?.kind === k.CallExpression && same((parent as Ast.CallExpression).arguments[1], outer) && same(declarationOf(mod, node), declared)) {
-          call = memoCall(parent, outer);
-        }
-      }
-      node.forEachChild(find);
-    };
-    fn.getSourceFile().forEachChild(find);
+    // A call's second argument first, by syntax, then what the name is: a module that uses its functions otherwise
+    // (`todos.map(label)`) asks the checker nothing here.
+    for (const node of secondArguments(mod, fn.getSourceFile()).get(name) ?? []) {
+      if (!same(declarationOf(mod, node), declared)) continue;
+      const outer = outermost(mod, node);
+      call = memoCall(outer.parent, outer);
+      if (call) break;
+    }
   }
   const why = call && comparatorMessage(mod, call.arguments[0]!, name);
   mod.comparators.set(key, why);
@@ -202,10 +224,21 @@ export function projectionBlock(mod: ModuleAnalysis, fn: FnNode, parameter: Ast.
 
 /** The expression a node is the value of, through parentheses, `!` and `as` (see `skipOuter`). */
 export function outermost(mod: ModuleAnalysis, node: Ast.Node): Ast.Node {
-  const k = mod.kind;
   let outer = node;
-  while (outer.parent && [k.ParenthesizedExpression, k.NonNullExpression, k.AsExpression, k.SatisfiesExpression, k.TypeAssertionExpression].includes(outer.parent.kind)) outer = outer.parent;
+  while (outer.parent && isWrapping(mod, outer.parent)) outer = outer.parent;
   return outer;
+}
+
+const isWrapping = (mod: ModuleAnalysis, { kind }: Ast.Node): boolean => {
+  const k = mod.kind;
+  return kind === k.ParenthesizedExpression || kind === k.NonNullExpression || kind === k.AsExpression || kind === k.SatisfiesExpression || kind === k.TypeAssertionExpression;
+};
+
+/** The expression `outermost` starts at. */
+function unwrapped(mod: ModuleAnalysis, node: Ast.Node): Ast.Node {
+  let inner = node;
+  while (isWrapping(mod, inner)) inner = (inner as Ast.ParenthesizedExpression).expression;
+  return inner;
 }
 
 /** Whether a name is the one a declaration or a binding gives, or a property's name, not a use of a value. */
