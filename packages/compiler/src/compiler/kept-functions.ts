@@ -67,22 +67,22 @@ export abstract class KeptFunctions extends CallSites {
       for (const holder of queue) {
         const { declaration, only, weak } = holder;
         searched.add(declaration.getSourceFile().fileName);
-        if (only !== 'given' && only !== 'called') add(ask(declaration)?.originsMade(holder), weak);
+        if (only !== 'given' && only !== 'called') add(ask(declaration)?.originsAt(holder), weak);
         if (declaration.kind === k.Parameter && only !== 'given') {
           const { sites, all } = this.sitesOf(declaration.parent as FnNode, searched);
           if (!all) open = true;
           for (const site of sites) {
             const analysis = ask(site);
-            if (analysis) add(analysis.originsPassed(site, holder), weak);
+            if (analysis) add(analysis.originsAt(holder, site), weak);
           }
           // (`constructor(private readonly show: Show)`: what is put in the member, too.)
           if (!(declaration as Ast.ParameterDeclaration).modifiers?.length) continue;
         }
-        if (only === 'made') continue;
+        if (only === 'made' || only === 'result') continue;
         for (const name of this.namesOf(declaration)) {
           if (!name || this.notAUse(name)) continue;
           const analysis = ask(name);
-          if (analysis?.refersTo(name, declaration)) add(analysis.originsGiven(name, holder), weak);
+          if (analysis?.refersTo(name, declaration)) add(analysis.originsAt(holder, name), weak);
         }
       }
       return { fns: [...fns.values()], open, searched, asked };
@@ -154,7 +154,7 @@ export abstract class KeptFunctions extends CallSites {
           if ((parent as Ast.BindingElement).name?.kind === k.Identifier) enqueue(parent);
         } else if (parent.kind === k.ShorthandPropertyAssignment) {
           enqueue(parent);
-          const written = this.analysisOf(parent.getSourceFile().fileName)?.writtenAt(parent as Ast.ShorthandPropertyAssignment);
+          const written = this.analysisOf(parent.getSourceFile().fileName)?.namedBy(parent);
           if (written) enqueue(written);
         } else if (parent.kind === k.JsxClosingElement || (parent as Ast.PropertyAssignment).name === name && parent.kind !== k.PropertyAccessExpression) continue;
         else {

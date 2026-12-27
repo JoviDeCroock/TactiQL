@@ -5,7 +5,7 @@
  *
  * One module answers for the code it has: what a value is made of (`originsOf`), what a declaration is made with
  * (`originsMade`), what is put in it where a reference names it (`originsGiven`), what a call passes for a parameter
- * (`originsPassed`). The compiler goes from one to the next through the project (see `Compiler.functionsKept`).
+ * (`originsPassed`): the last three by `originsAt`. The compiler goes from one to the next through the project (see `Compiler.functionsKept`).
  */
 import type { CallLike, FnNode } from '../analysis-types.ts';
 import type { Ast } from '../../checker/backend.ts';
@@ -18,7 +18,7 @@ import { nameOfProperty } from '../module-syntax.ts';
 import { computedNames } from '../places/passed-arguments.ts';
 import { isGlobalObject } from '../spreads/held-values.ts';
 import { returnedExpressions } from '../spreads/returned-items.ts';
-import { calleeMember, isFnNode, isFunctionLiteral, isWrapper, literalKey, skipOuter } from '../syntax-helpers.ts';
+import { calleeMember, isCallLike, isFnNode, isFunctionLiteral, isWrapper, literalKey, skipOuter } from '../syntax-helpers.ts';
 import { valuesPut } from '../written-places.ts';
 import { argumentsAt } from './bound-callbacks.ts';
 import { withoutNullish } from './expected-types.ts';
@@ -29,8 +29,8 @@ import { functionsCalled } from './function-values.ts';
 export interface Holder {
   readonly declaration: Ast.Node;
   readonly path: readonly string[];
-  /** What of it counts: all, what it is made with, what is put in it, what a function gives back, what is passed where it is called. */
-  readonly only?: 'made' | 'given' | 'returned' | 'called' | undefined;
+  /** What of it counts: all, what it is made with, what is put in it, what a function gives back (`result`: itself a function, nothing is put in it), what is passed where it is called. */
+  readonly only?: 'made' | 'given' | 'returned' | 'result' | 'called' | undefined;
   /** Whether it may hold others too: what a function out of the project is given may be what it gives back. */
   readonly weak: boolean;
 }
@@ -87,6 +87,7 @@ class Walk {
     if (member) return this.walkMember(member, path, weak, depth);
     switch (node.kind) {
       case k.Identifier: {
+        if (declaredOutside(mod, node)) return;
         const declaration = declarationOf(mod, node);
         if (!declaration) this.open = true;
         else if (isFnNode(mod, declaration)) this.foundFunction(declaration, path, weak);
@@ -227,7 +228,11 @@ class Walk {
     // `Object.values(shows)`, `Array.from(shows)`, `Object.assign({}, shows)`
     if (member && ['Object', 'Array'].some((name) => isGlobalObject(mod, member.receiver, name))) return given.forEach((each) => next(each));
     const run = ranBy(mod, callee);
-    if (run.length) return run.forEach((fn) => this.hold(fn, path, weak, 'returned'));
+    if (run.length) {
+      // (`make()(todo)`)
+      const result = !path.length && mod.facts.callSignaturesOf(withoutNullish(mod, typeAt(mod, node))).length > 0;
+      return run.forEach((fn) => this.hold(fn, path, weak, result ? 'result' : 'returned'));
+    }
     // Out of the project: what it is given, what is made by a function it is given, what it is a method of.
     // `shows.get('done')`
     const key = member?.name === 'get' && given.length === 1 ? literalKey(mod, given[0]!) : undefined;
@@ -247,6 +252,13 @@ class Walk {
   get origins(): Origins {
     return { fns: this.fns, holders: this.holders, open: this.open };
   }
+}
+
+/** Whether a name is of a library's or a `.d.ts` file's, which hold no code of the project: known by the path, without reading the file. */
+function declaredOutside(mod: ModuleAnalysis, name: Ast.Node): boolean {
+  let symbol = symbolAt(mod, name);
+  if (symbol && symbol.flags & mod.host.backend.sync.SymbolFlags.Alias) symbol = mod.facts.aliased(symbol);
+  return !!symbol?.declarations.length && symbol.declarations.every((each) => isExternalPath(each.path));
 }
 
 /**
@@ -276,10 +288,10 @@ export function originsOf(mod: ModuleAnalysis, value: Ast.Node, path: readonly s
 }
 
 /** What a declaration of this module is made with: its initializer, what a loop or a pattern takes, the list a callback is given the items of. */
-export function originsMade(mod: ModuleAnalysis, { declaration, path, weak, only }: Holder): Origins {
+function originsMade(mod: ModuleAnalysis, { declaration, path, weak, only }: Holder): Origins {
   const k = mod.kind;
   const walk = new Walk(mod);
-  if (only === 'returned') {
+  if (only === 'returned' || only === 'result') {
     walk.walkReturned(declaration as FnNode, path, weak, 0);
     return walk.origins;
   }
@@ -342,7 +354,7 @@ export function refersTo(mod: ModuleAnalysis, name: Ast.Node, declaration: Ast.N
 }
 
 /** What is put in what a declaration names, at a reference to it in this module: `shows.push(show)`, `this.shows[kind] = show`, `<Ctx.Provider value={show}>`. */
-export function originsGiven(mod: ModuleAnalysis, name: Ast.Node, { declaration, path, only }: Holder): Origins {
+function originsGiven(mod: ModuleAnalysis, name: Ast.Node, { declaration, path, only }: Holder): Origins {
   const k = mod.kind;
   const walk = new Walk(mod);
   let place: Ast.Node = name;
@@ -428,14 +440,8 @@ function attributeValue(mod: ModuleAnalysis, walk: Walk, { initializer }: Ast.Js
   if (value) walk.walkValue(value, path, false);
 }
 
-/** The member of a type written apart from it that a member of an object is written for: `add` of `{ add }` where the place declares it. */
-export function writtenAt(mod: ModuleAnalysis, property: Ast.ShorthandPropertyAssignment): Ast.Node | undefined {
-  const place = mod.checker.getContextualType(property.parent as Ast.Expression);
-  return place && mod.facts.propertySymbol(withoutNullish(mod, place), (property.name as Ast.Identifier).text)?.declarations.find((each) => !isExternalPath(each.path))?.resolve();
-}
-
 /** What a call or an element of this module passes for a parameter of the function it runs. */
-export function originsPassed(mod: ModuleAnalysis, site: CallLike, { declaration, path }: Holder): Origins {
+function originsPassed(mod: ModuleAnalysis, site: CallLike, { declaration, path }: Holder): Origins {
   const k = mod.kind;
   const walk = new Walk(mod);
   const parameters = (declaration.parent as FnNode).parameters.filter((each) => (each.name as Ast.Identifier).text !== 'this');
@@ -462,9 +468,14 @@ export function originsPassed(mod: ModuleAnalysis, site: CallLike, { declaration
 /**
  * The declaration a function is called by: the function itself, or what it is put in as it is written (`const add = (show) =>
  * ...`, also through a library's wrapper, `{ add: (show) => ... }`, `add = (show) => ...` of a class, `<Row onAdd={(show) => ...}>`).
+ * For the member `{ add }` of an object: the one the type of the place declares.
  */
 export function namedBy(mod: ModuleAnalysis, value: Ast.Node): Ast.Node | undefined {
   const k = mod.kind;
+  if (value.kind === k.ShorthandPropertyAssignment) {
+    const place = mod.checker.getContextualType(value.parent as Ast.Expression);
+    return place && mod.facts.propertySymbol(withoutNullish(mod, place), ((value as Ast.ShorthandPropertyAssignment).name as Ast.Identifier).text)?.declarations.find((each) => !isExternalPath(each.path))?.resolve();
+  }
   if (value.kind === k.FunctionDeclaration || value.kind === k.MethodDeclaration) return value;
   if (value.kind === k.Constructor) return value.parent;
   let child = value;
@@ -488,4 +499,14 @@ export function namedBy(mod: ModuleAnalysis, value: Ast.Node): Ast.Node | undefi
     return member && symbolAt(mod, member.nameNode)?.declarations.find((each) => !isExternalPath(each.path))?.resolve();
   }
   return undefined;
+}
+
+/**
+ * What a holder of this module may hold: by a reference that names it there, what is put in it (`originsGiven`), by a call or
+ * an element, what that passes for it (`originsPassed`), else what it is made with (`originsMade`).
+ */
+export function originsAt(mod: ModuleAnalysis, holder: Holder, at?: Ast.Node): Origins {
+  if (!at) return originsMade(mod, holder);
+  const passes = isCallLike(mod, at) || at.kind === mod.kind.JsxSelfClosingElement || at.kind === mod.kind.JsxOpeningElement;
+  return passes ? originsPassed(mod, at as CallLike, holder) : originsGiven(mod, at, holder);
 }

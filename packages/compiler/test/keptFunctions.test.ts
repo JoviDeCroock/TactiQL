@@ -10,8 +10,9 @@ import type { BackendName, CheckResult } from '../src/index.ts';
 import { checkEdits, checkProject } from './small-project.ts';
 
 const SDL = `
-type Query { account: Account! accounts: [Account!]! }
+type Query { account: Account! accounts: [Account!]! badge: Badge! }
 type Account { id: ID! slug: String name: String imageUrl: String owner: Account }
+type Badge { id: ID! name: String imageUrl: String }
 `;
 /** A library of tables and stores, typed as the ones apps use are. */
 const LIBRARY = {
@@ -380,6 +381,10 @@ const ASKED: Record<string, Form> = {
   gBus: [
     'class Bus<T> { private ls = new Set<(o: T) => string>(); on(l: (o: T) => string) { this.ls.add(l); } emit(o: T) { this.ls.forEach((l) => l(o)); return ""; } } const bus = new Bus<Row>(); bus.on(credit);',
     '{bus.emit(q.account)}',
+  ],
+  gScalars: [
+    'class Bus<T> { private ls = new Set<(o: T) => string>(); on(l: (o: T) => string) { this.ls.add(l); } emit(o: T) { this.ls.forEach((l) => l(o)); return ""; } } const bus = new Bus<Row>(); bus.on(credit);',
+    '{bus.emit(q.badge)}',
   ],
   gRun: [
     'const run = <T,>(fs: readonly ((o: T) => string)[], o: T) => fs.map((f) => f(o)).join(); const L = ({ o }: { o: Row }) => <>{run([credit], o)}</>;',

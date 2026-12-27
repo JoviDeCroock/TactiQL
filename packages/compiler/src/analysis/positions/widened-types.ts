@@ -26,6 +26,7 @@ import { isFnNode } from '../syntax-helpers.ts';
 import { ELEMENT } from '../analyze-tables.ts';
 import { NONE_OVER, type HandedOn, type LetOut, type Walk } from './handed-on.ts';
 import { DEPTH, heldTypes } from './held-types.ts';
+import { primitiveType } from '../module/captures.ts';
 
 /** A type values are handed on to, and the names of it that are written there over what they hold (see `HandedOn.over`). */
 export interface WiderType {
@@ -241,10 +242,14 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
   };
   /** Whether the data is of its own type in a function, `Account`, until a place there names less of it. */
   const starts = (fn: FnNode): boolean => queue.some((each) => same(each, fn)) || origins.some((each) => same(each.fn, fn));
+  /** Whether an object is made of primitives, and is no schema data: `{ id: '1' }`. */
+  const flat = (type: Sync.Type): boolean => !mod.facts.isList(type) && !mod.facts.carried(type).length && !mod.facts.callSignaturesOf(type).length &&
+    propertiesOf(type).length > 0 && mod.facts.typesOfSymbols(propertiesOf(type)).every((member) => primitiveType(mod, member));
   /** `bus.emit(query.account)` of `emit(item: T)`: what the place there is typed, `Known`, is what `T` stands for in the function. */
   const handGeneric = (each: HandedOn): void => {
-    if (!each.at || !membersOf(each.from).length) return;
-    const into = each.into().filter((fn) => isGeneric(mod, fn));
+    // (What is handed no data, `{ id: '1' }`, has no function's declaration read for it.)
+    if (!each.at || !membersOf(each.from).length || flat(each.from)) return;
+    const into = each.into().filter((fn) => !isExternalPath(fn.getSourceFile().fileName) && isGeneric(mod, fn));
     const to = into.length ? each.to() : undefined;
     if (!to || !holds(to, 0)) return;
     for (const fn of into) {

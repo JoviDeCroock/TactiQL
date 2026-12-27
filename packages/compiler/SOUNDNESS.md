@@ -1200,6 +1200,7 @@ analysis.
 | `patternValues` | 1 | identity |  |
 | `findVariableNames` | 1 | identity | whether an imported name is the variable, or a module of the project (`import * as ns`) |
 | `declaredBy` | 1 | identity | the same, for a property of a namespace |
+| `declaredOutside` | 1 | path | whether a name a called function comes from is declared outside the project |
 | `functionWrites` | 1 | nodes | whether what a write goes to is a const that holds an object of its own: its initializer |
 | `memberWrittenElsewhere` | 1 | identity | whether two types have a member from the same declaration |
 | `givenUnder` | 1 | path | whether a property of an object spread is a field of the generated module |
@@ -1226,7 +1227,7 @@ analysis.
 | `spreadRegistry` | 1 | nodes | the kind of a held variable's declaration |
 | `functionsCalled` | 2 | nodes | a binding's source (an initializer or a parameter) |
 | `foundFunction` | 1 | nodes | a function a name or member is declared as, with the code of its overloads |
-| `namedBy` | 2 | nodes | the member of a type that a function handed on as a prop, or assigned to a member, is called by |
+| `namedBy` | 3 | nodes | the member of a type that a function handed on as a prop, or assigned to a member, is called by, or that a member of an object is written for (`add` of `{ add }`) |
 | `originsOf` | 1 | path | whether a method called is a library's (`accounts.map`) |
 | `ranBy` | 1 | nodes | whether a const called is made by a library (`create((set) => ({ ... }))`) |
 | `refersTo` | 2 | identity |  |
@@ -1234,7 +1235,6 @@ analysis.
 | `walkInstance` | 1 | nodes | the member of a class, or of its base class, that holds a function (`new Formats().show`) |
 | `walkMember` | 2 | nodes | the property or method a member is declared as; what it holds is asked of its own module (`originsMade`) |
 | `walkValue` | 2 | nodes | what a name is declared as; what it holds is asked of its own module (`originsMade`) |
-| `writtenAt` | 1 | nodes | the member of a type that a member of an object is written for (`add` of `{ add }`) |
 | `writtenFor` | 1 | nodes | where the member a call reads is declared |
 | `writtenForItsType` | 2 | nodes | the member of a type that a function value's own type is written at (`act` of `type Store = { act: (what: Known) => void }`) |
 | `writtenAs` | 3 | nodes | where a member is declared, and of a class that holds one of that name, what it extends and implements, and what its base classes do |

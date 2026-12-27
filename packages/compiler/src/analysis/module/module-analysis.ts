@@ -56,7 +56,7 @@ import { literalBinders } from '../callbacks/function-values.ts';
 import { looseEffects } from '../packages/loose-places.ts';
 import { looseGifts, looseMemberErrors, looseName, looseNames, looseUses, widenedGifts, type IsLooseName, type LooseGift, type LooseGifts, type LooseMember, type LooseUse } from '../packages/unnamed-members.ts';
 import { castAt, castGiven } from '../positions/cast-keys.ts';
-import { namedBy, originsGiven, originsMade, originsPassed, refersTo, writtenAt, type Holder, type Origins } from '../callbacks/function-origins.ts';
+import { namedBy, originsAt, refersTo, type Holder, type Origins } from '../callbacks/function-origins.ts';
 import { handedOn, type HandedOn } from '../positions/handed-on.ts';
 import type { Widened } from '../positions/widened-types.ts';
 import { parameterDefault } from '../module-syntax.ts';
@@ -834,24 +834,12 @@ export class ModuleAnalysis {
     return movableGuardFix(this, operation, start, end);
   }
 
-  originsGiven(name: Ast.Node, holder: Holder): Origins {
-    return originsGiven(this, name, holder);
-  }
-
-  originsMade(holder: Holder): Origins {
-    return originsMade(this, holder);
-  }
-
-  originsPassed(site: CallLike, holder: Holder): Origins {
-    return originsPassed(this, site, holder);
+  originsAt(holder: Holder, at?: Ast.Node): Origins {
+    return originsAt(this, holder, at);
   }
 
   namedBy(value: Ast.Node): Ast.Node | undefined {
     return namedBy(this, value);
-  }
-
-  writtenAt(property: Ast.ShorthandPropertyAssignment): Ast.Node | undefined {
-    return writtenAt(this, property);
   }
 
   refersTo(name: Ast.Node, declaration: Ast.Node): boolean {
