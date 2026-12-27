@@ -52,20 +52,36 @@ export class SharedFields {
   private entries = new Map<string, readonly string[]>();
   /** Undefined before the first full scan. Several edits may arrive before another mutation needs the index. */
   private dirty: Set<string> | undefined;
+  /** The modules analysed for the index since `takeAnalysed`. */
+  private analysed = new Set<string>();
+
+  /** Whether a module that may read others now reads what it did, told without its analysis. */
+  private readonly stands: (file: string) => boolean;
+
+  constructor(stands: (file: string) => boolean) {
+    this.stands = stands;
+  }
 
   get initialized(): boolean {
     return this.dirty !== undefined;
   }
 
+  /** Whether it holds what any module reads, also when every module may read something else now. */
+  get filled(): boolean {
+    return this.contributors.size > 0;
+  }
+
+  /** The modules analysed for the index since this was last asked: those whose record is to be taken. */
+  takeAnalysed(): ReadonlySet<string> {
+    const { analysed } = this;
+    this.analysed = new Set();
+    return analysed;
+  }
+
   invalidate(files?: ReadonlySet<string>): void {
-    if (!files) {
-      this.dirty = undefined;
-      this.contributors.clear();
-      this.argumentsBy.clear();
-      this.counts.clear();
-      this.sorted.clear();
-      this.entries.clear();
-    } else {
+    // (What each read stays: those that stand are not analysed again.)
+    if (!files) this.dirty = undefined;
+    else {
       // Also one that was no contributor: a change can make a module reach the schema, and those that import it.
       for (const file of files) this.dirty?.add(file);
     }
@@ -73,12 +89,16 @@ export class SharedFields {
 
   /** Whether the next question analyses any module (see `pending`). */
   get stale(): boolean {
-    return this.dirty === undefined || this.dirty.size > 0;
+    return this.dirty === undefined || [...this.dirty].some((file) => !this.keeps(file));
+  }
+
+  private keeps(file: string): boolean {
+    return this.contributors.has(file) && this.stands(file);
   }
 
   /** The modules the next question analyses (every module a type of the schema can be in, before the first; those changed since, after). */
   pending(sources: () => readonly string[]): readonly string[] {
-    return this.dirty ? [...this.dirty] : sources();
+    return [...(this.dirty ?? sources())].filter((file) => !this.keeps(file));
   }
 
   /** The fields without arguments read on a type. */
@@ -111,10 +131,34 @@ export class SharedFields {
     return undefined;
   }
 
+  /** What each module reads now, to compare with later: a module that reads something else is given another object. */
+  readings(): ReadonlyMap<string, Fields> {
+    return new Map(this.contributors);
+  }
+
+  /** The modules that select a field of this name on any type, with arguments or without. */
+  modulesReading(name: string, sources: () => readonly string[], analyze: (file: string) => ModuleAnalysis | undefined): readonly string[] {
+    this.refresh(sources, analyze);
+    const withArguments = `${name}(`;
+    return [...this.contributors].filter(([, types]) => [...types.values()].some((entries) =>
+      entries.has(name) || [...entries].some((entry) => entry.startsWith(withArguments)))).map(([file]) => file);
+  }
+
   private refresh(sources: () => readonly string[], analyze: (file: string) => ModuleAnalysis | undefined): void {
-    const dirty = this.dirty ??= new Set(sources());
+    if (!this.dirty) {
+      this.dirty = new Set(sources());
+      for (const file of [...this.contributors.keys()]) {
+        if (this.dirty.has(file)) continue;
+        this.replace(file, fieldsReadBy(undefined));
+        this.contributors.delete(file);
+      }
+    }
+    const { dirty } = this;
     for (const file of dirty) {
-      this.replace(file, fieldsReadBy(analyze(file)));
+      if (!this.keeps(file)) {
+        this.replace(file, fieldsReadBy(analyze(file)));
+        this.analysed.add(file);
+      }
       dirty.delete(file);
     }
   }

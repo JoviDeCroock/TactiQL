@@ -1479,7 +1479,19 @@ that state remembers which frame made each entry:
   is being worked out now. A field goes in that list only when every place that reads it does so.
 - A link, or another module's analysis, that reads the state owes the whole module.
 
+The index of what the project's queries read on each type (`SharedFields`) is made from every module,
+and a mutation with an optimistic value asks it after each save. It keeps each module's part with the
+same record, taken from the module's analysis when the next change comes. A part whose module every
+change since passes over by the rules above stands (`contributionStands`), and its module is not
+analysed again. A module whose snapshot was dropped before that has no record, and is.
+
+A check that needs the places a field is selected (`readsOf`: what an optimistic value or an
+inserted row has to hold) asks the index which modules select a field of that name, and analyses
+those. It owes their analyses, and the answer itself (`readersOf`), which changes when another
+module starts to select the field.
+
 `test/savedModules.test.ts` holds what a session leaves out to one started cold,
+`test/keptReads.test.ts` the same for the parts of the index,
 `test/textReads.test.ts` what the state of an analysis owes, and the edit matrix (`pnpm
 test:matrix`) compares a session with a cold build after every edit of the fixture apps.
 

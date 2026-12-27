@@ -85,6 +85,8 @@ export abstract class Snapshots extends Analyses {
     this.linkUses.clear();
     this.questionFrames.clear();
     this.carriedInSnapshot.clear();
+    // (An update records what these were made from before it binds; bound again after a failure, their frames are gone.)
+    this.queryFields.takeAnalysed();
     this.outputUses.clear();
     this.unattributed.clear();
     this.indexFresh = false;

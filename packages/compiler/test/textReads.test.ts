@@ -119,6 +119,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   ),
   'compiler/compiler-state.ts': {
     baseNamesOfChanged: 'file names',
+    contributionReads: 'file names, and names searched for: what an entry of `queryFields` was made from',
     declaredAt: 'the snapshot of an edit, by file name',
     editedAt: 'the snapshot of an edit, by file name',
     importedAt: 'the snapshot of an edit, by file name',
@@ -216,12 +217,15 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     wholeNames:
       'names in a source file its asker read: `modulesNamingVariable` takes the file, the `importers` dependency',
   },
-  'link/shared-fields.ts': Object.fromEntries(
-    ['contributors', 'argumentsBy', 'counts', 'sorted', 'entries'].map((name) => [
-      name,
-      'what the queries of the project read, kept across edits: whoever asks owes every file (WHOLE_PROJECT in `sharedFields`, `readsOn`, `argumentsRead`, `projectQueries`)',
-    ]),
-  ),
+  'link/shared-fields.ts': {
+    ...Object.fromEntries(
+      ['contributors', 'argumentsBy', 'counts', 'sorted', 'entries'].map((name) => [
+        name,
+        'what the queries of the project read, kept across edits: whoever asks owes the answer (`fieldsOn` in `sharedFields`, `readsOn`, `argumentsRead`, `readersOf` in `readsOf`) or every file (WHOLE_PROJECT in `projectQueries`)',
+      ]),
+    ),
+    analysed: 'file names',
+  },
   'analysis/field-writes.ts': {
     active: 'a recursion of summaries: taking one replays the frame that began it (`makers`)',
     provisional: 'a recursion of summaries: taking one replays the frame that began it (`makers`)',

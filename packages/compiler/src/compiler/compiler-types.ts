@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { getNamedType, getNullableType, isCompositeType, isListType, isObjectType, Kind, parse, print, TypeInfo, visit, visitWithTypeInfo, type GraphQLSchema, type SelectionNode } from 'graphql';
 import MagicString, { SourceMap as SourceMapOf, type SourceMap } from 'magic-string';
-import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
+import type { Fields } from '../link/shared-fields.ts';
 import { type Consumer } from '../analysis/analysis-results.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from '../schema/codegen.ts';
 import { companionPath, generateGraphcacheModule, generateTestingModule } from '../schema/companions.ts';
@@ -368,10 +368,10 @@ export interface PendingEdit {
   readonly importers: ReadonlyMap<string, readonly string[]>;
   readonly digests: ReadonlyMap<string, string>;
   /**
-   * The analyses of the snapshot before, to compare what a module that fell reads by type (`fieldsReadBy`) when
-   * `lastEdit` is asked. Kept only when a frame entered a type's reads (`fieldsOn`).
+   * What each module read by type in the snapshot before (`SharedFields.readings`), to compare when `lastEdit` is asked.
+   * Kept only when a frame entered an answer of the index of reads (`fieldsOn`, `readersOf`).
    */
-  readonly analyses?: ReadonlyMap<string, ModuleAnalysis | null>;
+  readonly readings?: ReadonlyMap<string, Fields>;
   /** What each frame that entered `CARRIED` carried, in the snapshot before (`carriedInSnapshot`). */
   readonly carried?: ReadonlyMap<string, readonly Carried[]>;
   /** The changed files whose change came after their last token (`Compiler.afterLastToken`). */
@@ -454,6 +454,10 @@ export const LEFT_OUT = 'leftOut';
 export const FIELDS_ON = 'fields:';
 
 export const fieldsOn = (type: string) => `${FIELDS_ON}${type}`;
+/** The same for which modules select a field of a name, on any type (`ProjectQueries.readsOf`). */
+export const READERS_OF = 'readers:';
+
+export const readersOf = (field: string) => `${READERS_OF}${field}`;
 
 /**
  * What the index of reads by type (`SharedFields`) asks to answer for a type: the analysis of every module, in a frame

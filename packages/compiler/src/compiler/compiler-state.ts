@@ -27,7 +27,7 @@ import { Linker, type LinkResult } from '../link/link.ts';
 import { SchemaModel } from '../schema/schema.ts';
 import { ServerGraph } from '../project/server.ts';
 import { assertWatched, CyclicCache, ReadingCache, unattributedReads, type ReadFrame } from '../checker/text-reads.ts';
-import { type FormPackages, type LinkedOperation, type EditEffect, type Uses, type CheckResult, type CompilerOptions, type ListRead, type Carried } from './compiler-types.ts';
+import { type FormPackages, type LinkedOperation, type EditEffect, type Uses, type CheckResult, type CompilerOptions, type ListRead, type Carried, type OutputReads } from './compiler-types.ts';
 
 export abstract class CompilerState {
   readonly config: ResolvedConfig;
@@ -223,7 +223,9 @@ export abstract class CompilerState {
    */
   generation = 0;
 
-  protected readonly queryFields = new SharedFields();
+  protected readonly queryFields = new SharedFields((file) => this.contributionStands(file));
+  /** What each module's part of `queryFields` was made from, once an update has let its analysis go. */
+  protected readonly contributionReads = new Map<string, OutputReads>();
   protected readonly sharedReads = new WeakMap<LinkedOperation, ReadonlyMap<string, readonly string[]>>();
   protected projectWideLookup = false;
   /** A change can introduce the first caller under any name (including a re-export) that a module searched for. */
@@ -249,8 +251,8 @@ export abstract class CompilerState {
   protected queriesByFile: Map<string, LinkedOperation[]> | undefined;
   protected readonly staleQueries = new Set<string>();
 
-  /** Every field the project's queries and fragments select, by field name, with where (see `insertDiagnostics`): one entry. */
-  protected listReads = new ReadingCache<'', Map<string, readonly ListRead[]>>();
+  /** Where the project's queries and fragments select a field, by its name (see `insertDiagnostics`). */
+  protected listReads = new ReadingCache<string, readonly ListRead[]>();
 
   protected keyFields = new Map<string, readonly string[]>();
 
@@ -292,6 +294,8 @@ export abstract class CompilerState {
   /** Without writes (in `CompilerStart`). */
   protected abstract generateInMemory(): Record<string, string>;
   protected abstract bind(): void;
+  /** Whether a module's part of the index of reads is what it was (in `Edits`). */
+  protected abstract contributionStands(module: string): boolean;
   abstract close(): void;
   /** The watchdog for the next request, told where the innermost analysis running last asked the checker (in `ProjectFiles`). */
   protected abstract watching(): RequestWatch | undefined;

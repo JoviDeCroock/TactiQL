@@ -8,7 +8,7 @@ import { afterMutation, afterMutationGraphcache, keptAfter, type AfterMutation, 
 import { type OperationIR, type RootIR, type SelectionSet } from '../ir.ts';
 import { type LinkResult } from '../link/link.ts';
 import { entered, WHOLE_PROJECT } from '../checker/text-reads.ts';
-import { type LinkedOperation, type ListRead, type Source, sameCarried } from './compiler-types.ts';
+import { type LinkedOperation, type ListRead, type Source, sameCarried, indexReads, readersOf } from './compiler-types.ts';
 import { ProjectFiles } from './project-files.ts';
 
 export abstract class ProjectQueries extends ProjectFiles {
@@ -249,27 +249,31 @@ export abstract class ProjectQueries extends ProjectFiles {
     this.invalidateQueries(region);
   }
 
+  /**
+   * Where the project's queries and fragments select a field of this name. The index of reads tells which modules do:
+   * only those are analysed for it.
+   */
   protected readsOf(name: string): readonly ListRead[] {
-    return this.listReads.get('', () => {
-      const index = new Map<string, ListRead[]>();
+    return this.listReads.get(name, () => {
+      const out: ListRead[] = [];
       const walk = (set: SelectionSet, root: RootIR, path: readonly string[]) => {
         for (const field of set.fields.values()) {
           const at = [...path, field.key];
-          let reads = index.get(field.name);
-          if (!reads) index.set(field.name, (reads = []));
-          reads.push({ owner: set, field, root, path: at });
+          if (field.name === name) out.push({ owner: set, field, root, path: at });
           if (field.set) walk(field.set, root, at);
         }
         for (const inline of set.inline.values()) walk(inline, root, path);
       };
+      entered(readersOf(name));
+      const reading = new Set(indexReads(() => this.queryFields.modulesReading(name, () => this.schemaModules(), (file) => this.analyze(file))));
       for (const file of this.schemaModules()) {
-        const analysis = this.analyze(file);
+        const analysis = reading.has(file) ? this.analyze(file) : undefined;
         if (!analysis) continue;
         for (const fragment of analysis.fragments.values()) walk(fragment.set, fragment, []);
         for (const operation of analysis.operations) if (operation.operation === 'query') walk(operation.set, operation, []);
       }
-      return index;
-    }).get(name) ?? [];
+      return out;
+    });
   }
 
   /**

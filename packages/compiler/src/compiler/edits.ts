@@ -8,12 +8,11 @@ import { basename } from 'node:path';
 import '../analysis/analysis-frames.ts';
 import { readSourceText, sourceText } from '../shared/source-text.ts';
 import { programNamesOf, sameFile } from '../shared/file-identity.ts';
-import { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import { type Ast, type Sync } from '../checker/backend.ts';
 import { CheckerEnded } from '../checker/checker-failure.ts';
-import { fieldsReadBy, type Fields } from '../link/shared-fields.ts';
+import type { Fields } from '../link/shared-fields.ts';
 import { NAMED, NAMED_ANYHOW, ownFrame, WHOLE_PROJECT, within } from '../checker/text-reads.ts';
-import { type EditEffect, type OutputReads, type PendingEdit, type RecordedFrame, onlyTrivia, declaresItsText, FIELDS_ON, CARRIED, type UpdateOptions, type Carried, sameCarried } from './compiler-types.ts';
+import { type EditEffect, type OutputReads, type PendingEdit, type RecordedFrame, onlyTrivia, declaresItsText, FIELDS_ON, READERS_OF, fieldsOn, readersOf, CARRIED, type UpdateOptions, type Carried, sameCarried } from './compiler-types.ts';
 import { sameCode } from './same-code.ts';
 import { Snapshots } from './snapshots.ts';
 
@@ -22,6 +21,9 @@ function importsIn(source: Ast.SourceFile, k: typeof Ast.SyntaxKind): string {
   const statements = source.statements.filter((statement) => statement.kind === k.ImportDeclaration || statement.kind === k.ImportEqualsDeclaration);
   return JSON.stringify([source.imports.map((specifier) => (specifier as Ast.StringLiteral).text), statements.map((statement) => statement.getText(source))]);
 }
+
+/** Whether an `entered` id is an answer of the index of reads. */
+const ofIndex = (id: string) => id.startsWith(FIELDS_ON) || id.startsWith(READERS_OF);
 
 export abstract class Edits extends Snapshots {
   /**
@@ -35,6 +37,7 @@ export abstract class Edits extends Snapshots {
    */
   update(options: UpdateOptions = {}): void {
     const { everythingAt } = this;
+    within(ownFrame(), () => this.recordContributions());
     const overlayBefore = new Map(this.overlay);
     const shadowedBefore = new Set(this.shadowed);
     // Without writes, the generated files in memory stay what codegen writes, whatever happens on disk.
@@ -180,7 +183,8 @@ export abstract class Edits extends Snapshots {
       this.everythingAt = everythingAt;
       for (const file of this.edit.declarations) this.declaredAt.set(file, this.generation);
     }
-    if (!this.queryFields.initialized) {
+    // (Kept while a module's part of the index may stand: it is not analysed again, and would say them again.)
+    if (!this.queryFields.filled) {
       this.projectWideLookup = false;
       this.searchedMembers.clear();
       this.callerNames.clear();
@@ -282,13 +286,18 @@ export abstract class Edits extends Snapshots {
    * lists every file the module's types can come from.
    */
   outputReads(module: string): OutputReads | undefined {
+    return this.readsFrom(module, [module, `link:${module}`, `output:${module}`]);
+  }
+
+  /** What some frames of a module read (see `outputReads`). */
+  private readsFrom(module: string, frames: readonly string[]): OutputReads | undefined {
     this.readsKept = true;
     // (Whether the server runs a module is told from the imports and directives of every file on the way.)
     if (within(ownFrame(), () => this.dependsOnImporters(module))) return undefined;
     const files = new Set(this.unattributed.keys());
     let named: Set<string> | undefined = new Set<string>();
     const seen = new Set<string>();
-    const queue = [module, `link:${module}`, `output:${module}`];
+    const queue = [...frames];
     while (queue.length) {
       const id = queue.pop()!;
       if (seen.has(id)) continue;
@@ -332,6 +341,27 @@ export abstract class Edits extends Snapshots {
       !!reads.named && !this.callerIndex().holdsAny(this.knownName(file), reads.named);
   }
 
+  /** Records what the modules analysed for the index of reads were made from, before an update lets their analyses go. */
+  private recordContributions(): void {
+    for (const file of this.queryFields.takeAnalysed()) {
+      const reads = this.readsFrom(file, [file]);
+      if (reads) this.contributionReads.set(file, reads);
+      else this.contributionReads.delete(file);
+    }
+  }
+
+  /**
+   * Whether a module reads on each type what it did when the index of reads took it: every change since was an edit the
+   * compiler took of another file, which its analysis read nothing of and which holds nothing it searched for.
+   */
+  protected contributionStands(module: string): boolean {
+    const reads = this.contributionReads.get(module);
+    if (!reads || this.everythingAt > reads.generation) return false;
+    // (In a frame of its own: whoever asks owes what the index answers, not what tells that it need not be asked.)
+    return within(ownFrame(), () => [...this.editedAt].every(([file, at]) => at <= reads.generation ||
+      (file !== this.knownName(module) && this.namesNothingFor(file, reads))));
+  }
+
   /** What the last `update` makes fall of what the check before it computed; undefined when nothing had been computed. */
   lastEdit(): EditEffect | undefined {
     // What modules read by type is compared when asked, not in `update`: it analyses the modules that fell.
@@ -361,38 +391,38 @@ export abstract class Edits extends Snapshots {
     if (outside) return { changed, frames, everything: `${outside} is no file of the program`, ...none, ms: performance.now() - start };
     try {
       const importers = new Map(changed.map((file) => [file, this.importersOf([file])] as const));
-      const analyses = [...frames.values()].some((frame) => [...frame.entered].some((id) => id.startsWith(FIELDS_ON))) ? new Map(this.analyses) : undefined;
+      const readings = [...frames.values()].some((frame) => [...frame.entered].some(ofIndex)) ? this.queryFields.readings() : undefined;
       const carried = [...frames.values()].some((frame) => frame.entered.has(CARRIED)) ? new Map(this.carriedInSnapshot) : undefined;
-      return { changed, frames, program: inProgram, importers, digests: this.declarationDigests(changed.filter((file) => !inert.has(file))).digests, analyses, carried, ms: performance.now() - start };
+      return { changed, frames, program: inProgram, importers, digests: this.declarationDigests(changed.filter((file) => !inert.has(file))).digests, readings, carried, ms: performance.now() - start };
     } catch (error) {
       // The record never stops an update: what it could not take makes every frame fall.
       return { changed, frames, everything: this.recordFailed('before', error), ...none, ms: performance.now() - start };
     }
   }
 
-  /**
-   * The types on which the modules whose analyses fell read other fields than before (`PendingEdit.analyses`), or true
-   * for all of them: a module not analyzed before, or whose analysis after fails.
-   */
-  private typesReadOtherwise(before: ReadonlyMap<string, ModuleAnalysis | null>, fell: readonly string[]): ReadonlySet<string> | true {
-    const types = new Set<string>();
-    for (const file of fell) {
-      if (!before.has(file)) return true;
-      const was = fieldsReadBy(before.get(file) ?? undefined).fields;
-      let now: Fields;
-      try {
-        now = fieldsReadBy(this.analyze(file)).fields;
-      } catch (error) {
-        if (error instanceof CheckerEnded) throw error;
-        return true;
-      }
-      for (const type of new Set([...was.keys(), ...now.keys()])) {
-        const a = was.get(type);
-        const b = now.get(type);
-        if (a?.size !== b?.size || [...(a ?? [])].some((entry) => !b!.has(entry))) types.add(type);
+  /** The answers of the index of reads (`fieldsOn`, `readersOf`) that are others than before (`PendingEdit.readings`); true for all of them, when a module cannot be analysed now. */
+  private readOtherwise(before: ReadonlyMap<string, Fields>): ReadonlySet<string> | true {
+    const answers = new Set<string>();
+    try {
+      this.queryFields.fieldsOf('', () => this.schemaModules(), (file) => this.analyze(file));
+    } catch (error) {
+      if (error instanceof CheckerEnded) throw error;
+      return true;
+    }
+    const after = this.queryFields.readings();
+    for (const file of new Set([...before.keys(), ...after.keys()])) {
+      const [was, now] = [before.get(file), after.get(file)];
+      if (was === now) continue;
+      for (const type of new Set([...(was?.keys() ?? []), ...(now?.keys() ?? [])])) {
+        const [a, b] = [was?.get(type), now?.get(type)];
+        for (const entry of [...(a ?? []), ...(b ?? [])]) {
+          if (a?.has(entry) && b?.has(entry)) continue;
+          answers.add(fieldsOn(type));
+          answers.add(readersOf(entry.replace(/\(.*$/s, '')));
+        }
       }
     }
-    return types;
+    return answers;
   }
 
   /** Whether one of these mutations carries other fields for the project's queries now (`carriedBy`); true for none known. */
@@ -456,14 +486,13 @@ export abstract class Edits extends Snapshots {
       }
     };
     spread();
-    // A frame that entered what the project reads on a type (`fieldsOn`) falls when a module whose analysis fell reads
-    // other fields on it than before. An analysis's frame is keyed by its file.
+    // A frame that entered an answer of the index of reads (`fieldsOn`, `readersOf`) falls when that is another now.
     const effect = { changed, declarations, ...(everything ? { everything } : {}), inert: changed.filter((file) => inert.has(file)), falls: said, ms: pending.ms + performance.now() - start };
-    const { analyses: before, carried } = pending;
+    const { readings: before, carried } = pending;
     this.editRest = everything || (!before && !carried) ? undefined : () => {
       const rest = performance.now();
-      const readsChanged = before ? this.typesReadOtherwise(before, [...said].filter((id) => frames.get(id)?.file === id)) : new Set<string>();
-      const readsOtherwise = (id: string) => id.startsWith(FIELDS_ON) && (readsChanged === true || readsChanged.has(id.slice(FIELDS_ON.length)));
+      const answers = before ? this.readOtherwise(before) : new Set<string>();
+      const readsOtherwise = (id: string) => ofIndex(id) && (answers === true || answers.has(id));
       let more = false;
       for (const [id, frame] of frames) {
         if (falls.has(id) || ![...frame.entered].some(readsOtherwise)) continue;

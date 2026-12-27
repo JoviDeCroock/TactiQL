@@ -74,7 +74,8 @@ export class KnownFiles {
     const stat = statOf(file);
     if (stat?.isDirectory()) return true;
     const text = plainText(file);
-    const held = compiler.sourceTextOf(file);
+    // (The session's own question, owed by no frame: with none, what every module's record says would be of this file too.)
+    const held = within(ownFrame(), () => compiler.sourceTextOf(file));
     if (held !== undefined && held !== text) return true;
     const before = this.accounted.get(file);
     if (before === undefined) return text !== undefined && !((stat?.mtimeMs ?? Infinity) < this.startedAt);
