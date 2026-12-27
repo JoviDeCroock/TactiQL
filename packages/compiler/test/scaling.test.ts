@@ -561,6 +561,28 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
   );
 
   it(
+    'searches no callers for a write to an argument that has nothing to write to',
+    async () => {
+      // 491 more files a save of which analyzed the module again, for a string and a boolean.
+      const { root, compiler } = await compilerFor({
+        'data.ts':
+          `import { defineQuery, startQuery } from './graphql';\n` +
+          `const last = defineQuery((query, { id, all }: { id: string; all: boolean }) => query.todo({ id })?.comments({ first: all ? 9 : 3 }));\n` +
+          `export function useLast(id: string, all: boolean) { return startQuery(last, { id, all })?.map((comment) => comment.id) ?? []; }\n`,
+        'Page.ts': `import { useLast } from './data';\nexport function Page({ id }: { id: string }) { return useLast(id, true); }\n`,
+      });
+      try {
+        const { operations, depends } = compiler.transform(join(root, 'src', 'data.ts'))!;
+        expect(operations).toHaveLength(1);
+        expect(depends).toMatchObject({ importersOf: [join(root, 'src', 'data.ts')], names: [], dispatched: false });
+      } finally {
+        compiler.close();
+      }
+    },
+    compileLimit(1),
+  );
+
+  it(
     'asks the checker no more to follow data handed on beside an object with four times the members',
     async () => {
       const wide = (members: number) =>

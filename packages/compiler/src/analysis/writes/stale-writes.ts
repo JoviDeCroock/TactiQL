@@ -14,7 +14,8 @@ import { inWindow, namesInside, partialWrite, pathWritten, readOnce, sitePlace }
 import { isFunctionLiteral, literalKey, skipOuter, textOf } from '../syntax-helpers.ts';
 import { placeOf } from '../places/storage.ts';
 import { isSignalMember, signalRead } from '../returns/settled-bindings.ts';
-import { declarationOf, nameNodeOf } from '../checker-access.ts';
+import { declarationOf, nameNodeOf, typeAt } from '../checker-access.ts';
+import { mayBeObject } from '../places/defaults.ts';
 import { isConstName } from '../bindings/assignments.ts';
 import { differs } from '../places/aliases.ts';
 import { opaqueCall } from './opaque-calls.ts';
@@ -62,10 +63,14 @@ function argumentWrite(mod: ModuleAnalysis, reference: Ast.Node, meta: Operation
  * itself, or a signal a computed read there is computed from (see `computedWrite`).
  */
 function writeOf(mod: ModuleAnalysis, target: Ast.Node, reference: Ast.Node, meta: OperationMeta): StaleWrite | undefined {
+  // A value with no property on the way or inside (a number) no field write changes. Known of most from the type alone,
+  // before the writes are searched for, which can go on to every caller.
+  const value = skipOuter(mod, target);
+  const { PropertyAccessExpression, ElementAccessExpression } = mod.kind;
+  if (value.kind !== PropertyAccessExpression && value.kind !== ElementAccessExpression && !mayBeObject(mod, typeAt(mod, value))) return undefined;
   // Most functions write nothing after the query starts: then neither what the value holds nor where it is matters.
   const sites = windowSites(mod, readRoots(mod, target), meta.boundary).filter((site) => !site.binding && !site.assumed);
   if (!sites.length) return undefined;
-  // A value with no property on the way or inside (a number) no field write changes.
   const names = namesRead(mod, target);
   if (!names.names.size && !names.index && !names.any) return undefined;
   const deep = readPlace(mod, target);
