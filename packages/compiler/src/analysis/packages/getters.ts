@@ -23,7 +23,7 @@ import { functionsAlong, getterAliases, getterSources, ownParamPath, paramPathOf
 import { functionsCalled, functionsHeld } from '../callbacks/function-values.ts';
 import { calleeTarget, hookName } from '../returns/settled-bindings.ts';
 import { writtenValue } from '../resolution/lost-reads.ts';
-import { declarationOf, typeAt } from '../checker-access.ts';
+import { declarationOf, symbolAt, typeAt } from '../checker-access.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 import { functionOf, implementationOf } from '../fragment-arguments.ts';
 import { looseEffectsOf, looselyTyped } from './loose-places.ts';
@@ -113,7 +113,42 @@ function waitedFor(mod: ModuleAnalysis, list: Ast.CallExpression): Ast.CallExpre
 /** A function taken out of a list, a Map or a store: what is put in there, anywhere in the project. */
 function checkKept(mod: ModuleAnalysis, call: Ast.CallExpression, type: Sync.Type, value: Ast.Node): void {
   // (Asked for only where it can matter: the answer makes the module depend on every one of the project.)
-  if (saysNothing(mod, type)) for (const owner of functionsHeld(mod, value)) checkGetterResult(mod, call, type, { owner, unsaid: true });
+  if (takenOut(mod, value) && saysNothing(mod, type)) for (const owner of functionsHeld(mod, value)) checkGetterResult(mod, call, type, { owner, unsaid: true });
+}
+
+/** Methods of a list or a Map that give back one of what it holds. */
+const GIVE_ONE: ReadonlySet<string> = new Set(['get', 'at', 'pop', 'shift', 'find', 'findLast']);
+
+/** Whether a function is one of those a container holds: by its place there, in a loop, as the parameter of a function handed
+ * each. Not a member by its name, of which `storedGetters` and `getterAliases` say which instance's it is. */
+function takenOut(mod: ModuleAnalysis, value: Ast.Node, depth = 0): boolean {
+  const k = mod.kind;
+  const node = skipOuter(mod, value);
+  if (depth > 4) return false;
+  if (node.kind === k.ElementAccessExpression) return !/^\D/.test(literalKey(mod, (node as Ast.ElementAccessExpression).argumentExpression) ?? '');
+  if (node.kind === k.CallExpression) {
+    const { expression, arguments: given } = node as Ast.CallExpression;
+    return GIVE_ONE.has(calleeMember(mod, expression)?.name ?? '') || !!given[0] && hookName(mod, expression) === 'useCallback' && !isFunctionLiteral(mod, skipOuter(mod, given[0]));
+  }
+  // (`current` of a ref: a library's box, whose type is the same for every one.)
+  if (node.kind === k.PropertyAccessExpression) {
+    const { name } = node as Ast.PropertyAccessExpression;
+    const declared = name.text === 'current' ? symbolAt(mod, name)?.declarations ?? [] : [];
+    return declared.length > 0 && declared.every((each) => isExternalPath(each.path));
+  }
+  if (node.kind === k.BinaryExpression) return takenOut(mod, (node as Ast.BinaryExpression).left, depth + 1) || takenOut(mod, (node as Ast.BinaryExpression).right, depth + 1);
+  if (node.kind !== k.Identifier) return false;
+  let declared = declarationOf(mod, node);
+  if (declared?.kind === k.Parameter) return true;
+  while (declared?.kind === k.BindingElement) {
+    if (declared.parent.kind === k.ArrayBindingPattern) return true;
+    declared = declared.parent.parent;
+    if (declared.kind === k.Parameter) return false;
+  }
+  if (declared?.kind !== k.VariableDeclaration) return false;
+  if (declared.parent.parent?.kind === k.ForOfStatement) return true;
+  const { initializer, name } = declared as Ast.VariableDeclaration;
+  return !!initializer && name.kind === k.Identifier && takenOut(mod, initializer, depth + 1);
 }
 
 /** Whether the type of a call's result says nothing of what it is, or of something in it. */
