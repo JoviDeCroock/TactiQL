@@ -18,14 +18,16 @@ concurrency:
 env:
   NEXT_TELEMETRY_DISABLED: '1'
 
-# Every job answers within five minutes. The tests are spread over shards by the seconds they took
-# (scripts/ci/plan.ts): when one shard takes much longer than the others, record the times of
-# five runs or more with `node scripts/ci/timings.ts <run id>...`.
+# Every job answers within five minutes, and one that hangs is stopped after twenty (GitHub's own limit
+# is six hours). The tests are spread over shards by the seconds they took (scripts/ci/plan.ts): when one
+# shard takes much longer than the others, record the times of five runs or more with
+# `node scripts/ci/timings.ts <run id>...`.
 jobs:
   suite:
     name: Suite ${{ matrix.shard }}
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.green != 'true' }}
+    timeout-minutes: 20
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
@@ -67,6 +69,7 @@ jobs:
     name: Next.js ${{ matrix.shard }}
     needs: [tested, next-inputs]
     if: ${{ !cancelled() && needs.tested.outputs.green != 'true' && needs.next-inputs.outputs.passed != 'true' }}
+    timeout-minutes: 20
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
@@ -93,6 +96,7 @@ jobs:
     name: Lint and format
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.green != 'true' }}
+    timeout-minutes: 20
     runs-on: ubuntu-24.04-arm
     steps:
       - *checkout
@@ -106,6 +110,7 @@ jobs:
     name: Types
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.green != 'true' }}
+    timeout-minutes: 20
     runs-on: ubuntu-24.04-arm
     steps:
       - *checkout
@@ -124,6 +129,7 @@ jobs:
     name: Packages and examples
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.green != 'true' }}
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
       - *checkout
@@ -150,6 +156,7 @@ jobs:
   tested:
     name: Tested before
     if: github.ref == 'refs/heads/main'
+    timeout-minutes: 20
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
@@ -171,6 +178,7 @@ jobs:
     name: Next.js inputs
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.green != 'true' }}
+    timeout-minutes: 20
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
@@ -192,6 +200,7 @@ jobs:
     needs: [next-inputs, next]
     # `!cancelled()`: without it a job is skipped when one before it was, and `tested` is, but on main.
     if: ${{ !cancelled() && needs.next.result == 'success' && needs.next-inputs.outputs.name }}
+    timeout-minutes: 20
     runs-on: ubuntu-24.04-arm
     steps:
       - run: echo "$GITHUB_SHA" > passed
