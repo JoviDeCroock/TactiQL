@@ -220,6 +220,8 @@ export interface Value {
   lost?: Lost | undefined;
   /** A plain object literal: what each property is written as. */
   members?: ReadonlyMap<string, readonly Ast.Node[]> | undefined;
+  /** Of an object `param` is spread into: the names it always writes itself after the spread, which are never the parameter's. */
+  after?: ReadonlySet<string> | undefined;
   /** Properties not in `members` may come from a spread the compiler cannot follow. */
   open?: boolean | undefined;
   /**

@@ -1238,6 +1238,9 @@ analysis.
 | `spreadCallees` | 5 | nodes | a run's declaration (`isActionRun`), and the function a call runs |
 | `changedHolder` | 1 | host |  |
 | `spreadTagged` | 5 | mixed | a wrapper const's initializer and the functions it runs (nodes); whether a member a tag names is declared only in a package or a declaration file (path): the one component its type names (`<table.FlexRender>`) |
+| `placesIn` | 1 | path | whether a type of a structure around a type parameter is a package's or a class: the walk takes neither apart |
+| `origin` | 1 | own | whether a function called in a generic helper is written in it, so its own returns say where a value comes from |
+| `own` | 1 | own | whether a structure is put into something a generic helper makes itself |
 | `plainOwnMember` | 1 | path | where the checker finds a property written or typed, and what kind of declaration that is: the project's own, not the schema's |
 | `plainPropLiteral` | 1 | path | only for a declaration in this module, checks the initializer and uses of a local constant passed in component options |
 | `outside` | 1 | path | whether the name a mock is made with (`jest` of `jest.fn()`) is declared outside the project, or by `declare` in it; a const only of this module |

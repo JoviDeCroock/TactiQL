@@ -137,9 +137,22 @@ export interface ReturnStep {
  * follow.
  */
 export type Returned =
-  | { readonly kind: 'slot'; readonly index: number; readonly path: readonly string[]; readonly steps: readonly ReturnStep[] }
+  | {
+      readonly kind: 'slot';
+      readonly index: number;
+      readonly path: readonly string[];
+      readonly steps: readonly ReturnStep[];
+      /** The fields a copy of it writes itself (`{ ...run, status: run.other }`, see `Target.over`). */
+      readonly over?: readonly string[] | undefined;
+    }
   /** An object literal, or a list of them (`todos.map((todo) => ({ todo }))`) read like the pages of a feed. */
-  | { readonly kind: 'object'; readonly members: ReadonlyMap<string, readonly Returned[]>; readonly list?: true | undefined }
+  | {
+      readonly kind: 'object';
+      readonly members: ReadonlyMap<string, readonly Returned[]>;
+      readonly list?: true | undefined;
+      /** The parameter, or what is below it, spread into the object (`({ ...props, wide: true })`): its other members are what the call passes there. */
+      readonly from?: { readonly index: number; readonly path: readonly string[] } | undefined;
+    }
   /**
    * Data of the function's own operation (a query, a mutation, a subscription): each
    * caller reads it through a consumer fragment.

@@ -46,6 +46,8 @@ export function resolveObjectLiteral(mod: ModuleAnalysis, literal: Ast.ObjectLit
   // Each object spread, with the fields written after it.
   const spreads: { targets: readonly Target[]; from: Ast.Node; over: Set<string> }[] = [];
   let param: ParamPath | undefined;
+  // (See `Value.after`.)
+  let after: Set<string> | undefined;
   let open = false;
   const computed: ComputedMember[] = [];
   for (const property of literal.properties) {
@@ -54,7 +56,10 @@ export function resolveObjectLiteral(mod: ModuleAnalysis, literal: Ast.ObjectLit
       if (spread.targets.length) spreads.push({ targets: spread.targets, from: (property as Ast.SpreadAssignment).expression, over: new Set() });
       computed.push(...(spread.computed ?? []));
       spreadOver(mod, { members, lazy }, (property as Ast.SpreadAssignment).expression, spread);
-      if (spread.param && !param) param = spread.param;
+      if (spread.param && !param) {
+        param = spread.param;
+        after = new Set(spread.after);
+      }
       else if (spread.param) open = true;
       // A spread of an object that can hold no schema data (`{ ...readFilters(url) }`) adds none.
       else if (!spread.members && !spread.targets.length) open ||= !!spread.why || spreadMayHold(mod, (property as Ast.SpreadAssignment).expression);
@@ -80,7 +85,10 @@ export function resolveObjectLiteral(mod: ModuleAnalysis, literal: Ast.ObjectLit
       continue;
     }
     lazy.delete(name);
-    if (property.kind !== k.GetAccessor && property.kind !== k.SetAccessor) for (const { over } of spreads) over.add(name);
+    if (property.kind !== k.GetAccessor && property.kind !== k.SetAccessor) {
+      for (const { over } of spreads) over.add(name);
+      after?.add(name);
+    }
     if (property.kind === k.PropertyAssignment) members.set(name, [(property as Ast.PropertyAssignment).initializer]);
     else if (property.kind === k.ShorthandPropertyAssignment) members.set(name, [(property as Ast.ShorthandPropertyAssignment).name]);
     else {
@@ -92,7 +100,7 @@ export function resolveObjectLiteral(mod: ModuleAnalysis, literal: Ast.ObjectLit
   }
   const targets = spreads.flatMap((spread) => writtenOver(mod, spread.targets, spread.from, spread.over));
   return {
-    targets: withWritten(mod, dedupeTargets(targets), members, lazy, computed), members, param, open, lazy: lazy.size ? lazy : undefined,
+    targets: withWritten(mod, dedupeTargets(targets), members, lazy, computed), members, param, after, open, lazy: lazy.size ? lazy : undefined,
     computed: computed.length ? computed : undefined,
   };
 }

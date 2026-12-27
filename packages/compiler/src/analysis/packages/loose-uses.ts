@@ -69,7 +69,7 @@ export function checkLooseUse(mod: ModuleAnalysis, node: Ast.Node, given: Ast.No
     name: functionName(mod, fn) ?? 'this function', typeText, list: false, fn });
   // A named function that returns this data directly has its own consumers.
   const returns = effects.transfers.some((value) => !carriedAt(mod, value).length);
-  const linked = returns && functionName(mod, fn) && summaryOf(mod, fn).some((item) => item.kind === 'query' || item.kind === 'slot');
+  const linked = returns && functionName(mod, fn) && summaryOf(mod, fn).some((item) => item.kind === 'query' || item.kind === 'slot' || (item.kind === 'object' && !!item.from));
   if ((!followed && effects.reads.length) || (returns && !linked) ||
     effects.unresolved.some((use) => use.kind === 'escape')) lost();
 }

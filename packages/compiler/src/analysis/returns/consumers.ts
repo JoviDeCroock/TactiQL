@@ -252,8 +252,10 @@ export function ensureConsumers(mod: ModuleAnalysis, calls: readonly CallLike[])
             consumerFragment(mod, call, fn, path, item.on, item.split);
             own = true;
           } else if (item.kind === 'slot') handed = true;
-          else if (item.kind === 'object') for (const [name, nested] of item.members) visit(nested, [...path, name]);
-          else if (item.kind === 'function') visit(item.returns, [...path, CALLED]);
+          else if (item.kind === 'object') {
+            handed ||= !!item.from;
+            for (const [name, nested] of item.members) visit(nested, [...path, name]);
+          } else if (item.kind === 'function') visit(item.returns, [...path, CALLED]);
         }
       };
       visit(mod.host.summaryFor(fn), []);

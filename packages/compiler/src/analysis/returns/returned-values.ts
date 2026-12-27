@@ -15,7 +15,7 @@ import { entryOf } from '../owners/entries.ts';
 import { calleeMember, isFnNode, isFunctionLiteral, skipOuter, textOf } from '../syntax-helpers.ts';
 import { shortText } from '../provenance.ts';
 import { functionName, nameOfProperty } from '../module-syntax.ts';
-import { writtenAnew } from '../resolution/object-members.ts';
+import { withWritten, writtenAnew } from '../resolution/object-members.ts';
 import { declarationOf, prefetchTypes, primitiveOnly, typeAt } from '../checker-access.ts';
 import { summarize, typeHolds } from './summaries.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
@@ -99,10 +99,13 @@ export function returned(mod: ModuleAnalysis,
         `where "${name}" is called, in place of the call, or give it arguments in "${name}" that do not depend on its parameters`);
       continue;
     }
-    out.push({ kind: 'slot', index: slot.index, path: slot.path, steps });
+    out.push({ kind: 'slot', index: slot.index, path: slot.path, steps, ...(target.over?.size ? { over: [...target.over] } : {}) });
   }
   if (own) out.push({ kind: 'query', on: '' });
-  if (value.param) {
+  // A parameter spread into the object (`({ ...props, wide: true })`), with the members written beside it, see below.
+  const from = value.param && same(value.param.fn, fn) && !value.targets.length && !value.open && !value.page && (value.members || value.lazy) && depth < 4
+    ? { index: value.param.index, path: value.param.path } : undefined;
+  if (value.param && !from) {
     if (same(value.param.fn, fn)) out.push({ kind: 'slot', index: value.param.index, path: value.param.path, steps: [] });
     else {
       // A function written in it, handed out (`const { paginate } = usePages()`): what a call of it returns is followed
@@ -143,7 +146,10 @@ export function returned(mod: ModuleAnalysis,
     const computed: Returned[] = [];
     for (const { get } of value.computed ?? []) returned(mod, fn, name, get(), false, node, [...path, COMPUTED], depth + 1, computed);
     if (computed.length) members.set(COMPUTED, [...(members.get(COMPUTED) ?? []), ...computed]);
-    if (members.size || value.members || value.lazy) out.push(value.page || (anew.size && mod.facts.isList(withoutNullish(mod, typeAt(mod, node)))) ? { kind: 'object', members, list: true } : { kind: 'object', members });
+    // (A name written after the spread is never the parameter's, also where it holds no data.)
+    if (from) for (const member of value.after ?? []) if (!members.has(member)) members.set(member, []);
+    if (from) out.push({ kind: 'object', members, from });
+    else if (members.size || value.members || value.lazy) out.push(value.page || (anew.size && mod.facts.isList(withoutNullish(mod, typeAt(mod, node)))) ? { kind: 'object', members, list: true } : { kind: 'object', members });
     if (value.open) opaque(`"${name}" returns an object with properties the compiler cannot follow`);
   }
   // A feed (`Pages<Todo>`) carries its pages' types; they are summarized as `pages`.
@@ -328,46 +334,75 @@ export function fromReturned(mod: ModuleAnalysis,
         if (name === COMPUTED) computed = [{ get }];
         else lazy.set(name, get);
       }
+      if (returned.from) return writtenOnto(mod, slotValue(mod, { kind: 'slot', ...returned.from, steps: [] }, call, fn, args), lazy, computed, call);
       return returned.list ? { targets: EMPTY.targets, lazy, computed, page: true } : { targets: EMPTY.targets, lazy, computed };
     }
     case 'slot': {
-      const placed = placedArguments(mod, args ?? writtenArguments(mod, call));
-      // (After a spread the compiler cannot read, that spread: which argument is where is not known.)
-      const arg = placed[returned.index] ?? (placed.at(-1)?.kind === mod.kind.SpreadElement ? placed.at(-1) : undefined);
-      // Not passed, where the parameter is then undefined or a default that holds no object (`defaultValue = undefined`).
-      const parameter = fn.parameters[returned.index];
-      if (!arg && parameter && !parameter.dotDotDotToken && (!parameter.initializer || primitiveOnly(mod, parameter.initializer) ||
-          skipOuter(mod, parameter.initializer).kind === mod.kind.Identifier && (skipOuter(mod, parameter.initializer) as Ast.Identifier).text === 'undefined') &&
-          returned.path[0] !== CALLED) return EMPTY;
-      if (!arg || arg.kind === mod.kind.SpreadElement) {
-        return {
-          targets: EMPTY.targets,
-          why: `"${textOf(mod, calleeOf(mod, call))}" returns what is passed as its argument ${returned.index + 1}, and this call does not pass it`,
-        };
-      }
-      let value: Value;
-      let segments = returned.path;
-      if (segments[0] === CALLED) {
-        // What the function passed there returns, written in place or declared in this module (a function out of sight
-        // that returns data is said by `returnSources`, naming it).
-        const sources = returnSources(mod, [arg]);
-        if (typeof sources === 'string') return { targets: EMPTY.targets, why: sources };
-        value = union(mod, sources);
-        segments = segments.slice(1);
-      } else {
-        value = resolve(mod, arg);
-      }
-      for (const segment of segments) {
-        if (value.why && !value.targets.length) break;
-        value = memberOf(mod, value, segment, arg, undefined);
-      }
-      if (!returned.steps.length) return value;
-      let targets = value.targets;
-      if (!targets.length) return { targets, why: value.why ?? `"${textOf(mod, arg)}" cannot be traced` };
-      for (const step of returned.steps) targets = selectField(mod, targets, step.on, step.name, call, step);
-      return { targets };
+      const value = slotValue(mod, returned, call, fn, args);
+      const { over } = returned;
+      if (!over) return value;
+      // The fields the function writes itself are not those of what the call passes.
+      const without = <T>(members: ReadonlyMap<string, T> | undefined) => members && new Map([...members].filter(([name]) => !over.includes(name)));
+      return { ...value, targets: value.targets.map((target) => ({ ...target, over: new Set([...target.over ?? [], ...over]) })), members: without(value.members), lazy: without(value.lazy) };
     }
   }
+}
+
+/** What a call passes, with the members a function writes onto a copy of it (`({ ...props, wide: true })`). */
+function writtenOnto(mod: ModuleAnalysis, base: Value, written: ReadonlyMap<string, Lazy<Value>>, computed: readonly ComputedMember[] | undefined, call: Ast.Node): Value {
+  const made = base.members || base.lazy;
+  // Lost as a whole: so is what is read of the copy.
+  if (base.why && !base.targets.length && !base.param && !made) return base;
+  const members = base.members && new Map([...base.members].filter(([name]) => !written.has(name)));
+  const lazy = new Map([...base.lazy ?? [], ...written]);
+  const all = [...base.computed ?? [], ...computed ?? []];
+  const over = new Set([...written.keys()].filter((name) => mod.schema.isFieldName(name)));
+  const targets = !over.size || mod.facts.isList(withoutNullish(mod, typeAt(mod, call))) ? base.targets : base.targets.map((target) => ({ ...target, over: new Set([...target.over ?? [], ...over]) }));
+  return {
+    targets: withWritten(mod, targets, members, lazy, all), members, lazy, computed: all.length ? all : undefined,
+    param: base.param, after: base.param && new Set([...base.after ?? [], ...written.keys()]),
+    // (Anything else it is, a feed, data the compiler cannot trace: spread, its members are not known.)
+    open: !!base.open || !!base.feed || !!base.page || (!base.targets.length && !base.param && !made),
+  };
+}
+
+/** What a call passes at the place a function returns (see `Returned`), and the fields it reads from there. */
+function slotValue(mod: ModuleAnalysis, returned: Returned & { kind: 'slot' }, call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode, args?: readonly Ast.Node[]): Value {
+  const placed = placedArguments(mod, args ?? writtenArguments(mod, call));
+  // (After a spread the compiler cannot read, that spread: which argument is where is not known.)
+  const arg = placed[returned.index] ?? (placed.at(-1)?.kind === mod.kind.SpreadElement ? placed.at(-1) : undefined);
+  // Not passed, where the parameter is then undefined or a default that holds no object (`defaultValue = undefined`).
+  const parameter = fn.parameters[returned.index];
+  if (!arg && parameter && !parameter.dotDotDotToken && (!parameter.initializer || primitiveOnly(mod, parameter.initializer) ||
+      skipOuter(mod, parameter.initializer).kind === mod.kind.Identifier && (skipOuter(mod, parameter.initializer) as Ast.Identifier).text === 'undefined') &&
+      returned.path[0] !== CALLED) return EMPTY;
+  if (!arg || arg.kind === mod.kind.SpreadElement) {
+    return {
+      targets: EMPTY.targets,
+      why: `"${textOf(mod, calleeOf(mod, call))}" returns what is passed as its argument ${returned.index + 1}, and this call does not pass it`,
+    };
+  }
+  let value: Value;
+  let segments = returned.path;
+  if (segments[0] === CALLED) {
+    // What the function passed there returns, written in place or declared in this module (a function out of sight
+    // that returns data is said by `returnSources`, naming it).
+    const sources = returnSources(mod, [arg]);
+    if (typeof sources === 'string') return { targets: EMPTY.targets, why: sources };
+    value = union(mod, sources);
+    segments = segments.slice(1);
+  } else {
+    value = resolve(mod, arg);
+  }
+  for (const segment of segments) {
+    if (value.why && !value.targets.length) break;
+    value = memberOf(mod, value, segment, arg, undefined);
+  }
+  if (!returned.steps.length) return value;
+  let targets = value.targets;
+  if (!targets.length) return { targets, why: value.why ?? `"${textOf(mod, arg)}" cannot be traced` };
+  for (const step of returned.steps) targets = selectField(mod, targets, step.on, step.name, call, step);
+  return { targets };
 }
 
 /**

@@ -21,8 +21,8 @@ export function Picked() { return <p>{startQuery().todos({}).nodes.map((todo) =>
 const wholeNoted = (todo: Todo) => todo.text + todo.note({ locale: 'nl' });
 export function Whole() { return <p>{startQuery().todos({}).nodes.map((todo) => wholeNoted(todo))}</p>; }
 
-type Props = { todo: Todo };
-const withLabel = (props: Props) => ({ ...props, label: props.todo.text });
+type Props = { todo: Todo; plain?: boolean };
+function withLabel(props: Props) { if (props.plain) return { ...props, label: '' }; return { ...props, label: props.todo.text }; }
 function Labelled(props: Props) { const { todo, label } = withLabel(props); return <p>{label}{String(todo.done)}</p>; }
 export function Labels() { return <>{startQuery().todos({ limit: 2 }).nodes.map((todo) => <Labelled key={todo.id} todo={todo} />)}</>; }
 `;
@@ -43,7 +43,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a refusal advises, on %
     expect([...at(lineOf('const wholeNoted')), ...at(lineOf('export function Whole'))]).toEqual([]);
   });
 
-  it('data read of what a helper spreads the props into: read it of the props', () => {
+  it('data read of one of two objects a helper spreads the props into: read it of the props', () => {
     const said = at(lineOf('function Labelled'));
     expect(said.map((each) => `${each.code} ${each.recipe}`)).toEqual(['TACTIQL1001 read-before-the-spread']);
     expect(said[0]!.message).toContain('read "todo" of that object itself (`props.todo`)');

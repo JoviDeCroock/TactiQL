@@ -141,7 +141,7 @@ function withQueryTypes(mod: ModuleAnalysis, fn: FnNode, name: string, items: re
     if (item.kind === 'object') {
       const members = new Map<string, readonly Returned[]>();
       for (const [member, nested] of item.members) members.set(member, withQueryTypes(mod, fn, name, nested, [...path, member]));
-      return [item.list ? { kind: 'object', members, list: true } : { kind: 'object', members }];
+      return [{ ...item, members }];
     }
     if (item.kind !== 'query') return [item];
     const targets = mod.ownReturns.get(keyOf(fn))?.get(path.join('.'))?.targets ?? [];
