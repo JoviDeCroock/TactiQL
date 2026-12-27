@@ -656,6 +656,15 @@ export const registry1000 = {
         reads: ['Todo.text'],
       },
       {
+        id: 'type-the-list',
+        when: 'Data is put into an empty list without a type, or typed any[], that is read in another function than the one that fills it',
+        title: 'Give the list the type of what is put in it',
+        before: 'function shown(todo: { id: string; text?: string }) {\n  const rows: any[] = [];\n  [1, 2].forEach(() => { rows.push(todo); });\n  return rows.map((row) => row.text).join();\n}',
+        after: 'function shown(todo: { id: string; text?: string }) {\n  const rows: { id: string; text?: string }[] = [];\n  [1, 2].forEach(() => { rows.push(todo); });\n  return rows.map((row) => row.text).join();\n}',
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{shown(todo)}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
         id: 'type-the-member',
         when: 'Data is put into a member typed `unknown` (the state of a location, what a class or a store keeps), and other code takes it out with a cast or a guard',
         title: 'Type the member with the data that is put in it',

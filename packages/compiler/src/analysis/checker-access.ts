@@ -7,6 +7,7 @@ import type { Ast, Sync } from '../checker/backend.ts';
 import type { CallLike, Narrowing } from './analysis-types.ts';
 import { keyOf } from '../shared/node-keys.ts';
 import type { ModuleAnalysis } from './module/module-analysis.ts';
+import { listItemTypes } from './packages/row-types.ts';
 import { isWrapper, literalKey, skipOuter } from './syntax-helpers.ts';
 
 // ---------------------------------------------------------------------------
@@ -105,6 +106,8 @@ export function prefetchReceivers(mod: ModuleAnalysis, nodes: readonly Ast.Node[
     const type = declared[index]!;
     const { TypeFlags } = mod.host.backend.sync;
     if (!(type.flags & TypeFlags.Object)) return;
+    // (`const rows = []` is declared any[], and has the type of what is put in it by where it is read.)
+    if (mod.facts.isList(type) && listItemTypes(mod, type).some((item) => !!(item.flags & TypeFlags.Any))) return;
     // Calling a method on it could narrow it through `this is ...`; generated methods do not.
     if (narrowingOf(mod, references[0]!.text) === 'calls' && !mod.facts.objectName(type)) return;
     for (const reference of references) mod.types.set(keyOf(reference), type);

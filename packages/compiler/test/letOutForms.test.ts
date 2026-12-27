@@ -25,6 +25,11 @@ export function G() { return <Pic account={startQuery().account} />; }
 
 /** The query asks for the field. */
 const ASKED: Record<string, string> = {
+  byIndexCast: `function image(account: Known) { const rows = []; rows[0] = account; return (rows[0] as Pictured).imageUrl; }`,
+  byIndexAny: `function image(account: Known) { const rows = []; rows[0] = account; return (rows[0] as any).imageUrl; }`,
+  byLengthCast: `function image(account: Known) { const rows = []; rows[rows.length] = account; return (rows as Pictured[]).map((r) => r.imageUrl); }`,
+  letInCallback: `function image(account: Known) { let one = null; [account].forEach((a) => { one = a; }); return (one as unknown as Pictured)?.imageUrl; }`,
+  letInCallbackAny: `function image(account: Known) { let one; [account].forEach((a) => { one = a; }); return (one as any)?.imageUrl; }`,
   pushed: `function image(account: Known) { const all = []; all.push(account); return (all as any)[0].imageUrl; }`,
   pushed2: `function image(account: Known) { const all = []; all.push(account); return (all[0] as Pictured).imageUrl; }`,
   let: `function image(account: Known) { let one; one = account; return (one as any).imageUrl; }`,
@@ -106,6 +111,49 @@ function image(account: Known) { return <Slot of={account} />; }`,
 
 /** An error says that the field, or some field, is lost. */
 const SAID: Record<string, readonly [string, string]> = {
+  byIndexAnyList: [
+    'TACTIQL1007',
+    `function image(account: Known) { const rows: any[] = []; rows[0] = account; return rows[0].imageUrl; }`,
+  ],
+  grownInCallback: [
+    'TACTIQL1007',
+    `function image(account: Known) { const rows = []; [account].forEach((a) => { rows.push(a); }); return rows.map((r) => (r as any).imageUrl); }`,
+  ],
+  // Keys listed of another object, or changed on the way: not the fields the account has.
+  keysOfOther: [
+    'TACTIQL1013',
+    `function image(account: Known) { return Object.keys({ imageUrl: 1 }).map((k) => account[k as keyof Known]).join(); }`,
+  ],
+  keysOfOtherList: [
+    'TACTIQL1013',
+    `function image(account: Known) { return (Object.keys({ imageUrl: 1 }) as (keyof Known)[]).map((k) => account[k]).join(); }`,
+  ],
+  keysOfRecord: [
+    'TACTIQL1013',
+    `const LABELS: Record<string, string> = { imageUrl: 'Image' };
+function image(account: Known) { return (Object.keys(LABELS) as (keyof Known)[]).map((k) => account[k]).join(); }`,
+  ],
+  keysOfTyped: [
+    'TACTIQL1013',
+    `const listed = (one: Known, two: Known) => Object.keys(one).map((k) => two[k as keyof Known]).join();
+function image(account: Known) { return listed({ slug: 'a', imageUrl: 'b' } as Known, account); }`,
+  ],
+  keysConcat: [
+    'TACTIQL1013',
+    `function image(account: Known) { return Object.keys(account).concat('imageUrl').map((k) => account[k as keyof Known]).join(); }`,
+  ],
+  keysPushed: [
+    'TACTIQL1013',
+    `function image(account: Known) { const keys = Object.keys(account); keys.push('imageUrl'); return keys.map((k) => account[k as keyof Known]).join(); }`,
+  ],
+  keyAssigned: [
+    'TACTIQL1013',
+    `function image(account: Known) { let out = ''; for (let k of Object.keys(account)) { k = 'imageUrl'; out += account[k as keyof Known]; } return out; }`,
+  ],
+  keyChanged: [
+    'TACTIQL1013',
+    `function image(account: Known) { return Object.keys(account).map((k) => account[(k + 'Url') as keyof Known]).join(); }`,
+  ],
   pushedAny: [
     'TACTIQL1007',
     `const other: any = {};
@@ -291,6 +339,17 @@ const image = useImage;`,
 
 /** Nothing more is read: no field more, and no error. */
 const NOTHING: Record<string, string> = {
+  byIndex: `function image(account: Known) { const rows = []; rows[0] = account; return rows[0]?.slug; }`,
+  byIndexConst: `function image(account: Known) { const rows = []; rows[0] = account; const one = rows[0]; return one?.slug; }`,
+  byLength: `function image(account: Known) { const rows = []; rows[rows.length] = account; return rows.map((r) => r.slug); }`,
+  letInCallbackKnown: `function image(account: Known) { let one = null; [account].forEach((a) => { one = a; }); return (one as unknown as Known)?.slug; }`,
+  keysMapped: `function image(account: Known) { return Object.keys(account).map((k) => account[k as keyof Known]).join(); }`,
+  keysFiltered: `function image(account: Known) { return Object.keys(account).filter((k) => k !== 'id').sort().map((k) => account[k as keyof Known]).join(); }`,
+  keysConst: `function image(account: Known) { const keys = Object.keys(account); return keys.map((k) => account[k as keyof Known]).join(); }`,
+  keysOf: `function image(account: Known) { let out = ''; for (const k of Object.keys(account)) out += account[k as keyof Known]; return out; }`,
+  keysIn: `function image(account: Known) { let out = ''; for (const k in account) out += account[k as keyof Known]; return out; }`,
+  keysOfLabels: `const LABELS = { slug: 'Slug', name: 'Name' };
+function image(account: Known) { return Object.keys(LABELS).map((k) => account[k as keyof Known]).join(); }`,
   // A variable typed by what is put in it, and other everyday code.
   keyLetKnown: `function image(account: Known) { let key = 'slug' as keyof Known; if (account.name) key = 'name' as keyof Known; return account[key]; }`,
   pushedToo: `function image(account: Known) { const all = []; all.push(account); return all[0]!.slug; }`,

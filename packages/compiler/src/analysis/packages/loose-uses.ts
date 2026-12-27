@@ -222,7 +222,7 @@ export function looseLiterals(mod: ModuleAnalysis, node: Ast.CallExpression | As
  * when it selected or said something.
  */
 export function sayLoose(mod: ModuleAnalysis, effects: Effects, at: { expression: Ast.Node; typenames: readonly string[]; targets: readonly Target[]; lead: string; name: string;
-  typeText: string; list: boolean; fn: FnNode; fix?: string; call?: Ast.CallExpression; input?: Input; read?: Ast.Node | undefined }): boolean {
+  typeText: string; list: boolean; fn: FnNode; fix?: string; call?: Ast.CallExpression; input?: Input; read?: Ast.Node | undefined; grown?: string | undefined }): boolean {
   const { expression, typenames, targets, lead, name, list, fn, call, input } = at;
   const where = (node: Ast.Node) => node.getSourceFile().fileName === mod.file ? `line ${lineOf(mod, node)}` : mod.host.position(node);
   const typed = `${typenames.join(' | ')}${list ? '[]' : ''}`;
@@ -329,8 +329,8 @@ export function sayLoose(mod: ModuleAnalysis, effects: Effects, at: { expression
   if (other) {
     reportAt(mod, 'error', codes.slotNotTraceable, expression,
       `${lead}, and in ${name} ${other.why} ("${shortText(mod, other.at)}", ${where(other.at)}), where the compiler does not follow it, ` +
-        `so what is read of it there is not fetched. Type that place with the data's type (${typed}), or ${instead}.`,
-      { recipe: 'type-with-fields' });
+        `so what is read of it there is not fetched. ${at.grown ? `Give the list it is put in a type: ${at.grown}` : `Type that place with the data's type (${typed}), or ${instead}`}.`,
+      { recipe: at.grown ? 'type-the-list' : 'type-with-fields' });
     said = true;
   }
   return said || selected;

@@ -1241,6 +1241,11 @@ analysis.
 | `placesIn` | 1 | path | whether a type of a structure around a type parameter is a package's or a class: the walk takes neither apart |
 | `origin` | 1 | own | whether a function called in a generic helper is written in it, so its own returns say where a value comes from |
 | `own` | 1 | own | whether a structure is put into something a generic helper makes itself |
+| `grownList` | 1 | own | whether what a value is put in is a list of this module without a type, for the advice to give it one |
+| `listedKey` | 1 | own | whether a key is the item of a list of keys, or of a `for in`, of this module |
+| `constList` | 1 | own | what a list of keys of this module is made with, where nothing changes it |
+| `isWritten` | 1 | nodes | the object a const is made with, whose names are the keys `Object.keys` lists of it |
+| `sameValue` | 1 | identity | whether two expressions name one value |
 | `plainOwnMember` | 1 | path | where the checker finds a property written or typed, and what kind of declaration that is: the project's own, not the schema's |
 | `plainPropLiteral` | 1 | path | only for a declaration in this module, checks the initializer and uses of a local constant passed in component options |
 | `outside` | 1 | path | whether the name a mock is made with (`jest` of `jest.fn()`) is declared outside the project, or by `declare` in it; a const only of this module |

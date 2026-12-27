@@ -91,18 +91,18 @@ function sayLetOut(mod: ModuleAnalysis, { out, handed }: Widened, id: number, ta
   // (What the call of the function itself gives for a key, `index(query.todo, 'text')`, is the field read, where no other call runs it.)
   const called = read?.kind === mod.kind.CallExpression ? (read as Ast.CallExpression) : undefined;
   const runs = called && found.some(({ effects }) => effects.reads.some((each) => each.path.some((step) => !('names' in step)))) ? functionsCalled(mod, called.expression).fns : [];
-  for (const { fn, effects } of found) {
+  for (const { fn, effects, grown } of found) {
     const name = functionName(mod, fn);
     const call = !handed.has(keyOf(fn)) && runs.some((run) => same(run, fn)) ? called : undefined;
     sayLoose(mod, effects, { expression: site, typenames, targets, name: name ? `"${name}"` : 'a function',
-      lead: `"${shortText(mod, site)}" ${list ? 'holds' : 'is'} ${typenames.join(' | ')} data handed on typed ${typeText}`, typeText, list: false, fn, read, ...(call ? { call } : {}) });
+      lead: `"${shortText(mod, site)}" ${list ? 'holds' : 'is'} ${typenames.join(' | ')} data handed on typed ${typeText}`, typeText, list: false, fn, read, grown, ...(call ? { call } : {}) });
     // (Given back untyped, `(account: Known): any => account`: what its callers read of it is in no type.)
     if (effects.transfers.length) {
       reportAt(mod, 'error', codes.slotNotTraceable, site,
         `"${shortText(mod, site)}" ${list ? 'holds' : 'is'} ${typenames.join(' | ')} data handed on typed ${typeText}, and ${name ? `"${name}"` : 'a function'} gives it back without that type ` +
           `("${shortText(mod, effects.transfers[0]!)}", ${fn.getSourceFile().fileName === mod.file ? `line ${lineOf(mod, effects.transfers[0]!)}` : mod.host.position(effects.transfers[0]!)}), ` +
-          `so what is read of it there is not fetched. Give what it returns the data's type (${typenames.join(' | ')}), or return the fields that are read.`,
-        { recipe: 'type-with-fields' });
+          `so what is read of it there is not fetched. ${grown ? `Give the list it is put in a type: ${grown}` : `Give what it returns the data's type (${typenames.join(' | ')}), or return the fields that are read`}.`,
+        { recipe: grown ? 'type-the-list' : 'type-with-fields' });
     }
   }
 }
