@@ -674,6 +674,36 @@ export function all() { return [${calls.join(', ')}]; }`,
   );
 
   it(
+    'looks once for some of a schema type in the members of a type many functions take',
+    async () => {
+      // The props of an element are 280 members, looked through again at each place that hands it props.
+      const looked = async (functions: number) => {
+        const { root, compiler } = await compilerFor({
+          'Page.ts':
+            `import { startQuery } from './graphql';\ninterface Options { ${Array.from({ length: 20 }, (_, i) => `m${i}: { at${i}: string }`).join('; ')} }\n` +
+            Array.from(
+              { length: functions },
+              (_, i) => `export function f${i}(options: Options) { return options.m${i}.at${i}; }\n`,
+            ).join('') +
+            `export function Page() { return startQuery().viewer?.name; }\n`,
+        });
+        try {
+          const { projectedFrom } = await countCalls(['projectedFrom'], () => {
+            compiler.transform(join(root, 'src', 'Page.ts'));
+          });
+          return projectedFrom!;
+        } finally {
+          compiler.close();
+        }
+      };
+      const [few, many] = [await looked(4), await looked(16)];
+      expect(few).toBeGreaterThan(0);
+      expect(many, `${few} members looked at for 4 functions, ${many} for 16`).toBe(few);
+    },
+    compileLimit(2),
+  );
+
+  it(
     'checks a list handed to an untyped function in a batch and reports the data at the end',
     async () => {
       const { compiler } = await compilerFor({

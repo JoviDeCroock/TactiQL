@@ -21,7 +21,12 @@ import { propsUseHeld } from './parameter-types.ts';
  * slot each at the member's path, so what the function reads of it is followed, as for a parameter typed so itself. Its
  * other fields stay what the type states, selected where the data is passed.
  */
-export function projectedSlots(mod: ModuleAnalysis, type: Sync.Type): { path: readonly string[]; carried: readonly string[] }[] {
+export function projectedSlots(mod: ModuleAnalysis, type: Sync.Type): readonly { path: readonly string[]; carried: readonly string[] }[] {
+  // Asked again at every place a value of the type is handed to: the props of an element are 280 to look through.
+  return mod.facts.projected.get(type.id, () => projectedSlotsUncached(mod, type));
+}
+
+function projectedSlotsUncached(mod: ModuleAnalysis, type: Sync.Type): { path: readonly string[]; carried: readonly string[] }[] {
   const { SymbolFlags, TypeFlags } = mod.host.backend.sync;
   const base = type.flags === TypeFlags.Object ? type : mod.facts.nonNullable(type);
   if (!(base.flags & (TypeFlags.Object | TypeFlags.Intersection)) || mod.facts.isList(base)) return [];

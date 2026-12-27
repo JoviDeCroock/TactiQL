@@ -70,11 +70,12 @@ export class TypeFacts {
   readonly hiddenInMembers = new Map<number, boolean>();
   /**
    * Answers of the analysis about a type alone, kept here for every module that asks, each of which owes the files read for
-   * them: `heldTypenames`, whether one of the members it looked at is typed unknown, and `typeHolds`.
+   * them: `heldTypenames`, whether one of the members it looked at is typed unknown, `typeHolds` and `projectedSlots`.
    */
   readonly held = new ReadingCache<number, readonly string[]>();
   readonly withUnknown = new Set<number>();
   readonly holding = new ReadingCache<number, boolean>();
+  readonly projected = new ReadingCache<number, readonly { path: readonly string[]; carried: readonly string[] }[]>();
   /**
    * The answers about nodes of a file other than the one asking (`typeAt`, `signatureOf`, `symbolAt`), by node: the
    * parameters of a component are asked about by every module that renders it.
