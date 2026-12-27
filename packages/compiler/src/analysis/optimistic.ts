@@ -36,7 +36,7 @@ import {
 import type { SchemaModel } from '../schema/schema.ts';
 import type { Lazy } from '../checker/text-reads.ts';
 import { members } from './mutation-options.ts';
-import { mergeShapes, type Merging, ofTypes } from './optimistic-shapes.ts';
+import { fieldsDiffer, mergeShapes, type Merging, ofTypes } from './optimistic-shapes.ts';
 import { valueField } from './optimistic-values.ts';
 
 /** What the analysis of a module lends the optimistic literal's analysis. */
@@ -428,6 +428,32 @@ export function objectShape(host: OptimisticHost, value: Ast.Node, type: string,
     return undefined;
   }
 
+  // One object of several types (`__typename: item.__typename`) whose fields are of other types on each (`owner` is a User
+  // on one, a Team on the other): each type's shape apart, which the runtime takes by the typename the object has.
+  const whole = types.length > 1 && types.length === possible.length;
+  const shared = (name: string) => whole && !!host.schema.field(type, name);
+  if ([...written.keys()].some((name) => !shared(name) && fieldsDiffer(host.schema, types, name))) {
+    const shapes = types.map((one, index) => typesShape(host, node, type, [one],
+      // (A field none of them has is said once.)
+      new Map([...written].filter(([name]) => host.schema.field(one, name) || (!index && !types.some((other) => host.schema.field(other, name))))), set, where, ok, creates));
+    return shapes.every((shape) => !!shape) ? mergeShapes(shapes, mergingAt(host, value, where)) : undefined;
+  }
+  return typesShape(host, node, type, types, written, set, where, ok, creates);
+}
+
+/** The shape of an object literal that is of one of `types`, with the fields `written` in it: `ok` where nothing was reported of it yet. */
+function typesShape(
+  host: OptimisticHost,
+  node: Ast.Node,
+  type: string,
+  types: readonly string[],
+  written: ReadonlyMap<string, { property: Ast.Node; value: Ast.Node }>,
+  set: SelectionSet,
+  where: string,
+  ok: boolean,
+  creates: boolean,
+): OptimisticShape | undefined {
+  const k = host.kind;
   // A type without key fields cannot be found on screen: it is a path to the objects
   // inside it that can (a payload: { issue: { id, status } }). Its own fields say nothing.
   if (types.every((name) => !host.keyFieldsOf(name).length)) return pathShape(host, types, written, set, where, ok);
@@ -455,7 +481,7 @@ export function objectShape(host: OptimisticHost, value: Ast.Node, type: string,
 
   const shape: OptimisticShape = { keys };
   // Every type an interface can be (`__typename: subject.__typename`): its own fields are selected on it once.
-  const whole = types.length > 1 && types.length === possible.length;
+  const whole = types.length > 1 && types.length === host.schema.possibleTypes(type).length;
   for (const [name, entry] of written) {
     if (name === '__typename') continue;
     const own = whole ? host.schema.field(type, name) : undefined;

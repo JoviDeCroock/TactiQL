@@ -60,20 +60,21 @@ function byType(shape: OptimisticShape): Record<string, OptimisticShape> {
 /** Whether one shape cannot say what is written of a type of `a` and of another type of `b`. */
 function differ(a: OptimisticShape, b: OptimisticShape, schema: SchemaModel): boolean {
   const names = [...new Set([a, b].flatMap(({ fields, lists, values }) => [fields, lists, values].flatMap((each) => Object.keys(each ?? {}))))];
-  const kind = (type: string, name: string) => {
-    const field = schema.field(type, name);
-    if (!field) return undefined;
-    const named = getNamedType(field.type);
-    return `${isCompositeType(named) ? named.name : ''}|${isListType(getNullableType(field.type))}|${field.args.length > 0}`;
-  };
   return typesIn(a).some((one) => typesIn(b).some((other) => {
     if (one === other) return false;
     if (Object.hasOwn(a.keys, one) !== Object.hasOwn(b.keys, other)) return true;
-    return names.some((name) => {
-      const [mine, theirs] = [kind(one, name), kind(other, name)];
-      return mine !== undefined && theirs !== undefined && mine !== theirs;
-    });
+    return names.some((name) => fieldsDiffer(schema, [one, other], name));
   }));
+}
+
+/** Whether a field is of another type, a list or with arguments on some of the types that have it and not on the others. */
+export function fieldsDiffer(schema: SchemaModel, types: readonly string[], name: string): boolean {
+  return new Set(types.flatMap((type) => {
+    const field = schema.field(type, name);
+    if (!field) return [];
+    const named = getNamedType(field.type);
+    return `${isCompositeType(named) ? named.name : ''}|${isListType(getNullableType(field.type))}|${field.args.length > 0}`;
+  })).size > 1;
 }
 
 /** The value of both, of the field `name`: what is written in either below it. */

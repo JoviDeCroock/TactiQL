@@ -10,16 +10,16 @@ import type { BackendName, CheckResult } from '../src/index.ts';
 import { checkProject } from './small-project.ts';
 
 const SDL = `
-type Query { issue(id: ID!): Issue }
-type Issue implements Item { id: ID! title: String! count(first: Int): Int! labels: [Label!]! assignees: [User!]! meta: Meta reactions: [Reaction!]! place: Place }
-type Task implements Item { id: ID! title: String! place: Room }
+type Query { issue(id: ID!): Issue item(id: ID!): Item }
+type Issue implements Item { id: ID! title: String! count(first: Int): Int! labels: [Label!]! assignees: [User!]! meta: Meta reactions: [Reaction!]! place: Place owner: User head: Meta }
+type Task implements Item { id: ID! title: String! place: Room owner: Room head: Desk size: Int }
 interface Item { id: ID! title: String! }
 type Label { id: ID! name: String! }
 type User { id: ID! name: String! }
 type Room { id: ID! name: String! }
 type Place { x: Int! }
 type Reaction { content: String! }
-type Meta { owner: User reviewer: User notes: [Note!]! desk: Desk }
+type Meta { lead: Room owner: User reviewer: User notes: [Note!]! desk: Desk }
 type Desk { lead: User deputy: User }
 type Note { text: String! }
 type Mutation { save(id: ID!): Issue change(id: ID!): Item touch(id: ID!): Boolean }
@@ -68,6 +68,16 @@ describe.each<BackendName>(['tsrs', 'typescript'])('the shape of several literal
       'Clash',
       "change({ id }, { optimistic: c ? { __typename: 'Issue', id, place: { x: 1 } } : { __typename: 'Task', id, place: { id: 'r1', name: 'x' } } })",
     );
+    // One object of either type: `owner` is a User on one and a Room on the other.
+    for (const [name, fields] of Object.entries({
+      Either: `owner: ${USER}`,
+      EitherDeep: `head: { lead: ${USER} }`,
+      EitherOwn: `title: 'x', size: 1`,
+    }))
+      modules[`${name}.ts`] = page(
+        name,
+        `change({ id }, { optimistic: { __typename: item!.__typename, id, ${fields} } })`,
+      ).replace('  const mutation', '  const item = startQuery().item({ id });\n  const mutation');
     result = await checkProject(SDL, modules, backend, (compiler) => {
       for (const file of compiler.schemaModules()) {
         const name = /(\w+)\.ts$/.exec(file)![1]!;
@@ -113,5 +123,25 @@ describe.each<BackendName>(['tsrs', 'typescript'])('the shape of several literal
         Task: { keys: itemKeys('Task'), fields: { place: { keys: itemKeys('Room') } } },
       },
     });
+  });
+
+  it('has the shape of each type apart for one object that may be either, by the typename of the data', () => {
+    expect(shapes.Either).toEqual({
+      keys: {},
+      members: {
+        Issue: { keys: itemKeys('Issue'), fields: { owner: user } },
+        Task: { keys: itemKeys('Task'), fields: { owner: { keys: itemKeys('Room') } } },
+      },
+    });
+    // (Below an object without key fields, too.)
+    expect(shapes.EitherDeep).toEqual({
+      keys: {},
+      members: {
+        Issue: { keys: itemKeys('Issue'), values: { head: { fields: { lead: { keys: itemKeys('Room') } } } } },
+        Task: { keys: itemKeys('Task'), values: { head: { fields: { lead: user } } } },
+      },
+    });
+    // One shape says it where the types have the same under each name, or one of them lacks it.
+    expect(shapes.EitherOwn).toEqual({ keys: { ...itemKeys('Issue'), ...itemKeys('Task') } });
   });
 });
