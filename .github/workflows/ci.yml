@@ -90,7 +90,7 @@ jobs:
       - *timings
 
   lint:
-    name: Lint and format
+    name: Lint, format and unused code
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.green != 'true' }}
     runs-on: ubuntu-24.04-arm
@@ -101,6 +101,7 @@ jobs:
       - *install
       - run: pnpm lint --format=github
       - run: pnpm fmt:check
+      - run: pnpm knip
 
   types:
     name: Types

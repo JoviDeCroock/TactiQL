@@ -50,8 +50,9 @@ Timeouts allow ten times a test's quiet run time, with a one-minute minimum. Sca
 | `pnpm lint:fix` | the same, and writes the fixes that are safe |
 | `pnpm fmt` | [oxfmt](https://oxc.rs/docs/guide/usage/formatter), which writes the format of `.oxfmtrc.json` |
 | `pnpm fmt:check` | the same, and names the files it would change |
+| `pnpm knip` | [knip](https://knip.dev), which names the files, exports and dependencies nothing uses, a few seconds and no build. `knip.jsonc` says what is reached by something other than an import |
 
-CI runs `pnpm lint` and `pnpm fmt:check` on each pull request.
+CI runs `pnpm lint`, `pnpm fmt:check` and `pnpm knip` on each pull request.
 
 ## Checking a release
 

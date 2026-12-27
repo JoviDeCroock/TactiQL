@@ -18,6 +18,7 @@ pnpm test                                  # the type check and the suite on thi
 pnpm exec vitest run <file> -t '<name>'    # one file or one test (after pnpm build)
 pnpm test:compiler                         # compiler only, no build needed
 pnpm lint && pnpm fmt                      # oxlint, then oxfmt writes the format: before a commit (CI checks both)
+pnpm knip                                  # files, exports and dependencies nothing uses: before a commit (CI checks it)
 pnpm --filter tactiql-example-next test:e2e  # Next e2e, not in `pnpm test`; see below
 ```
 
@@ -117,6 +118,9 @@ catches costs CPU on each run and gives no extra safety, so do not add it.
 - `oxfmt` formats the tests and benches of `packages/`, `scripts/` and the root. It leaves alone `packages/*/src`,
   whose lines tests count (`structure.test.ts`, the tables of `SOUNDNESS.md`), the fixtures, and `examples/`, whose
   lines the READMEs and the guide link to.
+- `knip.jsonc` says how each workspace is reached. Delete what `pnpm knip` reports. Where something other than an
+  import reaches it (a path in a string, a child process, a generated module), add it to that workspace's `entry`, or
+  to an `ignore` list with a comment that says why.
 
 ## Docs are tests
 

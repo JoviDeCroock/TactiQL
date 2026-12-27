@@ -1,0 +1,117 @@
+{
+  "$schema": "./node_modules/knip/schema-jsonc.json",
+  // An entry is a file that something other than an import reaches: a command, a test runner, a
+  // bundler, a child process. knip follows the imports from there, and what is left is unused.
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/*.mjs", "scripts/ci/*.ts", "vitest.*.config.ts"],
+      "project": ["scripts/**/*.{ts,mjs}", "*.ts"],
+      // The other checker the compiler runs on, for a run from the root.
+      "ignoreDependencies": ["tsrs"],
+      // `scripts/test-release.mjs` copies it next to the app it installs.
+      "ignoreUnresolved": ["./register.mjs"]
+    },
+    "packages/cli": {
+      // The language server starts its worker by URL.
+      "entry": ["src/lsp/worker.ts", "test/**/*.test.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts", "!test/fixtures/**"]
+    },
+    "packages/compiler": {
+      "entry": ["test/**/*.test.ts", "test/*.matrix.ts", "bench/*.ts"],
+      // `bench/saleor.ts` copies the two components into the project it compiles.
+      "project": [
+        "src/**/*.ts",
+        "test/**/*.ts",
+        "bench/**/*.ts",
+        "!test/fixtures/**",
+        "!bench/saleor/{Dashboard,Rows}.ts"
+      ],
+      // The fixtures and the programs the tests write import them.
+      "ignoreDependencies": [
+        "@tanstack/react-table",
+        "@types/lodash",
+        "@types/lodash-es",
+        "react-hook-form",
+        "tanstack-table-v8"
+      ]
+    },
+    "packages/library-oracle": {
+      // The test compiles and renders the components by path: their imports are the dependencies.
+      "entry": ["test/*.test.ts", "test/render.mts", "test/fixtures/oracle/src/{compiled,probes}/*.{ts,tsx}"],
+      "project": ["test/**/*.{ts,tsx,mts}"],
+      // The test generates the module.
+      "ignoreUnresolved": ["../graphql"]
+    },
+    "packages/next": {
+      // The compiler process that every worker of a build asks, started by path.
+      "entry": ["src/compile-server.ts", "test/**/*.test.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"]
+    },
+    "packages/runtime": {
+      "entry": [
+        "test/**/*.test.ts",
+        // `test/compiled.ts` writes imports of these into the modules it compiles.
+        "test/compiled{Graphql,Signals}.ts",
+        // React Server Components processes, and the modules they are given.
+        "test/**/flight/*.mjs"
+      ],
+      "project": ["src/**/*.ts", "test/**/*.{ts,tsx,mjs}"]
+    },
+    "packages/unplugin": {
+      // webpack loads the loader by path.
+      "entry": ["test/**/*.test.ts", "test/strip-types-loader.cjs"],
+      "project": ["src/**/*.ts", "test/**/*.{ts,cjs}", "!test/fixture/**"]
+    },
+    "packages/vite-plugin": {
+      // `size-print.ts` is run by hand.
+      "entry": ["test/**/*.test.ts", "test/size-print.ts", "bench/*.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts", "bench/**/*.ts", "!test/*-fixture/**"],
+      // Its own patterns take the fixtures' tests for this package's.
+      "vitest": false,
+      // The apps in the fixtures import them.
+      "ignoreDependencies": ["@tactiql/runtime", "@urql/core"]
+    },
+    "examples/*": {
+      "entry": [
+        "*.config.ts",
+        "src/main.{ts,tsx}",
+        "src/entry-*.tsx",
+        "src/app/**/{layout,page,route}.{ts,tsx}",
+        // Written by `tactiql codegen`: an app uses what it needs of them.
+        "src/graphql.ts",
+        "src/graphql.*.ts",
+        "{test,e2e}/**/*.test.{ts,tsx}",
+        // The end-to-end tests build these by path.
+        "test/{interact,mistakes}.tsx"
+      ],
+      "project": ["{src,server,scripts,test,e2e}/**/*.{ts,tsx}", "*.ts", "!test/{flows,printed}/**", "!e2e/countries/**"],
+      // knip runs a bundler's config to read it, and these import the plugin from its `dist`. As
+      // entries they are only parsed, so knip needs no build.
+      "next": false,
+      "vite": false,
+      "vitest": false,
+      // The tests name it as their environment, or import it in a script they write.
+      "ignoreDependencies": ["happy-dom"]
+    },
+    "docs": {
+      "entry": ["src/routes.ts"],
+      "project": ["src/**/*.{ts,tsx}"],
+      // `src/style.css` imports the fonts.
+      "ignoreDependencies": ["@fontsource-variable/*"]
+    }
+  },
+  // Only an export that nothing uses is reported, not one that its own file uses.
+  "ignoreExportsUsedInFile": true,
+  "ignoreIssues": {
+    // The in-page servers of the examples stand in for an API, more of it than each app asks for.
+    "examples/{preact,worker}/src/server.ts": ["exports"],
+    // `unattributedSites` is for a debugging session with `TACTIQL_TRACE_READS=1`.
+    "packages/compiler/src/checker/text-reads.ts": ["exports"],
+    // A comment there names `@jsxImportSource preact`.
+    "packages/compiler/src/compiler/same-code.ts": ["unlisted"],
+    // An app imports the plugin by its name or as the default.
+    "packages/{next,unplugin}/src/index.ts": ["duplicates"]
+  },
+  // An exception above that nothing needs any more fails the run too.
+  "treatConfigHintsAsErrors": true
+}
