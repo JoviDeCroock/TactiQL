@@ -187,6 +187,8 @@ export abstract class CompilerState {
   protected serverSignatures: Map<string, string> | undefined;
   /** Per snapshot: the project files each file reaches through imports (see `dependencyOf`). */
   protected closures = new Map<string, ReadonlySet<string>>();
+  /** What `unresolvedImports` found, by file: kept as long as the import closures are. */
+  protected unresolved = new Map<string, readonly { specifier: string; candidates: readonly string[] }[]>();
   /** Per snapshot: the modules that import each file, directly or not (see `importersOf`). */
   protected reverseImports: Map<string, Set<string>> | undefined;
 

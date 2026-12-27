@@ -139,7 +139,8 @@ export abstract class Dependents extends ProjectQueries {
         if (importer !== self && this.server().isServerModule(importer)) for (const imported of this.importClosure(importer)) files.add(imported);
       }
     }
-    for (const module of reached) for (const imported of this.importClosure(module)) files.add(imported);
+    // (Only whole closures were added so far: what a file among them reaches is among them too.)
+    for (const module of reached) if (!files.has(module)) for (const imported of this.importClosure(module)) files.add(imported);
     // A file created where an import of one of them that resolves nowhere looks makes it resolve (see `unresolvedImports`).
     for (const module of [...files, self]) for (const { candidates } of this.unresolvedImports(module)) for (const candidate of candidates) files.add(candidate);
     // A call that runs every implementation a type admits: any module of the project may add or drop one (a subclass of
@@ -241,7 +242,9 @@ export abstract class Dependents extends ProjectQueries {
    * not exist yet is no import to follow, and a module created there changes what the file compiles to.
    */
   unresolvedImports(file: string): readonly { specifier: string; candidates: readonly string[] }[] {
-    return this.isProjectSource(file) ? this.callerIndex().unresolvedImportsOf(file) : [];
+    let known = this.unresolved.get(file);
+    if (!known) this.unresolved.set(file, known = this.isProjectSource(file) ? this.callerIndex().unresolvedImportsOf(file) : []);
+    return known;
   }
 
   /** The project files a file reaches through imports, itself included (every project file when imports could not be resolved). */
