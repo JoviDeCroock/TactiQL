@@ -39,7 +39,6 @@ import type { Ast, Sync } from '../checker/backend.ts';
 import { OPERATION_ENTRIES } from '../analysis/analyze-tables.ts';
 import { TACTIQL_PACKAGES } from './config.ts';
 import { PackageManifests, tactiqlPackageOf } from '../shared/own-packages.ts';
-import { declaresItsTypes } from './global-names.ts';
 import { frameMethods, readText, type ReadFrame } from '../checker/text-reads.ts';
 
 /** A pseudo-token for files that read a property named `default`. */
@@ -418,13 +417,13 @@ export class CallerIndex {
   }
 
   /**
-   * The modules a type of the schema can be in: those that reach the generated module (`output`) or a package of
-   * TactiQL's through imports. Not the modules these import in turn, though they can hand data to them.
-   * Undefined when imports do not tell: a resolution failed, a file that reaches the schema declares something of its
-   * types for every module (see `declaresItsTypes`; what a `/// <reference>` brings in without an import is global too),
-   * or a package can import project files.
+   * The modules schema data can be in: those that reach the generated module (`output`) or a package of
+   * TactiQL's through imports, and every module these reach, which they can hand data to.
+   * Undefined when imports do not tell: a resolution failed, a global file reaches the schema (every
+   * module sees it without an import; what a `/// <reference>` brings in without one is global too), or a
+   * package can import project files.
    */
-  schemaRegion(output: string, k: typeof Ast.SyntaxKind): Set<string> | undefined {
+  schemaRegion(output: string): Set<string> | undefined {
     const importers = this.resolveImporters();
     if (!importers || this.bridges.size) return undefined;
     const reached = new Set<string>();
@@ -443,21 +442,14 @@ export class CallerIndex {
       return undefined;
     }
     for (const file of reached) for (const importer of importers.byFile.get(file) ?? NONE) reached.add(importer);
-    if (this.globalFiles().some((file) => file !== output && reached.has(file) && declaresItsTypes(k, this.files.get(file)!.source))) return undefined;
+    if (this.globalFiles().some((file) => file !== output && reached.has(file))) return undefined;
+    for (const file of reached) for (const target of this.importsOf(file)!) reached.add(target);
     // An import that resolves to nothing may be a misspelt one of the schema: its module has that to say.
     for (const [file, { tokens }] of this.files) {
       if (this.unresolvedImportsOf(file).length) reached.add(file);
       // Through a path mapping or a package's name: one that names what the generated module exports (TACTIQL1353).
       else if (this.resolutions.get(file)!.targets.includes(undefined) && [...OPERATION_ENTRIES].some((name) => tokens.has(name))) reached.add(file);
     }
-    return reached;
-  }
-
-  /** The modules some of `files` import, and what these import in turn: those they can hand data to by a name. */
-  importedBy(files: Iterable<string>): Set<string> {
-    const reached = new Set<string>();
-    for (const file of files) for (const target of this.importsOf(file) ?? NONE) reached.add(target);
-    for (const file of reached) for (const target of this.importsOf(file) ?? NONE) reached.add(target);
     return reached;
   }
 

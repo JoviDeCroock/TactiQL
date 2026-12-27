@@ -22,7 +22,7 @@ export abstract class ProjectQueries extends ProjectFiles {
   abstract link(operation: OperationIR): LinkedOperation;
   /** The modules the index of reads by type analyses when it is next asked (`sharedFields`), analysed one a step (in `Compiler`). */
   abstract sharedFieldsSteps(): Steps<void>;
-  /** The modules a type of the schema can be in (see `CallerIndex.schemaRegion`), in the order of `sourceFiles`; every module where imports do not tell (in `Compiler`). */
+  /** The modules schema data can be in (see `CallerIndex.schemaRegion`), in the order of `sourceFiles`; every module where imports do not tell (in `Compiler`). */
   abstract schemaModules(): readonly string[];
 
   /** Whether the project runs on Graphcache: the config says so. */

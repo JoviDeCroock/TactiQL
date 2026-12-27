@@ -157,77 +157,38 @@ export class Compiler extends Transforms implements AnalysisHost {
   }
 
   /**
-   * The modules a type of the schema can be in (see `CallerIndex.schemaRegion`), in the order of `sourceFiles`; every
-   * module where imports do not tell. The rest is never analysed whole for a check of the project, only asked for what
-   * its functions do where one of these calls them. One of them can still get data: handed to its function or kept in
-   * its store by a type of its own, which then says what is read, or by one that says less (`any`, `unknown`), or by a
-   * way no import shows (it adds itself to a list the region runs). The read or the refusal is then the region's, at the
-   * place the data leaves it, so the module itself has nothing to say, but of an object it hands on in turn where the
-   * compiler cannot follow it (`handsLooseObject`): those a module of the region imports are checked whole all the same.
+   * The modules schema data can be in (see `CallerIndex.schemaRegion`), in the order of `sourceFiles`; every module where
+   * imports do not tell. The rest is never analysed for a check of the project. One of them can still get data by a
+   * way no import shows (it adds itself to a list the region runs): the read or the refusal is then the region's, at
+   * the place the data leaves it, so the module itself has nothing to say.
    */
   schemaModules(): readonly string[] {
     return this.perSnapshot('schemaModules', () => {
-      const region = this.callerIndex().schemaRegion(this.config.output, this.backend.ast.SyntaxKind);
+      const region = this.callerIndex().schemaRegion(this.config.output);
       return region ? this.sourceFiles().filter((file) => region.has(file)) : this.sourceFiles();
     });
   }
 
   /**
-   * The modules that hand data on: those a type of the schema can be in and, once a check of the project is made, those
-   * its analyses found data in (a function the project hands to a list by a way no import shows reads what the list is
-   * run with). Not all they looked into: most of what a module calls is handed none. Before a check, every module.
-   */
-  handingModules(): readonly string[] {
-    if (!this.checkedWhole()) return this.sourceFiles();
-    return this.perSnapshot('handingModules', () => {
-      const region = new Set(this.schemaModules());
-      const sources = this.sourceFiles();
-      if (region.size === sources.length) return sources;
-      const reached = new Set(region);
-      for (const file of reached) {
-        for (const uses of [this.analysisUses, this.linkUses, this.outputUses]) for (const other of uses.get(file)?.analyses ?? []) reached.add(other);
-      }
-      return sources.filter((file) => region.has(file) || (reached.has(file) && this.analyses.get(file)?.holdsData()));
-    });
-  }
-
-  /**
-   * A module's analysis, for its reads: whole, unless a check of the project left the module out. Nothing of the schema
-   * landed in it then, so all it can have is reads of members the data was handed to, which are asked for by name
-   * (`handedMembers`) and take no analysis of the rest.
-   */
-  forReads(file: string): ModuleAnalysis | undefined {
-    return this.handedMembers()?.left.has(file) ? this.analysisOf(file) : this.analyze(file);
-  }
-
-  /** After a check of the project: the names of the members the data was handed to, and the modules it left out. */
-  handedMembers(): { readonly names: ReadonlySet<string>; readonly left: ReadonlySet<string> } | undefined {
-    if (!this.checkedWhole()) return undefined;
-    return this.perSnapshot('handedMembers', () => {
-      const handing = new Set(this.handingModules());
-      return {
-        names: new Set([...handing].flatMap((file) => this.analyses.get(file)?.structural.map(({ field }) => field) ?? [])),
-        left: new Set(this.sourceFiles().filter((file) => !handing.has(file))),
-      };
-    });
-  }
-
-  /**
-   * The modules a read of the project's operations can be in: those that hand data on (see `handingModules`), and those
-   * that can read a member of a type of the project's own the data was handed to: they name the member, and import the
-   * module declaring it. Before a check, every module.
+   * The modules a read of the project's operations can be in: those schema data can be in and, once a check of the
+   * project is made, those its analyses looked into (a function the project hands to a list by a way no import shows
+   * reads what the list is run with), and those that can read a member of a type of the project's own the data was
+   * handed to: they name the member, and import the module declaring it. Before a check, every module.
    */
   readingModules(): readonly string[] {
     if (!this.checkedWhole()) return this.sourceFiles();
     return this.perSnapshot('readingModules', () => {
-      const handing = this.handingModules();
+      const region = this.schemaModules();
       const sources = this.sourceFiles();
-      if (handing.length === sources.length) return sources;
-      const reached = new Set(handing);
+      if (region.length === sources.length) return sources;
+      const reached = new Set(region);
+      for (const file of reached) {
+        for (const uses of [this.analysisUses, this.linkUses, this.outputUses]) for (const other of uses.get(file)?.analyses ?? []) reached.add(other);
+      }
       const paths = new Map(sources.map((file) => [this.sourceFileOf(file)?.path as string | undefined, file]));
       // By member name: the modules declaring it, or any module, for a member declared outside the project's.
       const members = new Map<string, Set<string> | 'any'>();
-      for (const file of handing) {
+      for (const file of region) {
         for (const { field, declarations } of this.analyses.get(file)?.structural ?? []) {
           for (const declaration of declarations) {
             const known = members.get(field);
@@ -286,32 +247,15 @@ export class Compiler extends Transforms implements AnalysisHost {
       }
     }
     const visited = new Set<string>();
-    const outside = new Set<ModuleAnalysis>();
-    const handed = whole && whole.size < queue.length ? this.callerIndex().importedBy(whole) : undefined;
-    // Of those left out, the ones the others put data in all the same (by a type parameter, by what a callback returns)
-    // are analysed whole after them.
-    const landed = new Set<string>();
-    const more = (): boolean => {
-      const before = queue.length;
-      for (const module of outside) {
-        if (!module.holdsData()) continue;
-        outside.delete(module);
-        landed.add(module.file);
-        queue.push(module.file);
-      }
-      return queue.length > before;
-    };
-    for (let index = 0; index < queue.length || (whole && more()); index++) {
+    const outside: ModuleAnalysis[] = [];
+    for (let index = 0; index < queue.length; index++) {
       this.checkpoint();
-      if (whole && !whole.has(queue[index]!) && !landed.has(queue[index]!)) {
+      if (whole && !whole.has(queue[index]!)) {
         const module = this.analysisOf(queue[index]!);
         if (!module) continue;
-        // (One that hands an object on where the compiler cannot follow it has that to say, see `handsLooseObject`.)
-        if (!handed?.has(module.file) || !module.handsLooseObject()) {
-          outside.add(module);
-          diagnostics.push(...this.textDiagnostics(module, parsed!, this.config.persisted?.stripDocuments ?? false));
-          continue;
-        }
+        outside.push(module);
+        diagnostics.push(...this.textDiagnostics(module, parsed!, this.config.persisted?.stripDocuments ?? false));
+        continue;
       }
       const analysis = this.analyze(queue[index]!);
       if (!analysis || visited.has(analysis.file)) continue;
@@ -342,7 +286,7 @@ export class Compiler extends Transforms implements AnalysisHost {
     // frame of its own: what it reads of the modules' text is the whole check's, which is not kept past their texts.
     if (whole) {
       const checked = [...visited].flatMap((file) => this.analyses.get(file) ?? []);
-      diagnostics.push(...within(ownFrame(), () => orphanReads(this, checked, [...operations, ...stubs], diagnostics, undefined, [...outside])));
+      diagnostics.push(...within(ownFrame(), () => orphanReads(this, checked, [...operations, ...stubs], diagnostics, undefined, outside)));
     }
     const graphcache = this.graphcacheDiagnostic();
     if (graphcache) diagnostics.push(enrich(graphcache));

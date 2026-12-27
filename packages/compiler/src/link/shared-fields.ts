@@ -76,7 +76,7 @@ export class SharedFields {
     return this.dirty === undefined || this.dirty.size > 0;
   }
 
-  /** The modules the next question analyses (every module a type of the schema can be in, before the first; those changed since, after). */
+  /** The modules the next question analyses (every module schema data can be in, before the first; those changed since, after). */
   pending(sources: () => readonly string[]): readonly string[] {
     return this.dirty ? [...this.dirty] : sources();
   }

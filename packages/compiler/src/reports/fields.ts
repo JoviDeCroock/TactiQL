@@ -122,7 +122,7 @@ export function* readIndexSteps(compiler: Compiler, files: readonly string[] = c
   const index: ReadIndex = new Map();
   for (const file of new Set(files)) {
     yield;
-    const analysis = compiler.forReads(file);
+    const analysis = compiler.analyze(file);
     if (!analysis || analysis.file !== file) continue;
     for (const result of whyFile(compiler, file, options) ?? []) {
       if (result.kind !== 'read' && result.kind !== 'structural') continue;

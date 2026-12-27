@@ -184,7 +184,7 @@ export class Why {
     let selections = this.structural.get(key);
     if (!selections) {
       selections = [];
-      const sources = compiler.handingModules();
+      const sources = compiler.readingModules();
       let files = sources;
       const reach = modules && !answersFromProject(compiler) ? new Set(compiler.importersOf(modules)) : undefined;
       // A module declaring globals passes the type on to modules that do not import it.
@@ -243,8 +243,7 @@ export class Why {
 
   /** Plain reads of a line that some caller selects for. */
   private structuralReads(start: number, end: number): PlainRead[] {
-    const { names, left } = this.compiler.handedMembers() ?? {};
-    return this.analysis.plainReadsIn(start, end, left?.has(this.analysis.file) ? names : undefined).filter((read) => this.selectionsOf(read).length);
+    return this.analysis.plainReadsIn(start, end).filter((read) => this.selectionsOf(read).length);
   }
 
   /** Argument expressions that start on a line and are not inside another one, by their offset. */

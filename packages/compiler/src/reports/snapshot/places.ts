@@ -25,26 +25,26 @@ export class Places {
   }
 
   place(file: string, offset: number): string {
-    const names = this.compiler.forReads(file)?.enclosingFunctions(offset) ?? [];
+    const names = this.compiler.analyze(file)?.enclosingFunctions(offset) ?? [];
     return [this.display(file), ...names].join(' › ');
   }
 
   /** ` › selected (state)` for a read through the state of a `useState` the compiler follows (see `stateOf`), else nothing. */
   state(file: string, offset: number): string {
-    const analysis = this.compiler.forReads(file);
+    const analysis = this.compiler.analyze(file);
     const read = analysis?.readAt(offset);
     const state = read && analysis!.stateOf(read.start, read.end);
     return state ? ` › ${state.name} (state)` : '';
   }
 
   line(file: string, offset: number): string {
-    const text = this.compiler.forReads(file)?.sourceText ?? '';
+    const text = this.compiler.analyze(file)?.sourceText ?? '';
     return `${this.display(file)}:${text.slice(0, offset).split('\n').length}`;
   }
 
   /** A 1-based line and column, as reads have them, as an offset. */
   offset(file: string, line: number, column: number): number {
-    return positionOf(this.compiler.forReads(file)?.sourceText ?? '', line, column);
+    return positionOf(this.compiler.analyze(file)?.sourceText ?? '', line, column);
   }
 }
 

@@ -1,5 +1,5 @@
 /**
- * A check of the project analyses only the modules a type of the schema can be in (`Compiler.schemaModules`). Leaving a module
+ * A check of the project analyses only the modules schema data can be in (`Compiler.schemaModules`). Leaving a module
  * out must never change what the check says: each project here is checked twice, once with every module analysed.
  */
 import { copyFileSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -153,160 +153,6 @@ function handOvers(): Record<string, string> {
   return files;
 }
 
-/** Types a module can give data it is handed, from one that says nothing of it to one that says all that is read. */
-const LOOSE: Record<string, string> = {
-  Any: 'any',
-  Unknown: 'unknown',
-  Rec: 'Record<string, unknown>',
-  Obj: 'object',
-  Row: '{ title: string; secret: string }',
-  Part: '{ title: string }',
-  Opt: '{ title: string; secret?: string }',
-  Idx: '{ [key: string]: any }',
-};
-const secretOf = (type: string, v: string) =>
-  type === 'any' || /^\{ title: string; secret: s/.test(type) || /key: string/.test(type)
-    ? `${v}.secret`
-    : `(${v} as { secret: string }).secret`;
-/**
- * Ways a module that imports nothing of the schema gets data from one that imports it, and reads it itself: "inner" is its
- * code, by the type it gives the data.
- */
-const HANDED_IN: Record<string, (t: string) => { inner: string; use: string; screen: string }> = {
-  param: (t) => ({
-    inner: `export function show(todo: ${t}) { return ${secretOf(t, 'todo')}; }`,
-    use: 'show',
-    screen: 'for (const todo of todos) show(todo);',
-  }),
-  nested: (t) => ({
-    inner: `const deep = (todo: ${t}) => ${secretOf(t, 'todo')};\nexport function show(todo: ${t}) { return [1].map(() => deep(todo)); }`,
-    use: 'show',
-    screen: 'todos.map(show);',
-  }),
-  slot: (t) => ({
-    inner: `export const current: { todo: ${t} | null } = { todo: null };\nexport const shown = () => ${secretOf(t, 'current.todo!')};`,
-    use: 'current',
-    screen: 'current.todo = todos[0]!;',
-  }),
-  letSlot: (t) => ({
-    inner: `let kept: ${t};\nexport const keep = (todo: ${t}) => { kept = todo; };\nexport const shown = () => ${secretOf(t, 'kept')};`,
-    use: 'keep',
-    screen: 'keep(todos[0]!);',
-  }),
-  cache: (t) => ({
-    inner: `export const cache = new Map<string, ${t}>();\nexport const shown = (id: string) => ${secretOf(t, 'cache.get(id)!')};`,
-    use: 'cache',
-    screen: 'for (const todo of todos) cache.set(todo.id, todo);',
-  }),
-  list: (t) => ({
-    inner: `export const rows: ${t}[] = [];\nexport const shown = () => rows.map((row) => ${secretOf(t, 'row')});`,
-    use: 'rows',
-    screen: 'rows.push(...todos);',
-  }),
-  bus: (t) => ({
-    inner: `const heard: ((todo: ${t}) => unknown)[] = [(todo) => ${secretOf(t, 'todo')}];\nexport const emit = (todo: ${t}) => { for (const hear of heard) hear(todo); };`,
-    use: 'emit',
-    screen: 'for (const todo of todos) emit(todo);',
-  }),
-  cls: (t) => ({
-    inner: `export class Box { constructor(private todo: ${t}) {} show() { return ${secretOf(t, 'this.todo')}; } }`,
-    use: 'Box',
-    screen: 'for (const todo of todos) new Box(todo).show();',
-  }),
-  setter: (t) => ({
-    inner: `class Store { #todo: ${t}; set todo(t: ${t}) { this.#todo = t; } show() { return ${secretOf(t, 'this.#todo')}; } }\nexport const store = new Store();`,
-    use: 'store',
-    screen: 'store.todo = todos[0]!;',
-  }),
-  callback: (t) => ({
-    inner: `export function run(get: () => ${t}) { const todo = get(); return ${secretOf(t, 'todo')}; }`,
-    use: 'run',
-    screen: 'run(() => todos[0]!);',
-  }),
-  promise: (t) => ({
-    inner: `export async function run(todo: Promise<${t}>) { return ${secretOf(t, '(await todo)')}; }`,
-    use: 'run',
-    screen: 'void run(Promise.resolve(todos[0]!));',
-  }),
-  generic: (t) => ({
-    inner: `export function first<T>(rows: readonly T[], by: (row: T) => unknown) { const row = rows[0]!; by(row); return ${t === 'any' ? '(row as any).secret' : '(row as unknown as { secret: string }).secret'}; }`,
-    use: 'first',
-    screen: 'first(todos, (todo) => todo.title);',
-  }),
-  bounded: (t) => ({
-    inner: `export function first<T extends { title: string }>(row: T) { return ${t === 'any' ? '(row as any).secret' : 'Object.entries(row)'}; }`,
-    use: 'first',
-    screen: 'first(todos[0]!);',
-  }),
-  whole: (t) => ({
-    inner: `export function dump(todo: ${t}) { return JSON.stringify(todo); }`,
-    use: 'dump',
-    screen: 'dump(todos[0]!);',
-  }),
-  returns: (t) => ({
-    inner: `const same = (todo: ${t}) => todo;\nexport function show(todo: ${t}) { return ${secretOf(t, 'same(todo)')}; }`,
-    use: 'show',
-    screen: 'show(todos[0]!);',
-  }),
-  write: (t) => ({
-    inner: `export const box: { rows: ${t}[] } = { rows: [] };\nexport function add(todo: ${t}) { box.rows = [...box.rows, todo]; }\nexport const shown = () => box.rows.map((row) => ${secretOf(t, 'row')});`,
-    use: 'add',
-    screen: 'todos.forEach(add);',
-  }),
-  member: (t) => ({
-    inner: `export const api = { show: null as null | ((todo: ${t}) => unknown) };\napi.show = (todo) => ${secretOf(t, 'todo')};`,
-    use: 'api',
-    screen: 'api.show!(todos[0]!);',
-  }),
-  component: (t) => ({
-    inner: `export function Row(props: { todo: ${t} }) { return ${secretOf(t, 'props.todo')} as never; }`,
-    use: 'Row',
-    screen: 'if (todos.length) return <Row todo={todos[0]!} />;',
-  }),
-  spreadProps: (t) => ({
-    inner: `export function Row(props: { title: string; more?: ${t} }) { return Object.keys(props) as never; }`,
-    use: 'Row',
-    screen: 'if (todos.length) return <Row {...todos[0]!} />;',
-  }),
-  relay: (t) => ({
-    inner: `import { sink } from './relaySINK';\nexport const pass = (todo: ${t}) => sink(todo);`,
-    use: 'pass',
-    screen: 'pass(todos[0]!);',
-  }),
-  thrown: () => ({
-    inner: `export function attempt(run: () => void) { try { run(); } catch (error) { return (error as { secret: string }).secret; } }`,
-    use: 'attempt',
-    screen: 'attempt(() => { throw todos[0]!; });',
-  }),
-  dyn: (t) => ({
-    inner: `export function get(todo: ${t}, key: string) { return (todo as Record<string, unknown>)[key]; }`,
-    use: 'get',
-    screen: "get(todos[0]!, 'secret');",
-  }),
-  destruct: (t) => ({
-    inner: `export function show({ todo: { secret } }: { todo: ${/secret|any/.test(t) ? t : 'any'} }) { return secret; }`,
-    use: 'show',
-    screen: 'show({ todo: todos[0]! });',
-  }),
-};
-
-/** `HANDED_IN` in every type of `LOOSE`: a module that is handed the data, and the screen that hands it. */
-function handedIn(): Record<string, string> {
-  const files: Record<string, string> = {};
-  for (const [name, make] of Object.entries(HANDED_IN)) {
-    for (const [suffix, type] of Object.entries(LOOSE)) {
-      const base = `${name}${suffix}`;
-      const { inner, use, screen } = make(type);
-      files[`src/${base}Inner.ts`] = `${inner.replace('relaySINK', `${base}Sink`)}\n`;
-      if (name === 'relay')
-        files[`src/${base}Sink.ts`] = `export const sink = (todo: ${type}) => ${secretOf(type, 'todo')};\n`;
-      files[`src/${base}Screen.tsx`] =
-        `import { startQuery } from './graphql';\nimport { ${use} } from './${base}Inner';\nexport function ${name[0]!.toUpperCase()}${base.slice(1)}() {\n  const todos = startQuery().todos;\n  ${screen}\n  return null;\n}\n`;
-    }
-  }
-  return files;
-}
-
 describe.each<BackendName>(['typescript', 'tsrs'])('the modules a check of the project analyses, on %s', (backend) => {
   it(
     'says the same as with every module analysed, however data gets to a module that imports nothing of the schema',
@@ -354,124 +200,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the modules a check of the p
   );
 
   it(
-    'says the same as with every module analysed of data handed to a module that reads it by a type of its own',
-    async () => {
-      const files = handedIn();
-      const root = project(files);
-      const told = async () => {
-        const compiler = await create(root, backend);
-        try {
-          const { diagnostics, ...rest } = said(compiler);
-          // (A module's own come in the order its analysis finds them, which what was asked before can change.)
-          return {
-            ...rest,
-            diagnostics: diagnostics.map((each) => JSON.stringify(each)).sort(),
-            analysed: analysed(compiler),
-          };
-        } finally {
-          compiler.close();
-        }
-      };
-      const { analysed: some, ...narrow } = await told();
-      const { analysed: all, ...whole } = await everyModule(told);
-      expect(narrow).toEqual(whole);
-      expect(narrow.diagnostics.length).toBeGreaterThan(80);
-      // Data lands in a module by a type parameter or by what a callback returns: that one is analysed whole.
-      const inner = (names: readonly string[]) => names.filter((name) => name.endsWith('Inner.ts'));
-      expect(inner(all)).toHaveLength(Object.keys(HANDED_IN).length * Object.keys(LOOSE).length);
-      expect([...new Set(inner(some).map((name) => name.replace(/[A-Z].*/, '')))].sort()).toEqual([
-        'callback',
-        'generic',
-      ]);
-    },
-    compileLimit(6),
-  );
-
-  it(
-    'refuses an object with the data in it that a module hands on in turn, in the module too',
-    async () => {
-      const files: Record<string, string> = {};
-      const picked = `import type { ComponentType } from 'react';\nconst pick: Record<string, ComponentType<any>> = {};\nconst One = pick['a']!;\n`;
-      const context = `import { createContext } from 'react';\nconst Ctx = createContext<any>(null);\nconst { Provider } = Ctx;\n`;
-      const hands = {
-        prop: `${picked}const give = (todo: Handed) => <One value={{ todo }} />;`,
-        spread: `${picked}const give = (todo: Handed) => <One {...{ todo }} />;`,
-        child: `${picked}const give = (todo: Handed) => <One>{{ todo } as any}</One>;`,
-        provider: `${context}const give = (todo: Handed) => <Provider value={{ todo }} />;`,
-        member: `${context}const give = (todo: Handed) => <Ctx.Provider value={{ todo }} />;`,
-        thrown: 'const give = (todo: Handed) => { throw { todo }; };',
-      };
-      for (const [name, code] of Object.entries(hands)) {
-        for (const [suffix, type] of Object.entries(LOOSE)) {
-          const base = `${name}${suffix}`;
-          files[`src/${base}Inner.tsx`] =
-            `${code}\ntype Handed = ${type};\nexport function Give({ todo }: { todo: Handed }) { return <>{give(todo)}</>; }\n`;
-          files[`src/${base}Screen.tsx`] =
-            `import { startQuery } from './graphql';\nimport { Give } from './${base}Inner';\nexport function ${base}Screen() { return <>{startQuery().todos.map((todo) => <Give todo={todo} />)}</>; }\n`;
-        }
-      }
-      const root = project(files);
-      const told = async () => {
-        const compiler = await create(root, backend);
-        try {
-          const { diagnostics, ...rest } = said(compiler);
-          return { ...rest, diagnostics: diagnostics.map((each) => JSON.stringify(each)).sort() };
-        } finally {
-          compiler.close();
-        }
-      };
-      const narrow = await told();
-      expect(narrow).toEqual(await everyModule(told));
-      for (const name of Object.keys(hands)) {
-        expect(
-          narrow.diagnostics.filter((each) => each.includes(`${name}AnyInner.tsx`)),
-          name,
-        ).not.toHaveLength(0);
-      }
-    },
-    compileLimit(6),
-  );
-
-  it(
-    'asks nothing of what a module without a type of the schema does with its own values, however much of it there is',
-    async () => {
-      const requests = async (helpers: number) => {
-        const files: Record<string, string> = {
-          'src/Screen.tsx': `import { startQuery } from './graphql';\n${Array.from({ length: helpers }, (_, i) => `import { label${i} } from './label${i}';\n`).join('')}export function Screen() { return <p>{startQuery().viewer?.name}{${helpers ? Array.from({ length: helpers }, (_, i) => `label${i}([])`).join(' + ') : "''"}}</p>; }\n`,
-        };
-        for (let i = 0; i < helpers; i++) {
-          files[`src/label${i}.ts`] =
-            `interface Row { name: string; rows: Row[] }\nconst names = new Map<string, Row>();\nconst own = (row: Row): string => { names.set(row.name, row); return row.rows.map(own).join(row.name); };\n` +
-            Array.from(
-              { length: 20 },
-              (_, n) =>
-                `const by${n} = (rows: Row[]) => rows.map((row) => own({ ...row, rows })).concat(rows.flatMap((row) => row.rows.map(own)));\n`,
-            ).join('') +
-            `export const label${i} = (rows: Row[]) => [${Array.from({ length: 20 }, (_, n) => `by${n}(rows)`).join(', ')}].flat().length;\n`;
-        }
-        const compiler = await create(project(files), backend);
-        try {
-          const { transport } = (
-            compiler as unknown as { api: { client: { transport: Record<string, (...args: unknown[]) => unknown> } } }
-          ).api.client;
-          let count = 0;
-          for (const method of ['requestSync', 'requestBinarySync']) {
-            const send = transport[method]?.bind(transport);
-            if (send) transport[method] = (...args) => (count++, send(...args));
-          }
-          said(compiler);
-          return count;
-        } finally {
-          compiler.close();
-        }
-      };
-      const [one, four] = [await requests(1), await requests(4)];
-      expect(four - one, `${one} requests with 1 helper module, ${four} with 4`).toBeLessThanOrEqual(3 * 25);
-    },
-    compileLimit(4),
-  );
-
-  it(
     'analyses a module from the edit that makes it reach the schema until the one that ends it, as a cold check does',
     async () => {
       const plain = {
@@ -506,8 +234,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the modules a check of the p
           "import { startQuery } from './graphql';\nimport { label } from './leaf';\nexport const middle = () => startQuery().todos.map((todo) => label(todo.title));\n";
         writeFileSync(middle, queries);
         compiler.update({ changed: [middle] });
-        // (What it calls gets data, and no type of the schema.)
-        expect(names()).toEqual(['middle.ts', 'top.ts']);
+        expect(names()).toEqual(['leaf.ts', 'middle.ts', 'top.ts']);
         const during = said(compiler);
         expect(during).toEqual(await cold());
         expect(during.documents).toHaveLength(before.documents.length + 1);
@@ -549,14 +276,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the modules a check of the p
           'src/shows.ts': 'export const name = () => shown.name;\n',
         }),
       ).toEqual([]);
-      // One declared in a module that reaches the schema, of nothing the module names; then of a type it imports, and of its own.
-      const boot = (declared: string) => ({
-        'src/boot.ts': `import { startQuery } from './graphql';\nimport type { User } from './graphql';\ninterface Own { user: User }\ndeclare global { interface Window { ${declared} } }\nexport const boot = (): Own => ({ user: startQuery().viewer! });\n`,
-      });
-      expect(await left(boot('events: unknown[]'))).toEqual(['plain.ts']);
-      expect(await left(boot('shown: User'))).toEqual([]);
-      expect(await left(boot('shown: Own'))).toEqual([]);
-      expect(await left(boot("shown: import('./graphql').User"))).toEqual([]);
       // A global of something else tells nothing of the schema. (A declaration file is no module of `sourceFiles`.)
       expect(await left({ 'src/globals.d.ts': 'declare var shown: string;\n' })).toEqual(['plain.ts']);
       const dependency = (name: string, dependencies: Record<string, string>, types: string) => ({
