@@ -27,6 +27,29 @@ const LOST: Record<string, string> = {
   called: `SLUG
 const make = (state: unknown): Loc => ({ pathname: '/', state });
 export function G() { GIVEN return <b>{slug(make(artist))}</b>; }`,
+  // Every way an expression hands a value on: an operator that assigns, a default, a field, a yield, a comma, a template.
+  nullishAssigned: `const at = (loc: Loc) => { let s: unknown; s ??= loc.state; return (s as { slug?: string } | undefined)?.slug; };
+export function G() { GIVEN const loc: Loc = { pathname: '/', state: artist }; return <b>{at(loc)}</b>; }`,
+  orAssigned: `const at = (loc: Loc) => { let s: unknown; s ||= loc.state; return (s as { slug?: string } | undefined)?.slug; };
+export function G() { GIVEN const loc: Loc = { pathname: '/', state: artist }; return <b>{at(loc)}</b>; }`,
+  classFieldStart: `const at = (loc: Loc) => { class H { held = loc.state; slug() { return (this.held as { slug?: string } | undefined)?.slug; } } return new H().slug(); };
+export function G() { GIVEN const loc: Loc = { pathname: '/', state: artist }; return <b>{at(loc)}</b>; }`,
+  parameterDefault: `const at = (loc: Loc) => ((s = loc.state) => (s as { slug?: string } | undefined)?.slug)();
+export function G() { GIVEN const loc: Loc = { pathname: '/', state: artist }; return <b>{at(loc)}</b>; }`,
+  bindingDefault: `const at = (loc: Loc, o: { s?: unknown }) => { const { s = loc.state } = o; return (s as { slug?: string } | undefined)?.slug; };
+export function G() { GIVEN const loc: Loc = { pathname: '/', state: artist }; return <b>{at(loc, {})}</b>; }`,
+  yielded: `function* each(loc: Loc) { yield loc.state; }
+const at = (loc: Loc) => { for (const s of each(loc)) return (s as { slug?: string } | undefined)?.slug; return ''; };
+export function G() { GIVEN const loc: Loc = { pathname: '/', state: artist }; return <b>{at(loc)}</b>; }`,
+  taggedTemplate: `const tag = (_: TemplateStringsArray, s: unknown) => (s as { slug?: string } | undefined)?.slug;
+const at = (loc: Loc) => tag\`\${loc.state}\`;
+export function G() { GIVEN const loc: Loc = { pathname: '/', state: artist }; return <b>{at(loc)}</b>; }`,
+  comma: `const at = (loc: Loc) => { const s = (0, loc.state); return (s as { slug?: string } | undefined)?.slug; };
+export function G() { GIVEN const loc: Loc = { pathname: '/', state: artist }; return <b>{at(loc)}</b>; }`,
+  putNullish: `SLUG
+export function G() { GIVEN const loc: Loc = { pathname: '/' }; loc.state ??= artist; return <b>{slug(loc)}</b>; }`,
+  putField: `class Keep { static at(k: { held: unknown }) { return (k.held as { slug?: string } | undefined)?.slug; } }
+export function G() { GIVEN class K { held: unknown = artist; } return <b>{Keep.at(new K())}</b>; }`,
   constHere: `SLUG
 export function G() { GIVEN const loc: Loc = { pathname: '/', state: artist }; return <b>{slug(loc)}</b>; }`,
   ctxMember: `SLUG
@@ -244,3 +267,35 @@ describe.each<BackendName>(['typescript', 'tsrs'])('data in a member typed unkno
     expect(errors('Gives')[0]!.message).toContain('reads.ts:2');
   });
 });
+
+/** `<Box to={{ ...location, state: { open: true } }} />` holds no data, whatever was looked at before it. */
+describe.each<BackendName>(['typescript', 'tsrs'])(
+  'a place looked into after one nested too deep, on %s',
+  (backend) => {
+    const plain = '<Box to={{ ...location, state: { open: true } }} />';
+    const nested = '<Box to={{ ...deep() }} />';
+    it.each([
+      ['alone', plain],
+      ['before it', `<>${plain}${nested}</>`],
+      ['after it', `<>${nested}${plain}</>`],
+    ])(
+      '%s is no error',
+      async (_, body) => {
+        const { diagnostics } = await checkProject(
+          SDL,
+          {
+            'App.tsx': `${HEAD}type Deep = { a: { b: { c: Loc } } };
+declare function deep(): Deep;
+const Box = made('a');
+const make = (pathname: string, state?: unknown): Loc => ({ pathname, state });
+export function G() { ${GIVEN} const location = make(\`/\${artist?.name}\`); return ${body}; }
+`,
+          },
+          backend,
+        );
+        expect(diagnostics.map((each) => each.message)).toEqual([]);
+      },
+      compileLimit(5),
+    );
+  },
+);

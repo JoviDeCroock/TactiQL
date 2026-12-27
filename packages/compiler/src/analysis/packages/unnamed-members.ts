@@ -30,6 +30,7 @@ import { listItemTypes } from './row-types.ts';
 import { dataReach } from '../positions/data-reach.ts';
 import { packageCode } from '../spreads/returned-items.ts';
 import { skipOuterUp } from '../bindings/container-puts.ts';
+import { isAssignment } from '../bindings/assignments.ts';
 
 /** A member typed loosely, by where it is declared. */
 export interface LooseMember {
@@ -200,30 +201,38 @@ export function hidesData(mod: ModuleAnalysis, type: Sync.Type, depth: number): 
  * Whether all a type hides (see `hidesData`) it hides in members of names of their own, which `looseGifts` and `looseUses`
  * look at: no data by its type, and no function or part of it that may give some back unseen.
  */
-export function hidesInMembers(mod: ModuleAnalysis, type: Sync.Type, depth = 0): boolean {
-  const { TypeFlags } = mod.host.backend.sync;
-  const own = withoutNullish(mod, type);
-  const reach = own.flags & (TypeFlags.Any | TypeFlags.Unknown) ? undefined : dataReach(mod, own);
-  if (reach !== 'unknown') return reach === 'nothing';
-  const known = mod.facts.hiddenInMembers.get(own.id);
-  if (known !== undefined) return known;
-  const hidden = depth < 3 && hiddenInNamed(mod, own, depth);
-  mod.facts.hiddenInMembers.set(own.id, hidden);
+export function hidesInMembers(mod: ModuleAnalysis, type: Sync.Type): boolean {
+  const seen = new Set<number>();
+  const root = withoutNullish(mod, type).id;
+  const hidden = hiddenIn(mod, type, seen);
+  // (Of a type that does, so do all below it; of one that does not, only itself is known not to: the walk stopped there.)
+  if (hidden) for (const id of seen) mod.facts.hiddenInMembers.set(id, true);
+  else if (seen.has(root)) mod.facts.hiddenInMembers.set(root, false);
   return hidden;
 }
 
 /** How many members a type may have for each to be looked at: a location or an options object, not the props of a design system. */
 const MEMBERS = 40;
+/** How many types below one are looked at. */
+const TYPES = 100;
 
-function hiddenInNamed(mod: ModuleAnalysis, own: Sync.Type, depth: number): boolean {
+/** `seen`: the types looked at, one of which met again below itself hides nothing more. */
+function hiddenIn(mod: ModuleAnalysis, type: Sync.Type, seen: Set<number>): boolean {
   const { TypeFlags } = mod.host.backend.sync;
-  if (own.flags & (TypeFlags.Union | TypeFlags.Intersection)) return (own as Sync.UnionOrIntersectionType).getTypes().every((member) => hidesInMembers(mod, member, depth + 1));
+  const own = withoutNullish(mod, type);
+  const reach = own.flags & (TypeFlags.Any | TypeFlags.Unknown) ? undefined : dataReach(mod, own);
+  if (reach !== 'unknown') return reach === 'nothing';
+  const known = mod.facts.hiddenInMembers.get(own.id);
+  if (known !== undefined || seen.has(own.id)) return known ?? true;
+  if (seen.size >= TYPES) return false;
+  seen.add(own.id);
+  if (own.flags & (TypeFlags.Union | TypeFlags.Intersection)) return (own as Sync.UnionOrIntersectionType).getTypes().every((member) => hiddenIn(mod, member, seen));
   if (!(own.flags & TypeFlags.Object) || mod.facts.isList(own) || mod.facts.callSignaturesOf(own).length || mod.checker.getIndexInfosOfType(own).length) return false;
   const properties = mod.checker.getPropertiesOfType(own);
   // (Data put into a member typed any is said there, TACTIQL1160.)
   return properties.length <= MEMBERS && properties.every(({ name }) => {
     const member = mod.facts.propertyType(own, name);
-    return !!member && (!!(member.flags & TypeFlags.Any) || hidesData(mod, member, 0) || hidesInMembers(mod, member, depth + 1));
+    return !!member && (!!(member.flags & TypeFlags.Any) || hidesData(mod, member, 0) || hiddenIn(mod, member, seen));
   });
 }
 
@@ -277,8 +286,14 @@ export function looseGifts(mod: ModuleAnalysis, isLoose: IsLooseName): LooseGift
         give(node.kind === k.PropertyAssignment ? property.initializer : name, (name as Ast.Identifier).text,
           () => looseMember(mod, mod.checker.getContextualType(node.parent as Ast.Expression), (name as Ast.Identifier).text));
       }
-    } else if (node.kind === k.BinaryExpression && (node as Ast.BinaryExpression).operatorToken.kind === k.EqualsToken) {
-      const { left, right } = node as Ast.BinaryExpression;
+    } else if (node.kind === k.PropertyDeclaration || (node.kind === k.Parameter && (node as Ast.ParameterDeclaration).modifiers?.length)) {
+      // `held: unknown = artist` of a class, also as a constructor's parameter.
+      const { name, initializer } = node as Ast.PropertyDeclaration;
+      if (initializer && (name.kind === k.Identifier || name.kind === k.PrivateIdentifier) && isLoose((name as Ast.Identifier).text)) {
+        give(initializer, (name as Ast.Identifier).text, () => namedMember(mod, name, typeAt(mod, name)));
+      }
+    } else if (isAssignment(mod, node)) {
+      const { left, right } = node;
       const to = skipOuter(mod, left);
       const name = memberRead(mod, to);
       if (name !== undefined && isLoose(name)) give(right, name, () => memberAt(mod, to as Ast.PropertyAccessExpression, name));
@@ -334,7 +349,9 @@ function handedPlaces(mod: ModuleAnalysis, visitValue: (value: Ast.Node) => void
       case k.ShorthandPropertyAssignment: at((node as Ast.ShorthandPropertyAssignment).name); break;
       case k.ReturnStatement: at((node as Ast.ReturnStatement).expression); break;
       case k.ArrowFunction: at((node as Ast.ArrowFunction).body); break;
-      case k.BinaryExpression: if ((node as Ast.BinaryExpression).operatorToken.kind === k.EqualsToken) at((node as Ast.BinaryExpression).right); break;
+      case k.BinaryExpression: if (isAssignment(mod, node)) at(node.right); break;
+      case k.Parameter: case k.BindingElement: at((node as Ast.ParameterDeclaration).initializer); break;
+      case k.YieldExpression: at((node as Ast.YieldExpression).expression); break;
       case k.ArrayLiteralExpression: (node as Ast.ArrayLiteralExpression).elements.forEach(at); break;
     }
     node.forEachChild(visit);
@@ -413,8 +430,8 @@ function keptByBody(mod: ModuleAnalysis, fn: Ast.ConstructorDeclaration, index: 
   const to = (member: (LooseMember & { typed: string }) | undefined) => { if (member) keep(member); };
   if (parameter.modifiers?.length) to(namedMember(mod, parameter.name as Ast.Identifier, typeAt(mod, parameter)));
   const visit = (inner: Ast.Node): void => {
-    if (inner.kind === k.BinaryExpression && (inner as Ast.BinaryExpression).operatorToken.kind === k.EqualsToken && own((inner as Ast.BinaryExpression).right)) {
-      const written = skipOuter(mod, (inner as Ast.BinaryExpression).left);
+    if (isAssignment(mod, inner) && own(inner.right)) {
+      const written = skipOuter(mod, inner.left);
       const name = memberRead(mod, written);
       if (name !== undefined) to(memberAt(mod, written as Ast.PropertyAccessExpression, name));
     } else if (inner.kind === k.PropertyAssignment && own((inner as Ast.PropertyAssignment).initializer) || inner.kind === k.ShorthandPropertyAssignment && own((inner as Ast.ShorthandPropertyAssignment).name)) {
@@ -587,8 +604,8 @@ function usedAs(mod: ModuleAnalysis, name: Ast.Identifier, depth: number): Ast.N
 
 /**
  * The use of a value typed loosely that may read a field of it, or hand it to code that does: a cast, `in`, an argument, a
- * prop of a component, what a function returns. None for one that reads nothing of it (`typeof`, a comparison, a
- * test of whether it is there) and for a cast to the data's own type that the compiler follows.
+ * prop of a component, what a function returns, anything not listed here. None for one that reads nothing of it (`typeof`,
+ * a comparison, a test of whether it is there) and for a cast to the data's own type that the compiler follows.
  */
 function usedAt(mod: ModuleAnalysis, value: Ast.Node, depth: number): Ast.Node[] {
   const k = mod.kind;
@@ -608,9 +625,9 @@ function usedAt(mod: ModuleAnalysis, value: Ast.Node, depth: number): Ast.Node[]
         const { left, operatorToken, right } = up as Ast.BinaryExpression;
         const operator = operatorToken.kind;
         if (operator === k.InKeyword) return right === node ? [up] : [];
-        if (operator === k.EqualsToken) return left === node ? [] : [up];
-        if (operator === k.AmpersandAmpersandToken && left === node) return [];
-        if (operator === k.AmpersandAmpersandToken || operator === k.BarBarToken || operator === k.QuestionQuestionToken) continue;
+        if (isAssignment(mod, up)) return left === node ? [] : [up];
+        if ((operator === k.AmpersandAmpersandToken || operator === k.CommaToken) && left === node) return [];
+        if (operator === k.AmpersandAmpersandToken || operator === k.BarBarToken || operator === k.QuestionQuestionToken || operator === k.CommaToken) continue;
         return [];
       }
       case k.ConditionalExpression:
@@ -630,20 +647,29 @@ function usedAt(mod: ModuleAnalysis, value: Ast.Node, depth: number): Ast.Node[]
         return up.parent.kind === k.CallExpression && (up.parent as Ast.CallExpression).arguments.indexOf(up as Ast.Expression) > 0 &&
           /(?:^|\.)use[A-Z]\w*$/.test((up.parent as Ast.CallExpression).expression.getText(mod.sourceFile)) ? [] : [up];
       case k.JsxExpression: {
-        if (up.parent.kind !== k.JsxAttribute) return [];
+        if (up.parent.kind !== k.JsxAttribute) return childOfComponent(mod, up) && !resolve(mod, value).targets.length ? [up.parent] : [];
         const tag = (up.parent.parent.parent as Ast.JsxOpeningLikeElement).tagName;
         return tag.kind === k.Identifier && /^[a-z]/.test((tag as Ast.Identifier).text) ? [] : [up.parent];
       }
       case k.PropertyAccessExpression:
         return COUNTS.has((up as Ast.PropertyAccessExpression).name.text) ? [] : [up];
-      case k.PropertyAssignment: case k.ShorthandPropertyAssignment: case k.ReturnStatement: case k.ArrowFunction:
-      case k.ElementAccessExpression: case k.ForOfStatement: case k.ForInStatement: case k.JsxSpreadAttribute: case k.SpreadElement: case k.AwaitExpression:
-        return [up];
+      // A text made of it, but for a template a function is given (`tag\`${loc.state}\``).
+      case k.TemplateSpan:
+        return up.parent.parent.kind === k.TaggedTemplateExpression ? [up.parent.parent] : [];
       default:
-        return [];
+        return READS_NOTHING.some((kind) => up.kind === k[kind]) ? [] : [up];
     }
   }
   return [];
+}
+
+/** What a value may be written in without a field of it read: a test of whether it is there, a statement of its own, a type. */
+const READS_NOTHING = ['TypeOfExpression', 'VoidExpression', 'DeleteExpression', 'PrefixUnaryExpression', 'PostfixUnaryExpression', 'ExpressionStatement', 'IfStatement',
+  'WhileStatement', 'DoStatement', 'ForStatement', 'SwitchStatement', 'CaseClause', 'TypeQuery', 'QualifiedName'] as const satisfies readonly (keyof typeof Ast.SyntaxKind)[];
+
+/** Whether a value between tags is a component's (`<Row>{loc.state}</Row>`), not one of an element of the page or a fragment. */
+function childOfComponent(mod: ModuleAnalysis, child: Ast.Node): boolean {
+  return child.parent.kind === mod.kind.JsxElement && !isIntrinsicTag(mod, (child.parent as Ast.JsxElement).openingElement.tagName);
 }
 
 /** Members of a list that tell nothing of its items. */

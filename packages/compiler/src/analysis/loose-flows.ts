@@ -68,7 +68,8 @@ export function holderStarts(fn: GenericFn, index: number | Ast.Node, path: read
     const parent = use.parent;
     if (parent?.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).expression === use) {
       // `props.data` reads down to the data; `props.width`, `props.onSelect(...)` another member.
-      if (rest[0] === ELEMENT) starts.push({ node: use, role: 'list' });
+      // (Data below the items, `rows.map((row) => row.account)`: a container of it.)
+      if (rest[0] === ELEMENT) starts.push({ node: use, role: rest.length === 1 && role === 'item' ? 'list' : 'box' });
       else if ((parent as Ast.PropertyAccessExpression).name.text === rest[0]) holder(parent, rest.slice(1), depth);
       return;
     }
