@@ -28,6 +28,7 @@ import { ambientImports, ambientVariables, importEdits } from './compiled-import
 import { ambientOf } from '../ambient-values.ts';
 import { argumentsIn, renderWrites } from '../argument-sites.ts';
 import { askedAt, failurePlace, markFailed, run } from './drive.ts';
+import { handsLooseObject } from '../callbacks/loose-objects.ts';
 import { callbacksPassed, contextFeeds, feedOriginOf, feedsPassed } from '../callbacks/feed-callbacks.ts';
 import { calledFunctions } from '../returns/returned-values.ts';
 import { callersOf, consumerBase } from '../returns/consumers.ts';
@@ -859,8 +860,17 @@ export class ModuleAnalysis {
     return passedReason(this, root, start, end);
   }
 
-  plainReadsIn(start: number, end: number): { start: number; end: number; at: number; callEnd: number | undefined; field: string; declarations: string[] }[] {
-    return plainReadsIn(this, start, end);
+  /** Whether anything of the schema landed here so far: a read, a fragment, or data handed to a type of the project's own. */
+  holdsData(): boolean {
+    return this.provenance.size > 0 || this.fragments.size > 0 || this.structural.length > 0;
+  }
+
+  handsLooseObject(): boolean {
+    return handsLooseObject(this);
+  }
+
+  plainReadsIn(start: number, end: number, fields?: ReadonlySet<string>): { start: number; end: number; at: number; callEnd: number | undefined; field: string; declarations: string[] }[] {
+    return plainReadsIn(this, start, end, fields);
   }
 
   propsOf(name: string): { name: string; type: string; value?: string }[] {

@@ -36,7 +36,7 @@ export function orphanReads(
   diagnostics: readonly Diagnostic[],
   /** Look for the uses of a function some query does include in these modules only. */
   usedIn?: ReadonlySet<string>,
-  /** The modules no type of schema data reaches (see `schemaModules`), which may still take it out of a member typed `unknown`. */
+  /** The modules no type of the schema can be in (see `schemaModules`), which may still take it out of a member typed `unknown`. */
   outside: readonly ModuleAnalysis[] = [],
 ): Diagnostic[] {
   const k = compiler.backend.ast.SyntaxKind;
