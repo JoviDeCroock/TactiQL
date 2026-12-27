@@ -70,6 +70,12 @@ export async function outcomesOf(
   export interface Boxed<T> { add(row: T): void; first(): T }
   export function createBox<T>(rows: T[]): Boxed<T>;
 }
+declare module 'grid' {
+  export interface Cell<T> { row: { original: T } }
+  export type Column<T> = { header: string; cell?: (info: Cell<T>) => any; accessorFn?: (row: T) => unknown };
+  export function useTable<T>(options: { data: T[]; columns: Column<T>[] }): { render(): any };
+  export function Grid<T>(props: { data: T[]; columns: Column<T>[] }): any;
+}
 `,
   };
   names.forEach((name, index) => {

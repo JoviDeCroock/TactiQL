@@ -197,7 +197,7 @@ export function keysUntied(mod: ModuleAnalysis, c: KeyCall, fn: FnNode, declared
   };
   // The function's parameters, and those of the functions written in it (`info.rows.map((row) => row.original.done)`).
   const visit = (each: Ast.Node): void => {
-    if (isFunctionLiteral(mod, each) || each.kind === k.FunctionDeclaration) {
+    if (isFunctionLiteral(mod, each) || each.kind === k.FunctionDeclaration || each.kind === k.MethodDeclaration) {
       for (const parameter of (each as FnNode).parameters) for (const name of names(parameter.name, [])) follow(name, 0);
     }
     each.forEachChild(visit);

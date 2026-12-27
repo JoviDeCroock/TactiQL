@@ -164,6 +164,11 @@ function dataPath(mod: ModuleAnalysis, c: KeyCall, parts: readonly string[]): bo
   return targets.length > 0 && fieldPath(mod, targets.flatMap((target) => mod.schema.possibleTypes(target.set.type)), parts.slice(1));
 }
 
+/** A function written there: an arrow, a function expression, or a method of an object literal. */
+function writtenFunction(mod: ModuleAnalysis, node: Ast.Node): boolean {
+  return isFunctionLiteral(mod, node) || node.kind === mod.kind.MethodDeclaration;
+}
+
 export function keysWalk(mod: ModuleAnalysis, c: KeyCall, expression: Ast.Node, type: readonly Sync.Type[], keyed: boolean, mapped: boolean, path: readonly string[], depth: number): void {
   const k = mod.kind;
   const { TypeFlags } = mod.host.backend.sync;
@@ -172,7 +177,7 @@ export function keysWalk(mod: ModuleAnalysis, c: KeyCall, expression: Ast.Node, 
   // it holds at each key position, as for any value not written out here, never nothing.
   if (depth > 8) {
     // (A function written there is followed as at any depth: what it reads walks no further.)
-    if (isFunctionLiteral(mod, value)) {
+    if (writtenFunction(mod, value)) {
       if (!handlerType(mod, type)) c.followedFunction = true;
       keysUntied(mod, c, value as FnNode, type);
     } else keysTyped(mod, c, typeAt(mod, value), type, keyed, path, value, [], 0);
@@ -221,7 +226,7 @@ export function keysWalk(mod: ModuleAnalysis, c: KeyCall, expression: Ast.Node, 
   }
   if ((value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral || value.kind === k.TemplateExpression ||
     value.kind === k.JsxElement || value.kind === k.JsxSelfClosingElement || value.kind === k.JsxFragment) && keyRenderedSlot(mod, type)) return;
-  if (isFunctionLiteral(mod, value)) {
+  if (writtenFunction(mod, value)) {
     // Handed to the call itself, it is a callback, which `callbackAt` gives what is passed beside it (followed there).
     // What it reads is how the library reads the data only where it returns a value (a label, a cell); a handler
     // (`onSubmit: (values) => void`) is given the data, which the library reads as well (see `handlerType`).
@@ -359,10 +364,12 @@ function keysWalkObject(mod: ModuleAnalysis, c: KeyCall, value: Ast.ObjectLitera
         continue;
       }
       const named = nameOfProperty(mod, (property as Ast.PropertyAssignment).name);
-      // (A getter, `get accessorKey() { return 'done' as const; }`: each value it returns.)
+      // (A getter, `get accessorKey() { return 'done' as const; }`: each value it returns. A method, `cell(info) { ... }`:
+      // the function itself.)
       const written = property.kind === k.PropertyAssignment ? [(property as Ast.PropertyAssignment).initializer]
         : property.kind === k.ShorthandPropertyAssignment ? [(property as Ast.ShorthandPropertyAssignment).name]
-        : property.kind === k.GetAccessor ? returnsOf(mod, property as Ast.GetAccessorDeclaration) : [];
+        : property.kind === k.GetAccessor ? returnsOf(mod, property as Ast.GetAccessorDeclaration)
+        : property.kind === k.MethodDeclaration ? [property] : [];
       // A key only the running program knows (`{ [key]: 'done' }`): each name its type has, else any, so also one that takes a key.
       const names = named !== undefined ? [named] : computedNames(mod, ((property as Ast.PropertyAssignment).name as Ast.ComputedPropertyName).expression) ?? [];
       if (!names.length && written.some((each) => carriesString(mod, typeAt(mod, each), 0)) && (mapped || takesKeys(mod, c, type))) {
@@ -381,7 +388,7 @@ function keysWalkObject(mod: ModuleAnalysis, c: KeyCall, value: Ast.ObjectLitera
         if (skipOuter(mod, initializer).kind === k.ObjectLiteralExpression) keysWalk(mod, c, initializer, [], false, true, [...path, name], depth + 1);
         // A function there (`filterFn: (row) => row.original.done` where the definition's type is made of mapped feature
         // types, TanStack Table 9) is called with the rows all the same: followed as any other.
-        else if (isFunctionLiteral(mod, skipOuter(mod, initializer))) keysWalk(mod, c, initializer, [], false, false, path, depth + 1);
+        else if (writtenFunction(mod, skipOuter(mod, initializer))) keysWalk(mod, c, initializer, [], false, false, path, depth + 1);
         continue;
       }
       // (A member that is a list of them alone, `fields: string[]`, is the walk's below, see `plainList`; this one takes a
@@ -415,7 +422,7 @@ function keysWalkObject(mod: ModuleAnalysis, c: KeyCall, value: Ast.ObjectLitera
             const named = [...path, ...texts].join('.');
             if (!c.names.has(named)) c.names.set(named, inner);
           }
-        } else if (text === undefined && !isFunctionLiteral(mod, inner)) {
+        } else if (text === undefined && !writtenFunction(mod, inner)) {
           // Any other value, by the rules of a package element's props (`childColumns`): the fields a union of string
           // literals names, nothing for one that cannot carry a field name, and a string known only when the program
           // runs is `unaccounted` (said at the end).
