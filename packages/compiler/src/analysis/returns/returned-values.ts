@@ -6,7 +6,7 @@ import { ANY_FIELD, type ComputedMember, type FnNode, type Value } from '../anal
 import { dependsOnVariable, lazyValue, within } from '../analyze-functions.ts';
 import { CALLED, COMPUTED, EMPTY, REPORTED } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
-import type { Unresolved } from '../generic-effects.ts';
+import type { Called, Unresolved } from '../generic-effects.ts';
 import { type SelectionSet } from '../../ir.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import type { Lazy } from '../../checker/text-reads.ts';
@@ -28,6 +28,7 @@ import { foreignText } from '../places/storage.ts';
 import { mergeLost, resolve, union } from '../resolution/traced-values.ts';
 import { calledParameter, heldResult } from '../packages/sinks.ts';
 import { genericFlow } from '../packages/generic-calls.ts';
+import { holdsNoData, structuredFlows } from '../packages/structured-data.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
 import { genericEffects } from '../packages/generic-summaries.ts';
 import { functionsCalled } from '../callbacks/function-values.ts';
@@ -217,14 +218,20 @@ export function callResult(mod: ModuleAnalysis, call: Ast.CallExpression | Ast.T
  */
 function besideResult(mod: ModuleAnalysis, call: Ast.CallExpression, fn: FnNode): Value | undefined {
   if (!fn.body || !fn.typeParameters?.length || call.arguments.some((arg) => arg.kind === mod.kind.SpreadElement)) return undefined;
-  let beside: Unresolved | undefined;
+  let beside: Pick<Unresolved, 'at'> | undefined;
   for (const [index, arg] of call.arguments.entries()) {
     const flow = genericFlow(mod, fn, index);
-    if (!flow || !carriedAt(mod, arg).length) continue;
-    const effects = fn.getSourceFile().fileName === mod.file ? genericEffects(mod, fn, index, flow.items, 0) : mod.host.genericEffectsFor(fn, index, flow.items, 0);
-    if (!effects || effects.unresolved.some((each) => each.kind === 'escape')) return undefined;
-    // (A call of a function the caller passes, `make()`: the summary follows what it returns, see `summarize`.)
-    beside ??= effects.unresolved.find((each) => each.kind === 'beside' && !calledParameter(mod, each.at, fn));
+    const flows: readonly { items: boolean; called?: Called }[] = flow ? [flow] : structuredFlows(mod, fn, index);
+    if (!flows.length || !carriedAt(mod, arg).length) continue;
+    // The parameter's default, where the call may pass undefined.
+    const initializer = fn.parameters[index]?.initializer;
+    if (initializer && !holdsNoData(mod, initializer) && mayBeUndefined(mod, typeAt(mod, arg))) beside ??= { at: initializer };
+    for (const { items, called } of flows) {
+      const effects = fn.getSourceFile().fileName === mod.file ? genericEffects(mod, fn, index, items, 0, called) : mod.host.genericEffectsFor(fn, index, items, 0, called);
+      if (!effects || effects.unresolved.some((each) => each.kind === 'escape')) return undefined;
+      // (A call of a function the caller passes, `make()`: the summary follows what it returns, see `summarize`.)
+      beside ??= effects.unresolved.find((each) => each.kind === 'beside' && !calledParameter(mod, each.at, fn) && !(initializer && within(each.at, initializer)));
+    }
   }
   if (!beside || (!carriedAt(mod, call).length && !typeHolds(mod, typeAt(mod, call)))) return undefined;
   const where = beside.at.getSourceFile().fileName === mod.file ? `line ${lineOf(mod, beside.at)}` : mod.host.position(beside.at);
@@ -233,6 +240,11 @@ function besideResult(mod: ModuleAnalysis, call: Ast.CallExpression, fn: FnNode)
     why: `it is what "${shortText(mod, call.expression)}" returns, which may also be "${shortText(mod, beside.at)}" (${where}), a value the compiler ` +
       `cannot follow. Pass that value to "${shortText(mod, call.expression)}" as a parameter, or read the fields before the call`,
   };
+}
+
+function mayBeUndefined(mod: ModuleAnalysis, type: Sync.Type): boolean {
+  const { TypeFlags } = mod.host.backend.sync;
+  return (type.flags & TypeFlags.Union ? (type as Sync.UnionType).getTypes() : [type]).some((member) => member.flags & TypeFlags.Undefined);
 }
 
 /**

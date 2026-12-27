@@ -19,7 +19,7 @@ import { typeAt } from '../checker-access.ts';
 import { reducerParameter, updatedState } from './reducers.ts';
 import { itemTypedLoosely, resolveBindingElement } from './variables.ts';
 import { consumerElementsOf } from '../contexts/context-readers.ts';
-import { mergeValues, resolve, union } from '../resolution/traced-values.ts';
+import { mergeValues, resolve } from '../resolution/traced-values.ts';
 import { contextRead } from '../contexts/context-shapes.ts';
 import { pagesOf, watchOf } from '../operations/definition-operations.ts';
 import { callResult } from '../returns/returned-values.ts';
@@ -39,6 +39,7 @@ import { heldTypenames } from '../resolution/loose-values.ts';
 import { isGenericData, recordSlots, typeParameterOf } from '../owners/record-slots.ts';
 import { entryOf } from '../owners/entries.ts';
 import { slotTarget } from '../owners/owner-guards.ts';
+import { rowsOf } from '../packages/structured-data.ts';
 
 export function bindingMember(mod: ModuleAnalysis, element: Ast.BindingElement, source: Value, typenames: readonly string[], name: string): Value {
   if (name !== '__typename' && !typenames.some((typename) => mod.schema.field(typename, name))) {
@@ -173,7 +174,7 @@ export function resolveParameter(mod: ModuleAnalysis, parameter: Ast.ParameterDe
       : accumulated.length && isReduceAccumulator(mod, parameter, true) ? accumulatorFills(mod, parameter) : undefined;
     if (typeof put === 'string') return { targets: EMPTY.targets, why: put };
     const cycles = mod.cycles;
-    const source = union(mod, [...(callback.sources ?? []), ...accumulated, ...(put ?? [])]);
+    const source = rowsOf(mod, callback.sources ?? [], [...accumulated, ...(put ?? [])]);
     const sources = source.targets;
     // A parameter typed as the data, given objects the code made around it (react-select's groups,
     // `options={[{ label: 'Todos', options: todos }]}`): the library hands it the data inside, wherever that is in them.

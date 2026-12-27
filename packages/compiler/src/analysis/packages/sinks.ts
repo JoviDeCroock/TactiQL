@@ -8,7 +8,7 @@ import type { Ast, Sync } from '../../checker/backend.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
 import { within } from '../analyze-functions.ts';
 import { ITEM_CALLBACKS } from '../builtins.ts';
-import { type Builtin } from '../generic-effects.ts';
+import { type Builtin, type Called } from '../generic-effects.ts';
 import type { FragmentIR } from '../../ir.ts';
 import { keyOf, same } from '../../shared/node-keys.ts';
 import { companionPath } from '../../schema/companions.ts';
@@ -22,6 +22,7 @@ import { computedNames } from '../places/passed-arguments.ts';
 import { genericFlow } from './generic-calls.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
 import { genericEffects } from './generic-summaries.ts';
+import { placedData, structuredFlows } from './structured-data.ts';
 import { isEmptyLiteral, resolve } from '../resolution/traced-values.ts';
 import { typeHolds } from '../returns/summaries.ts';
 import { calleeTarget } from '../returns/settled-bindings.ts';
@@ -100,19 +101,24 @@ export function heldResult(mod: ModuleAnalysis, call: Ast.CallExpression, fn: Fn
   const targets: Target[] = [];
   for (const [index, arg] of call.arguments.entries()) {
     const flow = genericFlow(mod, fn, index);
-    if (!flow || !carriedAt(mod, arg).length) continue;
-    const effects = fn.getSourceFile().fileName === mod.file ? genericEffects(mod, fn, index, flow.items, 0) : mod.host.genericEffectsFor(fn, index, flow.items, 0);
-    if (!effects || effects.unresolved.length) return undefined;
-    if (!effects.transfers.length) continue;
-    transfers.push(...effects.transfers);
-    for (const target of resolve(mod, arg).targets) if (!targets.includes(target)) targets.push(target);
-    // Other parameters it puts beside the data: what this call passes there is in the result too.
-    for (const source of effects.sources) {
-      const other = call.arguments[source];
-      if (!other) continue;
-      const value = resolve(mod, other);
-      if (!value.targets.length && (carriedAt(mod, other).length || typeHolds(mod, typeAt(mod, other)))) return undefined;
-      for (const target of value.targets) if (!targets.includes(target)) targets.push(target);
+    const flows: readonly { index: number; items: boolean; called?: Called }[] = flow ? carriedAt(mod, arg).length ? [flow] : [] : structuredFlows(mod, fn, index);
+    for (const { items, called } of flows) {
+      const effects = fn.getSourceFile().fileName === mod.file ? genericEffects(mod, fn, index, items, 0, called) : mod.host.genericEffectsFor(fn, index, items, 0, called);
+      // (What a function this call does not pass would return, `mapper ? mapper(node) : node`, is never there.)
+      if (!effects || effects.unresolved.some((each) => each.kind !== 'beside' || !leftOut(mod, call, fn, each.at))) return undefined;
+      if (!effects.transfers.length) continue;
+      transfers.push(...effects.transfers);
+      const placed = called && placedData(mod, fn, index, arg, called.slice('inside.'.length));
+      if (placed?.untraced && !madeHere(mod, arg)) return undefined;
+      for (const target of called ? placed?.targets ?? [] : resolve(mod, arg).targets) if (!targets.includes(target)) targets.push(target);
+      // Other parameters it puts beside the data: what this call passes there is in the result too.
+      for (const source of effects.sources) {
+        const other = call.arguments[source];
+        if (!other) continue;
+        const value = resolve(mod, other);
+        if (!value.targets.length && (carriedAt(mod, other).length || typeHolds(mod, typeAt(mod, other)))) return undefined;
+        for (const target of value.targets) if (!targets.includes(target)) targets.push(target);
+      }
     }
   }
   if (!targets.length) return undefined;
@@ -120,6 +126,13 @@ export function heldResult(mod: ModuleAnalysis, call: Ast.CallExpression, fn: Fn
   if (!returns.length || !returns.every((returned) => transfers.some((transfer) => same(skipOuter(mod, transfer), skipOuter(mod, returned))) ||
       primitiveOnly(mod, returned) || isEmptyLiteral(mod, skipOuter(mod, returned)))) return undefined;
   return { targets };
+}
+
+/** Whether `node` calls an optional parameter of `fn` that `call` gives nothing (`mapper(node)` of `extractNodes(connection)`). */
+function leftOut(mod: ModuleAnalysis, call: Ast.CallExpression, fn: FnNode, node: Ast.Node): boolean {
+  const called = skipOuter(mod, node);
+  const index = called.kind === mod.kind.CallExpression ? unwrittenParameter(mod, fn, (called as Ast.CallExpression).expression) : undefined;
+  return index !== undefined && !call.arguments[index] && !fn.parameters[index]!.initializer;
 }
 
 /**

@@ -4,7 +4,9 @@ import type { BackendName } from '../src/index.ts';
 import { checkProject } from './small-project.ts';
 
 const SDL = `
-type Query { first: Todo! other: Todo! list: [Todo!]! }
+type Query { first: Todo! other: Todo! list: [Todo!]! page: TodoPage }
+type TodoPage { edges: [TodoEdge] total: Int! }
+type TodoEdge { cursor: String! node: Todo }
 type Todo { id: ID! text: String! done: Boolean! author: User }
 type User { id: ID! name: String! }
 `;

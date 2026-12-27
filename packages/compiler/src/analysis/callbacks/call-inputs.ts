@@ -20,7 +20,7 @@ import { whyAny } from '../positions/untyped-calls.ts';
 import { givenToState } from '../bindings/reducers.ts';
 import { testsPresence } from '../resolution/presence-tests.ts';
 import { forwardedTo, genericRest, namesItsFunction, onlyFunctionCalled } from '../packages/keyed-callbacks.ts';
-import { fieldlessParameterIn, followGeneric, genericCallees, genericFlow, heldFlow, memberHandOut, reportEscape, reportMemberHandedOut, valuesFlow } from '../packages/generic-calls.ts';
+import { fieldlessParameterIn, followGeneric, followStructured, genericCallees, genericFlow, heldFlow, memberHandOut, reportEscape, reportMemberHandedOut, valuesFlow } from '../packages/generic-calls.ts';
 import { expectedAt, expectedAtPath, withoutNullish } from './expected-types.ts';
 import { selectIndexedParameter, serializedIn, sink, untracedProjection, untracedProjectionIn } from '../packages/sinks.ts';
 import { instantiatedAt, isErased } from '../positions/flow-positions.ts';
@@ -270,7 +270,8 @@ export function sinkInput(mod: ModuleAnalysis, input: Input, context: SinkContex
       !(holdsInMembers(mod, withoutNullish(mod, typeAt(mod, input.expression))) && anyStands(mod, expected, withoutNullish(mod, typeAt(mod, input.expression))))) {
     const path = [...(input.name !== undefined ? [input.name] : []), ...(input.nested ?? [])];
     const at = path.length ? expectedAtPath(mod, context, input.index, path, input.expression) : expected;
-    const parameter = at && fieldlessParameterIn(mod, context.fn, at, input.index, input.name);
+    const structured = at && input.name === undefined && !path.length && isCallLike(mod, context.node) && followStructured(mod, input, context.node, context.fn);
+    const parameter = !at || structured ? undefined : fieldlessParameterIn(mod, context.fn, at, input.index, input.name);
     // (A function that returns the data, `nodesOf(connection, into)`, and also puts it somewhere else: what its type names is read all the same.)
     if (parameter?.put && parameter.put !== 'read') reportEscape(mod, parameter.put, input, context.node, context.fn);
     else if (parameter) {

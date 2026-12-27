@@ -63,6 +63,7 @@ import { rendersAt } from '../spreads/rendered-sites.ts';
 import { resultUse } from '../spreads/list-writes.ts';
 import { runsOpaque } from '../writes/opaque-runs.ts';
 import { signalRead } from '../returns/settled-bindings.ts';
+import type { Place as StructurePlace } from '../packages/structured-data.ts';
 import { summaryOf } from '../returns/summaries.ts';
 import { CLONE, FOLLOWING, NO_KEYS } from '../analyze-tables.ts';
 
@@ -388,6 +389,8 @@ export class ModuleAnalysis {
   formHandedNames: Set<string> | undefined;
   /** For `formsPossible`. */
   formsGate: boolean | undefined;
+  /** For `structurePlaces`: where each function's type parameters stand inside what it takes, by function and parameter. */
+  readonly structurePlaces = new Map<FnNode, Map<number, readonly StructurePlace[]>>();
   readonly calledFlows = new Map<FnNode, Map<number, { index: number; items: boolean; called: Called } | null>>();
   /** Schema data handed whole to a place typed `any` or `unknown` (see `checkSerialized`). */
   /** Data handed whole to code that reads what it likes of it; `keyed` when that code reads it by any key (`Record<string, unknown>`). */

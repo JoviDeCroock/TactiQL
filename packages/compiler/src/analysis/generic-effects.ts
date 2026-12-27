@@ -30,9 +30,10 @@ export interface Flow {
  * the parameter that is the function (`call.make`: `source.make()` of `source: { make: () => T }`). Or, `awaited`, as what a
  * promise it is given holds (`x: Promise<T>`): where it awaits the parameter (`await x`). `held.items`: below a member of the
  * parameter (`props.items` of a component's `{ items: readonly T[] }`). `values`: as a value of a record it is given
- * (`byId: Record<string, T>`): where it reads one (`byId[id]`) or all of them (`Object.values(byId)`).
+ * (`byId: Record<string, T>`): where it reads one (`byId[id]`) or all of them (`Object.values(byId)`). `inside.T`: at the
+ * places of its type parameter `T` in a structure it is given (`{ edges: { node: T }[] }`, see `structuredEffects`).
  */
-export type Called = 'call' | 'await' | 'awaited' | 'values' | `${'call' | 'await' | 'held'}.${string}`;
+export type Called = 'call' | 'await' | 'awaited' | 'values' | `${'call' | 'await' | 'held' | 'inside'}.${string}`;
 
 /**
  * One step of a read: the literal names it can be, the key a parameter of the function is given, or what a function

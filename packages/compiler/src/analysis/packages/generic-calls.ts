@@ -2,7 +2,7 @@
  * Calls of the project's own generic functions with schema data (`pluck(todos, 'text')`): the summary of such a
  * function (see generic-effects.ts) applied to what it is called with.
  */
-import type { CallLike, FnNode, Input, Target } from '../analysis-types.ts';
+import type { CallLike, FnNode, Input, Target, Value } from '../analysis-types.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { FILLERS, isExternalPath } from '../builtins.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
@@ -34,6 +34,7 @@ import { keptHolderOf } from '../resolution/kept-data.ts';
 import { untraceable } from '../resolution/untraced-reasons.ts';
 import { selectPath } from './unnamed-fields.ts';
 import { listItem } from '../spreads/handed-functions.ts';
+import { structuredFlows, placedData, type Placed } from './structured-data.ts';
 import { libraryKeysOf } from '../callbacks/library-keys.ts';
 
 /**
@@ -363,10 +364,10 @@ export function valuesFlow(mod: ModuleAnalysis, fn: FnNode, index: number): { in
 }
 
 /** How a function is called (see `Called`), and the member of the parameter it is, if one. */
-export function calledParts(mod: ModuleAnalysis, called: Called): { how: 'call' | 'await' | 'awaited' | 'values' | 'held'; member: string | undefined } {
+export function calledParts(mod: ModuleAnalysis, called: Called): { how: 'call' | 'await' | 'awaited' | 'values' | 'held' | 'inside'; member: string | undefined } {
   if (called === 'awaited' || called === 'values') return { how: called, member: undefined };
   const dot = called.indexOf('.');
-  return dot < 0 ? { how: called as 'call' | 'await', member: undefined } : { how: called.slice(0, dot) as 'call' | 'await' | 'held', member: called.slice(dot + 1) };
+  return dot < 0 ? { how: called as 'call' | 'await', member: undefined } : { how: called.slice(0, dot) as 'call' | 'await' | 'held' | 'inside', member: called.slice(dot + 1) };
 }
 
 /**
@@ -397,6 +398,10 @@ export function calledReturn(mod: ModuleAnalysis, parameter: Ast.ParameterDeclar
   if (how === 'held') {
     const held = member === undefined ? undefined : mod.facts.propertyType(type, member);
     return held && withoutNullish(mod, held);
+  }
+  if (how === 'inside') {
+    const declared = (parameter.parent as FnNode).typeParameters?.find((each) => each.name.text === member);
+    return declared && typeAt(mod, declared.name);
   }
   if (how === 'values') {
     const { IndexKind } = mod.host.backend.sync;
@@ -585,7 +590,7 @@ function followCalledInto(mod: ModuleAnalysis, call: Ast.CallExpression, fn: FnN
  * of it. True when the body's every use of the data is accounted for and nothing of it leaves the function: then nothing
  * else needs to see the data here. A key this call gives that the compiler cannot tell is TACTIQL1013.
  */
-export function followGeneric(mod: ModuleAnalysis, input: Input, call: CallLike, fn: FnNode, readAt: Ast.Node = call, given?: { index: number; items: boolean; called?: Called }): boolean {
+export function followGeneric(mod: ModuleAnalysis, input: Input, call: CallLike, fn: FnNode, readAt: Ast.Node = call, given?: { index: number; items: boolean; called?: Called }, placed?: Placed): boolean {
   const flow: { index: number; items: boolean; called?: Called } | undefined = given ?? genericFlow(mod, fn, input.index, true) ?? awaitedFlow(mod, fn, input.index);
   if (!flow) return false;
   // Handed by a spread (`pick(...args)`): which key lands at which parameter is not followed, and that is said. (Not a
@@ -603,9 +608,9 @@ export function followGeneric(mod: ModuleAnalysis, input: Input, call: CallLike,
   const called = flow.called;
   const walked = fn.getSourceFile().fileName === mod.file ? genericEffects(mod, fn, flow.index, flow.items, 0, called) : mod.host.genericEffectsFor(fn, flow.index, flow.items, 0, called);
   if (!walked) return false;
-  const value = resolve(mod, input.expression);
+  const value: Value = placed ?? resolve(mod, input.expression);
   const targets = value.targets;
-  const typenames = carriedAt(mod, input.expression);
+  const typenames = placed?.typenames ?? carriedAt(mod, input.expression);
   // Data the compiler cannot trace to a query (`this.props.todo` of a class component): what the body does with it is
   // read where the compiler cannot add it, said as the read itself is (TACTIQL1001 with the reason), where the body uses it.
   // (Also such data typed with some of a schema type's fields, `Omit<Todo, 'note'>`, see `untracedProjection`, where a use
@@ -628,7 +633,7 @@ export function followGeneric(mod: ModuleAnalysis, input: Input, call: CallLike,
     }
   }
   if (!targets.length || !typenames.length) return false;
-  const { effects, said } = unfollowedByType(mod, walked, input, call, fn, flow, targets, typenames);
+  const { effects, said } = unfollowedByType(mod, walked, input, call, fn, flow, targets, typenames, placed?.type);
   const callee = genericCalleeName(mod, call);
   const paths: string[][] = [];
   // Reads whose every step is a name written in the body (`x.author`): the analysis before this one follows them.
@@ -725,6 +730,10 @@ export function followGeneric(mod: ModuleAnalysis, input: Input, call: CallLike,
         `would be missing at run time. Hand "${callee}" the fields it needs as a plain object, or have it hand them to "${loose.reader}".`,
       { recipe: 'hand-the-fields' });
   }
+  // (Data in a structure is typed where the body takes it out by the type parameter alone, and nothing after this follows
+  // it there: every use the walk leaves is said.)
+  if (placed) return said || escapes.length || key || whole || loose ? true : reportInside(mod, input, callee, constraintNames(mod, fn, flow) ? undefined
+    : effects.unresolved.find((each) => each.kind === 'unfollowed' || each.kind === 'shape') ?? (leave ? { at: effects.reads[0]!.at, why: 'it reads an object of the data and hands it on', kind: 'unfollowed' } : undefined));
   // (Of an item typed by a constraint that names fields, in a function with no key parameter, every field code can read
   // without a cast is one the constraint names, which the analysis that follows the rest of the uses selects.)
   // (In a function that takes a key of the type, a use the walk does not know may read any field by that key, and the type
@@ -749,6 +758,34 @@ export function followGeneric(mod: ModuleAnalysis, input: Input, call: CallLike,
   return !leave && !effects.unresolved.length && !effects.transfers.length;
 }
 
+/** TACTIQL1007 at data in a structure that a function uses where the walk of its body does not follow it. Whether anything was said. */
+function reportInside(mod: ModuleAnalysis, input: Input, callee: string, unfollowed: Unresolved | undefined): boolean {
+  if (!unfollowed) return false;
+  const where = unfollowed.at.getSourceFile().fileName === mod.file ? `line ${lineOf(mod, unfollowed.at)}` : mod.host.position(unfollowed.at);
+  reportAt(mod, 'error', codes.slotNotTraceable, input.expression,
+    `"${callee}" takes the data out of "${textOf(mod, input.expression)}", and ${unfollowed.why} ("${shortText(mod, unfollowed.at)}", ${where}), where the ` +
+      'compiler does not follow the data, so what is read of it there is not fetched. Have it return the data and read the fields where the call is, or read the fields before the call.',
+    { recipe: 'type-with-fields' });
+  return true;
+}
+
+/**
+ * Schema data handed to a function of the project that takes it inside a structure around its type parameters
+ * (`extractNodes(connection)`, see structured-data.ts): what the body reads of the data in it is selected there, for each of
+ * them, or said. The fields of the structure itself are the parameter's type's to select. True where the data is followed so
+ * (whether or not something was said), so that its type, which names nothing of it, is no reason to refuse the call.
+ */
+export function followStructured(mod: ModuleAnalysis, input: Input, call: CallLike, fn: FnNode): boolean {
+  let followed = false;
+  for (const flow of structuredFlows(mod, fn, input.index)) {
+    const placed = placedData(mod, fn, input.index, input.expression, calledParts(mod, flow.called).member);
+    if (!placed?.targets.length) continue;
+    followGeneric(mod, input, call, fn, call, flow, placed);
+    followed = true;
+  }
+  return followed;
+}
+
 /**
  * The uses a walk of a generic function leaves to the rest of the analysis (`Unresolved` of kind `shape`), which sees
  * there only the declared type, `T`: what a place typed by a type parameter reads cannot be selected from its type, so
@@ -761,7 +798,7 @@ export function followGeneric(mod: ModuleAnalysis, input: Input, call: CallLike,
  * without the uses decided here, and whether anything was said.
  */
 function unfollowedByType(mod: ModuleAnalysis, effects: Effects, input: Input, call: CallLike, fn: FnNode, flow: { index: number; items: boolean; called?: Called },
-  targets: readonly Target[], typenames: readonly string[]): { effects: Effects; said: boolean } {
+  targets: readonly Target[], typenames: readonly string[], placed?: Sync.Type): { effects: Effects; said: boolean } {
   const k = mod.kind;
   const shapes = effects.unresolved.filter((each) => each.kind === 'shape');
   if (!shapes.length) return { effects, said: false };
@@ -793,7 +830,7 @@ function unfollowedByType(mod: ModuleAnalysis, effects: Effects, input: Input, c
     if (how === 'quiet') continue;
     // The item itself, in this module: what the call names of it, on the caller's data.
     if (inner.kind === k.CallExpression && same(skipOuter(mod, use), shape.at) && use.getSourceFile().fileName === mod.file) {
-      const given = typeAt(mod, input.expression);
+      const given = placed ?? typeAt(mod, input.expression);
       const list = mod.facts.isList(withoutNullish(mod, typeAt(mod, use)));
       const type = flow.items && !list ? listItem(mod, withoutNullish(mod, given)) ?? given : given;
       const held = { index, name: undefined, expression: use, spread: false, held: { targets, type, text: shortText(mod, use) } } as Input;

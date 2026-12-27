@@ -341,13 +341,14 @@ export function inGeneric(mod: ModuleAnalysis, node: Ast.Node): boolean {
   return false;
 }
 
-/** Whether a type is or holds a type parameter, through unions, type arguments and plain object types (4 levels). */
+/** Whether a type is or holds a type parameter, through type arguments and plain object types (4 levels) and the unions between them. */
 export function mentionsTypeParameter(mod: ModuleAnalysis, type: Sync.Type, depth: number): boolean {
   const { TypeFlags, ObjectFlags } = mod.host.backend.sync;
   if (type.flags & TypeFlags.TypeParameter) return true;
   if (depth > 4) return false;
   if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
-    return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => mentionsTypeParameter(mod, member, depth + 1));
+    // (No level of its own: `{ edges?: ({ node?: T | null } | null)[] | null }` is as deep as the same without null.)
+    return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => mentionsTypeParameter(mod, member, depth));
   }
   if (!(type.flags & TypeFlags.Object) || mod.facts.direct(type).length) return false;
   if ((type as Sync.ObjectType).objectFlags & ObjectFlags.Reference) {

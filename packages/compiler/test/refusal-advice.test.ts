@@ -21,10 +21,6 @@ export function Picked() { return <p>{startQuery().todos({}).nodes.map((todo) =>
 const wholeNoted = (todo: Todo) => todo.text + todo.note({ locale: 'nl' });
 export function Whole() { return <p>{startQuery().todos({}).nodes.map((todo) => wholeNoted(todo))}</p>; }
 
-function each<Node, Row>(page: { nodes: readonly Node[] } | null, row: (node: Node) => Row) { return page?.nodes.map((node) => row(node)); }
-const line = (todo: Todo) => todo.text + String(todo.done);
-export function Lines() { return <p>{each(startQuery().todos({ limit: 1 }), line)}</p>; }
-
 type Props = { todo: Todo };
 const withLabel = (props: Props) => ({ ...props, label: props.todo.text });
 function Labelled(props: Props) { const { todo, label } = withLabel(props); return <p>{label}{String(todo.done)}</p>; }
@@ -45,11 +41,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a refusal advises, on %
     expect(said!.message).toContain('Type it Todo, the schema type itself');
     expect(said!.message).not.toContain('Pick<Todo, ...>');
     expect([...at(lineOf('const wholeNoted')), ...at(lineOf('export function Whole'))]).toEqual([]);
-  });
-
-  it('a row function beside data a generic helper is refused: the call alone', () => {
-    expect(at(lineOf('const line ='))).toEqual([]);
-    expect(at(lineOf('export function Lines')).map((each) => each.code)).toEqual(['TACTIQL1007']);
   });
 
   it('data read of what a helper spreads the props into: read it of the props', () => {

@@ -18,6 +18,7 @@ import { withoutNullish } from '../callbacks/expected-types.ts';
 import { listItemTypes, unionMembers } from './row-types.ts';
 import { keyFromAround, onlyFunctionCalled } from './keyed-callbacks.ts';
 import { usesOf } from '../argument-sites.ts';
+import { structuredEffects } from './structured-data.ts';
 import { generatedEntry } from '../operations/executor-calls.ts';
 import { shortText } from '../provenance.ts';
 import { functionsCalled, mayBeProjectFunction } from '../callbacks/function-values.ts';
@@ -82,24 +83,26 @@ export function genericEffects(mod: ModuleAnalysis, fn: FnNode, index: number, i
   // summaries were kept. The summary stays.
   if (known && depth + (known.height ?? 0) <= CALL_DEPTH) return known;
   mod.genericSummaries.set(id, null);
+  let height = 0;
+  const grew = (each: number) => void (height = Math.max(height, each));
+  const inside = called?.startsWith('inside.') ? structuredEffects(mod, fn, index, called.slice('inside.'.length), depth, (isItem) => bodyRelations(mod, fn, depth, isItem, grew), grew) : undefined;
   // The type one item of the data has: the parameter's, or its list's items'. (A function it is given, `make: () => T`:
   // what the function returns, awaited where it returns a promise of it.)
   const parameter = fn.parameters[index];
   const given = parameter ? called ? calledReturn(mod, parameter, called) : withoutNullish(mod, typeAt(mod, parameter)) : undefined;
   const itemId = given && ownData(mod, fn, given)?.item.id;
-  const found = called && parameter ? calledStarts(mod, parameter, items, called) : undefined;
+  const found = called && parameter && !inside ? calledStarts(mod, parameter, items, called) : undefined;
   // (What awaiting the call gives is typed `Awaited<T>`: that type is an item too, or a list of them.)
   const awaitedIds = new Set(called && ['await', 'awaited'].includes(calledParts(mod, called).how) && found ? found.starts.map((start) => {
     const type = withoutNullish(mod, typeAt(mod, start.node));
     return (items ? listItemTypes(mod, type)[0] : type)?.id;
   }) : []);
-  let height = 0;
-  const walked = checkBody(fn, bodyRelations(mod, fn, depth, (node) => {
+  const walked = inside ?? checkBody(fn, bodyRelations(mod, fn, depth, (node) => {
     if (itemId === undefined) return false;
     return unionMembers(mod, [typeAt(mod, node)]).some(({ id }) => id === itemId || awaitedIds.has(id));
   },
-    (each) => height = Math.max(height, each)), { index, items, ...(found ? { starts: found.starts } : {}) });
-  const effects = found?.unfollowed.length ? handedMaker(mod, walked, found.unfollowed, items, depth, (each) => height = Math.max(height, each)) : walked;
+    grew), { index, items, ...(found ? { starts: found.starts } : {}) });
+  const effects = found?.unfollowed.length ? handedMaker(mod, walked, found.unfollowed, items, depth, grew) : walked;
   if (effects.unresolved.some((each) => each.capped)) {
     if (known) mod.genericSummaries.set(id, known);
     else mod.genericSummaries.delete(id);

@@ -559,9 +559,20 @@ export abstract class GenericValues {
     let callback = owner && callbacks.get(owner);
     // A function written as the callback of a built-in `map` or `flatMap` over another list (`chunks.map((_, i) =>
     // items.slice(...))`): its call holds what it returns.
+    // (`Array.from(edges, (edge) => edge.node)`.)
+    if (!callback && owner?.parent?.kind === k.CallExpression && this.flow.starts && (owner.parent as Ast.CallExpression).arguments[1] === owner && relations.builtin(owner.parent as Ast.CallExpression)?.name === 'Array.from') {
+      callbacks.set(owner, callback = { call: owner.parent as Ast.CallExpression, method: 'map' });
+    }
     if (!callback && owner && this.isFunction(owner) && owner.parent?.kind === k.CallExpression && (owner.parent as Ast.CallExpression).arguments[0] === owner) {
       const method = relations.builtin(owner.parent as Ast.CallExpression)?.name;
       if (method === 'map' || method === 'flatMap') callbacks.set(owner, callback = { call: owner.parent as Ast.CallExpression, method });
+      // (Over a list of structures the data is taken out of, `edges.filter((edge) => edge.node)`, and `edges.reduce(...)`,
+      // whose accumulator starts as what it is given and is what the call gives.)
+      else if (method !== undefined && this.flow.starts && (ITEM_CALLBACKS.has(method) || method === 'reduce' || method === 'reduceRight')) {
+        callbacks.set(owner, callback = { call: owner.parent as Ast.CallExpression, method: method === 'reduceRight' ? 'reduce' : method });
+        const start = (owner.parent as Ast.CallExpression).arguments[1];
+        if (method.startsWith('reduce') && start) putIn.push(start);
+      }
     }
     if (!callback) return this.fail(use, 'it is returned from a function the compiler does not follow');
     if (callback.method === 'map' || callback.method === 'flatMap' || callback.method === 'reduce') {

@@ -108,7 +108,8 @@ export class GenericWalk extends GenericValues {
         }
         if (role === 'item' || role === 'pair' || literal?.kind !== k.ArrayLiteralExpression) break;
         this.besideIn(literal as Ast.ArrayLiteralExpression, parent);
-        return this.push(literal, role === 'list' ? 'list' : 'box');
+        // (Of data taken out of a structure, nothing else follows a copy that is filled further, `out.push(item)`.)
+        return this.push(literal, role === 'list' && !this.flow.starts ? 'list' : 'box');
       }
       case k.BindingElement:
         // `const [first = other] = items`: the default, where it is not given.
@@ -180,6 +181,8 @@ export class GenericWalk extends GenericValues {
         // (Handed to the function before the template, as an argument.)
         if (parent.parent?.parent?.kind === k.TaggedTemplateExpression) return this.fail(use, "it is handed to a template's function");
         return;
+      // (`(node): node is T => ...`: the name, in the type.)
+      case k.TypePredicate:
       case k.TypeOfExpression:
       case k.VoidExpression:
       case k.ExpressionStatement:

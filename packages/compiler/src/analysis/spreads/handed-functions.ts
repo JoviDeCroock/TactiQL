@@ -41,6 +41,7 @@ import { sayLoose } from '../packages/loose-uses.ts';
 import { castTypesOfParameter } from '../resolution/untraced-reasons.ts';
 import { importedLiteral } from './picked-values.ts';
 import { calleeTextOf } from '../packages/sinks.ts';
+import { rowsOf } from '../packages/structured-data.ts';
 
 /**
  * Function references inside lists and objects written in the arguments, below what
@@ -214,7 +215,7 @@ export function spreadsByReference(mod: ModuleAnalysis, node: CallLike, inputs: 
           'instead of wrapping it, or pass the data to the same call.', { recipe: 'render-wrapped' });
         return;
       }
-      addSpread(mod, compatible(mod, union(mod, sources).targets, mod.schema.possibleTypes(slot.on)), slot, entry, node, undefined);
+      addSpread(mod, compatible(mod, rowsOf(mod, sources).targets, mod.schema.possibleTypes(slot.on)), slot, entry, node, undefined);
     }
     followThroughGeneric(mod, node, input, fn!, entry, expression, [receiver, ...others]);
   }
@@ -357,7 +358,7 @@ function followThroughGeneric(mod: ModuleAnalysis, node: CallLike, input: Input,
   if (!sources.length || !declaredAt) return;
   const generic = (index: number) => unionMembers(mod, [withoutNullish(mod, declaredAt)]).some((member) =>
     mod.facts.callSignaturesOf(member).some((signature) => index < signature.parameters.length && isGenericData(mod, mod.facts.parameterType(signature, index))));
-  followHanded(mod, node, input, fn, entry, rowTargets(mod, union(mod, sources)), expression, generic);
+  followHanded(mod, node, input, fn, entry, rowTargets(mod, rowsOf(mod, sources)), expression, generic);
 }
 
 /**
@@ -402,7 +403,7 @@ function spreadPicked(mod: ModuleAnalysis, node: CallLike, input: Input, express
   if (!fixedDataParameters(mod, type).length && !looseCalledWithData(mod, node, input, type) && !rowsHandedAt(mod, node, input).size) return;
   const others = inputs.filter((other) => other !== input && !other.spread && !isFunctionLiteral(mod, skipOuter(mod, other.expression))).map((other) => other.expression);
   // (Rows that hold the data in members too, `todos.map((todo) => ({ todo }))`: see `selectHanded`.)
-  const targets = rowTargets(mod, union(mod, [receiver, ...others].filter((other): other is Ast.Node => !!other &&
+  const targets = rowTargets(mod, rowsOf(mod, [receiver, ...others].filter((other): other is Ast.Node => !!other &&
     (carriedAt(mod, other).length > 0 || heldTypenames(mod, typeAt(mod, other)).length > 0))));
   if (!targets.length) return;
   const found = callbacksIn(mod, expression);

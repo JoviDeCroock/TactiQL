@@ -361,7 +361,7 @@ export function genericFunctions(suite: Suite): void {
       '48:77 TACTIQL1001',
       '51:76 TACTIQL1001',
       '54:20 TACTIQL1007',
-      '30:3 TACTIQL1007',
+      '30:17 TACTIQL1007',
       '60:23 TACTIQL1007',
     ]);
   });
