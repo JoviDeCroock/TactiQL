@@ -7,6 +7,7 @@ import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { calleeMember, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { declarationOf, prefetchTypes, symbolAt, typeAt } from '../checker-access.ts';
 import { shortText } from '../provenance.ts';
+import { calledOfPick } from '../callbacks/passed-through.ts';
 import { holderOf } from '../selections.ts';
 import { nameOfProperty } from '../module-syntax.ts';
 import { unionMembers } from '../packages/row-types.ts';
@@ -29,6 +30,8 @@ export function fieldCalledApart(mod: ModuleAnalysis, call: Ast.CallExpression):
   if (!isCallableField(mod, callee)) return false;
   if (mod.saidApart.has(keyOf(call))) return true;
   mod.saidApart.add(keyOf(call));
+  // (`todo.replies({ first: 3 })` of a parameter typed `Pick<Todo, 'replies'>`: its type is what to change.)
+  if (calledOfPick(mod, call)) return true;
   const name = callee.kind === k.Identifier ? declarationOf(mod, callee) : undefined;
   const args = `(${call.arguments.map((argument) => shortText(mod, argument)).join(', ')})`;
   let write: string;

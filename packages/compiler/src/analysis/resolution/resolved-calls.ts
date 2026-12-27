@@ -24,6 +24,7 @@ import { keysOf } from './read-keys.ts';
 import { actionsOf } from '../spreads/actions.ts';
 import { callResult, calledFunctions, dispatchedMethods, returnsSchemaData } from '../returns/returned-values.ts';
 import { isCallResult } from '../returns/consumers.ts';
+import { calledOfPick } from '../callbacks/passed-through.ts';
 import { callbackResult, callbackSlot } from '../callbacks/bound-callbacks.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
 import { typeHolds } from '../returns/summaries.ts';
@@ -314,7 +315,7 @@ function projectResult(mod: ModuleAnalysis, call: Ast.CallExpression): Value | u
     // A method an interface or type declares (`getter.get()` of `Getter<Todo>`): which object's runs is not followed to what it returns.
     const member = !body && !passed && (fn?.kind === k.MethodSignature || fn?.kind === k.PropertySignature) ? fn : undefined;
     const calleeNode = skipOuter(mod, call.expression);
-    if (member && calleeNode.kind === k.PropertyAccessExpression && reportAddedMember(mod, calleeNode as Ast.PropertyAccessExpression)) {
+    if (member && ((calleeNode.kind === k.PropertyAccessExpression && reportAddedMember(mod, calleeNode as Ast.PropertyAccessExpression)) || calledOfPick(mod, call))) {
       return { targets: EMPTY.targets, why: REPORTED };
     }
     return {

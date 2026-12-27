@@ -368,6 +368,10 @@ export class ModuleAnalysis {
   handingTo: readonly FnNode[] = [];
   /** The parameter of `handingTo` it is handed at, where that one types it any and the type the call is made by does not (see `handPastType`). */
   handingAt: number | undefined;
+  /** The values typed with some of a schema type's fields that a field with arguments is called of, and the functions that do: said there (see `calledOfPick`). */
+  readonly calledPicks = new Set<string>();
+  /** What was said where data is passed to a function that takes it typed so, by the function: its own call of the field says it better. */
+  readonly passedPicks = new Map<string, { site: Ast.Node; said: Diagnostic }[]>();
   /** `widenedTypes` by type and functions, and those of the type being selected now. */
   widened = new Map<string, { widened: Widened | undefined; returned: boolean }>();
   widening: Widened | undefined;

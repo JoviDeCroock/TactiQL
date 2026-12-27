@@ -24,7 +24,7 @@ import { holdsObjects } from '../resolution/loose-values.ts';
 import { declarationOf, signatureOf, typeAt } from '../checker-access.ts';
 import { selectField } from '../selections.ts';
 import { projectedFrom } from '../contexts/context-shapes.ts';
-import { argumentsInTypeMessage, mayHoldSchema, projectionRecipe } from '../callbacks/passed-through.ts';
+import { argumentsInTypeMessage, mayHoldSchema, reportPassedPick } from '../callbacks/passed-through.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
 import { isContainer, skipOuterUp } from '../bindings/container-puts.ts';
 import { heldRef } from '../bindings/held-state.ts';
@@ -247,7 +247,7 @@ function selectInto(mod: ModuleAnalysis, targets: readonly Target[], expected: S
       // A type of some of a schema type's fields (`Omit<User, 'id'>`) that includes it: said of the type the reader wrote.
       const projected = direct.length ? undefined : projectedFrom(mod, properties);
       if (projected) {
-        reportAt(mod, 'error', codes.structuralArguments, site, argumentsInTypeMessage(mod, site, type, name, projected, {}), { recipe: projectionRecipe(mod, type) });
+        reportPassedPick(mod, mod.handingTo, site, argumentsInTypeMessage(mod, site, type, name, projected, {}), type);
         return;
       }
       reportAt(mod, 'error', codes.structuralArguments, site,

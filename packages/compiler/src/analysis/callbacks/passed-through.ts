@@ -9,7 +9,7 @@ import { readableWithout } from '../analyze-functions.ts';
 import { ASSERTION_PACKAGES, EMPTY, REPORTED } from '../analyze-tables.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
 import { codes } from '../../diagnostics/diagnostics.ts';
-import { same } from '../../shared/node-keys.ts';
+import { keyOf, same } from '../../shared/node-keys.ts';
 import { ownPackageOf } from '../../shared/own-packages.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { isCallLike, isFnNode, isFunctionLiteral, isWrapper, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
@@ -32,6 +32,7 @@ import { listItemTypes, madeColumns } from '../packages/row-types.ts';
 import { anyParameter } from '../positions/erased-types.ts';
 import { plainPropLiteral } from './called-values.ts';
 import { slotTarget } from '../owners/owner-guards.ts';
+import { projectedFrom } from '../contexts/context-shapes.ts';
 import { memberOf } from '../resolution/member-types.ts';
 import { sinkValue } from '../packages/sinks.ts';
 import { unseenAt } from './unseen-code.ts';
@@ -290,14 +291,72 @@ function argumentsInProjection(mod: ModuleAnalysis, value: Value, name: string, 
   const definition = typenames.map((typename) => mod.schema.field(typename, name)).find(Boolean);
   if (!definition?.args.length || readableWithout(definition)) return false;
   const callee = context.fn && functionName(mod, context.fn);
-  reportAt(mod, 'error', codes.structuralArguments, input.expression,
+  reportPassedPick(mod, context.fn ? [context.fn] : [], input.expression,
     argumentsInTypeMessage(mod, input.expression, wanted, name, typenames.length === 1 ? typenames[0]! : value.targets[0]!.set.type,
-      { as: under, reader: callee ? `the fields "${callee}" reads` : undefined }), { recipe: projectionRecipe(mod, wanted) });
+      { as: under, reader: callee ? `the fields "${callee}" reads` : undefined }), wanted);
   return true;
 }
 
+/**
+ * A field with arguments called of a value typed with some of a schema type's fields (`notification.artworksConnection({
+ * first: 4 })` of a `Pick<Notification, 'artworksConnection'>`): no fragment is made of a value typed so, and the query of
+ * who passes it cannot tell the arguments. Said once for the value; true where it is.
+ */
+export function calledOfPick(mod: ModuleAnalysis, call: Ast.CallExpression): boolean {
+  const callee = skipOuter(mod, call.expression) as Ast.PropertyAccessExpression;
+  if (callee.kind !== mod.kind.PropertyAccessExpression) return false;
+  const type = withoutNullish(mod, typeAt(mod, callee.expression));
+  if (!(type.flags & mod.host.backend.sync.TypeFlags.Object) || mod.facts.direct(type).length) return false;
+  const name = callee.name.text;
+  const from = projectedFrom(mod, mod.checker.getPropertiesOfType(type));
+  if (!from || !mod.schema.possibleTypes(from).some((typename) => mod.schema.field(typename, name)?.args.length)) return false;
+  const receiver = skipOuter(mod, callee.expression);
+  const holder = receiver.kind === mod.kind.Identifier ? declarationOf(mod, receiver) : undefined;
+  const id = keyOf(holder ?? receiver);
+  if (mod.calledPicks.has(id)) return true;
+  mod.calledPicks.add(id);
+  for (let at: Ast.Node | undefined = call.parent; at; at = at.parent) {
+    if (!isFnNode(mod, at)) continue;
+    mod.calledPicks.add(keyOf(at));
+    // (One cause, one diagnostic: the one here names what to type.)
+    for (const { site, said } of mod.passedPicks.get(keyOf(at)) ?? []) {
+      mod.calledPicks.add(keyOf(site));
+      const index = mod.diagnostics.indexOf(said);
+      if (index >= 0) mod.diagnostics.splice(index, 1);
+    }
+    mod.passedPicks.delete(keyOf(at));
+  }
+  const written = mod.checker.typeToString(type).replaceAll('"', "'");
+  const typename = pickedType(mod, written) ?? from;
+  const text = shortText(mod, receiver);
+  // (What a rest holds, `const { headline, ...rest } = item`, has a type no code writes.)
+  const [what, way] = written.startsWith('{')
+    ? [`holds some of the fields of ${typename}`, `Call ${name} of the ${typename} it is taken from, typed ${typename}, the schema type itself`]
+    : [`is typed ${written}, some of the fields of ${typename}`, `Type "${text}" as ${typename}, the schema type itself`];
+  reportAt(mod, 'error', codes.structuralArguments, callee,
+    `"${text}" ${what}, and ${name} takes arguments: the query of who passes it cannot tell which this call gives, so nothing is fetched for it. ` +
+      `${way}: the query then fetches what is read of it, ${name} with the arguments it is called with.`, { recipe: 'take-the-schema-type' });
+  return true;
+}
+
+/** TACTIQL1016 where data is passed to `fns` typed with some of a schema type's fields, unless one of them says it where it calls the field. */
+export function reportPassedPick(mod: ModuleAnalysis, fns: readonly FnNode[], site: Ast.Node, message: string, type: Sync.Type): void {
+  if (mod.calledPicks.has(keyOf(site))) return;
+  if (fns.some((fn) => mod.calledPicks.has(keyOf(fn)))) return void mod.calledPicks.add(keyOf(site));
+  const count = mod.diagnostics.length;
+  reportAt(mod, 'error', codes.structuralArguments, site, message, { recipe: projectionRecipe(mod, type) });
+  const said = mod.diagnostics[count];
+  if (said) for (const fn of fns) mod.passedPicks.set(keyOf(fn), [...(mod.passedPicks.get(keyOf(fn)) ?? []), { site, said }]);
+}
+
+/** The schema type a type of some of its fields is written with (`Pick<Node, 'note'>`, `Pick<Todo | User, 'note'>`). */
+function pickedType(mod: ModuleAnalysis, written: string): string | undefined {
+  const from = /^(?:Pick|Omit)<([\w |]+), /.exec(written)?.[1];
+  return from?.split(' | ').every((name) => mod.schema.isComposite(name)) ? from : undefined;
+}
+
 /** The recipe beside `argumentsInTypeMessage`. */
-export function projectionRecipe(mod: ModuleAnalysis, type: Sync.Type): 'pick-what-is-read' | 'take-the-schema-type' {
+function projectionRecipe(mod: ModuleAnalysis, type: Sync.Type): 'pick-what-is-read' | 'take-the-schema-type' {
   return mod.checker.typeToString(type).startsWith('Pick<') ? 'take-the-schema-type' : 'pick-what-is-read';
 }
 
@@ -313,7 +372,7 @@ export function argumentsInTypeMessage(mod: ModuleAnalysis, site: Ast.Node, type
     `includes "${name}": ${name} takes arguments, so the query cannot fetch it as a plain field.`;
   // A Pick already: its reader calls the field, `todo.note({ locale })`.
   if (written.startsWith('Pick<')) {
-    return `${lead} Type ${holder} ${typename}, the schema type itself: the query then fetches what is read of it, ${name} with the arguments it is ` +
+    return `${lead} Type ${holder} ${pickedType(mod, written) ?? typename}, the schema type itself: the query then fetches what is read of it, ${name} with the arguments it is ` +
       `called with. Or leave ${name} out of ${written}.`;
   }
   return `${lead} Type ${holder} by ` +
