@@ -25,6 +25,12 @@ export { $, click, isHydrated, text } from '../helpers';
 
 /** GraphQL requests the browser (happy-dom) sent, by operation name. */
 export const browserRequests: string[] = [];
+/**
+ * How many requests the page of a window cancelled before their answer came. happy-dom (20.14.6) prints an error for
+ * each, "socket hang up", where a browser prints nothing (see `printed`).
+ */
+const cancelled = new WeakMap<object, number>();
+const answered = new WeakSet<object>();
 /** The documents a tab is given instead of asking for them, by URL, once (see streamedLoad). */
 const documents = new Map<string, string>();
 
@@ -40,6 +46,9 @@ export function newBrowser(): Browser {
             // response in parts (@defer), which the runtime reads through a TransformStream,
             // gets the web one, as a browser has it.
             if ((window.TransformStream as unknown) !== TransformStream) Object.assign(window, { TransformStream });
+            request.signal.addEventListener('abort', () => {
+              if (!answered.has(request)) cancelled.set(window, (cancelled.get(window) ?? 0) + 1);
+            });
             // A document streamedLoad has the first of: what the server sent so far.
             const document = request.method === 'GET' ? documents.get(request.url) : undefined;
             if (document !== undefined) {
@@ -54,10 +63,23 @@ export function newBrowser(): Browser {
               browserRequests.push(named ?? JSON.stringify(body));
             } catch {}
           },
+          async afterAsyncResponse({ request }) {
+            answered.add(request);
+          },
         },
       },
     },
   });
+}
+
+/**
+ * What a page wrote to its console, without the error happy-dom prints for each request the page cancelled itself: a
+ * feed asks its pages again side by side, and drops page two when page one's answer moves its cursor. One more "socket
+ * hang up" than the page cancelled is the server's, and stays.
+ */
+export function printed(page: BrowserPage): string {
+  let left = cancelled.get(page.mainFrame.window) ?? 0;
+  return page.virtualConsolePrinter.readAsString().replace(/Error: socket hang up\n(?: +at .*\n?)*/g, (error) => (left-- > 0 ? '' : error));
 }
 
 /** The operations of a page load: what server components asked (with the server's credentials), the server's HTML pass, the browser. */

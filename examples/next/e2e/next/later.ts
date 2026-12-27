@@ -8,7 +8,7 @@
  */
 import { Browser } from 'happy-dom';
 import { expect } from 'vitest';
-import { $, browserRequests, click, isHydrated, load, text } from './browser';
+import { $, browserRequests, click, isHydrated, load, printed, text } from './browser';
 import { clear, failParts, holdParts, log, names, quietOf, releaseParts, type Server, stateOf, streaming, toggleBack, until, untilAnswered, untilProgress } from './harness';
 
 /** A `<Later>` page of the fixtures: its path, the link to it on /e2e/later/start, its operation, the ids it shows, who asks. */
@@ -186,7 +186,7 @@ export async function rowsAskAgain(server: Server, browser?: Browser): Promise<v
   const { page: hydrated, requests } = await load(server, browser, '/e2e/again', (page) => isHydrated($(page, '#row-t1')));
   expect(requests.browser).toEqual([]);
   expect(text(hydrated, '#row-t1')).toMatch(/ by [A-Z][a-z]+: Looks good$/);
-  expect(hydrated.virtualConsolePrinter.readAsString()).not.toMatch(/error|hydrat/i);
+  expect(printed(hydrated)).not.toMatch(/error|hydrat/i);
   await hydrated.close();
   const { page: start } = await load(server, browser, '/e2e/again/start', (page) => isHydrated($(page, '#to-again')));
   await clear(server);
@@ -195,7 +195,7 @@ export async function rowsAskAgain(server: Server, browser?: Browser): Promise<v
   await until(() => (text(start, '#rows') ?? '').split('Looks good').length === ROWS + 1, 15_000, () => `${browserRequests} ${start.virtualConsolePrinter.readAsString()}`);
   await new Promise((resolve) => setTimeout(resolve, 500));
   expect(browserRequests).toEqual(Array.from({ length: ROWS }, () => 'RowQuery'));
-  expect(start.virtualConsolePrinter.readAsString()).not.toMatch(/error|hydrat/i);
+  expect(printed(start)).not.toMatch(/error|hydrat/i);
   await start.close();
 }
 
