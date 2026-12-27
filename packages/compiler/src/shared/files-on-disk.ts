@@ -70,3 +70,21 @@ export function fileStamp(file: string | Stats): string | undefined {
   const stat = typeof file === 'string' ? statOf(file) : file;
   return stat && `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
 }
+
+/**
+ * What `find` finds in a file's text, found again only when the file's stamp is another: for package files, which
+ * every compiler of a process and every project of a test run read anew though they stay as they are. The stamp is
+ * taken before the text, so a write in between is found the next time. `find` must depend on the name and the text alone.
+ */
+export function foundOnce<T>(find: (file: string, text: string | undefined) => T): (file: string) => T {
+  const known = new Map<string, { readonly stamp: string; readonly found: T }>();
+  return (file) => {
+    const stamp = fileStamp(file);
+    const last = known.get(file);
+    if (last && last.stamp === stamp) return last.found;
+    const found = find(file, readText(file));
+    if (stamp) known.set(file, { stamp, found });
+    else known.delete(file);
+    return found;
+  };
+}

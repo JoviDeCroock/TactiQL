@@ -33,7 +33,7 @@
  * Tokens over-approximate (strings and comments count too), which only costs time.
  * Escaped identifiers and strings (`use\u0054`, `'\x75seT'`) are tokenized decoded as well.
  */
-import { readFileSync } from 'node:fs';
+import { foundOnce } from '../shared/files-on-disk.ts';
 import { dirname, posix, resolve } from 'node:path';
 import type { Ast, Sync } from '../checker/backend.ts';
 import { OPERATION_ENTRIES } from '../analysis/analyze-tables.ts';
@@ -120,29 +120,23 @@ const packageOfPath = (file: string) => {
 /** A module's path without its extension. */
 const moduleStem = (file: string) => file.replace(/(?:\.d)?\.[cm]?[jt]sx?$/, '');
 /** The paths a package's file names, relative or absolute, that are not under `node_modules`. */
-function pathsOutsidePackages(file: string): readonly string[] {
-  let text: string;
-  try {
-    text = readFileSync(file, 'utf8');
-  } catch {
-    return [];
-  }
+const pathsOutsidePackages = foundOnce((file, text): readonly string[] => {
   const paths: string[] = [];
-  for (const [, specifier] of text.matchAll(/['"]((?:\.\/)*(?:\.\.)?\/[^'"\n]*)['"]/g)) {
+  for (const [, specifier] of (text ?? '').matchAll(/['"]((?:\.\/)*(?:\.\.)?\/[^'"\n]*)['"]/g)) {
     const path = resolve(dirname(file), specifier!);
     if (!isPackageFile(path)) paths.push(path);
   }
-  return paths;
-}
-/** The packages a package's package.json says it uses (none, when it cannot be read). */
-function dependenciesIn(directory: string): readonly string[] {
+  return paths.length ? paths : NONE;
+});
+/** The packages a package.json says its package uses (none, when it cannot be read). */
+const dependenciesIn = foundOnce((_manifest, text): readonly string[] => {
   try {
-    const parsed = JSON.parse(readFileSync(`${directory}/package.json`, 'utf8')) as Record<string, Record<string, string> | undefined>;
+    const parsed = JSON.parse(text ?? '') as Record<string, Record<string, string> | undefined>;
     return Object.keys({ ...parsed.dependencies, ...parsed.peerDependencies, ...parsed.optionalDependencies });
   } catch {
-    return [];
+    return NONE;
   }
-}
+});
 
 export class CallerIndex {
   /**
@@ -474,7 +468,7 @@ export class CallerIndex {
     const dependents = new Map<string, Set<string>>();
     for (const [directory, name] of directories) {
       const known = this.packageDependencies.get(directory);
-      const dependencies = known ?? dependenciesIn(directory);
+      const dependencies = known ?? dependenciesIn(`${directory}/package.json`);
       if (!known) this.packageDependencies.set(directory, dependencies);
       for (const dependency of dependencies) {
         if (own.has(dependency)) return undefined;
