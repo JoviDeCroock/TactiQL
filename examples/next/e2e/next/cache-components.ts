@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { Browser } from 'happy-dom';
 import { expect, it } from 'vitest';
 import { $, browserRequests, click, isHydrated, load, newBrowser, shows, text, visibleText } from './browser';
-import { build, type Bundler, clear, failParts, holdParts, log, names, releaseParts, root, serve, type Server, stateOf, streaming, until, untilProgress } from './harness';
+import { build, type Bundler, clear, failParts, holdParts, log, nameIn, names, releaseParts, root, serve, type Server, stateOf, streaming, until, untilProgress } from './harness';
 import { routerTree } from './later';
 
 /**
@@ -176,14 +176,14 @@ export function cacheComponents(bundler: Bundler): void {
         // The render for this visitor's prefetch, and the private cache in it.
         expect([field(prefetched.body, 'kind'), field(prefetched.body, 'cached-kind')], member).toEqual(['private', 'private']);
         expect(field(prefetched.body, 'server'), member).toBe(member);
-        expect(prefetched.body, member).not.toContain(other);
+        expect(prefetched.body, member).not.toMatch(nameIn(other));
         // Asked as this visitor every time: no server cache answered the last one's prefetch.
         await new Promise((resolve) => setTimeout(resolve, 500));
         expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
         // The navigation after it, as the request.
         const navigation = await ask(member, false);
         expect([field(navigation.body, 'kind'), field(navigation.body, 'server')], member).toEqual(['request', member]);
-        expect(navigation.body, member).not.toContain(other);
+        expect(navigation.body, member).not.toMatch(nameIn(other));
       }
       // Nothing of a visitor in what the server keeps for everyone.
       const kept = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)) : []);
@@ -212,7 +212,7 @@ export function cacheComponents(bundler: Bundler): void {
         const prefetched = await prefetch('member-client-prefetched', member);
         expect(prefetched.status, member).toBe(200);
         expect(prefetched.body, member).toMatch(new RegExp(`name\\\\?":\\\\?"${member}`));
-        expect(prefetched.body, member).not.toContain(other);
+        expect(prefetched.body, member).not.toMatch(nameIn(other));
         await new Promise((resolve) => setTimeout(resolve, 500));
         expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
         // Without the preload, nothing of it: the server asked nothing.
@@ -325,7 +325,7 @@ export function cacheComponents(bundler: Bundler): void {
         const other = member === 'alice' ? 'bob' : 'alice';
         expect(/id="server">(\w+)</.exec(html)?.[1], member).toBe(member);
         expect(/id="member">(\w+)</.exec(html)?.[1], member).toBe(member);
-        expect(html, member).not.toContain(other);
+        expect(html, member).not.toMatch(nameIn(other));
         await new Promise((resolve) => setTimeout(resolve, 1_000));
         expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
       }

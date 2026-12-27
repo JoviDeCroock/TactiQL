@@ -8,7 +8,7 @@
 import { Browser } from 'happy-dom';
 import { expect, it } from 'vitest';
 import { $, browserRequests, click, isHydrated, load, manifestOf, text, visibleText } from './browser';
-import { clear, log, MARKER, type Server, until, untilAnswered } from './harness';
+import { clear, log, MARKER, nameIn, type Server, until, untilAnswered } from './harness';
 import type { App } from './start';
 
 /** The pages of the example and of the test's routes, for what may never reach them. */
@@ -42,7 +42,7 @@ export async function eachSeesItsOwn(server: Server): Promise<void> {
   const [alice, bob] = await Promise.all(['alice', 'bob'].map(async (user) => (await fetch(`${server.url}/e2e/private`, { headers: { 'x-user': user } })).text()));
   for (const [user, other, html] of [['alice', 'bob', alice!], ['bob', 'alice', bob!]] as const) {
     expect([/id="server">(\w+)</.exec(html)?.[1], /id="live">(\w+)</.exec(html)?.[1]], user).toEqual([user, user]);
-    expect(html, user).not.toContain(other);
+    expect(html, user).not.toMatch(nameIn(other));
   }
 }
 
@@ -85,7 +85,7 @@ export async function signedIn(server: Server, browser?: Browser): Promise<void>
   for (const { member, html, flight } of pages) {
     const other = member === 'alice' ? 'bob' : 'alice';
     expect(/id="member">(\w+)</.exec(html)?.[1], member).toBe(member);
-    expect(html, member).not.toContain(other);
+    expect(html, member).not.toMatch(nameIn(other));
     for (const text of [html, flight]) {
       expect(text, member).not.toMatch(/user:\w+|authorization|fetchOptions/i);
       expect(text, member).not.toContain(MARKER);
@@ -200,7 +200,7 @@ export function visitorsOnStart(app: App): void {
       const flight = await (await fetch(`${app.server.url}/e2e/combo?_rsc=e2e`, { headers: { ...as(member), RSC: '1' } })).text();
       expect(/id="member">(\w+)</.exec(html)?.[1], member).toBe(member);
       for (const body of [html, flight]) {
-        expect(body, member).not.toContain(other);
+        expect(body, member).not.toMatch(nameIn(other));
         expect(body, member).not.toMatch(/user:\w+|authorization|fetchOptions/i);
       }
     }
