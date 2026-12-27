@@ -83,8 +83,6 @@ export class TypeFacts {
   readonly typesElsewhere = new Map<string, Sync.Type>();
   readonly signaturesElsewhere = new Map<string, Sync.Signature>();
   readonly symbolsElsewhere = new Map<string, Sync.Symbol | null>();
-  /** Types no data can be found below, which may still say nothing of what they hold. */
-  readonly dataless = new Set<number>();
   private heldIn = new Map<number, readonly Sync.Type[]>();
   private executorKinds = new Map<number, ExecutorKind | null>();
   private arrays = new Map<number, boolean>();

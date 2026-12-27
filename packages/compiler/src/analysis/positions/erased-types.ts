@@ -117,10 +117,9 @@ export function erasedDataPath(mod: ModuleAnalysis,
   const key = `${source.id}:${target.id}`;
   if (seen.has(key)) return undefined;
   // Past the first few types, whether there is anything to find below this one is asked first: the paths can be without end.
-  // (Of a type seen beside one that says nothing of what it holds, that it reaches no data is enough here.)
-  const reached = (): DataReach => mod.facts.dataReaches.get(source.id) ?? (mod.facts.dataless.has(source.id) ? 'unknown' : dataReach(mod, source));
+  const reached = (): DataReach => dataReach(mod, source);
   const nothingBelow = (reach: DataReach): boolean => reach === 'nothing' || (reach === 'unknown' && !typeOnly && !values?.().length);
-  const asked = seen.size >= FEW || mod.facts.dataless.has(source.id) || mod.facts.dataReaches.has(source.id);
+  const asked = seen.size >= FEW || mod.facts.dataReaches.has(source.id);
   if (asked) {
     const reach = reached();
     if (nothingBelow(reach)) return undefined;

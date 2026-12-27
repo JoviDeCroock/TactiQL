@@ -18,6 +18,9 @@ const INSTANCES = 32;
 /** How many types are looked at before the answer is that there may be data. */
 const LIMIT = 20_000;
 
+/** A type looked at, as itself or as a type argument, and those it was found below. */
+interface Looked { type: Sync.Type; argument: boolean; above: Looked[]; skipped?: true }
+
 /**
  * What the members, items, results and type arguments below `root` may hold. Of a generic type of a package or the
  * language, the first instance is looked into, and the type arguments of each: what else another instance holds is made of
@@ -28,56 +31,69 @@ export function dataReach(mod: ModuleAnalysis, root: Sync.Type): DataReach {
   const known = facts.dataReaches.get(root.id);
   if (known) return known;
   const { TypeFlags, IndexKind } = mod.host.backend.sync;
-  const seen = new Set<string>();
-  const visited: number[] = [];
-  const instances = new Map<number, number>();
-  let unknown = false;
-  let level: { type: Sync.Type; argument: boolean }[] = [{ type: root, argument: false }];
-  const data = (): DataReach => {
-    facts.dataReaches.set(root.id, 'data');
-    return 'data';
+  const seen = new Map<string, Looked>();
+  /** Of each generic type, how many instances were met and the first, which is looked into. */
+  const instances = new Map<number, { count: number; first: Looked }>();
+  // (Where what says nothing of what it holds was found: what is above it is `unknown` too.)
+  const vague: Looked[] = [];
+  let level: { type: Sync.Type; argument: boolean; above?: Looked }[] = [{ type: root, argument: false }];
+  const keep = (id: number, reach: DataReach): DataReach => {
+    facts.dataReaches.set(id, reach);
+    return reach;
   };
   while (level.length) {
     const next: typeof level = [];
-    const push = (types: readonly (Sync.Type | undefined)[], argument: boolean): void => {
-      for (const type of types) if (type) next.push({ type, argument });
+    const push = (types: readonly (Sync.Type | undefined)[], argument: boolean, above: Looked): void => {
+      for (const type of types) if (type) next.push({ type, argument, above });
     };
     const unions = [...new Set(level.map((each) => each.type))].filter((type) => type.flags & TypeFlags.Union) as Sync.UnionOrIntersectionType[];
     if (unions.length) mod.host.batch(unions.map((type) => type.getTypes.gen()));
     facts.prefetchConstraints(level.map((each) => withoutNullish(mod, each.type)));
-    const inside: { type: Sync.Type; argument: boolean }[] = [];
-    for (const { type: given, argument } of level) {
+    const inside: Looked[] = [];
+    for (const { type: given, argument, above } of level) {
       const type = constraintOf(mod, withoutNullish(mod, given));
-      if ((given.flags | type.flags) & (TypeFlags.Unknown | TypeFlags.NonPrimitive)) unknown = true;
-      if (!(type.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union)) || primitiveType(mod, type)) continue;
+      const says = !((given.flags | type.flags) & (TypeFlags.Unknown | TypeFlags.NonPrimitive));
+      if (!(type.flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Union)) || primitiveType(mod, type)) {
+        if (!says) {
+          if (!above) return keep(root.id, 'unknown');
+          vague.push(above);
+        }
+        continue;
+      }
       const id = `${type.id}:${argument}`;
-      if (seen.has(id)) continue;
-      seen.add(id);
+      const met = seen.get(id);
+      if (met) {
+        if (above) met.above.push(above);
+        if (!says) vague.push(met);
+        continue;
+      }
+      const looked: Looked = { type, argument, above: above ? [above] : [] };
+      seen.set(id, looked);
+      if (!says) vague.push(looked);
       const before = facts.dataReaches.get(type.id);
-      if (before === 'data' || seen.size > LIMIT) return data();
-      if (before === 'unknown') unknown = true;
-      if ((before || (unknown && facts.dataless.has(type.id))) && !argument) continue;
-      if (!argument) visited.push(type.id);
-      if (type.flags & TypeFlags.Union) push((type as Sync.UnionOrIntersectionType).getTypes(), argument);
-      else inside.push({ type, argument });
+      if (before === 'data' || seen.size > LIMIT) return keep(root.id, 'data');
+      if (before === 'unknown') vague.push(looked);
+      if (before && !argument) continue;
+      if (type.flags & TypeFlags.Union) push((type as Sync.UnionOrIntersectionType).getTypes(), argument, looked);
+      else inside.push(looked);
     }
     facts.prefetchInputs(inside.map((each) => each.type));
     facts.prefetchCarried(inside.map((each) => each.type));
-    const open: { type: Sync.Type; argument: boolean }[] = [];
-    const calls: { signature: Sync.Signature; argument: boolean }[] = [];
+    const open: { type: Sync.Type; argument: boolean; looked: Looked }[] = [];
+    const calls: { signature: Sync.Signature; argument: boolean; looked: Looked }[] = [];
     const lists = inside.filter(({ type }) => !mod.checker.isTupleType(type) && facts.isList(type));
     const items = new Map(lists.length ? mod.host.batch(lists.map(({ type }) => mod.checker.getIndexTypeOfType.gen(type, IndexKind.Number))).map((item, index) => [lists[index]!.type, item]) : []);
     const named = inside.filter(({ type }) => type.getAliasSymbol());
     if (named.length) mod.host.batch(named.map(({ type }) => type.getAliasTypeArguments.gen()));
     for (const each of inside) {
       const { type, argument } = each;
-      if (facts.carried(type).length) return data();
+      if (facts.carried(type).length) return keep(root.id, 'data');
       if (mod.checker.isTupleType(type)) {
-        push(facts.typeArguments(type), argument);
+        push(facts.typeArguments(type), argument, each);
         continue;
       }
       if (facts.isList(type)) {
-        push([items.get(type)], argument);
+        push([items.get(type)], argument, each);
         continue;
       }
       const alias = type.getAliasSymbol();
@@ -86,45 +102,54 @@ export function dataReach(mod: ModuleAnalysis, root: Sync.Type): DataReach {
         const parameters = alias ? type.getAliasTypeArguments() : facts.typeArguments(type);
         const library = libraryType(mod, symbol);
         const outside = library || outOfSight(mod, symbol.declarations);
-        if (outside) push(parameters, true);
+        if (outside) push(parameters, true, each);
         if (library) {
           // (A function `bind` made has a signature of the language's, and the project's results.)
-          calls.push(...facts.callSignaturesOf(type).map((signature) => ({ signature, argument })));
+          calls.push(...facts.callSignaturesOf(type).map((signature) => ({ signature, argument, looked: each })));
           continue;
         }
-        const count = (instances.get(symbol.id) ?? 0) + 1;
-        instances.set(symbol.id, count);
-        if (parameters.length && count > 1) {
-          if (outside) continue;
-          if (count > INSTANCES) return data();
+        const instance = instances.get(symbol.id) ?? { count: 0, first: each };
+        instances.set(symbol.id, instance);
+        instance.count++;
+        if (parameters.length && instance.count > 1) {
+          if (outside) {
+            // (It holds what the first does, and its arguments.)
+            each.skipped = true;
+            instance.first.above.push(each);
+            continue;
+          }
+          if (instance.count > INSTANCES) return keep(root.id, 'data');
         }
         if (outside) {
           // (Its own functions take what it is made of: its arguments, looked at above.)
-          open.push({ type, argument: false });
+          open.push({ type, argument: false, looked: each });
           continue;
         }
       }
-      open.push(each);
+      open.push({ type, argument, looked: each });
     }
     const members = !open.length ? [] : mod.host.batch<readonly Sync.Symbol[] | readonly Sync.IndexInfo[]>(open.flatMap(({ type }) => [type.getProperties.gen(), type.getIndexInfos.gen()]));
     facts.typesOfSymbols((members.filter((_, index) => index % 2 === 0) as (readonly Sync.Symbol[])[]).flat());
-    open.forEach(({ type, argument }, index) => {
-      push(facts.typesOfSymbols(members[index * 2] as readonly Sync.Symbol[]), argument);
-      push((members[index * 2 + 1] as readonly Sync.IndexInfo[]).map((info) => info.valueType), argument);
-      calls.push(...facts.callSignaturesOf(type).map((signature) => ({ signature, argument })));
+    open.forEach(({ type, argument, looked }, index) => {
+      push(facts.typesOfSymbols(members[index * 2] as readonly Sync.Symbol[]), argument, looked);
+      push((members[index * 2 + 1] as readonly Sync.IndexInfo[]).map((info) => info.valueType), argument, looked);
+      calls.push(...facts.callSignaturesOf(type).map((signature) => ({ signature, argument, looked })));
     });
     const results = calls.length ? mod.host.batch(calls.map(({ signature }) => mod.checker.getReturnTypeOfSignature.gen(signature))) : [];
-    calls.forEach(({ argument }, index) => push([results[index]], argument));
-    const taken = calls.filter((each) => each.argument).flatMap(({ signature }) => signature.parameters.map((_, at) => mod.checker.getParameterType.gen(signature, at)));
-    if (taken.length) push(mod.host.batch(taken), true);
+    calls.forEach(({ argument, looked }, index) => push([results[index]], argument, looked));
+    const taken = calls.filter((each) => each.argument).flatMap(({ signature, looked }) => signature.parameters.map((_, at) => ({ signature, at, looked })));
+    const parameters = taken.length ? mod.host.batch(taken.map(({ signature, at }) => mod.checker.getParameterType.gen(signature, at))) : [];
+    taken.forEach(({ looked }, index) => push([parameters[index]], true, looked));
     level = next;
   }
-  const reach: DataReach = unknown ? 'unknown' : 'nothing';
-  // (What says nothing of what it holds may be beside a type, not below it: of each type looked at, only that it reaches no data.)
-  for (const id of visited) {
-    if (unknown) facts.dataless.add(id);
-    else facts.dataReaches.set(id, reach);
+  // Each type looked at has its answer too, so that no other walk goes below it again: what says nothing of what it holds is
+  // below those above it, not below those beside it.
+  const unknown = new Set<Looked>();
+  for (let each = vague.pop(); each; each = vague.pop()) {
+    if (unknown.has(each)) continue;
+    unknown.add(each);
+    vague.push(...each.above);
   }
-  facts.dataReaches.set(root.id, reach);
-  return reach;
+  for (const looked of seen.values()) if (!looked.argument && (!looked.skipped || !unknown.size)) keep(looked.type.id, unknown.has(looked) ? 'unknown' : 'nothing');
+  return facts.dataReaches.get(root.id) ?? keep(root.id, unknown.size ? 'unknown' : 'nothing');
 }
