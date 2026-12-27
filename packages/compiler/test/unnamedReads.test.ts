@@ -27,6 +27,19 @@ const ASKED: Record<string, Form> = {
     'const L = ({ render }: { render: (k: Key) => React.ReactNode }) => <>{render("imageUrl" as Key)}</>;',
     '<L render={(k) => q.account[k]} />',
   ],
+  // (A function chosen by a key in parentheses or cast: the look for the object that keeps it never ended.)
+  fnByCastKey: [
+    `const shows = { add: (a: import('./graphql').Account) => a.imageUrl }; const say = (name: string, a: import('./graphql').Account) => { void name; return shows[name as keyof typeof shows]?.(a) ?? ''; };`,
+    `{say('add', q.account)}`,
+  ],
+  fnByParenKey: [
+    `const shows = { add: (a: import('./graphql').Account) => a.imageUrl }; const say = (name: string, a: import('./graphql').Account) => { void name; return shows[(name as keyof typeof shows)]?.(a) ?? ''; };`,
+    `{say('add', q.account)}`,
+  ],
+  fnByCastLiteral: [
+    `const shows = { add: (a: import('./graphql').Account) => a.imageUrl }; const say = (name: string, a: import('./graphql').Account) => { void name; return shows['add' as 'add']?.(a) ?? ''; };`,
+    `{say('add', q.account)}`,
+  ],
   dDirect: ['', '{q.account["imageUrl" as Key]}'],
   dConst: ['', '{q.account[k0]}'],
   dProp: [

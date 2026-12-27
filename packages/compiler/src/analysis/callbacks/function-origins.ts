@@ -190,9 +190,9 @@ class Walk {
     }
     // (`ref.current`, the `row` a library's types declare: no name the project gives. An index is no name either.)
     const names = name === undefined ? computedNames(mod, nameNode) : undefined;
-    if (names) return names.forEach((each) => this.walkValue(castReceiver(mod, nameNode.parent), under(each, path), weak, depth + 1));
+    if (names) return names.forEach((each) => this.walkValue(castReceiver(mod, accessOf(mod, nameNode)), under(each, path), weak, depth + 1));
     const said = name !== undefined && !/^\d+$/.test(name) && (own.length > 0 || !declarations.length);
-    this.walkValue(castReceiver(mod, nameNode.parent), said ? under(name, path) : path, weak, depth + 1);
+    this.walkValue(castReceiver(mod, accessOf(mod, nameNode)), said ? under(name, path) : path, weak, depth + 1);
   }
 
   private walkObject(node: Ast.ObjectLiteralExpression, path: readonly string[], weak: boolean, depth: number): void {
@@ -274,9 +274,14 @@ class Walk {
 
 /** What a member is read of, as it is written: the list a cast makes one of keys (`(['imageUrl'] as (keyof Known)[]).map(...)`). */
 function castReceiver(mod: ModuleAnalysis, access: Ast.Node): Ast.Node {
-  let node = access;
-  while (node.kind !== mod.kind.PropertyAccessExpression && node.kind !== mod.kind.ElementAccessExpression) node = isWrapper(mod, node) ? (node as Ast.ParenthesizedExpression).expression : node.parent;
-  return (node as Ast.PropertyAccessExpression).expression;
+  return (skipOuter(mod, access) as Ast.PropertyAccessExpression).expression;
+}
+
+/** The access a name is written in, also a key in parentheses or cast (`shows['add' as Kind]`). */
+function accessOf(mod: ModuleAnalysis, name: Ast.Node): Ast.Node {
+  let node = name.parent;
+  while (isWrapper(mod, node)) node = node.parent;
+  return node;
 }
 
 /** Whether a name is of a library's or a `.d.ts` file's, which hold no code of the project: known by the path, without reading the file. */
