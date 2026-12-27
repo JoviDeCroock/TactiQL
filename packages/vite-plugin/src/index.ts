@@ -127,7 +127,7 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
           // (An app's own `define` of it is what its code sees: `vite build` with NODE_ENV defined as "development".)
           const defined: unknown = vite.define?.['process.env.NODE_ENV'];
           const production = typeof defined === 'string' ? defined === '"production"' : vite.isProduction;
-          await session.start(vite.root, { serve, production, hot: serve && vite.server.hmr !== false });
+          await session.start(vite.root, { serve, production, hot: serve && vite.server.hmr !== false, once: !serve && !watch });
           heard.clear();
         }
       } catch (error) {

@@ -104,7 +104,7 @@ export abstract class ModuleDiagnostics extends ServerNotes {
   }
 
   /** What a module no type of the schema can be in still says (see `schemaModules`): the checks of its text, without its analysis. */
-  protected textDiagnostics(analysis: ModuleAnalysis, parsed: ReadonlyMap<string, readonly Sync.Diagnostic[]>, stripDocuments: boolean | 'production'): Diagnostic[] {
+  protected textDiagnostics(analysis: ModuleAnalysis, parsed: ReadonlyMap<string, readonly Sync.Diagnostic[]> | undefined, stripDocuments: boolean | 'production'): Diagnostic[] {
     return within(this.outputFrame(analysis.file), () => [
       ...this.parseDiagnostics(analysis, parsed), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis),
       ...this.linkDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, stripDocuments),

@@ -898,6 +898,7 @@ export class BuildSession {
       guard: !this.mode.production,
       stripDocuments: stripsDocuments(this.config, this.mode),
       hot: this.mode.hot,
+      once: this.mode.once && this.mode.production && !this.mode.serve && !this.watchBuild && !this.changes,
     });
     // Another text than the checker held: the change that reports it finds it there (see `ahead`).
     if (before && !this.compiler!.changedOnlyAtEnd(id)) {

@@ -210,7 +210,9 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
       } else {
         let started = shared && starting.get(shared);
         if (!started) {
-          started = session.start(root ?? process.cwd(), { serve: false, production: production ?? process.env.NODE_ENV === 'production' });
+          // Rollup and Rolldown keep no module's output for the next build; webpack's and Rspack's caches do.
+          const once = (framework === 'rollup' || framework === 'rolldown') && !rollupWatch;
+          started = session.start(root ?? process.cwd(), { serve: false, production: production ?? process.env.NODE_ENV === 'production', once });
           if (shared) starting.set(shared, started);
         }
         try {

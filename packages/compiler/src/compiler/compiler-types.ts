@@ -428,6 +428,9 @@ export interface TextReads {
 /** The key of `checkedWhole` in the snapshot's data, which `bind` clears. */
 export const WHOLE_CHECK = 'wholeCheck';
 
+/** The key of the modules that check left out, which had nothing to say but what their text says. */
+export const LEFT_OUT = 'leftOut';
+
 /**
  * An `entered` id for what queries and fragments read on a type, across the project (`sharedFields`, `readsOn`,
  * `argumentsRead`): a frame that entered it falls when an edit changes what a module reads on that type.
@@ -481,6 +484,12 @@ export interface TransformOptions {
    * plugin turns it on in `serve`.
    */
   hot?: boolean;
+  /**
+   * A build that compiles each module once: where a check of the whole project was made of this snapshot, a module it
+   * left out (see `schemaModules`) is compiled from its text, as the check read it. Not where a later change is compared
+   * with what the module depended on, nor with `verify` or `guard`: its analysis tells those what they check.
+   */
+  once?: boolean;
 }
 
 /** Strings in the order of their UTF-16 code units, whatever the locale. */

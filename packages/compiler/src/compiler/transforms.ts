@@ -11,7 +11,8 @@ import { CheckerEnded } from '../checker/checker-failure.ts';
 import { during } from '../shared/doing.ts';
 import { codes } from '../diagnostics/diagnostics.ts';
 import { entered, within } from '../checker/text-reads.ts';
-import { type LinkedOperation, sentOperations, type TransformResult, type TransformOptions, unique, SNAPSHOT_BINDING, coreRuntimeOf, connectRuntimeOf, markedMap } from './compiler-types.ts';
+import { type LinkedOperation, sentOperations, type TransformResult, type TransformOptions, unique, LEFT_OUT, SNAPSHOT_BINDING, coreRuntimeOf, connectRuntimeOf, markedMap } from './compiler-types.ts';
+import { type KeySites } from '../analysis/analysis-results.ts';
 import { ModuleDiagnostics } from './module-diagnostics.ts';
 
 export abstract class Transforms extends ModuleDiagnostics {
@@ -51,7 +52,8 @@ export abstract class Transforms extends ModuleDiagnostics {
     // through a symlinked folder the tsconfig's `include` walks into (see file-identity.ts). Served as written, it would
     // pass its children no response keys, and they would read another site's.
     let known = file;
-    let analysis = this.analyze(file);
+    let left = !!options.once && !options.verify && !options.guard && this.leftOut(file);
+    let analysis = left ? this.analysisOf(file) : this.analyze(file);
     if (!analysis && (known = this.knownName(file)) !== file) analysis = this.analyze(known);
     if (!analysis && code !== undefined && this.isProjectSource(known) && existsSync(known)) {
       // A file the checker has not heard of yet, typically one that was just created.
@@ -61,6 +63,7 @@ export abstract class Transforms extends ModuleDiagnostics {
     if (!analysis) return code !== undefined && this.isProjectSource(file) ? this.outsideProgram(file, code) : undefined;
     if (code !== undefined && code !== analysis.sourceText) {
       this.update({ overlay: { [analysis.file]: code } });
+      left = false;
       analysis = this.analyze(analysis.file);
       if (!analysis) return undefined;
     }
@@ -68,17 +71,25 @@ export abstract class Transforms extends ModuleDiagnostics {
     return within(this.outputFrame(analysed.file), () => {
       // What the analysis computed, read here as its plain fields: owed as its frame owes it.
       entered(analysed.file);
-      return this.compileModule(file, analysed, options, given !== undefined && hasByteOrderMark(given) ? given : undefined);
+      return this.compileModule(file, analysed, { ...options, once: left }, given !== undefined && hasByteOrderMark(given) ? given : undefined);
     });
+  }
+
+  /** Whether the check of the whole project made of this snapshot, if one was, left a module out. */
+  private leftOut(file: string): boolean {
+    return !!(this.snapshotData.get(LEFT_OUT) as ReadonlySet<string> | undefined)?.has(file);
   }
 
   /**
    * A module's compiled output, under its output frame (`outputFrame`). `marked`: the text the module was given in,
    * which starts with a byte order mark: the map's sources are that text, and its first line's columns count the mark.
+   * `options.once`: a check left the module out, and `analysis` holds its text alone.
    */
   private compileModule(file: string, analysis: ModuleAnalysis, options: TransformOptions, marked?: string): TransformResult | undefined {
     const operations = analysis.operations.map((operation) => this.link(operation));
-    const diagnostics = this.shown(unique([...this.ownDiagnostics(analysis, undefined, options.stripDocuments ?? this.config.persisted?.stripDocuments === true), ...operations.flatMap((operation) => operation.diagnostics)]));
+    const stripped = options.stripDocuments ?? this.config.persisted?.stripDocuments === true;
+    const own = options.once ? this.textDiagnostics(analysis, undefined, stripped) : this.ownDiagnostics(analysis, undefined, stripped);
+    const diagnostics = this.shown(unique([...own, ...operations.flatMap((operation) => operation.diagnostics)]));
     // Computed when the module is done: rewriting it can still ask about other modules.
     const watching = this.dependsOnImporters(analysis.file) ? { watchesProject: true as const } : {};
     const done = <T extends { code: string | undefined }>(result: T, written: ReadonlySet<string> = new Set()) => {
@@ -99,7 +110,8 @@ export abstract class Transforms extends ModuleDiagnostics {
     // Development builds wrap what a client component receives from a server component again (see `ServerGraph.snapshotEdits`).
     const snapshots = options.verify && this.config.serverComponents ? this.server().snapshotEdits(this.serverSourceFile(analysis.file)!, SNAPSHOT_BINDING) : [];
     this.recordKeyPlan(analysis);
-    const keySites = this.keySites(analysis);
+    // (Of its operations and fragments: a module left out has none.)
+    const keySites: KeySites = options.once ? { constants: new Map(), takers: new Map() } : this.keySites(analysis);
     const keyed = keySites.constants.size > 0 || keySites.takers.size > 0;
     // Live queries a hot update disposes with the module (see `TransformOptions.hot`).
     const lives = options.hot ? analysis.moduleLives() : [];
@@ -119,7 +131,6 @@ export abstract class Transforms extends ModuleDiagnostics {
       return done({ code: undefined, map: undefined, operations: sentOperations(operations), diagnostics });
     }
 
-    const strip = options.stripDocuments ?? this.config.persisted?.stripDocuments === true;
     const verify = !!options.verify;
     let declarations = '';
     const linkedOf = new Map(analysis.operations.map((operation, index) => [operation, operations[index]!]));
@@ -130,7 +141,7 @@ export abstract class Transforms extends ModuleDiagnostics {
     let compacted = false;
     for (const operation of analysis.operations) {
       const linked = linkedOf.get(operation)!;
-      const artifact = this.artifact(operation, linked, { strip, verify, guard, pages: analysis.isFeed(operation) });
+      const artifact = this.artifact(operation, linked, { strip: stripped, verify, guard, pages: analysis.isFeed(operation) });
       const written = core ? writeArtifact(artifact, lists, analysis.binding('$tactiqlArtifact'), analysis.binding('$tactiqlTypes')) : undefined;
       if (written?.compact) compacted = true;
       declarations += `const ${analysis.artifactBinding(operation)} = ${written?.code ?? JSON.stringify(artifact)};`;

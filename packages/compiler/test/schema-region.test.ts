@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { CallerIndex } from '../src/project/callers.ts';
-import { Compiler, resolveConfig, snapshotOf, type BackendName } from '../src/index.ts';
+import { BuildSession, Compiler, resolveConfig, snapshotOf, type BackendName } from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const scratch = join(dirname(fileURLToPath(import.meta.url)), '.scratch', `region-${process.pid}`);
@@ -68,6 +68,26 @@ const analysed = (compiler: Compiler) =>
       (file) => (compiler as unknown as { analyses: Map<string, { ran: boolean } | null> }).analyses.get(file)?.ran,
     )
     .map((file) => file.slice(compiler.config.root.length + 5));
+/**
+ * After a check, a build that ends with its output (`TransformOptions.once`) compiles the modules left out from their
+ * text: every module's code is as it is with each analysed, and the build says the same, of whichever module it is.
+ */
+function buildsTheSame(compiler: Compiler): void {
+  const build = (once: boolean) => {
+    const results = compiler.sourceFiles().map((file) => compiler.transform(file, undefined, { once }));
+    return {
+      code: results.map((result) => result && { code: result.code, map: result.map, operations: result.operations }),
+      says: [
+        ...new Set(results.flatMap((result) => result?.diagnostics ?? []).map((each) => JSON.stringify(each))),
+      ].sort(),
+    };
+  };
+  const before = analysed(compiler);
+  const once = build(true);
+  expect(analysed(compiler)).toEqual(before);
+  expect(once).toEqual(build(false));
+  expect(analysed(compiler).length).toBeGreaterThan(before.length);
+}
 /** What `run` gives with every module analysed. */
 async function everyModule<T>(run: () => Promise<T>): Promise<T> {
   const spy = vi.spyOn(CallerIndex.prototype, 'schemaRegion').mockReturnValue(undefined);
@@ -347,6 +367,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the modules a check of the p
         expect(modules.filter((file) => /Outside|plain|text|broken/.test(file))).toEqual([]);
         expect(modules).toContain('misspelt.ts');
         expect(analysed(compiler)).not.toContain('plain.ts');
+        buildsTheSame(compiler);
       } finally {
         compiler.close();
       }
@@ -357,23 +378,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the modules a check of the p
   it(
     'says the same as with every module analysed of data handed to a module that reads it by a type of its own',
     async () => {
-      const told = async (root: string) => {
+      const told = async (root: string, builds = false) => {
         const compiler = await create(root, backend);
         try {
           const { diagnostics, ...rest } = said(compiler);
           // (A module's own come in the order its analysis finds them, which what was asked before can change.)
-          return {
+          const result = {
             ...rest,
             diagnostics: diagnostics.map((each) => JSON.stringify(each)).sort(),
             analysed: analysed(compiler),
           };
+          if (builds) buildsTheSame(compiler);
+          return result;
         } finally {
           compiler.close();
         }
       };
       const compare = async (names: readonly string[]) => {
         const root = project(handedIn(names));
-        const { analysed: some, ...narrow } = await told(root);
+        const { analysed: some, ...narrow } = await told(root, !names.includes('callback'));
         const { analysed: all, ...whole } = await everyModule(() => told(root));
         expect(narrow).toEqual(whole);
         const inner = (files: readonly string[]) => files.filter((name) => name.endsWith('Inner.ts'));
@@ -418,17 +441,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the modules a check of the p
         }
       }
       const root = project(files);
-      const told = async () => {
+      const told = async (narrow = false) => {
         const compiler = await create(root, backend);
         try {
           const { diagnostics, ...rest } = said(compiler);
+          if (narrow) buildsTheSame(compiler);
           return { ...rest, diagnostics: diagnostics.map((each) => JSON.stringify(each)).sort() };
         } finally {
           compiler.close();
         }
       };
-      const narrow = await told();
-      expect(narrow).toEqual(await everyModule(told));
+      const narrow = await told(true);
+      expect(narrow).toEqual(await everyModule(() => told()));
       for (const name of Object.keys(hands)) {
         expect(
           narrow.diagnostics.filter((each) => each.includes(`${name}AnyInner.tsx`)),
@@ -869,6 +893,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the modules a check of the p
       try {
         const some = said(compiler);
         expect(analysed(compiler)).not.toContain('aside.ts');
+        buildsTheSame(compiler);
         const every = await everyModule(async () => {
           const whole = await create(root, backend);
           try {
@@ -883,5 +908,51 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the modules a check of the p
       }
     },
     compileLimit(2),
+  );
+
+  it(
+    'compiles a module its check left out from its text in a build that ends with its output, and in no other',
+    async () => {
+      const plain = "export const plain = (names: string[]) => names.map((name) => name.trim()).join(', ');\n";
+      const text = {
+        'src/Row.tsx':
+          "import type { Todo } from './graphql';\nexport function Row({ todo }: { todo: Todo }) { return <p>{todo.title}</p>; }\n",
+        'src/Screen.tsx':
+          "import { startQuery } from './graphql';\nimport { plain } from './plain';\nimport { Row } from './Row';\nexport function Screen() { return <>{plain(['a'])}{startQuery().todos.map((todo) => <Row todo={todo} />)}</>; }\n",
+        'src/plain.ts': plain,
+      };
+      const build = async (mode: { once?: boolean }, given = plain) => {
+        const root = project(text);
+        const session = new BuildSession({
+          config: { schema: 'schema.graphql', backend },
+          snapshot: false,
+        });
+        await session.start(root, { serve: false, production: true, ...mode });
+        try {
+          const code = Object.entries({ ...text, 'src/plain.ts': given }).map(([name, source]) => {
+            const result = session.transform(join(root, name), source);
+            expect(result?.diagnostics ?? [], name).toEqual([]);
+            return result?.code;
+          });
+          return { code, plain: analysed(session.compiler!).includes('plain.ts') };
+        } finally {
+          session.close();
+        }
+      };
+      const once = await build({ once: true });
+      const whole = await build({});
+      expect(once.plain).toBe(false);
+      expect(whole.plain).toBe(true);
+      expect(once.code).toEqual(whole.code);
+      expect(once.code.map((code) => code !== undefined)).toEqual([false, true, false]);
+      // Another plugin may hand it over with a query in it: that text is another than the check read.
+      const queried = await build(
+        { once: true },
+        `import { startQuery } from './graphql';\n${plain}export const count = () => startQuery().todos.length;\n`,
+      );
+      expect(queried.plain).toBe(true);
+      expect(queried.code[2]).toContain('todos');
+    },
+    compileLimit(3),
   );
 });

@@ -46,6 +46,11 @@ export interface BuildMode {
   production: boolean;
   /** Vite's hot updates: modules dispose their live queries when replaced (`TransformOptions.hot`). */
   hot?: boolean;
+  /**
+   * A build that ends with its output, of a tool that keeps no module's output for its next build: what a module
+   * depends on is asked for by nobody, so one a whole check left out need not be analysed (`TransformOptions.once`).
+   */
+  once?: boolean;
 }
 
 /**

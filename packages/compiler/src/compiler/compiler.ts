@@ -17,7 +17,7 @@ import { orphanReads } from '../link/orphan-reads.ts';
 import { walkSelectionSets, type FragmentIR, type OperationIR, type SelectionSet, type SpreadNode } from '../ir.ts';
 import { SchemaModel } from '../schema/schema.ts';
 import { entered, ownFrame, within } from '../checker/text-reads.ts';
-import { type LinkedOperation, type UnsentOperation, WHOLE_CHECK, manifestOf, type CheckOptions, CheckCancelled, type CheckResult, type CompilerOptions, selectedPaths, unique, copyCheck } from './compiler-types.ts';
+import { type LinkedOperation, type UnsentOperation, LEFT_OUT, WHOLE_CHECK, manifestOf, type CheckOptions, CheckCancelled, type CheckResult, type CompilerOptions, selectedPaths, unique, copyCheck } from './compiler-types.ts';
 import { Transforms } from './transforms.ts';
 
 export class Compiler extends Transforms implements AnalysisHost {
@@ -366,6 +366,7 @@ export class Compiler extends Transforms implements AnalysisHost {
       const checked = inOrder.filter((file) => visited.has(file)).flatMap((file) => this.analyses.get(file) ?? []);
       diagnostics.push(...within(ownFrame(), () => orphanReads(this, checked, [...operations, ...stubs], diagnostics, undefined, [...outside])));
     }
+    if (whole) this.snapshotData.set(LEFT_OUT, new Set([...outside].map((module) => module.file)));
     const graphcache = this.graphcacheDiagnostic();
     if (graphcache) diagnostics.push(enrich(graphcache));
 
