@@ -1124,7 +1124,7 @@ analysis.
 | `namedClass` | 1 | own |  |
 | `resolveUncached` | 3 | mixed | the declaration of a name (a live query's, in any file); whether a collection is a library's (path); this module's own copies |
 | `castFromData` | 1 | own |  |
-| `castKeys` | 2 | own | the initializer of a const of M's code, or the loop or call that gives a name its items: whether the code casts the key |
+| `castKeys` | 2 | own | what a variable of M's code is given, or the loop or call that gives a name its items: whether the code casts the key |
 | `keysOfType` | 1 | own |  |
 | `keysPassed` | 1 | own |  |
 | `impossibleCause` | 4 | nodes | a declaration's name and a callee's body (a message only) |
@@ -1140,6 +1140,7 @@ analysis.
 | `prototypeMethodWhy` | 1 | nodes | a class declaration's methods (a message only) |
 | `keptIn` | 2 | mixed | whether a declaration is of a library (path); whether what `new` makes is a class of the project (nodes) |
 | `madeInPlace` | 1 | own | the initializer of a const of the function walked, for whether it is an object written there |
+| `typedByUse` | 1 | own | how a variable of M's code is declared: without a type, and with nothing or an empty list to start |
 | `mayChange` | 1 | own | whether the variable a computed key names is a const |
 | `filledIn` | 1 | type | the type a library's declaration writes for the parameter or the result: whether that is `any` itself |
 | `keptFunctionWhy` | 1 | own |  |

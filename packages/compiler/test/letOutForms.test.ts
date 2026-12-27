@@ -25,6 +25,9 @@ export function G() { return <Pic account={startQuery().account} />; }
 
 /** The query asks for the field. */
 const ASKED: Record<string, string> = {
+  pushed: `function image(account: Known) { const all = []; all.push(account); return (all as any)[0].imageUrl; }`,
+  pushed2: `function image(account: Known) { const all = []; all.push(account); return (all[0] as Pictured).imageUrl; }`,
+  let: `function image(account: Known) { let one; one = account; return (one as any).imageUrl; }`,
   control: `function image(account: Known) { let w: Pictured | undefined; w = account; return w.imageUrl; }`,
   nullish: `function image(account: Known) { let w: Pictured | undefined; w ??= account; return w.imageUrl; }`,
   or: `function image(account: Known) { let w: Pictured | undefined; w ||= account; return w.imageUrl; }`,
@@ -103,6 +106,16 @@ function image(account: Known) { return <Slot of={account} />; }`,
 
 /** An error says that the field, or some field, is lost. */
 const SAID: Record<string, readonly [string, string]> = {
+  pushedAny: [
+    'TACTIQL1007',
+    `const other: any = {};
+function image(account: Known) { const all = []; all.push(other); all.push(account); return all[1].imageUrl; }`,
+  ],
+  pushedOut: [
+    'TACTIQL1007',
+    `const list = (account: Known): any[] => { const all = []; all.push(account); return all; };
+function image(account: Known) { return list(account)[0].imageUrl; }`,
+  ],
   // Props that extend an element's have hundreds of members: those of the project are looked at.
   elementProps: [
     'TACTIQL1007',
@@ -278,6 +291,95 @@ const image = useImage;`,
 
 /** Nothing more is read: no field more, and no error. */
 const NOTHING: Record<string, string> = {
+  // A variable typed by what is put in it, and other everyday code.
+  keyLetKnown: `function image(account: Known) { let key = 'slug' as keyof Known; if (account.name) key = 'name' as keyof Known; return account[key]; }`,
+  pushedToo: `function image(account: Known) { const all = []; all.push(account); return all[0]!.slug; }`,
+  pushedCopy: `function image(account: Known) { const all = []; for (const { slug, name } of [account]) all.push({ slug, name }); return all.map((a) => a.slug).join(); }`,
+  pushedOutToo: `const list = (account: Known) => { const all = []; all.push(account); return all; };
+function image(account: Known) { return list(account)[0]!.slug; }`,
+  pushedJsx: `function Row(p: { rows: readonly Known[] }) { return <i>{p.rows[0]?.name}</i>; }
+function image(account: Known) { const all = []; all.push(account); return <Row rows={all} />; }`,
+  unshift: `function image(account: Known) { const all = []; all.push({ slug: 'a', name: 'b' }); all.unshift(account); return all.length; }`,
+  letToo: `function image(account: Known) { let one; one = account; return one.slug; }`,
+  letOut: `const pick = (account: Known, on: boolean) => { let one; if (on) one = account; else one = null; return one; };
+function image(account: Known) { return pick(account, true)?.slug; }`,
+  letNull: `const pick = (account: Known, on: boolean) => { let one = null; if (on) one = account; return one; };
+function image(account: Known) { return pick(account, true)?.slug; }`,
+  letFor: `function image(account: Known) { let one; for (one of [account]) console.log(one.slug); return ''; }`,
+  letList: `const list = (account: Known) => { let all = []; all = [account]; return all; };
+function image(account: Known) { return list(account)[0]!.slug; }`,
+  letArrow: `function image(account: Known) { let one; one = account; const name = one.name; return <b title={name ?? ''}>{one.slug}</b>; }`,
+  useMemo: `function useImage(account: Known) { return React.useMemo(() => { const all = []; all.push(account); return all; }, [account])[0]?.slug; }
+const image = useImage;`,
+  groups: `function image(account: Known) { const groups: Record<string, Known[]> = {}; (groups[account.slug ?? ''] ??= []).push(account); return Object.values(groups).flat()[0]?.slug; }`,
+  reduceRec: `function image(account: Known) { return Object.values([account].reduce((acc, r) => { acc[r.slug ?? ''] = r; return acc; }, {} as Record<string, Known>))[0]?.name; }`,
+  reduceSpread: `function image(account: Known) { return Object.values([account].reduce<Record<string, Known>>((acc, r) => ({ ...acc, [r.slug ?? '']: r }), {}))[0]?.name; }`,
+  mapSet: `function image(account: Known) { const m = new Map<string, Known>(); m.set('a', account); return [...m.values()].map((v) => v.slug).join(); }`,
+  stateToo: `function useImage(account: Known) { const [w, set] = React.useState<Known | null>(null); React.useEffect(() => set(account), [account]); return w?.slug; }
+const image = useImage;`,
+  stateFn: `function useImage(account: Known) { const [w] = React.useState(() => account); return w.slug; }
+const image = useImage;`,
+  refToo: `function useImage(account: Known) { const w = React.useRef<Known>(account); w.current = account; return w.current.slug; }
+const image = useImage;`,
+  refNull: `function useImage(account: Known) { const w = React.useRef<Known | null>(null); w.current = account; return w.current?.slug; }
+const image = useImage;`,
+  reducer: `function useImage(account: Known) { const [w] = React.useReducer((s: Known, a: Known) => a, account); return w.slug; }
+const image = useImage;`,
+  sort: `function image(account: Known) { return [...[account]].sort((a, b) => (a.slug ?? '').localeCompare(b.slug ?? ''))[0]?.name; }`,
+  pushSpread: `function image(account: Known) { const all = []; for (const a of [account]) all.push({ ...a, extra: 1 }); return all.map((a) => a.slug).join(); }`,
+  pushTern: `function image(account: Known) { const all = []; if (account.slug) all.push(account); else all.push(null); return all.map((a) => a?.slug).join(); }`,
+  pushElements: `function image(account: Known) { const all: React.ReactNode[] = []; all.push(<b key="a">{account.slug}</b>); return all; }`,
+  pushElementsOpen: `function image(account: Known) { const all = []; all.push(<b key="a">{account.slug}</b>); return all; }`,
+  throwNew: `function image(account: Known) { if (!account.slug) throw new Error(account.name ?? ''); return account.slug; }`,
+  rethrow: `function image(account: Known) { try { return account.slug; } catch (e) { throw e; } }`,
+  context: `const C = React.createContext<{ account: Known } | null>(null);
+function In() { return <b>{React.useContext(C)?.account.slug}</b>; }
+function image(account: Known) { return <C.Provider value={{ account }}><In /></C.Provider>; }`,
+  callback: `function useImage(account: Known) { const f = React.useCallback(() => account.slug, [account]); return f(); }
+const image = useImage;`,
+  objKeysFor: `function image(account: Known) { const out: Known = {}; for (const k of Object.keys(account) as (keyof Known)[]) out[k] = account[k]; return out.slug; }`,
+  objKeysConst: `function image(account: Known) { const keys = Object.keys(account) as (keyof Known)[]; return keys.map((k) => account[k]).join(); }`,
+  fields: `const FIELDS: (keyof Known)[] = ['slug', 'name'];
+function image(account: Known) { return FIELDS.map((k) => account[k]).join(); }`,
+  fieldsConst: `function image(account: Known) { return (['slug', 'name'] as const).map((k) => account[k]).join(); }`,
+  fieldsCast: `const FIELDS = ['slug', 'name'] as (keyof Known)[];
+function image(account: Known) { return FIELDS.map((k) => account[k]).join(); }`,
+  keyCastKnown: `function image(account: Known) { const k = 'slug' as keyof Known; return account[k]; }`,
+  assign: `function image(account: Known) { return Object.assign({}, account).slug; }`,
+  clone: `function image(account: Known) { return structuredClone(account).slug; }`,
+  rest: `function Row(p: Known) { return <i>{p.name}</i>; }
+function image(account: Known) { const { slug, ...rest } = account; return <Row {...rest} slug={slug} />; }`,
+  classComp: `class Card extends React.Component<{ account: Known }, { held: Known }> { state = { held: this.props.account }; render() { return <b>{this.state.held.slug}</b>; } }
+function image(account: Known) { return <Card account={account} />; }`,
+  classStore: `class Store { items: Known[] = []; add(a: Known) { this.items.push(a); return this; } first() { return this.items[0]?.slug; } }
+function image(account: Known) { return new Store().add(account).first(); }`,
+  classAnyFieldToo: `class Card { private cache: any = {}; constructor(private readonly w: Known) {} url() { this.cache.x = 1; return this.w.slug; } }
+function image(account: Known) { return new Card(account).url(); }`,
+  classErr: `class E extends Error { constructor(readonly at: Known) { super(at.name ?? ''); } }
+function image(account: Known) { try { throw new E(account); } catch (e) { return e instanceof E ? e.at.slug : ''; } }`,
+  childFnToo: `function Slot(p: { of: Known; children: (w: Known) => React.ReactNode }) { return <b>{p.children(p.of)}</b>; }
+function image(account: Known) { return <Slot of={account}>{(w) => w.slug}</Slot>; }`,
+  childAnyText: `function Slot(p: { children: any }) { return <b>{p.children}</b>; }
+function image(account: Known) { return <Slot>{account.slug}</Slot>; }`,
+  handlerAny: `function Button(p: { onPress: (...args: any[]) => any }) { return <button onClick={p.onPress} />; }
+function image(account: Known) { return <Button onPress={() => account.slug} />; }`,
+  handlerAnyData: `function Button(p: { onPress: () => any }) { return <button onClick={p.onPress} />; }
+function image(account: Known) { return <Button onPress={() => account} />; }`,
+  promiseThen: `function image(account: Known) { void Promise.resolve(account).then((a) => console.log(a.slug)); return ''; }`,
+  getterTyped: `function image(account: Known) { const box = { get w(): Known { return account; } }; return box.w.slug; }`,
+  letTyped: `function image(account: Known) { let one: Known | undefined; [account].forEach((a) => { one = a; }); return (one as Known | undefined)?.slug; }`,
+  tern: `function image(account: Known) { const w: Known = account.slug ? account : { slug: 'a' }; return w.name; }`,
+  jsonFields: `function image(account: Known) { return JSON.stringify({ slug: account.slug }); }`,
+  depsAny: `declare function track(name: string, data?: any): void;
+function image(account: Known) { track('a', { slug: account.slug }); return account.name; }`,
+  logObj: `function image(account: Known) { console.log({ account }); console.warn('x', account); return account.slug; }`,
+  weakSet: `function image(account: Known) { const seen = new WeakSet<object>(); seen.add(account); return seen.has(account) ? account.slug : ''; }`,
+  setUnknown: `function image(account: Known) { const seen = new Set<unknown>(); seen.add(account); return seen.has(account) ? account.slug : ''; }`,
+  inTest: `function image(account: Known) { return 'slug' in account ? account.slug : ''; }`,
+  comma: `function run(...fns: ((a: Known) => void)[]) { return (a: Known) => fns.forEach((f) => f(a)); }
+function image(account: Known) { run((a) => console.log(a.slug))(account); return ''; }`,
+  tupleRows: `function image(account: Known) { const pairs: [string, Known][] = [['a', account]]; return pairs.map(([, a]) => a.slug).join(); }`,
+  fromEntries: `function image(account: Known) { return Object.fromEntries([['a', account]] as const).a.slug; }`,
   log: `function image(account: Known) { console.log(account); return ''; }`,
   keys: `function image(account: Known) { return (Object.keys(account) as (keyof Known)[]).map((k) => account[k]).join(); }`,
   filter: `function image(account: Known) { return [account].filter((a: any) => a.slug).length; }`,
