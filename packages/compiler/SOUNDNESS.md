@@ -868,9 +868,11 @@ either recorded as an answer or makes M depend on F's text.
 - **nodes**: M reads F's syntax directly. That includes a const's initializer, a function's body
   or parameters, a parameter's default, a declaration's kind, whether a binding is `let`, and
   type syntax. Declaration emit does not hold most of these (`export const page = { first:
-  10 }` emits `{ first: number }`). Today they are covered only by `depends.files`: the text of
-  every file in the import closures of M and of the modules it reached. An edit to F's text
-  compiles M again.
+  10 }` emits `{ first: number }`). The frames of text-reads.ts record each of them, where the
+  checker hands the node out. A bundler that asks what changed (`BuildSession.changed`) compiles
+  M again when an edit changes a file recorded there, or changes what a file in M's import closure
+  declares. The others go by `depends.files`: the text of every file in the import closures of M
+  and of the modules it reached.
 
 **own** marks a site whose declaration is checked to be in M, or cannot be anywhere else (a
 parameter or binding of M's own code). **mixed** marks a method with sites of more than one kind.
@@ -898,8 +900,8 @@ though no row counts it. `columnsChangedElsewhere.tsx` in the soundness fixture 
 whether its columns get TACTIQL1055 depends on what `ColumnAdder` and `addColumn`, in another
 module, do with them (`propUse` and `unreadThrough`). `usesOf` crosses files in many fixtures
 (`dataGridErrors.tsx` into `dataGridColumns.ts`). That file is in the import closure of M or of
-a module it reached, so `depends.files` covers its text, and today `update` drops every
-analysis.
+a module it reached, so `depends.files` covers its text; M's frame records it too, as every node
+the checker hands out. `update` drops every analysis.
 
 | Method | Sites | Reads | What it reads of another file |
 | --- | --- | --- | --- |
@@ -1439,6 +1441,44 @@ re-exports, an edited file whose declaration output changed or that has a syntax
 emit says nothing), and every frame that entered one that fell. A declaration file or JSON
 counts by its text. A file that is no file of the program (a config file, a schema), a
 package's file, or a file created or deleted makes every frame fall.
+
+## What a save compiles again
+
+After an edit, a session compiles again each module whose output the edit can change and compares
+the outputs. In an app whose modules import one another, `depends.files` lists most of the app for
+every module. So for each module it handed out, the session keeps what the output was made from
+(`Compiler.outputReads`): the files whose text was read, by the module and by each frame it
+entered, and the names that were searched for across the project. An edited file that `depends`
+lists is passed over when all of this holds:
+
+- **Its text was not read** for the output (`readsNothingOf`).
+- **It declares what it did.** Types come from declarations, and no node tells which file a type
+  came from. An edit that changes declarations, or any change that is not an edit of the program's
+  files, compiles every module that `depends` names.
+- **For a module that searched the project** (`importersOf`): the file has the imports it had, and
+  its text holds none of the names searched for (`namesNothingFor`). A file that starts to use a
+  function was read by nobody. The names are the declaration's own, each name a module exports it
+  under, and `.default`. A search that no name bounds (`NAMED_ANYHOW`) is never passed over.
+
+A module made from every file (`WHOLE_PROJECT`), or one whose place on the server was asked for, is
+never passed over.
+
+For this to leave out much, what a module asks of another has to owe little. Six questions
+(`QUESTIONS` in `analysis/analysis-frames.ts`) that nearly every module is asked have a frame of
+their own, beside the frame of the module. All of them share the state of one `ModuleAnalysis`, so
+that state remembers which frame made each entry:
+
+- Finding an entry owes the frame that made it. If the entry can be changed in place, it also owes
+  each frame that took it since.
+- Finding nothing owes the whole module: a function not in `rejectedPages` is one no part of the
+  analysis rejected, and an edit can change that. The exceptions are the fields listed in `WORKED`
+  (`module-analysis.ts`), where the code that misses works out the entry itself, or which hold what
+  is being worked out now. A field goes in that list only when every place that reads it does so.
+- A link, or another module's analysis, that reads the state owes the whole module.
+
+`test/savedModules.test.ts` holds what a session leaves out to one started cold,
+`test/textReads.test.ts` what the state of an analysis owes, and the edit matrix (`pnpm
+test:matrix`) compares a session with a cold build after every edit of the fixture apps.
 
 A dev server asks the session what a change affects (`BuildSession.changed`), and the session
 holds every use. Webpack, Rspack and Next's loader hold only the files a module's output

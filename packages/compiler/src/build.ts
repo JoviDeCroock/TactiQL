@@ -21,7 +21,7 @@ import { ownFrame, within } from './checker/text-reads.ts';
 import { NewNotes } from './compiler/new-notes.ts';
 import { splitFileOf } from './project/split-modules.ts';
 import { messageOf, stripsDocuments, type BuildMessage, type BuildMode, type BuildOptions } from './build/options.ts';
-import { digestOf, type BehindModules, type Change, type Handed, type PendingSnapshot, type SessionResult } from './build/session-types.ts';
+import { differs, digestOf, type BehindModules, type Change, type Handed, type CompiledResult, type PendingSnapshot, type SessionResult } from './build/session-types.ts';
 import { manifestAsset, manifestOutputs } from './build/manifest-places.ts';
 import { renameNote } from './build/rename-note.ts';
 import { KeptSnapshot } from './build/kept-snapshot.ts';
@@ -80,7 +80,7 @@ export class BuildSession {
    * when the cache misses, by `affected` for a module whose output changed): a module is
    * compiled once per change. Dropped on any change.
    */
-  private prepared = new Map<string, { code: string; result: SessionResult | undefined }>();
+  private prepared = new Map<string, { code: string; result: CompiledResult | undefined }>();
   /** The manifest when the compiler closed (see `close`). */
   private closedManifest: { text: string } | { error: unknown } | undefined;
   /** Where packages the project imports would appear (see `Compiler.missingPackages`). */
@@ -509,7 +509,7 @@ export class BuildSession {
     if (!compiler) return [];
     const changed = new Set(files);
     const candidates = new Set<string>();
-    for (const file of files) for (const id of this.dependents.get(file) ?? []) candidates.add(id);
+    for (const file of files) for (const id of this.dependents.get(file) ?? []) if (!this.unread(id, file)) candidates.add(id);
     const reached = options.reached ?? compiler.reachedFrom(files.filter((file) => SOURCE.test(file)));
     const writing = new Map<string, boolean>();
     const writers = (names: readonly string[]) => names.some((name) => {
@@ -520,7 +520,7 @@ export class BuildSession {
     // The base names of the changed sources, once (see `ModuleDependencies.baseNames`).
     const changedNames = new Set(files.filter((file) => SOURCE.test(file)).map((file) => compiler.baseNameKey(file)));
     for (const [id, last] of this.handed) {
-      if (options.everything || last.depends.anything || last.depends.importersOf.some((file) => reached.has(file))) candidates.add(id);
+      if (options.everything || last.depends.anything || (last.depends.importersOf.some((file) => reached.has(file)) && !this.unfound(id, files))) candidates.add(id);
       // A module that starts writing a member under a name it looked up across the project.
       else if (last.depends.names.length && writers(last.depends.names)) candidates.add(id);
       // A module named apart from the files of its name, one of which came or went.
@@ -561,12 +561,24 @@ export class BuildSession {
       this.behind.delete(id);
       const result = this.compile(id, last.code);
       this.prepared.set(id, { code: last.code, result });
-      if (digestOf(result) !== last.output) affected.push(id);
+      if (differs(result, last)) affected.push(id);
       // The same output, from what it depends on now: a module it did not depend on before
       // the change (one a module it reads from imports now) can change it next.
-      else if (result) this.hand(id, last.code, result);
+      else if (result) this.hand(id, last.code, result, last.watches);
     }
     return affected.sort();
+  }
+
+  /** Whether a module handed out was made without the text of a changed file, which declares what it did (see `Compiler.readsNothingOf`). */
+  private unread(id: string, file: string): boolean {
+    const reads = this.handed.get(id)?.reads;
+    return !!reads && this.compiler!.readsNothingOf(file, reads);
+  }
+
+  /** Whether what a module handed out searched the project for finds nothing more in the changed files (see `Compiler.namesNothingFor`). */
+  private unfound(id: string, files: readonly string[]): boolean {
+    const { reads, depends } = this.handed.get(id)!;
+    return !!reads && files.every((file) => !depends.importersOf.includes(file) && this.compiler!.namesNothingFor(file, reads));
   }
 
   /**
@@ -712,8 +724,8 @@ export class BuildSession {
       else if (last && (compile || (this.operations.get(id) ?? []).some((operation) => compiler.sharedReadsChanged(operation)))) {
         const result = this.compile(id, last.code);
         this.prepared.set(id, { code: last.code, result });
-        changed = digestOf(result) !== last.output;
-        if (!changed && result) this.hand(id, last.code, result);
+        changed = differs(result, last);
+        if (!changed && result) this.hand(id, last.code, result, last.watches);
       }
       if (changed) this.behind.set(id, true);
       else this.behind.delete(id);
@@ -881,7 +893,7 @@ export class BuildSession {
   }
 
   /** Compiles a module without handing it out. */
-  private compile(id: string, code: string): SessionResult | undefined {
+  private compile(id: string, code: string): CompiledResult | undefined {
     if (this.interrupted) throw this.interrupted.error;
     const prepared = this.prepared.get(id);
     if (prepared) {
@@ -921,6 +933,7 @@ export class BuildSession {
     this.files.rememberNew(watched);
     return {
       ...result,
+      reads: compiler.outputReads(id),
       // A bundler that compiles a module again only when one of its files changes (webpack,
       // Rspack) is given the modules importing those whose importers it searched too: one
       // of them becoming a server module, say, changes it (TACTIQL1185).
@@ -939,10 +952,10 @@ export class BuildSession {
     };
   }
 
-  /** Records what the build tool got for a module: what a later change is compared with. */
-  private hand(id: string, code: string, result: SessionResult): void {
+  /** Records what the build tool got for a module: what a later change is compared with. `told`: it knows that every file may change it. */
+  private hand(id: string, code: string, result: CompiledResult, told = false): void {
     this.forget(id);
-    this.handed.set(id, { code, output: digestOf(result), depends: result.depends, places: result.diagnostics.length > 0 || /\.[cm]?[jt]sx?:\d/.test(result.code ?? '') });
+    this.handed.set(id, { code, output: digestOf(result), depends: result.depends, reads: result.reads, watches: result.watchesEveryFile === true || told, places: result.diagnostics.length > 0 || /\.[cm]?[jt]sx?:\d/.test(result.code ?? '') });
     for (const dependency of result.depends.files) {
       let modules = this.dependents.get(dependency);
       if (!modules) this.dependents.set(dependency, (modules = new Set()));

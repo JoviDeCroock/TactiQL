@@ -1,7 +1,7 @@
 /** What a build session keeps of the modules it handed out, and of the work it does between changes. */
 import { createHash } from 'node:crypto';
 import type { Compiler } from '../compiler/compiler.ts';
-import type { ModuleDependencies, TransformResult } from '../compiler/compiler-types.ts';
+import type { ModuleDependencies, OutputReads, TransformResult } from '../compiler/compiler-types.ts';
 import type { Diagnostic } from '../diagnostics/diagnostics.ts';
 import type { Steps } from '../shared/steps.ts';
 
@@ -19,6 +19,8 @@ import type { Steps } from '../shared/steps.ts';
  * every change, as it does a module with operations.
  */
 export type SessionResult = TransformResult & { errors: Diagnostic[]; warnings: Diagnostic[]; notes: Diagnostic[]; watchesEveryFile?: true };
+/** A result, with what it was made from (`Compiler.outputReads`). */
+export type CompiledResult = SessionResult & { readonly reads: OutputReads | undefined };
 export type Change = { file: string; event: 'create' | 'update' | 'delete' };
 /**
  * A write of the snapshot `scheduleSnapshot` asked for: its delay and `written`, and once the delay passed its steps,
@@ -40,6 +42,10 @@ export interface Handed {
   output: string;
   /** What that output depends on (see `Compiler.dependencyOf`). */
   depends: ModuleDependencies;
+  /** What it was made from (see `Compiler.outputReads`): undefined for every file. */
+  reads: OutputReads | undefined;
+  /** Whether the build tool was told a file that `dependencies` do not name can change it (`watchesEveryFile`). */
+  watches: boolean;
   /** Whether that output may name a place in a file: it has a diagnostic, or `file.tsx:12` in its code. */
   places: boolean;
 }
@@ -48,14 +54,20 @@ export interface Handed {
  * What a build tool shows and keeps of a module's result: its code, and each diagnostic whole
  * (a warning is shown where the module is transformed). A diagnostic's related locations name
  * lines of other files, and its fix edits them: an edit there that moves them changes what the
- * tool shows though the module's code stays the same. Whether it watches the project or every
- * file is the tool's to act on (`watchesProject`, `watchesEveryFile`).
+ * tool shows though the module's code stays the same. Whether it watches the project is the tool's
+ * to act on (`watchesProject`). Whether it watches every file is too, once: a tool told so stays right
+ * when that ends, and what a module was seen to depend on varies with what was compiled before it
+ * (`Handed.watches`).
  */
 export function digestOf(result: SessionResult | undefined): string {
   if (!result) return '';
   const hash = createHash('sha256').update(result.code ?? '\0');
   for (const diagnostic of result.diagnostics) hash.update(`\0${JSON.stringify(diagnostic)}`);
   if (result.watchesProject) hash.update('\0watches the project');
-  if (result.watchesEveryFile) hash.update('\0watches every file');
   return hash.digest('hex');
+}
+
+/** Whether the build tool needs a module again: another output, or one that every file may change now, which it was not told. */
+export function differs(result: SessionResult | undefined, last: Handed): boolean {
+  return digestOf(result) !== last.output || (!!result?.watchesEveryFile && !last.watches);
 }
