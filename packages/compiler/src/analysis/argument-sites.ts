@@ -762,10 +762,10 @@ function ambientWritesIn(mod: ModuleAnalysis, boundary: Ast.Node, from: number, 
  * and TACTIQL1004 (see `checkProviders` and `checkWrites` in operation-link.ts).
  */
 export function renderedAround(mod: ModuleAnalysis, site: Ast.Node, root: RootIR): { providers: ProviderSite[]; writes: AmbientWrite[] } {
-  const through: FnNode[] = [];
+  const through = new Map<string, FnNode>();
   const providers = providersAround(mod, site, 0, through);
   const writes = writesBefore(mod, site, root);
-  for (const fn of through) {
+  for (const fn of through.values()) {
     for (const write of mod.host.renderWritesFor(fn)) {
       if (!writes.some((other) => other.start === write.start && (other.file ?? mod.file) === (write.file ?? mod.file))) writes.push(write);
     }
@@ -781,7 +781,7 @@ export function renderedAround(mod: ModuleAnalysis, site: Ast.Node, root: RootIR
  * `<Ctx.Provider value>` and `<Ctx value>` of a module-level context (see
  * `checkProviders` in operation-link.ts).
  */
-function providersAround(mod: ModuleAnalysis, site: Ast.Node, depth = 0, through: FnNode[] = []): ProviderSite[] {
+function providersAround(mod: ModuleAnalysis, site: Ast.Node, depth: number, through: Map<string, FnNode>): ProviderSite[] {
   const k = mod.kind;
   const out: ProviderSite[] = [];
   const add = (more: readonly ProviderSite[]) => {
@@ -863,11 +863,11 @@ export function componentOf(mod: ModuleAnalysis, element: Ast.JsxOpeningElement 
  * component the prop `prop` of it (its `children`, or an element handed as another
  * prop): see `providersAround`.
  */
-export function providersOfParameter(mod: ModuleAnalysis, fn: FnNode, index: number, prop: string | undefined, depth: number, through: FnNode[]): ProviderSite[] {
+export function providersOfParameter(mod: ModuleAnalysis, fn: FnNode, index: number, prop: string | undefined, depth: number, through: Map<string, FnNode>): ProviderSite[] {
   const k = mod.kind;
   const parameter = fn.parameters[index];
   if (!parameter || !fn.body) return [];
-  if (!through.some((other) => same(other, fn))) through.push(fn);
+  through.set(keyOf(fn), fn);
   const sites: Ast.Node[] = [];
   if (prop !== undefined && parameter.name.kind === k.ObjectBindingPattern) {
     for (const element of (parameter.name as Ast.ObjectBindingPattern).elements) {
