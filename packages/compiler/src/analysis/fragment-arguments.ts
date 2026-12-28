@@ -259,7 +259,8 @@ function calleeBodiesOnce(mod: ModuleAnalysis, call: Ast.CallExpression | Ast.Ne
     : paramPathOf(mod, call.expression) ? memberImplementations(mod, call.expression) : functionsRun(mod, call.expression);
   if (implemented) {
     if (implemented.unknown || implemented.params.length) return [];
-    for (const fn of implemented.fns) if (!out.some((known) => same(known, fn))) out.push(fn);
+    // (Each is there once: compared with what was found above alone, not with one another.)
+    out.push(...implemented.fns.filter((fn) => !out.some((known) => same(known, fn))));
   }
   if (out.length) return out;
   // `layout().wrap(children)` with `wrap` an interface method: what the receiver is followed to holds (`functionsRun`).

@@ -286,6 +286,54 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
     compileLimit(1),
   );
 
+  it(
+    'gathers the implementations a type admits without comparing each with every other',
+    async () => {
+      // `count` classes that extend `Cell`, and one call of `render` on a parameter typed `Cell`. Comparing two functions
+      // reads where both start: how often a node's start is read tells how many are compared, on any machine.
+      const starts = async (count: number) => {
+        const { root, compiler } = await compilerFor({
+          'cell.ts': `import type { Todo } from './graphql';\nexport class Cell { render(todo: Todo): unknown { return todo.id; } }\n`,
+          'impl.ts': `import type { Todo } from './graphql';\nimport { Cell } from './cell';\n${Array.from(
+            { length: count },
+            (_, n) => `export class C${n} extends Cell { render(todo: Todo) { return todo.text; } }`,
+          ).join('\n')}\n`,
+          'site.ts':
+            `import { startQuery, type Todo } from './graphql';\nimport type { Cell } from './cell';\n` +
+            `function row(cell: Cell, todo: Todo) { return cell.render(todo); }\n` +
+            `export function site(cell: Cell) { return startQuery().todos({ limit: 1 }).map((todo) => row(cell, todo)); }\n`,
+        });
+        const site = join(root, 'src', 'site.ts');
+        const { sourceFile } = (
+          compiler as unknown as { analysisOf(file: string): { sourceFile: { statements: object[] } } }
+        ).analysisOf(site);
+        let owner = Object.getPrototypeOf(sourceFile.statements[0]!) as object;
+        while (!Object.hasOwn(owner, 'pos')) owner = Object.getPrototypeOf(owner) as object;
+        const start = Object.getOwnPropertyDescriptor(owner, 'pos')!;
+        let reads = 0;
+        Object.defineProperty(owner, 'pos', {
+          ...start,
+          get() {
+            reads++;
+            return start.get!.call(this);
+          },
+        });
+        try {
+          const { diagnostics, operations } = compiler.transform(site)!;
+          expect(diagnostics).toEqual([]);
+          expect(operations[0]!.document).toMatch(/\btext\b/);
+        } finally {
+          Object.defineProperty(owner, 'pos', start);
+          compiler.close();
+        }
+        return reads;
+      };
+      const [small, large] = [await starts(100), await starts(200)];
+      expect(large / small, `${small} and ${large} reads`).toBeLessThan(2.2);
+    },
+    compileLimit(1),
+  );
+
   it('asks the checker which implementations a type admits once, not at every call', async () => {
     // `count` classes implementing `Cell`, a list of one of
     // each, and 40 modules that call `cell.render(todo)` on a parameter typed `Cell` with the

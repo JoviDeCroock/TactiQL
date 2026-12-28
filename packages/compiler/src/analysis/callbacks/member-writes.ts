@@ -72,8 +72,11 @@ export function memberImplementations(mod: ModuleAnalysis, callee: Ast.Node): Pa
   const name = member.name;
   const { value: known, partial } = mod.host.implementationsByType.get(byType, name, () => {
     const out: Passed = { fns: [], params: [] };
+    // (By key: hundreds of classes can have a member of one name, and every receiver type asks for all of them.)
+    const added = new Set<string>();
+    const shaped = new Set<string>();
     const add = (fn: FnNode) => {
-      if (!out.fns.some((other) => same(other, fn))) out.fns.push(fn);
+      if (added.size !== added.add(keyOf(fn)).size) out.fns.push(fn);
     };
     for (const declaration of typed) {
       const fn = isFnNode(mod, declaration) ? implementationOf(mod, declaration) : undefined;
@@ -102,7 +105,10 @@ export function memberImplementations(mod: ModuleAnalysis, callee: Ast.Node): Pa
       if (!admitted.has(index)) continue;
       const found = mod.host.memberFunctions(candidate);
       for (const fn of found.fns) {
-        if (!out.fns.some((other) => same(other, fn)) || out.shaped?.some((other) => same(other.fn, fn))) (out.shaped ??= []).push({ fn, at: candidate });
+        if (!added.has(keyOf(fn)) || shaped.has(keyOf(fn))) {
+          shaped.add(keyOf(fn));
+          (out.shaped ??= []).push({ fn, at: candidate });
+        }
         add(fn);
       }
       out.params.push(...found.params);

@@ -273,7 +273,7 @@ function providersInside(mod: ModuleAnalysis, element: Ast.Node): { provider: Pr
       visit(fn.body, open, depth + 1);
     }
     // What it is handed to render: inside the providers it puts around that prop.
-    const around = (prop: string) => (deeper ? providersOfParameter(mod, fn, 0, prop, depth + 1, []).map(enter) : []);
+    const around = (prop: string) => (deeper ? providersOfParameter(mod, fn, 0, prop, depth + 1, new Map()).map(enter) : []);
     for (const attribute of opening.attributes.properties) {
       const name = attribute.kind === k.JsxAttribute && (attribute as Ast.JsxAttribute).name.kind === k.Identifier
         ? ((attribute as Ast.JsxAttribute).name as Ast.Identifier).text : undefined;
