@@ -261,6 +261,12 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     accounted: "a build session's: digests of files (`account`, under its own frame)",
   },
   'build/kept-snapshot.ts': { changes: "a build session's: file names", reached: "a build session's: file names" },
+  'build/text-modules.ts': Object.fromEntries(
+    ['served', 'landed', 'getters', 'failing'].map((name) => [
+      name,
+      "a build session's: which modules it served and what their last compile said, asked before a compile and after it, in no frame",
+    ]),
+  ),
   'reports/why.ts': Object.fromEntries(
     ['placesOf', 'keyedOf', 'siteContexts'].map((name) => [
       name,
