@@ -512,6 +512,16 @@ export interface TransformOptions {
   once?: boolean;
 }
 
+/** What modules hand their data to (`Compiler.handedMembers`, `Compiler.handedBy`), to find the reads of it elsewhere. */
+export interface HandedMembers {
+  /** The modules handing it on. */
+  readonly modules: readonly string[];
+  /** The names of the members it is handed to. */
+  readonly names: ReadonlySet<string>;
+  /** The modules nothing of the schema landed in: all that can be read there is one of those members. */
+  readonly left: ReadonlySet<string>;
+}
+
 /** Strings in the order of their UTF-16 code units, whatever the locale. */
 export const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 

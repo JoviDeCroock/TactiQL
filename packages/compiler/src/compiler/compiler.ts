@@ -17,7 +17,7 @@ import { orphanReads } from '../link/orphan-reads.ts';
 import { walkSelectionSets, type FragmentIR, type OperationIR, type SelectionSet, type SpreadNode } from '../ir.ts';
 import { SchemaModel } from '../schema/schema.ts';
 import { entered, ownFrame, within } from '../checker/text-reads.ts';
-import { type LinkedOperation, type UnsentOperation, LEFT_OUT, WHOLE_CHECK, manifestOf, type CheckOptions, CheckCancelled, type CheckResult, type CompilerOptions, selectedPaths, unique, copyCheck } from './compiler-types.ts';
+import { type HandedMembers, type LinkedOperation, type UnsentOperation, LEFT_OUT, WHOLE_CHECK, manifestOf, type CheckOptions, CheckCancelled, type CheckResult, type CompilerOptions, selectedPaths, unique, copyCheck } from './compiler-types.ts';
 import { Transforms } from './transforms.ts';
 
 export class Compiler extends Transforms implements AnalysisHost {
@@ -197,58 +197,99 @@ export class Compiler extends Transforms implements AnalysisHost {
    * landed in it then, so all it can have is reads of members the data was handed to, which are asked for by name
    * (`handedMembers`) and take no analysis of the rest.
    */
-  forReads(file: string): ModuleAnalysis | undefined {
-    return this.handedMembers()?.left.has(file) ? this.analysisOf(file) : this.analyze(file);
+  forReads(file: string, handed: HandedMembers | undefined = this.handedMembers()): ModuleAnalysis | undefined {
+    return handed?.left.has(file) ? this.analysisOf(file) : this.analyze(file);
+  }
+
+  /** A module's analysis as it is, run or not: for what its text and types tell. */
+  unanalysed(file: string): ModuleAnalysis | undefined {
+    return this.analysisOf(file);
   }
 
   /** After a check of the project: the names of the members the data was handed to, and the modules it left out. */
-  handedMembers(): { readonly names: ReadonlySet<string>; readonly left: ReadonlySet<string> } | undefined {
+  handedMembers(): HandedMembers | undefined {
     if (!this.checkedWhole()) return undefined;
     return this.perSnapshot('handedMembers', () => {
       const handing = new Set(this.handingModules());
-      return {
-        names: new Set([...handing].flatMap((file) => this.analyses.get(file)?.structural.map(({ field }) => field) ?? [])),
-        left: new Set(this.sourceFiles().filter((file) => !handing.has(file))),
-      };
+      return { modules: [...handing], names: this.membersHandedBy(handing), left: new Set(this.sourceFiles().filter((file) => !handing.has(file))) };
     });
   }
 
   /**
+   * What these modules (analysed here) hand their data to: as `handedMembers` says it of the project after a check, for the
+   * reads of the operations made of them (`fieldModules`). A read lands in an operation or a fragment of its own module, so
+   * in any other module only a read of such a member lands in theirs. `readers`: the modules to look in, and of those
+   * `left` are the ones a check leaves out.
+   */
+  handedBy(modules: readonly string[]): HandedMembers & { readonly readers: readonly string[] } {
+    let getters = false;
+    for (const file of modules) if (this.analyze(file)?.handsOnGetter(true)) getters = true;
+    const reached = new Set([...this.schemaModules(), ...modules]);
+    const readers = this.readersOf(modules);
+    const left = getters ? [] : readers.filter((file) => !reached.has(file) && !this.analysisOf(file)?.handsLooseObject());
+    return { modules, names: this.membersHandedBy(modules), left: new Set(left), readers };
+  }
+
+  private membersHandedBy(modules: Iterable<string>): Set<string> {
+    return new Set([...modules].flatMap((file) => this.analyses.get(file)?.structural.map(({ field }) => field) ?? []));
+  }
+
+  /**
    * The modules a read of the project's operations can be in: those that hand data on (see `handingModules`), and those
-   * that can read a member of a type of the project's own the data was handed to: they name the member, and import the
-   * module declaring it. Before a check, every module.
+   * that can read a member of a type of the project's own the data was handed to. Before a check, every module.
    */
   readingModules(): readonly string[] {
     if (!this.checkedWhole()) return this.sourceFiles();
-    return this.perSnapshot('readingModules', () => {
-      const handing = this.handingModules();
-      const sources = this.sourceFiles();
-      if (handing.length === sources.length) return sources;
-      const reached = new Set(handing);
-      const paths = new Map(sources.map((file) => [this.sourceFileOf(file)?.path as string | undefined, file]));
-      // By member name: the modules declaring it, or any module, for a member declared outside the project's.
-      const members = new Map<string, Set<string> | 'any'>();
-      for (const file of handing) {
-        for (const { field, declarations } of this.analyses.get(file)?.structural ?? []) {
-          for (const declaration of declarations) {
-            const known = members.get(field);
-            const declares = paths.get(declaration.slice(0, declaration.lastIndexOf(':')));
-            if (known === 'any') continue;
-            if (!declares) members.set(field, 'any');
-            else if (known) known.add(declares);
-            else members.set(field, new Set([declares]));
-          }
+    return this.perSnapshot('readingModules', () => this.readersOf(this.handingModules()));
+  }
+
+  /**
+   * These modules, and those that can read a member of a type of the project's own they hand data to (as they are analysed
+   * by now): they name the member, and import the module declaring it.
+   */
+  readersOf(handing: readonly string[]): readonly string[] {
+    const sources = this.sourceFiles();
+    if (handing.length === sources.length) return sources;
+    const reached = new Set(handing);
+    const paths = this.modulesByPath().exact;
+    // By member name: the modules declaring it, or any module, for a member declared outside the project's.
+    const members = new Map<string, Set<string> | 'any'>();
+    for (const file of handing) {
+      for (const { field, declarations } of this.analyses.get(file)?.structural ?? []) {
+        for (const declaration of declarations) {
+          const known = members.get(field);
+          const declares = paths.get(declaration.slice(0, declaration.lastIndexOf(':')));
+          if (known === 'any') continue;
+          if (!declares) members.set(field, 'any');
+          else if (known) known.add(declares);
+          else members.set(field, new Set([declares]));
         }
       }
-      const importers = new Map<string, ReadonlySet<string>>();
-      for (const [field, declaring] of members) {
-        const files = declaring === 'any' ? undefined : [...declaring].sort();
-        const key = files?.join('\n') ?? '';
-        let known = importers.get(key);
-        if (files && !known) importers.set(key, (known = new Set(this.importersOf(files))));
-        for (const file of this.callerIndex().filesContaining(field)) if (!known || known.has(file)) reached.add(file);
+    }
+    const importers = new Map<string, ReadonlySet<string>>();
+    for (const [field, declaring] of members) {
+      const files = declaring === 'any' ? undefined : [...declaring].sort();
+      const key = files?.join('\n') ?? '';
+      let known = importers.get(key);
+      if (files && !known) importers.set(key, (known = new Set(this.importersOf(files))));
+      for (const file of this.callerIndex().filesContaining(field)) if (!known || known.has(file)) reached.add(file);
+    }
+    return sources.filter((file) => reached.has(file));
+  }
+
+  /** The project's modules by the path a declaration has: as the program knows it, and in lower case. Once per snapshot, as its modules are. */
+  modulesByPath(): { readonly exact: ReadonlyMap<string, string>; readonly folded: ReadonlyMap<string, string> } {
+    return this.perSnapshot('modulesByPath', () => {
+      const built = { exact: new Map<string, string>(), folded: new Map<string, string>() };
+      for (const file of this.sourceFiles()) {
+        built.exact.set(file, file);
+        built.folded.set(file.toLowerCase(), file);
+        // A module's path is a function of its file name, so no text a kept result depends on (each snapshot binds
+        // the program anew): not owed by whoever asks.
+        const path = within(ownFrame(), () => this.sourceFileOf(file)?.path);
+        if (path) built.exact.set(path, file);
       }
-      return sources.filter((file) => reached.has(file));
+      return built;
     });
   }
 

@@ -49,6 +49,23 @@ export interface Part {
    * with: a part is made again whenever its module, or what its output depends on, changed.
    */
   keyed: boolean;
+  /**
+   * Who else is where its fields are read: the modules its reads are in now, and the members its modules hand their data
+   * to (`memberKey`). A module saved that is one of the first, or reads one of the second, changes them, though nothing
+   * the operation is made of did. Of a snapshot a build keeps only.
+   */
+  readers?: { readonly files: ReadonlySet<string>; readonly members: ReadonlySet<string> };
+}
+
+/** A member as `Part.readers` has it: its name and the file declaring it, whichever of the name there it is. */
+export const memberKey = (field: string, declaration: string): string => `${field}\0${declaration.slice(0, declaration.lastIndexOf(':'))}`;
+
+/** `Part.readers` of an operation, whose modules are analysed by now. */
+export function readersOf(compiler: Compiler, operation: LinkedOperation, reads: ReadIndex): Part['readers'] {
+  const members = fieldModules([operation]).flatMap((file) =>
+    (compiler.analyze(file)?.structural ?? []).flatMap(({ field, declarations }) => declarations.map((declaration) => memberKey(field, declaration))));
+  const files = [...(reads.get(operation.name)?.values() ?? [])].flatMap((because) => because.flatMap((each) => ('file' in each ? [each.file] : [])));
+  return { files: new Set(files), members: new Set(members) };
 }
 
 export function partOf(compiler: Compiler, operation: LinkedOperation, reads: ReadIndex, places: Places, depends?: (file: string) => ModuleDependencies): Part {

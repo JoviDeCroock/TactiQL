@@ -12,7 +12,7 @@ import type { ListBound } from './list-bounds.ts';
 import type { GuardContext, KeyedQuery, LineCall } from '../analysis/analysis-results.ts';
 import type { ModuleAnalysis } from '../analysis/module/module-analysis.ts';
 import type { Compiler } from '../compiler/compiler.ts';
-import type { LinkedOperation } from '../compiler/compiler-types.ts';
+import type { HandedMembers, LinkedOperation } from '../compiler/compiler-types.ts';
 import type { Diagnostic } from '../diagnostics/diagnostics.ts';
 import { pathTo, walkSelectionSets, type FragmentIR, type OperationIR, type RootIR, type SelectionSet, type SpreadNode } from '../ir.ts';
 import { frameMethods } from '../checker/text-reads.ts';
@@ -393,6 +393,11 @@ export interface WhyOptions {
    * Without it, every operation of the project that includes the read (see scope.ts).
    */
   operations?: readonly LinkedOperation[];
+  /**
+   * With `operations`: what the modules they are made of hand their data to (`Compiler.handedBy`). Reads anywhere else are
+   * looked for by those members alone, not by what every module hands on.
+   */
+  handed?: HandedMembers;
 }
 
 /**
@@ -558,10 +563,19 @@ export function whyOfModule(compiler: Compiler, file: string, options: WhyOption
 
 /** `why` for every read of a module, schema data or structural, in source order; each one's line and column point at its name. */
 export function whyFile(compiler: Compiler, file: string, options: WhyOptions = {}): WhyResult[] | undefined {
-  const analysis = compiler.forReads(file);
+  const analysis = compiler.forReads(file, options.handed);
   if (!analysis) return undefined;
   const context = new Why(compiler, analysis, options);
   return context.readsIn(0, analysis.sourceText.length).map((offset) => context.at(context.position(offset).line, offset, true));
+}
+
+/**
+ * Whether a module other than those of `handed` reads a member they hand their data to, told without analysing it: nothing
+ * else in it lands in their operations and fragments (see `Compiler.handedBy`).
+ */
+export function readsHanded(compiler: Compiler, file: string, options: WhyOptions & { handed: HandedMembers }): boolean {
+  const analysis = compiler.unanalysed(file);
+  return !!analysis && new Why(compiler, analysis, options).readsHanded();
 }
 
 /**
@@ -574,7 +588,7 @@ export function structuralSites(
   file: string,
   options: WhyOptions = {},
 ): { file: string; line: number; column: number; text: string; field: string; operations: WhyInclusion[] }[] {
-  const analysis = compiler.forReads(file);
+  const analysis = compiler.forReads(file, options.handed);
   if (!analysis) return [];
   const context = new Why(compiler, analysis, options);
   return analysis.structural.flatMap((selection) => {
