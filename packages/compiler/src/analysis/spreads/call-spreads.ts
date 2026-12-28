@@ -39,6 +39,7 @@ import { followHolder } from '../packages/loose-holders.ts';
 import { looseLiterals } from '../packages/loose-uses.ts';
 import { returnedToAnything } from '../packages/unnamed-fields.ts';
 import { formReturned } from '../packages/form-values.ts';
+import { dataReach } from '../positions/data-reach.ts';
 import { isIntrinsicTag } from '../positions/untyped-calls.ts';
 import { calleeFunction } from './actions.ts';
 import { isMockValue } from '../resolution/written-objects.ts';
@@ -299,6 +300,13 @@ export function spreadsFor(mod: ModuleAnalysis, node: CallLike): void {
   }
 }
 
+/** Whether what is spread has nothing of the schema in it, at any depth, nor anything typed so that it may. */
+function holdsNothing(mod: ModuleAnalysis, spread: Ast.Node): boolean {
+  const type = typeAt(mod, spread);
+  return !(type.flags & mod.host.backend.sync.TypeFlags.Any) && dataReach(mod, type) === 'nothing' &&
+    !carriedAt(mod, spread).length && !looseData(mod, spread).length;
+}
+
 /** Data spread into an argument of a function (`credit({ ...todo })` of `(what: { id: string })`): a copy of it, read past the type as the data itself is (see `widenedTypes`). */
 function spreadInto(mod: ModuleAnalysis, input: Input, later: ReadonlySet<string | undefined>, context: SinkContext): void {
   const { fn } = context;
@@ -319,12 +327,14 @@ function spreadInto(mod: ModuleAnalysis, input: Input, later: ReadonlySet<string
  * the type. A parameter of a schema type is followed by `spreadCallees`, which says where it cannot.)
  */
 function handPastType(mod: ModuleAnalysis, call: Ast.CallExpression, declared: FnNode | undefined, inputs: readonly Input[], relevant: readonly Input[]): void {
-  if (!mayBeProjectFunction(mod, call.expression)) return;
+  // (`layout({ ...options, rank })`, with nothing of the schema in `options`: no function reads any of it there, so none is searched for.)
+  const handed = relevant.filter((input) => !input.spread || !holdsNothing(mod, input.expression));
+  if (!handed.length || !mayBeProjectFunction(mod, call.expression)) return;
   const others = functionsHeld(mod, call.expression).filter((fn) => fn.body && !(declared && same(declared, fn)));
   if (!others.length) return;
   const { handingTo } = mod;
   const isAny = (type: Sync.Type | undefined) => !!type && !!(type.flags & mod.host.backend.sync.TypeFlags.Any);
-  const typed = relevant.map((input) => ({ input, given: input.spread ? undefined : expectedAt(mod, { node: call, fn: undefined, entry: undefined }, input.index, input.name, input.expression) }))
+  const typed = handed.map((input) => ({ input, given: input.spread ? undefined : expectedAt(mod, { node: call, fn: undefined, entry: undefined }, input.index, input.name, input.expression) }))
     // (Typed any by the call's own type: said of the call.)
     .filter(({ given }) => !isAny(given));
   for (const fn of others) {

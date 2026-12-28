@@ -353,6 +353,34 @@ export function page() {
   );
 
   it(
+    'searches for no function a call may reach where what it spreads holds nothing of the schema',
+    async () => {
+      const layouts = (spread: string) =>
+        Array.from(
+          { length: 12 },
+          (_, i) => `export const layout${i} = (options: Options) => options.gap;
+export const place${i} = (options: Options) => layout${i}({ ...${spread}, gap: ${i} });`,
+        ).join('\n');
+      const plain = await check(`import { startQuery } from './graphql';
+interface Options { gap: number; nodes?: { size: number }[]; label?: () => string }
+${layouts('options')}
+export function page() { return startQuery().todo({ id: 'x' })!.text; }`);
+      expect(plain.result.diagnostics).toEqual([]);
+      expect(plain.requests('getSignatureUsages')).toBe(0);
+      // Data anywhere below what is spread: the function that reads it past the type of the call is still found.
+      const { result, requests } = await check(`import { startQuery } from './graphql';
+const table: { run: (what: { gap?: number }) => unknown } = { run: (what: any) => what.held.item.text };
+export function page() {
+  const options = { held: { item: startQuery().todo({ id: 'x' })! } };
+  return String(table.run({ ...options, gap: 1 }));
+}`);
+      expect(requests('getSignatureUsages')).toBeGreaterThan(0);
+      expect(result.diagnostics.map(({ code }) => code)).toEqual(['TACTIQL1160']);
+    },
+    compileLimit(2),
+  );
+
+  it(
     'checks a local function for writes without asking for its type at every call',
     async () => {
       const calls = Array.from({ length: 48 }, () => 'label()');
