@@ -171,6 +171,29 @@ export abstract class CallSites extends Readers {
     }, { value: undefined });
   }
 
+  /**
+   * Whether every reference to a function of the project is a call of it, whose result is only called in turn, or a member of it
+   * is (`const { save } = useSave(); await save(input)`): what it returns then stays in the modules that import it. Not for one
+   * no declaration or `const` names, nor for one that nothing calls (a framework may).
+   */
+  resultCalled(fn: FnNode): boolean {
+    const k = this.backend.ast.SyntaxKind;
+    const declaration = this.namingDeclaration(fn);
+    if (!declaration) return false;
+    this.projectWideLookup = true;
+    let calls = 0;
+    for (const usage of this.usagesOf(declaration)) {
+      const call = usage.call?.resolve();
+      if (call?.kind !== k.CallExpression) {
+        if (this.notAUse(usage.name.resolve())) continue;
+        return false;
+      }
+      if (!this.analysisOf(call.getSourceFile().fileName)?.resultCalled(call as Ast.CallExpression)) return false;
+      calls++;
+    }
+    return calls > 0;
+  }
+
   listWriter(variable: Ast.VariableDeclaration, elsewhere = false): Ast.Node | undefined {
     const home = variable.getSourceFile().fileName;
     const key = `${home}:${variable.pos}:${variable.end}${elsewhere ? ':elsewhere' : ''}`;

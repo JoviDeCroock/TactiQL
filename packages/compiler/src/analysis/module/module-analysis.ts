@@ -28,7 +28,7 @@ import { ambientImports, ambientVariables, importEdits } from './compiled-import
 import { ambientOf } from '../ambient-values.ts';
 import { argumentsIn, renderWrites } from '../argument-sites.ts';
 import { askedAt, failurePlace, markFailed, run } from './drive.ts';
-import { handsOnGetter } from '../callbacks/handed-getters.ts';
+import { handsOnGetter, resultCalled } from '../callbacks/handed-getters.ts';
 import { handsLooseObject } from '../callbacks/loose-objects.ts';
 import { callbacksPassed, contextFeeds, feedOriginOf, feedsPassed } from '../callbacks/feed-callbacks.ts';
 import { calledFunctions } from '../returns/returned-values.ts';
@@ -912,6 +912,10 @@ export class ModuleAnalysis {
 
   rendersAt(root: RootIR, start: number, end: number): 'always' | 'guarded' | undefined {
     return rendersAt(this, root, start, end);
+  }
+
+  resultCalled(call: Ast.CallExpression): boolean {
+    return resultCalled(this, call);
   }
 
   resultUse(call: Ast.CallExpression): Ast.Node | undefined {

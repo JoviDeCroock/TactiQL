@@ -121,6 +121,8 @@ export interface AnalysisHost {
   formImports(file: string, specifiers: readonly string[]): boolean;
   /** Where what a function returns may be changed out of sight: a reference to it other than a call, or a call whose result is (see `Compiler.returnedUse`). */
   returnedUse(fn: FnNode): Ast.Node | undefined;
+  /** Whether every reference to a function is a call, whose result, or a member of it, is only called in turn (see `Compiler.resultCalled`). */
+  resultCalled(fn: FnNode): boolean;
   /** What the values a function returns hold at a name, asked of its module (see `ModuleAnalysis.returnedValues`). */
   returnedValues(fn: FnNode, name: string, depth: number): PropertyValues | undefined;
   /** What a function of the project does with data at a position of its type parameters, asked of its module (see `ModuleAnalysis.genericEffects`). */

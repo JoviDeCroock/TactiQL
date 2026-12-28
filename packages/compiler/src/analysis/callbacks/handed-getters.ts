@@ -9,7 +9,8 @@ import type { Ast, Sync } from '../../checker/backend.ts';
 import { nameNodeOf, prefetchSymbols, symbolAt, typeAt } from '../checker-access.ts';
 import { tactiqlPackageOf } from '../../shared/own-packages.ts';
 import { isExternalPath } from '../builtins.ts';
-import { calleeMember, isFunctionLiteral, isWrapper, skipOuter } from '../syntax-helpers.ts';
+import { usesOf } from '../argument-sites.ts';
+import { calleeMember, isFnNode, isFunctionBoundary, isFunctionLiteral, isWrapper, skipOuter } from '../syntax-helpers.ts';
 import { unionMembers } from '../packages/row-types.ts';
 import { withoutNullish } from './expected-types.ts';
 import { spreadMayHold } from '../resolution/written-objects.ts';
@@ -40,7 +41,7 @@ export function handsOnGetter(mod: ModuleAnalysis, clean: boolean): boolean {
     if (node.kind === k.MethodDeclaration || node.kind === k.GetAccessor) {
       if (gives(node as FnNode)) return true;
     } else if (isFunctionLiteral(mod, node)) {
-      if (isHandedOn(mod, node) && gives(node)) return true;
+      if (isHandedOn(mod, node) && gives(node) && !staysInside(mod, node)) return true;
     } else if (node.kind === k.Identifier ? isValue(mod, node) : node.kind === k.PropertyAccessExpression) {
       // (`getters.one` of `import * as getters`, as `one` by itself.)
       if (isHandedOn(mod, node)) names.push(nameNodeOf(mod, node) ?? node);
@@ -54,7 +55,7 @@ export function handsOnGetter(mod: ModuleAnalysis, clean: boolean): boolean {
   prefetchSymbols(mod, names, true);
   return names.some((name) => {
     const fn = functionNamed(mod, name);
-    return fn ? gives(fn) : exportedBy(mod, name).some(gives);
+    return (fn ? gives(fn) : exportedBy(mod, name).some(gives)) && !staysInside(mod, valueNamed(mod, name));
   });
 }
 
@@ -95,6 +96,73 @@ function onlySpreadsAny(mod: ModuleAnalysis, fn: FnNode): boolean {
   };
   visit(fn);
   return spreads.every((spread) => !!(typeAt(mod, spread).flags & mod.host.backend.sync.TypeFlags.Any) || !spreadMayHold(mod, spread));
+}
+
+/** The value a name is the last part of (`one` of `getters.one`). */
+const valueNamed = (mod: ModuleAnalysis, name: Ast.Node): Ast.Node =>
+  name.parent?.kind === mod.kind.PropertyAccessExpression && (name.parent as Ast.PropertyAccessExpression).name === name ? name.parent : name;
+
+/** React's hooks that compare what the list after their function holds, and do nothing else with it. */
+const COMPARES = new Set(['useCallback', 'useMemo', 'useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useImperativeHandle']);
+
+/**
+ * Whether a function that goes somewhere, or its name, goes to no module that is left out, for sure: to a handler of an
+ * element of the page (`<button onClick={() => save()}>`, whose result React drops); to the list a hook compares; or to who
+ * calls the function around it, which are modules that import this one, and each of them only calls it (`resultCalled`).
+ */
+function staysInside(mod: ModuleAnalysis, node: Ast.Node): boolean {
+  const k = mod.kind;
+  const outer = (each: Ast.Node): Ast.Node => (each.parent && isWrapper(mod, each.parent) ? outer(each.parent) : each);
+  let value = outer(node);
+  if (value.parent?.kind === k.JsxExpression) return isPageHandler(mod, value.parent);
+  if (value.parent?.kind === k.ArrayLiteralExpression && isCompared(mod, value.parent)) return true;
+  // One level: `return { save }`, `return [save]`.
+  if (value.parent?.kind === k.ArrayLiteralExpression) value = outer(value.parent);
+  else if (value.parent?.kind === k.ShorthandPropertyAssignment || value.parent?.kind === k.PropertyAssignment) value = outer(value.parent.parent!);
+  const { parent } = value;
+  let fn: Ast.Node | undefined = parent;
+  if (parent?.kind === k.ReturnStatement) while (fn && !isFunctionBoundary(mod, fn)) fn = fn.parent;
+  else if (parent?.kind !== k.ArrowFunction) return false;
+  return !!fn && isFnNode(mod, fn) && mod.host.resultCalled(fn);
+}
+
+/** Whether an attribute's value is a handler of an element of the page: `onClick` of a `button`, not of a component or a custom element. */
+function isPageHandler(mod: ModuleAnalysis, expression: Ast.Node): boolean {
+  const attribute = expression.parent;
+  if (attribute?.kind !== mod.kind.JsxAttribute) return false;
+  const { name } = attribute as Ast.JsxAttribute;
+  const { tagName } = attribute.parent!.parent as Ast.JsxOpeningElement;
+  return name.kind === mod.kind.Identifier && /^on[A-Z]/.test((name as Ast.Identifier).text) &&
+    tagName.kind === mod.kind.Identifier && /^[a-z][a-z0-9]*$/.test((tagName as Ast.Identifier).text);
+}
+
+/** Whether a list is the one a hook of React compares (`useCallback(run, [save])`). */
+function isCompared(mod: ModuleAnalysis, list: Ast.Node): boolean {
+  const call = list.parent as Ast.CallExpression | undefined;
+  if (call?.kind !== mod.kind.CallExpression || call.arguments.length < 2 || call.arguments[call.arguments.length - 1] !== list) return false;
+  const name = nameNodeOf(mod, call.expression);
+  const handle = name && COMPARES.has((name as Ast.Identifier).text) ? handleOf(mod, name) : undefined;
+  return !!handle && isExternalPath(handle.path);
+}
+
+/**
+ * Whether what a call of the project's function returns is only called, or a member of it is: `useSave().save(input)`, or by the
+ * names a `const` gives it (`const { save } = useSave()`), each use of which is a call. For `Compiler.resultCalled`.
+ */
+export function resultCalled(mod: ModuleAnalysis, call: Ast.CallExpression): boolean {
+  const k = mod.kind;
+  const { parent } = call;
+  const isCallee = (node: Ast.Node): boolean => node.parent?.kind === k.CallExpression && (node.parent as Ast.CallExpression).expression === node;
+  const memberCalled = (node: Ast.Node): boolean => node.parent?.kind === k.PropertyAccessExpression && (node.parent as Ast.PropertyAccessExpression).expression === node &&
+    !['call', 'apply', 'bind'].includes((node.parent as Ast.PropertyAccessExpression).name.text) && isCallee(node.parent);
+  const compared = (node: Ast.Node): boolean => node.parent?.kind === k.ArrayLiteralExpression && isCompared(mod, node.parent);
+  if (parent?.kind === k.ExpressionStatement || isCallee(call) || memberCalled(call)) return true;
+  // (A `const` of the module's own, which another module may import, is not looked into.)
+  if (parent?.kind !== k.VariableDeclaration || !isConst(mod, parent) || parent.parent!.parent!.parent!.kind === k.SourceFile) return false;
+  const { name } = parent as Ast.VariableDeclaration;
+  if (name.kind === k.Identifier) return usesOf(mod, name as Ast.Identifier).every((use) => isCallee(use) || memberCalled(use) || compared(use));
+  return (name as Ast.ObjectBindingPattern).elements.every((element) => element.kind !== k.BindingElement || (!element.dotDotDotToken && !element.initializer &&
+    element.name?.kind === k.Identifier && usesOf(mod, element.name as Ast.Identifier).every((use) => isCallee(use) || compared(use))));
 }
 
 /** Whether a function, or its name, goes anywhere but into its own call, a `const` of its own, a call of TactiQL's, or what runs it there. */

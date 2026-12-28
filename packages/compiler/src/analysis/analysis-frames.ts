@@ -20,7 +20,7 @@ const ENTRIES = [
   'laterEdits', 'lazyComponent', 'literalBinders', 'liveAliasOf', 'liveFixtureOf', 'liveOf', 'liveReadersOf', 'livesOf',
   'looseEffects', 'looseGifts', 'looseMemberErrors', 'looseName', 'looseNames', 'looseUses', 'mapUseIn', 'markFailed', 'memberFunctions', 'membersNamed', 'moduleLives', 'movableGuardFix', 'namedBy', 'originsAt', 'refersTo', 'rendersAt', 'ownerOf',
   'parameterDefault', 'passedReason', 'plainReadsIn', 'propsOf', 'providedFunctionContexts', 'providesContext', 'readAt',
-  'readContext', 'readsIn', 'readsLandingAt', 'readsOf', 'readsOfApi', 'renderWrites', 'resultUse', 'returnedValues', 'rewrites', 'run',
+  'readContext', 'readsIn', 'readsLandingAt', 'readsOf', 'readsOfApi', 'renderWrites', 'resultCalled', 'resultUse', 'returnedValues', 'rewrites', 'run',
   'readsElementProps', 'runsOpaque', 'screenOf', 'signalRead', 'siteContext', 'stableUnderOf', 'stateOf', 'summaryOf', 'takesSignal', 'untracedTypes', 'untypedReadsIn',
   'variableOrigin', 'verifyDeclarations', 'widenedGifts', 'writesList',
   // Getters.

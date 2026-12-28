@@ -768,6 +768,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the modules a check of the p
           'const { save } = useSave(todos); use.hold(save);',
           'const useSave = (todos: readonly Todo[]) => ({ save: GET });',
         ],
+        ReturnedWhole: [
+          'const saved = useKept(todos); void saved.save(); use.object({ get: saved.save });',
+          'const useKept = (todos: readonly Todo[]) => { const save = GET; return { save }; };',
+        ],
+        ReturnedList: [
+          'const [save] = useKept(todos); void (<use.Shows get={save} />);',
+          'function useKept(todos: readonly Todo[]) { const save = GET; return [save] as const; }',
+        ],
+        ReturnedAgain: [
+          'const { save } = useAgain(todos); use.hold(save);',
+          'const useKept = (todos: readonly Todo[]) => ({ save: GET });\nconst useAgain = (todos: readonly Todo[]) => useKept(todos);',
+        ],
+        ReturnedHook: [
+          'void useKept(todos).save(); use.object({ get: useKept });',
+          'const useKept = (todos: readonly Todo[]) => ({ save: GET });',
+        ],
+        Component: ['void (<use.Shows get={() => todos[0]!} />);'],
         Hook: ['use.hold(useFirst);', 'const useFirst = () => startQuery().todos[0]!;'],
         Namespace: ['use.object(getters);', "import * as getters from './getters';"],
         Renamed: ['const all = getters; use.object(all);', "import * as getters from './getters';"],
@@ -778,6 +795,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the modules a check of the p
         Plain: 'use.hold(() => todos.length);',
         Run: 'void todos.map((todo) => todo);',
         Lazy: "void lazy(() => import('./Getters'));",
+        // What a hook returns, as long as it is only called.
+        Taken: 'const { save } = useSaved(todos); void save().title;',
+        MemberCalled: 'const saved = useSaved(todos); void saved.save().title;',
+        Direct: 'void useSaved(todos).save().title;',
+        Compared: 'const { save } = useSaved(todos); useEffect(() => { void save(); }, [save]);',
+        Handler: 'const { save } = useSaved(todos); void (<button onClick={() => save()} />);',
       };
       const files: Record<string, string> = {
         'src/use.tsx':
@@ -791,11 +814,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the modules a check of the p
       };
       const screen = (name: string, does: string, declares = '') => {
         files[`src/${name}.tsx`] =
-          `import { lazy, useCallback } from 'react';\nimport { startQuery, type Todo } from './graphql';\nimport * as use from './use';\nexport const uses = [lazy, useCallback, use];\nexport type Each = Todo;\n${declares.replace('GET', '() => todos[0]!')}\n` +
+          `import { lazy, useCallback, useEffect } from 'react';\nimport { startQuery, type Todo } from './graphql';\nimport * as use from './use';\nexport const uses = [lazy, useCallback, useEffect, use];\nexport type Each = Todo;\n${declares.replace('GET', '() => todos[0]!')}\n` +
           `export function ${name}() {\n  const todos = startQuery().todos;\n  ${does.replace('GET', '() => todos[0]!')}\n  return <p>{todos[0]?.title}</p>;\n}\n`;
       };
       for (const [name, [does, declares]] of Object.entries(ways)) screen(name, does, declares);
-      for (const [name, does] of Object.entries(quiet)) screen(name, does);
+      for (const [name, does] of Object.entries(quiet)) {
+        const saved = 'const useSaved = (todos: readonly Todo[]) => { const save = GET; return { save }; };';
+        screen(name, does, does.includes('useSaved') ? saved : '');
+      }
       const root = project(files);
       const compiler = await create(root, backend);
       try {

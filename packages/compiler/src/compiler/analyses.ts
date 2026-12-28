@@ -206,6 +206,10 @@ export abstract class Analyses extends Dependents {
         importers.add(fileOf(fn));
         return compiler.returnedUse(fn);
       },
+      resultCalled: (fn) => {
+        importers.add(fileOf(fn));
+        return compiler.resultCalled(fn);
+      },
       returnedValues: (fn, name, depth) => (analyses.add(fileOf(fn)), compiler.returnedValues(fn, name, depth)),
       genericEffectsFor: (fn, index, items, depth, called) => (analyses.add(fileOf(fn)), compiler.genericEffectsFor(fn, index, items, depth, called)),
       looseEffectsFor: (fn, index, path, items, depth) => (analyses.add(fileOf(fn)), compiler.looseEffectsFor(fn, index, path, items, depth)),
