@@ -31,6 +31,24 @@ const KEPT: Record<string, readonly [made: string, put: string, called: string]>
   inline: ['const held: F[] = [];', 'held.push(get);', 'held.map((one) => one())[0]'],
   inlineOfSet: ['const held = new Set<F>();', 'held.add(get);', '[...held].map((one) => one())[0]'],
   mapped: ['const held: F[] = [];', 'held.push(get);', '[1].map(held[0]!)[0]'],
+  comma: ['const held: F[] = [];', 'held.push(get);', '(0, held[0]!)()'],
+  // (A registry: the function is a member of what is kept.)
+  member: ['const held: { get: F }[] = [];', 'held.push({ get });', 'held[0]!.get()'],
+  memberOfMap: ['const held = new Map<string, { get: F }>();', "held.set('a', { get });", "held.get('a')!.get()"],
+  memberTaken: [
+    'const held = new Map<string, { get: F }>();',
+    "held.set('a', { get });",
+    "(() => { const { get: run } = held.get('a')!; return run(); })()",
+  ],
+  memberInline: ['const held: { get: F }[] = [];', 'held.push({ get });', 'held.map((one) => one.get())[0]'],
+  memberInlineTaken: ['const held: { get: F }[] = [];', 'held.push({ get });', 'held.map(({ get }) => get())[0]'],
+  memberApplied: ['const held: { get?: F } = {};', 'held.get = get;', 'held.get!.apply(held, [])'],
+  memberBound: ['const held: { get?: F } = {};', 'held.get = get;', 'held.get!.bind(held)()'],
+};
+/** Kept functions run by a function of the module that is given one, or what holds one. */
+const RUN_BY: Record<string, string> = {
+  given: 'const run = (one: F) => one(); const shown = () => run(held[0]!.get);',
+  givenHolder: 'const run = (one: { get: F }) => one.get(); const shown = () => run(held[0]!);',
 };
 /** Hooks that call the function they are given, and return its result. */
 const HOOKS: Record<string, string> = {
@@ -62,6 +80,15 @@ for (const [name, called] of Object.entries(HOOKS)) {
     helpers[`quiet_${name}`] = module(LOOSE, `${called} === undefined ? 'none' : 'one'`);
 }
 
+for (const [name, run] of Object.entries(RUN_BY))
+  helpers[`said_${name}`] =
+    `type F = () => unknown; const held: { get: F }[] = []; export function add(get: F) { held.push({ get }); } ${run} export const Show = () => <i>{(shown() as ${HONEST}).imageUrl}</i>;`;
+// (An object made by a function, with a kept one put in it there.)
+helpers.said_madeOfKept = `type F = () => unknown; const held: F[] = []; export function add(get: F) { held.push(get); } const box = () => ({ load: held[0]! }); const one = box(); export const Show = () => <i>{(one.load() as ${HONEST}).imageUrl}</i>;`;
+helpers.said_boxedKept = `type F = () => unknown; const held: F[] = []; export function add(get: F) { held.push(get); } const box = (load: F) => ({ load }); export const Show = () => { const one = box(held[0]!); return <i>{(one.load() as ${HONEST}).imageUrl}</i>; };`;
+// What a promise holds, handed on whole: typed any there, by what `JSON.stringify` takes.
+helpers.said_promised = `type F = () => unknown; const held: F[] = []; export function add(get: F) { held.push(get); } export const Show = () => <i>{JSON.stringify(React.use(Promise.resolve().then(held[0]!)))}</i>;`;
+
 // Called for what they do, though each returns data: subscribers, tasks waited for.
 for (const [name, body] of Object.entries({
   forEach: 'held.forEach((run) => run());',
@@ -81,6 +108,10 @@ for (const [name, body] of Object.entries({
 // The member called is another instance's, or another function.
 helpers.quiet_otherInstance = `class Box { constructor(readonly load: () => unknown) {} } export const add = (get: () => unknown) => new Box(get); const plain = new Box(() => ({ imageUrl: 'a' })); export const Show = () => <i>{(plain.load() as ${HONEST}).imageUrl}</i>;`;
 helpers.quiet_otherTaken = `class Box { constructor(readonly load: () => unknown) {} } export const add = (get: () => unknown) => new Box(get); const { load } = new Box(() => ({ imageUrl: 'a' })); export const Show = () => <i>{(load() as ${HONEST}).imageUrl}</i>;`;
+helpers.quiet_otherMade = `const box = (load: () => unknown) => ({ load }); export const add = (get: () => unknown) => box(get); const plain = box(() => ({ imageUrl: 'a' })); export const Show = () => <i>{(plain.load() as ${HONEST}).imageUrl}</i>;`;
+// (No caller gives it one: only its type says it could be.)
+helpers.quiet_neverGiven = `type F = () => unknown; const held: { get: F }[] = []; export function add(get: F) { held.push({ get }); } export const run = (one: { get: F }) => one.get(); export const Show = () => null;`;
+helpers.quiet_givenOther = `type F = () => unknown; const held: { get: F }[] = []; export function add(get: F) { held.push({ get }); } const run = (one: { get: F }) => one.get(); export const Show = () => <i>{(run({ get: () => ({ imageUrl: 'a' }) }) as ${HONEST}).imageUrl}</i>;`;
 // Read after a cast of what each returns, or in the function given.
 helpers.said_castEach = `type F = () => unknown; const held: F[] = []; export function add(get: F) { held.push(get); } export const Show = () => <i>{held.map((one) => one() as ${HONEST})[0]!.imageUrl}</i>;`;
 helpers.said_allEach = `type F = () => unknown; const held: F[] = []; export function add(get: F) { held.push(get); } export const Show = () => null; export const load = async () => ((await Promise.all(held.map((one) => one())))[0] as ${HONEST}).imageUrl;`;
@@ -93,6 +124,25 @@ for (const [name, helper] of Object.entries(helpers)) {
   modules[`${name}.tsx`] = `import { startQuery } from './graphql';
 import { add, Show } from './${name}.helper';
 export function G() { const q = startQuery(); ${hook ? 'void add;' : 'add(() => q.account);'} return <b>{q.account.name}${hook ? '<Show get={() => q.account} />' : '<Show />'}</b>; }
+`;
+}
+
+// Handed over in a context, by a component named through the namespace of its module.
+const CONTEXT = `import * as React from 'react';
+type Held = { get: () => unknown };
+export const Ctx = React.createContext<Held | null>(null);
+const run = (one: Held) => one.get();
+export const Show = () => <i>{(run(React.useContext(Ctx)!) as ${HONEST}).imageUrl}</i>;
+export const Row = ({ held }: { held: Held }) => <i>{(run(held) as ${HONEST}).imageUrl}</i>;
+`;
+for (const [name, element] of Object.entries({
+  context: '<Ui.Ctx.Provider value={{ get: () => q.account }}><Ui.Show /></Ui.Ctx.Provider>',
+  namespaced: '<Ui.Row held={{ get: () => q.account }} />',
+})) {
+  modules[`said_${name}.helper.tsx`] = CONTEXT;
+  modules[`said_${name}.tsx`] = `import { startQuery } from './graphql';
+import * as Ui from './said_${name}.helper';
+export function G() { const q = startQuery(); return <b>{q.account.name}${element}</b>; }
 `;
 }
 
@@ -111,11 +161,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a kept function that returns
       .filter((name) => name.startsWith(`${kind}_`))
       .map((name) => name.slice(kind.length + 1));
 
-  it.each(named('said'))('%s: a read by a cast is an error', (name) => {
+  it.each([...named('said'), 'context', 'namespaced'])('%s: a read by a cast is an error', (name) => {
     expect(codes(`said_${name}`)).toEqual(['TACTIQL1056']);
   });
   // (Not where a member, a ref or `useCallback` is called by its name: refused whatever its type, though the query has the field.)
-  it.each(named('asked').filter((name) => !['record', 'useRef', 'useCallback'].includes(name)))(
+  it.each(named('asked').filter((name) => !/^(record|useRef|useCallback|member.*)$/.test(name)))(
     '%s: a type that names the field has it in the query',
     (name) => {
       expect(codes(`asked_${name}`)).toEqual([]);

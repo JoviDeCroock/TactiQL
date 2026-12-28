@@ -446,6 +446,14 @@ function originsGiven(mod: ModuleAnalysis, name: Ast.Node, { declaration, path, 
     if (named) walk.hold(named, path, true, 'called');
     return walk.origins;
   }
+  // (`Provider` is no member the value is put at.)
+  if (parent.kind === k.JsxOpeningElement || parent.kind === k.JsxSelfClosingElement) {
+    for (const attribute of (parent as Ast.JsxOpeningElement).attributes.properties) {
+      if (attribute.kind === k.JsxSpreadAttribute) walk.walkValue((attribute as Ast.JsxSpreadAttribute).expression, path, false);
+      else if (((attribute as Ast.JsxAttribute).name as Ast.Identifier).text === 'value') attributeValue(mod, walk, attribute as Ast.JsxAttribute, path);
+    }
+    return walk.origins;
+  }
   const into = inside(at);
   if (!into) return walk.origins;
   if (parent.kind === k.CallExpression) {
@@ -457,11 +465,6 @@ function originsGiven(mod: ModuleAnalysis, name: Ast.Node, { declaration, path, 
       // `fill(shows)`: what the function puts in its parameter.
       const index = call.arguments.indexOf(place as Ast.Expression);
       for (const fn of index < 0 ? [] : ranBy(mod, call.expression)) if (fn.parameters[index]) walk.hold(fn.parameters[index], into, false, 'given');
-    }
-  } else if (parent.kind === k.JsxOpeningElement || parent.kind === k.JsxSelfClosingElement) {
-    for (const attribute of (parent as Ast.JsxOpeningElement).attributes.properties) {
-      if (attribute.kind === k.JsxSpreadAttribute) walk.walkValue((attribute as Ast.JsxSpreadAttribute).expression, path, false);
-      else if (((attribute as Ast.JsxAttribute).name as Ast.Identifier).text === 'value') attributeValue(mod, walk, attribute as Ast.JsxAttribute, path);
     }
   } else if (parent.kind === k.VariableDeclaration && (parent as Ast.VariableDeclaration).initializer === place) {
     // `const { shows } = this`, `const all = shows`: what is put in it by that name.

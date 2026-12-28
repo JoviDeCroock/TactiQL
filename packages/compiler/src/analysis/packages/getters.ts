@@ -16,16 +16,18 @@ import { listItem } from '../spreads/handed-functions.ts';
 import { invokedBy } from '../places/called-classes.ts';
 import { calleeMember, diagnosticAt, isCallLike, isFnNode, isFunctionBoundary, isFunctionLiteral, isWrapper, literalKey, reportAt, skipOuter, textOf } from '../syntax-helpers.ts';
 import { argumentsAt } from '../callbacks/bound-callbacks.ts';
+import { isConstName } from '../bindings/assignments.ts';
 import { builtinCalled } from './sinks.ts';
 import { boundOf } from '../places/called-writes.ts';
 import { resultUnused } from '../places/defaults.ts';
 import { functionsAlong, getterAliases, getterSources, ownParamPath, paramPathOf } from '../callbacks/parameter-paths.ts';
-import { functionsCalled, functionsHeld } from '../callbacks/function-values.ts';
+import { functionsCalled, functionsHeld, functionsPut } from '../callbacks/function-values.ts';
 import { calleeTarget, hookName } from '../returns/settled-bindings.ts';
 import { writtenValue } from '../resolution/lost-reads.ts';
-import { declarationOf, symbolAt, typeAt } from '../checker-access.ts';
+import { declarationOf, typeAt } from '../checker-access.ts';
 import { nameOfProperty } from '../module-syntax.ts';
-import { functionOf, implementationOf } from '../fragment-arguments.ts';
+import { calleeBodies, functionOf, implementationOf } from '../fragment-arguments.ts';
+import { returnedExpressions } from '../spreads/returned-items.ts';
 import { looseEffectsOf, looselyTyped } from './loose-places.ts';
 import { looseUseOf } from './loose-uses.ts';
 import { holdsUnknown } from '../resolution/loose-values.ts';
@@ -50,7 +52,12 @@ export function checkLooseGetter(mod: ModuleAnalysis, call: Ast.CallExpression, 
   // A field with arguments (todo.comments(...)) is a call of a member
   // of a parameter too. Its result has its own schema type and readers.
   if (mod.facts.carried(type).length && mod.facts.direct(withoutNullish(mod, listItem(mod, type) ?? type)).length) return;
-  checkGetter(mod, call, type, invokedBy(mod, call)?.fn ?? call.expression, false);
+  // (What `slot.g()` runs is found as any call's is, and gets its consumer fragments; what `slot.g.call(slot)` runs is not.)
+  const run = skipOuter(mod, call.expression);
+  const callee = invokedBy(mod, call)?.fn ?? run;
+  checkGetter(mod, call, type, callee, false);
+  const ran = lastOf(mod, boundOf(mod, callee)?.fn ?? callee);
+  if (ran !== run && saysNothing(mod, type)) for (const owner of functionsCalled(mod, ran).fns) checkGetterResult(mod, call, type, { owner, unsaid: true });
 }
 
 /** A built-in can call the getter and return its result in a list or a promise, or as the accumulator. */
@@ -89,15 +96,16 @@ function checkHookGetter(mod: ModuleAnalysis, call: Ast.CallExpression, type: Sy
  * is read where a built-in gives it back, or not at all (`all.forEach((run) => run())`). */
 function checkInlineCall(mod: ModuleAnalysis, call: Ast.CallExpression, type: Sync.Type, value: Ast.Node, fn: FnNode): void {
   const k = mod.kind;
-  if (!isFunctionLiteral(mod, fn)) return;
+  let given: Ast.Node = fn;
+  while (isWrapper(mod, given.parent)) given = given.parent;
+  const each = given.parent as Ast.CallExpression;
+  // (Of a function called by its name, `runItem(all[0])`, what every caller passes: a returned result is read out of sight.)
+  if (!isFunctionLiteral(mod, fn) || each.kind !== k.CallExpression) return checkKept(mod, call, type, value, true);
   let node: Ast.Node = call;
   // (Not a cast: what it says is read is said here.)
   while (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.NonNullExpression || node.parent.kind === k.AwaitExpression) node = node.parent;
   if (!same(node.parent, fn) && !(node.parent.kind === k.ReturnStatement && same(functionOf(mod, node), fn))) return checkKept(mod, call, type, value);
-  let given: Ast.Node = fn;
-  while (isWrapper(mod, given.parent)) given = given.parent;
-  const each = given.parent as Ast.CallExpression;
-  if (each.kind !== k.CallExpression || !returnedByBuiltin(mod, each).some((arg) => same(arg, given)) || !isBuiltin(mod, each)) return;
+  if (!returnedByBuiltin(mod, each).some((arg) => same(arg, given)) || !isBuiltin(mod, each)) return;
   const outer = waitedFor(mod, each);
   if (!resultUnused(mod, outer.parent.kind === k.AwaitExpression ? outer.parent : outer)) checkKept(mod, outer, withoutNullish(mod, typeAt(mod, outer)), value);
 }
@@ -111,44 +119,68 @@ function waitedFor(mod: ModuleAnalysis, list: Ast.CallExpression): Ast.CallExpre
 }
 
 /** A function taken out of a list, a Map or a store: what is put in there, anywhere in the project. */
-function checkKept(mod: ModuleAnalysis, call: Ast.CallExpression, type: Sync.Type, value: Ast.Node): void {
+function checkKept(mod: ModuleAnalysis, call: Ast.CallExpression, type: Sync.Type, value: Ast.Node, passed = false): void {
   // (Asked for only where it can matter: the answer makes the module depend on every one of the project.)
-  if (takenOut(mod, value) && saysNothing(mod, type)) for (const owner of functionsHeld(mod, value)) checkGetterResult(mod, call, type, { owner, unsaid: true });
+  if (!takenOut(mod, value) || !saysNothing(mod, type)) return;
+  // (Of what callers pass, not the functions it can only be by its type: nothing may call the function around with one.)
+  for (const owner of passed ? functionsPut(mod, value).fns : functionsHeld(mod, value)) checkGetterResult(mod, call, type, { owner, unsaid: true });
 }
 
 /** Methods of a list or a Map that give back one of what it holds. */
 const GIVE_ONE: ReadonlySet<string> = new Set(['get', 'at', 'pop', 'shift', 'find', 'findLast']);
 
 /** Whether a function is one of those a container holds: by its place there, in a loop, as the parameter of a function handed
- * each. Not a member by its name, of which `storedGetters` and `getterAliases` say which instance's it is. */
+ * each, or as a member of an object that is one of those (`all.get(id)!.load`). Not a member of an object made in sight
+ * (see `madeInSight`), of which `storedGetters` and `getterAliases` say what it holds. */
 function takenOut(mod: ModuleAnalysis, value: Ast.Node, depth = 0): boolean {
   const k = mod.kind;
   const node = skipOuter(mod, value);
   if (depth > 4) return false;
-  if (node.kind === k.ElementAccessExpression) return !/^\D/.test(literalKey(mod, (node as Ast.ElementAccessExpression).argumentExpression) ?? '');
+  if (node.kind === k.ElementAccessExpression) {
+    const { expression, argumentExpression } = node as Ast.ElementAccessExpression;
+    return !/^\D/.test(literalKey(mod, argumentExpression) ?? '') || !madeInSight(mod, expression);
+  }
   if (node.kind === k.CallExpression) {
     const { expression, arguments: given } = node as Ast.CallExpression;
     return GIVE_ONE.has(calleeMember(mod, expression)?.name ?? '') || !!given[0] && hookName(mod, expression) === 'useCallback' && !isFunctionLiteral(mod, skipOuter(mod, given[0]));
   }
-  // (`current` of a ref: a library's box, whose type is the same for every one.)
-  if (node.kind === k.PropertyAccessExpression) {
-    const { name } = node as Ast.PropertyAccessExpression;
-    const declared = name.text === 'current' ? symbolAt(mod, name)?.declarations ?? [] : [];
-    return declared.length > 0 && declared.every((each) => isExternalPath(each.path));
-  }
+  if (node.kind === k.PropertyAccessExpression) return !madeInSight(mod, (node as Ast.PropertyAccessExpression).expression);
   if (node.kind === k.BinaryExpression) return takenOut(mod, (node as Ast.BinaryExpression).left, depth + 1) || takenOut(mod, (node as Ast.BinaryExpression).right, depth + 1);
   if (node.kind !== k.Identifier) return false;
   let declared = declarationOf(mod, node);
+  let member = false;
   if (declared?.kind === k.Parameter) return true;
   while (declared?.kind === k.BindingElement) {
     if (declared.parent.kind === k.ArrayBindingPattern) return true;
+    member = true;
     declared = declared.parent.parent;
-    if (declared.kind === k.Parameter) return false;
+    if (declared.kind === k.Parameter) return true;
   }
   if (declared?.kind !== k.VariableDeclaration) return false;
   if (declared.parent.parent?.kind === k.ForOfStatement) return true;
+  const { initializer } = declared as Ast.VariableDeclaration;
+  return !!initializer && (member ? !madeInSight(mod, initializer) : takenOut(mod, initializer, depth + 1));
+}
+
+/** Whether an object is the one a `const` of the project is made with (`new Box(get)`, a literal, `box(get)` that returns one),
+ * or `this`: not another of its type. */
+function madeInSight(mod: ModuleAnalysis, value: Ast.Node, depth = 0): boolean {
+  const k = mod.kind;
+  const node = skipOuter(mod, value);
+  if (node.kind === k.NewExpression || node.kind === k.ObjectLiteralExpression || node.kind === k.ThisKeyword) return true;
+  if (node.kind === k.PropertyAccessExpression) return madeInSight(mod, (node as Ast.PropertyAccessExpression).expression, depth);
+  if (node.kind === k.CallExpression) {
+    const made = calleeBodies(mod, node as Ast.CallExpression).flatMap((fn) => returnedExpressions(mod, fn) ?? [undefined]);
+    return !!made.length && made.every((each) => {
+      const { kind } = each ? skipOuter(mod, each) : node;
+      return kind === k.NewExpression || kind === k.ObjectLiteralExpression;
+    });
+  }
+  if (node.kind !== k.Identifier || depth > 4) return false;
+  const declared = declarationOf(mod, node);
+  if (declared?.kind !== k.VariableDeclaration) return !!declared && declared.kind !== k.Parameter && declared.kind !== k.BindingElement;
   const { initializer, name } = declared as Ast.VariableDeclaration;
-  return !!initializer && name.kind === k.Identifier && takenOut(mod, initializer, depth + 1);
+  return !!initializer && isConstName(mod, name) && madeInSight(mod, initializer, depth + 1);
 }
 
 /** Whether the type of a call's result says nothing of what it is, or of something in it. */
@@ -157,8 +189,14 @@ function saysNothing(mod: ModuleAnalysis, type: Sync.Type): boolean {
   return !!(result.flags & mod.host.backend.sync.TypeFlags.Any) || looselyTyped(mod, result) || holdsUnknown(mod, result);
 }
 
+/** `(0, box.load)()`: what a comma gives. */
+function lastOf(mod: ModuleAnalysis, value: Ast.Node): Ast.Node {
+  const node = skipOuter(mod, value) as Ast.BinaryExpression;
+  return node.kind === mod.kind.BinaryExpression && node.operatorToken.kind === mod.kind.CommaToken ? lastOf(mod, node.right) : value;
+}
+
 function checkGetter(mod: ModuleAnalysis, call: Ast.CallExpression, type: Sync.Type, callee: Ast.Node, implicit: boolean, unsaid = false): void {
-  const value = boundOf(mod, callee)?.fn ?? callee;
+  const value = lastOf(mod, boundOf(mod, callee)?.fn ?? callee);
   getterDefaults(mod, call, type, value);
   const direct = paramPathOf(mod, value) ?? restGetter(mod, value);
   if (direct) {
@@ -402,7 +440,8 @@ function hiddenGetterPath(mod: ModuleAnalysis, result: Sync.Type, path: readonly
     type = withoutNullish(mod, member);
   }
   const list = throughList();
-  if (cast || looselyTyped(mod, type) ||
+  // (A promise of any, too: `JSON.stringify(use(ready.then(get)))` has it from the place it is written at.)
+  if (cast || type.flags & TypeFlags.Any || looselyTyped(mod, type) ||
       !unsaid && type.flags & TypeFlags.Object && !mod.facts.direct(type).length && !typeHolds(mod, type)) return { path: keys, list };
   return undefined;
 }

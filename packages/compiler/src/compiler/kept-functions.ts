@@ -174,7 +174,9 @@ export abstract class KeptFunctions extends CallSites {
           // Handed on by that name (`{ add }`, `<Row onAdd={add} />`, `const put = this.add`).
           let value = parent.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).name === name ? parent : name;
           while (value.parent && isWrapperOf(k, value.parent)) value = value.parent;
-          if (makesElement(k, value.parent) && (value.parent as Ast.CallExpression).arguments[0] === value) sites.set(keyOf(value.parent), value.parent as Ast.CallExpression);
+          // (`<Ui.Row />`, of a namespace import.)
+          if (value.parent?.kind === k.JsxSelfClosingElement || value.parent?.kind === k.JsxOpeningElement) sites.set(keyOf(value.parent), value.parent as Ast.JsxOpeningElement);
+          else if (makesElement(k, value.parent) && (value.parent as Ast.CallExpression).arguments[0] === value) sites.set(keyOf(value.parent), value.parent as Ast.CallExpression);
           else if (value.parent?.kind !== k.PropertyAccessExpression) follow(value);
         }
       }
