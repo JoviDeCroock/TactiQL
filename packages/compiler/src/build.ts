@@ -27,6 +27,7 @@ import { renameNote } from './build/rename-note.ts';
 import { KeptSnapshot } from './build/kept-snapshot.ts';
 import { KnownFiles } from './build/known-files.ts';
 import { MissingFiles } from './build/missing-files.ts';
+import { TextModules } from './build/text-modules.ts';
 
 export class BuildSession {
   readonly options: BuildOptions;
@@ -119,6 +120,8 @@ export class BuildSession {
    * the build tool, each of which holds a result of its own): the others still hold what the change made old.
    */
   private taken = new Map<string, Set<string>>();
+  /** What tells which modules can be compiled from their text alone, with a `followUp`. */
+  private readonly textModules = new TextModules();
   /** The compile of the modules left behind under way, with what it began on (see `PendingSnapshot`). */
   private behindRun: { steps: Steps<BehindModules>; compiler: Compiler; generation: number; changes: number } | undefined;
   /** How many steps compiles of the modules left behind have run (a test counts them). */
@@ -267,6 +270,8 @@ export class BuildSession {
     if (taken) taken.add(by);
     else if (waited && digestOf(result) !== last) this.taken.set(file, new Set([by]));
     this.hand(file, code, result);
+    // Some served from their text have to be compiled whole now (see `TextModules`): after the request, in steps.
+    if (this.behind.size && !this.behindRun) this.followBehind();
     if (result.errors.length) this.failed = true;
     // Said for the file itself: a part taken out of it repeats only what stops it.
     return file === id ? { ...result, notes: this.newNotes.of(file, result.notes) } : { ...result, warnings: [], notes: [] };
@@ -394,6 +399,7 @@ export class BuildSession {
       this.files.take(file);
       if (event === 'delete') {
         this.forget(file);
+        this.textModules.forget(file);
         this.files.forget(file);
       } else {
         this.files.remember(file);
@@ -539,6 +545,8 @@ export class BuildSession {
         if (!this.behind.has(id)) this.behind.set(id, false);
       } else if (operations.some((operation) => compiler.sharedReadsChanged(operation))) candidates.add(id);
     }
+    // Compiled from their text, and within the schema's reach now.
+    for (const id of this.textModules.entered(compiler)) candidates.add(id);
     // Left behind by an earlier change and not compiled since: now, unless they stay behind.
     for (const [id, compile] of this.behind) if (compile) candidates.add(id);
     // What the server runs can reach a module through values, which no import records.
@@ -710,11 +718,12 @@ export class BuildSession {
    * `behind` until the last step: a change before it drops this run, and the next one has to send them.
    */
   private *behindSteps(compiler: Compiler): Steps<BehindModules> {
-    if (this.behind.size) yield* compiler.sharedFieldsSteps();
+    if ([...this.behind.keys()].some((id) => (this.operations.get(id) ?? []).some((operation) => compiler.readsFieldIndex(operation)))) yield* compiler.sharedFieldsSteps();
     // A mutation whose result carries what every query reads links every query of the project: one a step first.
     const carriers = [...this.behind.keys()].some((id) => (this.operations.get(id) ?? []).some((operation) => compiler.readsProjectQueries(operation)));
     if (carriers) yield* compiler.projectQueriesSteps();
-    for (const [id, compile] of [...this.behind]) {
+    // (Also those a compile here leaves behind in turn: the map is read as it grows.)
+    for (const [id, compile] of this.behind) {
       yield;
       // Compiled since (a transform): what the tool holds is current.
       if (!this.behind.has(id)) continue;
@@ -910,6 +919,7 @@ export class BuildSession {
       guard: !this.mode.production,
       stripDocuments: stripsDocuments(this.config, this.mode),
       hot: this.mode.hot,
+      text: this.mode.serve && this.followUp ? this.textModules.allows(id) : undefined,
       once: this.mode.once && this.mode.production && !this.mode.serve && !this.watchBuild && !this.changes,
     });
     // Another text than the checker held: the change that reports it finds it there (see `ahead`).
@@ -931,7 +941,7 @@ export class BuildSession {
     const importers = result.depends.importersOf.length ? compiler.importersOf(result.depends.importersOf).filter((file) => file !== id) : [];
     const watched = result.depends.anything ? compiler.projectFiles() : [...result.dependencies, ...importers];
     this.files.rememberNew(watched);
-    return {
+    const made: CompiledResult = {
       ...result,
       reads: compiler.outputReads(id),
       // A bundler that compiles a module again only when one of its files changes (webpack,
@@ -950,6 +960,8 @@ export class BuildSession {
           ? [...this.compiler!.notes(result.operations), ...(this.mode.serve ? this.compiler!.cacheLifeNotes(id) : [])]
           : [],
     };
+    if (this.mode.serve && this.followUp) for (const module of this.textModules.compiled(compiler, id, made)) this.behind.set(module, true);
+    return made;
   }
 
   /** Records what the build tool got for a module: what a later change is compared with. `told`: it knows that every file may change it. */

@@ -91,6 +91,7 @@ export abstract class ServerNotes extends Linking {
    * or of next.config), else the `default` profile's; a value it cannot read says nothing.
    */
   cacheLifeNotes(file: string): Diagnostic[] {
+    if (!this.config.serverComponents || !this.config.next) return [];
     const analysis = this.analyze(file);
     if (!analysis) return [];
     // Part of the module's output: what it reads, the module's output frame owes.
