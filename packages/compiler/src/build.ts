@@ -960,7 +960,13 @@ export class BuildSession {
           ? [...this.compiler!.notes(result.operations), ...(this.mode.serve ? this.compiler!.cacheLifeNotes(id) : [])]
           : [],
     };
-    if (this.mode.serve && this.followUp) for (const module of this.textModules.compiled(compiler, id, made)) this.behind.set(module, true);
+    if (this.mode.serve && this.followUp) {
+      for (const module of this.textModules.compiled(compiler, id, made)) {
+        // (What a change compiled it to before it came to this module is from its text too.)
+        this.prepared.delete(module);
+        this.behind.set(module, true);
+      }
+    }
     return made;
   }
 

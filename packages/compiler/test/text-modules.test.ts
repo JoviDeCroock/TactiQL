@@ -176,6 +176,35 @@ describe.each(['typescript', 'tsrs'] as const)('modules served from their text o
   );
 
   it(
+    'compiles whole, not as the save left it, a module that keeps a function which returns data again',
+    async () => {
+      const screen = (value: string) =>
+        `import { startQuery } from './graphql';\nimport { hold, shown } from './keep';\nexport function Screen() {\n  const todo = startQuery().todos[0]!;\n  const plain = { id: todo.id };\n  hold(() => ${value});\n  return [plain.id, shown()];\n}\n`;
+      project({
+        'keep.ts':
+          'let held: (() => unknown) | undefined;\nexport const hold = (get: () => unknown) => {\n  held = get;\n};\nexport const shown = () => (held!() as { secret: string }).secret;\n',
+        'screen.ts': screen('todo'),
+      });
+      const server = await serve(true);
+      const names = ['screen.ts', 'keep.ts'];
+      for (const name of names) server.ask(name);
+      await server.settled();
+      // Each save compiles `keep` before `screen`, which tells whether data can get into it.
+      for (const [value, errors] of [
+        ['plain', 0],
+        ['todo', 1],
+        ['plain', 0],
+        ['todo', 1],
+      ] as const) {
+        await server.save('screen.ts', screen(value));
+        expect(errorsOf(server.said, 'keep.ts'), value).toHaveLength(errors);
+        expect(server.said).toEqual(await whole(names));
+      }
+    },
+    compileLimit(6),
+  );
+
+  it(
     'follows a save of a function another module hands on, which returns data from then on',
     async () => {
       const helper = (type: string, value: string) =>
