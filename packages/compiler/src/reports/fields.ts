@@ -31,7 +31,7 @@ import type { Compiler } from '../compiler/compiler.ts';
 import type { LinkedOperation } from '../compiler/compiler-types.ts';
 import { conditionsOf, implied } from '../link/later.ts';
 import { conditionsAt, formatConditions } from './why-conditions.ts';
-import { guardedAt, structuralSites, whyFile, type WhyDroppedGuard, type WhyGuarded, type WhyOptions } from './why.ts';
+import { guardedAt, readsHanded, structuralSites, whyFile, type WhyDroppedGuard, type WhyGuarded, type WhyOptions } from './why.ts';
 
 export const BECAUSE_KINDS = ['read', 'structural', 'call', 'key', 'typename', 'cache', 'otherQueries', 'feed', 'entity', 'optimistic', 'siteKey'] as const;
 export type BecauseKind = (typeof BECAUSE_KINDS)[number];
@@ -122,7 +122,9 @@ export function* readIndexSteps(compiler: Compiler, files: readonly string[] = c
   const index: ReadIndex = new Map();
   for (const file of new Set(files)) {
     yield;
-    const analysis = compiler.forReads(file);
+    const { handed } = options;
+    if (handed && !handed.modules.includes(file) && !readsHanded(compiler, file, { ...options, handed })) continue;
+    const analysis = compiler.forReads(file, handed);
     if (!analysis || analysis.file !== file) continue;
     for (const result of whyFile(compiler, file, options) ?? []) {
       if (result.kind !== 'read' && result.kind !== 'structural') continue;

@@ -13,7 +13,6 @@ import type { LinkedOperation } from '../compiler/compiler-types.ts';
 import type { Diagnostic } from '../diagnostics/diagnostics.ts';
 import { ambientKey, passedValueKey, pathTo, type FragmentIR, type OperationIR, type RootIR, type SelectionSet } from '../ir.ts';
 import { answersFromProject, noteProjectScope, operationsIncluding } from './scope.ts';
-import { ownFrame, within } from '../checker/text-reads.ts';
 import { getNamedType, getNullableType, isLeafType, isListType, Kind, type DocumentNode } from 'graphql';
 import { type ChainLink, type DroppedIn, type Found, inclusions, reachable, siteContextOf, type WhyArgument, type WhyCondition, type WhyDroppedGuard, type WhyInclusion, type WhyLanding, type WhyOptions, type WhyResult } from './why.ts';
 import { type ConditionAt, conditionsAlong, fieldsAlong } from './why-conditions.ts';
@@ -184,7 +183,7 @@ export class Why {
     let selections = this.structural.get(key);
     if (!selections) {
       selections = [];
-      const sources = compiler.handingModules();
+      const sources = this.options.handed?.modules ?? compiler.handingModules();
       let files = sources;
       const reach = modules && !answersFromProject(compiler) ? new Set(compiler.importersOf(modules)) : undefined;
       // A module declaring globals passes the type on to modules that do not import it.
@@ -213,19 +212,7 @@ export class Why {
   /** The project modules (not declaration files, not the generated module) declaring a property; undefined when one is elsewhere or declares globals. */
   private declaringModules(declarations: readonly string[]): string[] | undefined {
     const compiler = this.compiler;
-    // Which module a declaration's path is: once per snapshot, as its modules are.
-    const paths = compiler.perSnapshot('modulesByPath', () => {
-      const built = { exact: new Map<string, string>(), folded: new Map<string, string>() };
-      for (const file of compiler.sourceFiles()) {
-        built.exact.set(file, file);
-        built.folded.set(file.toLowerCase(), file);
-        // A module's path is a function of its file name, so no text a kept result depends on (each snapshot binds
-        // the program anew): not owed by whoever asks `why`.
-        const path = within(ownFrame(), () => compiler.sourceFileOf(file)?.path);
-        if (path) built.exact.set(path, file);
-      }
-      return built;
-    });
+    const paths = compiler.modulesByPath();
     const globals = new Set(compiler.callerIndexOfProgram().globalFiles());
     const out = new Set<string>();
     for (const key of declarations) {
@@ -243,8 +230,13 @@ export class Why {
 
   /** Plain reads of a line that some caller selects for. */
   private structuralReads(start: number, end: number): PlainRead[] {
-    const { names, left } = this.compiler.handedMembers() ?? {};
+    const { names, left } = this.options.handed ?? this.compiler.handedMembers() ?? {};
     return this.analysis.plainReadsIn(start, end, left?.has(this.analysis.file) ? names : undefined).filter((read) => this.selectionsOf(read).length);
+  }
+
+  /** Whether the module reads a member of `WhyOptions.handed` (see `readsHanded` in why.ts). */
+  readsHanded(): boolean {
+    return this.analysis.plainReadsIn(0, this.text.length, this.options.handed?.names).some((read) => this.selectionsOf(read).length > 0);
   }
 
   /** Argument expressions that start on a line and are not inside another one, by their offset. */

@@ -3,9 +3,9 @@ import type { LinkedOperation, ModuleDependencies } from '../../compiler/compile
 import type { Compiler } from '../../compiler/compiler.ts';
 import type { Diagnostic } from '../../diagnostics/diagnostics.ts';
 import type { Steps } from '../../shared/steps.ts';
-import { fieldModules, readIndexSteps } from '../fields.ts';
+import { fieldModules, type ReadIndex, readIndexSteps } from '../fields.ts';
 import { compare, type Snapshot, type SnapshotOperation } from './format.ts';
-import { appOperations, assembleSteps, type Part, partOf, placesOf } from './sections.ts';
+import { appOperations, assembleSteps, memberKey, type Part, partOf, placesOf, readersOf } from './sections.ts';
 
 /**
  * The snapshot of a running build (dev servers, watch builds), kept up to date from the
@@ -39,7 +39,7 @@ export class SnapshotTracker {
     const parts = new Map<string, Part>();
     for (const operation of operations) {
       yield;
-      parts.set(operation.name, partOf(this.compiler, operation, reads, places, depends));
+      parts.set(operation.name, { ...partOf(this.compiler, operation, reads, places, depends), readers: readersOf(this.compiler, operation, reads) });
     }
     return yield* this.snapshotSteps(parts);
   }
@@ -77,7 +77,7 @@ export class SnapshotTracker {
     // The modules the change can alter by what each depended on, as a build session finds those it
     // handed out (`reached`: the modules the changed ones reach through imports, before and after).
     const near = new Set(reached);
-    const touched = new Set<Part>();
+    const touched = new Set<Part>(yield* this.readElsewhere(previous, changed));
     for (const part of previous.values()) {
       if ([...part.files].some((file) => changed.has(file)) || (!!part.depends && this.compiler.changes(part.depends, changed, near))) touched.add(part);
     }
@@ -122,13 +122,11 @@ export class SnapshotTracker {
       const part = kept.get(operation.name);
       return !part || [operation.file, ...operation.dependencies, ...fieldModules([operation])].some((file) => !part.files.has(file));
     });
-    // Their reads found again where a read can land in them: their modules and their fragments', and the
-    // modules their output depends on (a function given its data in another module, whose parameter is a
-    // structural type, reads it there), as a whole check finds them reading every module.
+    // Their reads found again where a read can land in them: their modules and their fragments', and the modules that read
+    // a member those hand the data to (a function given its data in another module, whose parameter is a structural type,
+    // reads it there), as a whole check finds them reading every module.
     const depends = this.dependsOf();
-    const sources = new Set(this.compiler.sourceFiles());
-    const readers = [...fieldModules(found), ...found.flatMap((operation) => depends(operation.file).files.filter((file) => sources.has(file)))];
-    const reads = found.length ? yield* readIndexSteps(this.compiler, readers, { operations: found }) : new Map();
+    const reads: ReadIndex = found.length ? yield* this.readsOf(found) : new Map();
     const places = placesOf(this.compiler);
     for (const operation of fresh) {
       const part = kept.get(operation.name);
@@ -138,9 +136,41 @@ export class SnapshotTracker {
         continue;
       }
       yield;
-      parts.set(operation.name, partOf(this.compiler, operation, found.includes(operation) || !part ? reads : part.reads, places, depends));
+      const again = found.includes(operation) || !part;
+      const made = partOf(this.compiler, operation, again ? reads : part.reads, places, depends);
+      parts.set(operation.name, { ...made, readers: again ? readersOf(this.compiler, operation, reads) : part.readers });
     }
     return yield* this.snapshotSteps(parts);
+  }
+
+  /** The operations with a field that one of these modules reads, or read, as a member it was handed to (see `Part.readers`). */
+  private *readElsewhere(parts: ReadonlyMap<string, Part>, changed: ReadonlySet<string>): Steps<Part[]> {
+    const members = new Set([...parts.values()].flatMap((part) => [...(part.readers?.members ?? [])]));
+    const names = new Set([...members].map((key) => key.slice(0, key.indexOf('\0'))));
+    const read = new Set<string>();
+    if (names.size) {
+      for (const file of changed) {
+        yield;
+        const analysis = this.compiler.unanalysed(file);
+        for (const { field, declarations } of analysis?.plainReadsIn(0, analysis.sourceText.length, names) ?? []) {
+          for (const declaration of declarations) read.add(memberKey(field, declaration));
+        }
+      }
+    }
+    return [...parts.values()].filter(({ readers }) =>
+      !!readers && ([...changed].some((file) => readers.files.has(file)) || [...read].some((key) => readers.members.has(key))));
+  }
+
+  /** Where these operations' fields are read. */
+  private *readsOf(operations: readonly LinkedOperation[]): Steps<ReadIndex> {
+    const modules = fieldModules(operations);
+    for (const file of modules) {
+      yield;
+      this.compiler.analyze(file);
+    }
+    yield;
+    const handed = this.compiler.handedBy(modules);
+    return yield* readIndexSteps(this.compiler, handed.readers, { operations, handed });
   }
 
   /** The snapshot of these parts, which the tracker keeps from then on. */
