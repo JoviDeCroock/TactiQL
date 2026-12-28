@@ -26,6 +26,7 @@ import { packageCode, tagComponent } from '../spreads/returned-items.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
 import { followHanded, listItem, rowTargets } from '../spreads/handed-functions.ts';
 import { fieldsToHand, selectPath, unseenAside } from './unnamed-fields.ts';
+import { promiseUse } from '../ambient-values.ts';
 import { isPlainOperand } from './sinks.ts';
 import { isExternalCallLike } from '../owners/callbacks-given.ts';
 import { lineIn } from '../resolution/lost-reads.ts';
@@ -96,6 +97,8 @@ export function looseRelations(mod: ModuleAnalysis): LooseRelations {
       // (What a state or a ref typed any keeps is read untyped where the hook is called, `useState<any>(todo)`.)
       const kept = !owner || ownerName === 'React' ? HOOKS_THAT_KEEP.has(member ?? '') : false;
       if (kept && call.arguments?.[0] && (mod.checker.getContextualType(call.arguments[0])?.flags ?? 0) & mod.host.backend.sync.TypeFlags.Any) return undefined;
+      // (`use(promise)` gives back what the promise holds: read, or handed on, where it is called.)
+      if (call.kind === k.CallExpression && promiseUse(mod, call as Ast.CallExpression)) return undefined;
       if (call.kind === k.CallExpression && (libraryHook(mod, call as Ast.CallExpression) || (member !== undefined && !owner && HOOKS_THAT_DO_NOT_THROW.has(member)))) return 'quiet';
       return packageCode(mod, call) ? `"${shortText(mod, callee)}"` : undefined;
     },

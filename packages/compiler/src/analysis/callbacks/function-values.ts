@@ -63,18 +63,23 @@ export function functionsCalled(mod: ModuleAnalysis, callee: Ast.Node, writes?: 
   return callbacksIn(mod, node, writes ? { fns: [], params: [], writes } : undefined);
 }
 
+/** The functions put, anywhere in the project, where a callee is taken out of or passed from (see function-origins.ts). */
+export function functionsPut(mod: ModuleAnalysis, callee: Ast.Node): { fns: readonly FnNode[]; open: boolean } {
+  const { fns: put, open } = mod.host.functionsKept(originsOf(mod, callee));
+  const sure = put.filter(({ weak }) => !weak).map(({ fn }) => fn);
+  // (Of what code out of the project is given, the functions the callee can be by its type.)
+  const weak = put.filter((each) => each.weak).map(({ fn }) => fn);
+  const type = weak.length ? withoutNullish(mod, typeAt(mod, callee)) : undefined;
+  return { fns: [...sure, ...(!type || isLoose(mod, type) ? weak : weak.filter((fn) => mod.checker.isTypeAssignableTo(typeAt(mod, fn), type)))], open };
+}
+
 /**
  * `functionsCalled`, with what the callers of the function around pass where the callee is a parameter of it, and what is put,
  * anywhere in the project, in the table, class, context or store the callee is taken out of (see function-origins.ts).
  */
 export function functionsHeld(mod: ModuleAnalysis, callee: Ast.Node): readonly FnNode[] {
   const { fns: found, params, shaped } = functionsCalled(mod, callee);
-  const { fns: put, open } = mod.host.functionsKept(originsOf(mod, callee));
-  const sure = put.filter(({ weak }) => !weak).map(({ fn }) => fn);
-  // (Of what code out of the project is given, the functions the callee can be by its type.)
-  const weak = put.filter((each) => each.weak).map(({ fn }) => fn);
-  const type = weak.length ? withoutNullish(mod, typeAt(mod, callee)) : undefined;
-  const kept = [...sure, ...(!type || isLoose(mod, type) ? weak : weak.filter((fn) => mod.checker.isTypeAssignableTo(typeAt(mod, fn), type)))];
+  const { fns: kept, open } = functionsPut(mod, callee);
   // By its shape alone, a method of the same name of another type is one too: not where the compiler knows where it comes from.
   const near = shaped && (!open && kept.length ? kept : writtenFor(mod, callee, shaped));
   const fns = near ? found.filter((fn) => near.some((other) => same(other, fn)) || !shaped.some((other) => same(other.fn, fn))) : found;
