@@ -1,0 +1,21 @@
+import type { Comment } from '../graphql';
+const readBody = (x: { body: string }) => x.body;
+
+export const keySpread_a = (t: { body: string }): string => t.body;
+export const cmpSpread_a = (a: { body: string }, b: { body: string }): number => a.body.localeCompare(b.body);
+export const keySpread_b = <U extends { body: string }>(t: U): string => t.body;
+export const cmpSpread_b = <U extends { body: string }>(a: U, b: U): number => a.body.localeCompare(b.body);
+export const keySpread_c = (t: Pick<Comment, 'body'>): string => t.body;
+export const cmpSpread_c = (a: Pick<Comment, 'body'>, b: Pick<Comment, 'body'>): number => a.body.localeCompare(b.body);
+export const keySpread_d = (t: Comment): string => t.body;
+export const cmpSpread_d = (a: Comment, b: Comment): number => a.body.localeCompare(b.body);
+type KeySpread_eFn = (t: { body: string }) => string;
+export const keySpread_e: KeySpread_eFn = (t) => t.body;
+type CmpSpread_eFn = (a: { body: string }, b: { body: string }) => number;
+export const cmpSpread_e: CmpSpread_eFn = (a, b) => a.body.localeCompare(b.body);
+export const keySpread_f = (t: any): string => t.body;
+export const cmpSpread_f = (a: any, b: any): number => a.body.localeCompare(b.body);
+export const keySpread_u = (t: unknown): string => (t as { body: string }).body;
+export const cmpSpread_u = (a: unknown, b: unknown): number => (a as { body: string }).body.localeCompare((b as { body: string }).body);
+export const keySpread_h = (t: { body: string }): string => readBody(t);
+export const cmpSpread_h = (a: { body: string }, b: { body: string }): number => readBody(a).localeCompare(readBody(b));

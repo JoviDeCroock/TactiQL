@@ -1,7 +1,7 @@
 import { sortBy } from 'lodash';
 import fp from 'lodash/fp';
 import { startQuery, type Todo } from '../graphql';
-import { key_c as libKey, cmp_c as libCmp } from './byReferenceLib';
+import { key_c as libKey, cmp_c as libCmp } from './byReferencePickedLib';
 
 // A function of the project typed Pick<Todo, 'text'>, handed by name where rows go: followed as if called with the row.
 function applyAll<T>(xs: readonly T[], f: (x: T) => string) {

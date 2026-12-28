@@ -1,0 +1,21 @@
+import type { Todo } from '../graphql';
+const readText = (x: { text: string }) => x.text;
+
+export const keyTuple_a = (t: readonly [{ text: string }, number]): string => t[0].text;
+export const cmpTuple_a = (a: readonly [{ text: string }, number], b: readonly [{ text: string }, number]): number => a[0].text.localeCompare(b[0].text);
+export const keyTuple_b = <U extends { text: string }>(t: readonly [U, number]): string => t[0].text;
+export const cmpTuple_b = <U extends { text: string }>(a: readonly [U, number], b: readonly [U, number]): number => a[0].text.localeCompare(b[0].text);
+export const keyTuple_c = (t: readonly [Pick<Todo, 'text'>, number]): string => t[0].text;
+export const cmpTuple_c = (a: readonly [Pick<Todo, 'text'>, number], b: readonly [Pick<Todo, 'text'>, number]): number => a[0].text.localeCompare(b[0].text);
+export const keyTuple_d = (t: readonly [Todo, number]): string => t[0].text;
+export const cmpTuple_d = (a: readonly [Todo, number], b: readonly [Todo, number]): number => a[0].text.localeCompare(b[0].text);
+type KeyTuple_eFn = (t: readonly [{ text: string }, number]) => string;
+export const keyTuple_e: KeyTuple_eFn = (t) => t[0].text;
+type CmpTuple_eFn = (a: readonly [{ text: string }, number], b: readonly [{ text: string }, number]) => number;
+export const cmpTuple_e: CmpTuple_eFn = (a, b) => a[0].text.localeCompare(b[0].text);
+export const keyTuple_f = (t: readonly [any, number]): string => t[0].text;
+export const cmpTuple_f = (a: readonly [any, number], b: readonly [any, number]): number => a[0].text.localeCompare(b[0].text);
+export const keyTuple_u = (t: readonly [unknown, number]): string => (t[0] as { text: string }).text;
+export const cmpTuple_u = (a: readonly [unknown, number], b: readonly [unknown, number]): number => (a[0] as { text: string }).text.localeCompare((b[0] as { text: string }).text);
+export const keyTuple_h = (t: readonly [{ text: string }, number]): string => readText(t[0]);
+export const cmpTuple_h = (a: readonly [{ text: string }, number], b: readonly [{ text: string }, number]): number => readText(a[0]).localeCompare(readText(b[0]));
