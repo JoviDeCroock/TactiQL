@@ -329,7 +329,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
       return !!place && (!!(place.flags & mod.host.backend.sync.TypeFlags.Any) || (untyped === 'here' && looselyTyped(mod, place)) || takesAnyKey(mod, place));
     };
     // (Handed to a package, its reads are the type's it is given: `console.log(account)`.)
-    const inProject = () => untyped === 'here' || filled() || (value.parent.kind === k.NewExpression && keeps()?.kind === k.ClassDeclaration) || into().some((each) => !isExternalPath(each.getSourceFile().fileName));
+    const inProject = once(() => untyped === 'here' || filled() || (value.parent.kind === k.NewExpression && keeps()?.kind === k.ClassDeclaration) || into().some((each) => !isExternalPath(each.getSourceFile().fileName)));
     const outOfType = untyped ? once(() => untyped === 'key' || (letsOut() && inProject())) : undefined;
     const out = () => !!outOfType?.() || byKey();
     const walked = new Map<string, LetOut>();
@@ -350,11 +350,10 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
       },
     };
   });
-  const nothing = once(() => undefined);
   fn.parameters?.forEach((parameter, index) => {
     if (!parameter.type) return;
     const walk: Walk = (path, items) => here(() => ({ fn, effects: looseEffects(mod, fn, index, path, items, 0) ?? NOTHING_DONE }));
-    kept.push({ from: typeAt(mod, parameter), to: nothing, also: once(() => []), part: undefined, into: none, kept: nothing, returned: false, over: NONE_OVER,
+    kept.push({ from: typeAt(mod, parameter), to: NO_ANSWER, also: once(() => []), part: undefined, into: none, kept: NO_ANSWER, returned: false, over: NONE_OVER,
       given: none, held: none, made: once(() => false), parameter: index, at: undefined, out: walk, inside: walk });
   });
   // What `widenedTypes` asks of each value's type first, in one round trip.
@@ -545,6 +544,9 @@ const WRAPS = ['ObjectLiteralExpression', 'PropertyAssignment', 'ShorthandProper
 /** Expressions that are no object and hold none. */
 export const NOTHING_HELD = ['StringLiteral', 'NoSubstitutionTemplateLiteral', 'TemplateExpression', 'NumericLiteral', 'TrueKeyword', 'FalseKeyword', 'NullKeyword',
   'JsxElement', 'JsxSelfClosingElement', 'JsxFragment', 'PrefixUnaryExpression', 'TypeOfExpression', 'VoidExpression'] as const satisfies readonly (keyof typeof Ast.SyntaxKind)[];
+
+/** Of a parameter: it is handed to nothing, and nothing keeps it. */
+const NO_ANSWER = framed(() => undefined);
 
 /** (Each call owes what the first one read, whichever module's analysis makes it: see `framed`.) */
 function once<T>(make: () => T): Lazy<T> {
