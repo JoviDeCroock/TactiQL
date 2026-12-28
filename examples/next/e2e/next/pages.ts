@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Browser, type BrowserPage } from 'happy-dom';
 import { expect, it } from 'vitest';
-import { $, browserRequests, click, isHydrated, load, open, type Requests, requestsOf, text } from './browser';
+import { $, browserRequests, click, isHydrated, load, open, printed, type Requests, requestsOf, text } from './browser';
 import { calls, clear, log, names, root, type Server, toggle, until, untilAnswered, visit } from './harness';
 import type { App } from './start';
 
@@ -49,7 +49,7 @@ export async function inbox(server: Server, browser?: Browser): Promise<void> {
   expect(status).toBe('Sending…');
   await until(() => text(page, '#compose-status') === 'Added “Slow reply”', 10_000, () => page.virtualConsolePrinter.readAsString());
   expect(items()[0]).toBe('Slow reply');
-  expect(page.virtualConsolePrinter.readAsString()).not.toMatch(/error|hydrat/i);
+  expect(printed(page)).not.toMatch(/error|hydrat/i);
   await page.close();
   // The todo goes again: the other tests see the todos as they were.
   const top = await (await fetch(`${server.url}/graphql`, {
@@ -208,7 +208,7 @@ export function pagesOnStart(app: App): void {
     click(page, '#toggle-server');
     await until(() => text(page, '#status') === 'OPEN', 10_000, () => page.virtualConsolePrinter.readAsString());
     expect(names(await log(app.server))).toContain('actions_toggleOnServer_toggleTodoMutation');
-    expect(page.virtualConsolePrinter.readAsString()).not.toMatch(/error|hydrat/i);
+    expect(printed(page)).not.toMatch(/error|hydrat/i);
     await page.close();
   });
 
@@ -249,7 +249,7 @@ export function pagesOnStart(app: App): void {
       const { page, requests } = await load(app.server, app.browser, path, ready);
       // Once each: a page's server components may start theirs side by side, in any order.
       expect({ path, ...requests, server: [...requests.server].sort() }).toEqual({ path, ...expected, server: [...expected.server].sort() });
-      expect(page.virtualConsolePrinter.readAsString(), path).not.toMatch(/error|hydrat/i);
+      expect(printed(page), path).not.toMatch(/error|hydrat/i);
       await page.close();
     }
   });

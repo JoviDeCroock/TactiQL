@@ -7,7 +7,7 @@
  */
 import { Browser } from 'happy-dom';
 import { expect, it } from 'vitest';
-import { $, browserRequests, click, isHydrated, load, shows, streamedLoad, text, windowOf } from './browser';
+import { $, browserRequests, click, isHydrated, load, printed, shows, streamedLoad, text, windowOf } from './browser';
 import { clear, holdParts, log, names, quietOf, releaseParts, type Server, stateOf, streaming, toggleBack, until, untilAnswered, untilProgress } from './harness';
 import { answersInParts, COMMENTS, EDGE_LATER, failedPartShows, LATER_PAGES, laterInPayloads, type LaterPage, leavesLater, prefetchesLater, queryInAfter, rowsAskAgain, sentFirstPart } from './later';
 import type { App } from './start';
@@ -25,7 +25,7 @@ async function hydratesLater(server: Server, browser: Browser): Promise<void> {
     expect(text(page, `#${later.comments}`), later.path).toBe(COMMENTS);
     expect($(page, `#${later.pending}`), later.path).toBeNull();
     expect(requests, later.path).toEqual({ server: later.by === 'server' ? [later.operation] : [], html: later.by === 'html' ? [later.operation] : [], browser: [] });
-    expect(page.virtualConsolePrinter.readAsString(), later.path).not.toMatch(/error|hydrat/i);
+    expect(printed(page), later.path).not.toMatch(/error|hydrat/i);
     await page.close();
   }
   for (const later of LATER_PAGES) {
@@ -49,7 +49,7 @@ async function hydratesLater(server: Server, browser: Browser): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(browserRequests, later.link).toEqual(browserAsks ? [later.operation] : []);
     expect(names(await log(server)), later.link).toEqual([later.operation]);
-    expect(page.virtualConsolePrinter.readAsString(), later.link).not.toMatch(/error|hydrat/i);
+    expect(printed(page), later.link).not.toMatch(/error|hydrat/i);
     await page.close();
   }
 }
@@ -72,7 +72,7 @@ async function streamedLoadWorks(server: Server, browser: Browser): Promise<void
   const page = loaded.page;
   await until(() => text(page, '#slow-comments') === COMMENTS && isHydrated($(page, '#slow-comments')), 15_000, () => `${text(page, 'main')} ${page.virtualConsolePrinter.readAsString()}`);
   expect(browserRequests).toEqual([]);
-  expect(page.virtualConsolePrinter.readAsString()).not.toMatch(/error|hydrat/i);
+  expect(printed(page)).not.toMatch(/error|hydrat/i);
   await page.close();
 }
 
@@ -100,7 +100,7 @@ async function slowPartHydrates(server: Server, browser: Browser, pages: readonl
     await until(() => text(page, `#${later.comments}`) === COMMENTS && isHydrated($(page, `#${later.comments}`)), 15_000, () => `${later.path}: ${text(page, 'main')} ${page.virtualConsolePrinter.readAsString()}`);
     expect($(page, `#${later.pending}`), later.path).toBeNull();
     expect(browserRequests, later.path).toEqual([]);
-    expect(page.virtualConsolePrinter.readAsString(), later.path).not.toMatch(/error|hydrat/i);
+    expect(printed(page), later.path).not.toMatch(/error|hydrat/i);
     await page.close();
   }
 }

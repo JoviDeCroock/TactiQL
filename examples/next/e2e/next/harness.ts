@@ -22,6 +22,12 @@ export { alive, treeOf, until, untilAnswered } from '../helpers';
 export const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /**
+ * A visitor's name in a page or a payload, as a word of its own, also after an escape (`%22bob`, `\u0022bob`, `\nbob`): the random
+ * ids of requests and builds in there (`hpha5zbobo-1`) hold every short name now and then.
+ */
+export const nameIn = (name: string) => new RegExp(`(?:^|[^A-Za-z0-9]|%[0-9A-Fa-f]{2}|\\\\u[0-9A-Fa-f]{4}|\\\\[nrtbf])${name}(?![A-Za-z0-9])`);
+
+/**
  * The server's credentials in this test (the example's api sends them in `fetchOptions.headers`):
  * a token searched for in every page the servers answer, which must never contain it.
  */
