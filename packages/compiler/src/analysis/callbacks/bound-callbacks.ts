@@ -389,8 +389,6 @@ export function bindCallbacks(mod: ModuleAnalysis, node: CallLike, inputs: reado
     const expression = skipOuter(mod, input.expression);
     // A spread in an argument is part of the object `bindHeldCallbacks` checks.
     if (input.spread && isCallLike(mod, node)) continue;
-    // A property a later one overrides is never called.
-    if (input.name !== undefined && isCallLike(mod, node) && overridden(mod, input.expression)) continue;
     if (input.spread) {
       if (expression.kind === k.ObjectLiteralExpression) continue; // its properties are followed one by one
       const param = paramPathOf(mod, expression);
@@ -425,6 +423,8 @@ export function bindCallbacks(mod: ModuleAnalysis, node: CallLike, inputs: reado
     if (!target) return;
     const declared = expectedAt(mod, { node, fn: target, entry: undefined }, input.index, input.name, input.expression);
     if (!declared || !fixedDataParameters(mod, declared).length) continue;
+    // A property a later one overrides is never called. (Asked last: it can read each write of the file to an object.)
+    if (input.name !== undefined && isCallLike(mod, node) && overridden(mod, input.expression)) continue;
     const passed = callbacksIn(mod, input.expression);
     if (passed.fns.length || passed.params.length) feedCallbacks(mod, target);
     const callee = calleeText(mod, node);
