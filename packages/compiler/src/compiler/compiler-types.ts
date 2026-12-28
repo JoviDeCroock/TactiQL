@@ -267,6 +267,13 @@ export interface TransformResult {
    * of created files compiles it again when the project's directories change.
    */
   watchesProject?: true;
+  /** Whether it was compiled from its text alone (see `TransformOptions.text`). */
+  fromText?: true;
+  /**
+   * Where `TransformOptions.text` is given: whether the module hands on a function that returns data (`handsOnGetter`), or
+   * would if any module had an error. Another module may then keep it and say something of what it returns.
+   */
+  handsGetter?: 'always' | 'with errors';
   /**
    * Base names (`baseNameKey`) of the modules whose names (`moduleNameFor`) the code holds: the
    * operations and fragments a checked read names (`verify`), a `<Later>` part's label, a client
@@ -510,6 +517,12 @@ export interface TransformOptions {
    * with what the module depended on, nor with `verify` or `guard`: its analysis tells those what they check.
    */
   once?: boolean;
+  /**
+   * A dev server that sends a module again when it has more to say (see `TextModules` in build/text-modules.ts): a module
+   * no type of the schema can be in (see `schemaModules`) is compiled from its text, unless it hands an object on where the
+   * compiler cannot follow it. The result says so (`fromText`). False compiles it whole, in such a server all the same.
+   */
+  text?: boolean | undefined;
 }
 
 /** Strings in the order of their UTF-16 code units, whatever the locale. */

@@ -173,6 +173,14 @@ export class Compiler extends Transforms implements AnalysisHost {
     });
   }
 
+  /** @internal The modules no type of the schema can be in that the analyses made so far found data in all the same. */
+  dataLandedIn(): string[] {
+    return within(ownFrame(), () => {
+      const reached = this.reachedBySchema();
+      return [...this.analyses.values()].flatMap((analysis) => (analysis && !reached.has(analysis.file) && analysis.holdsData() ? analysis.file : []));
+    });
+  }
+
   /**
    * The modules that hand data on: those a type of the schema can be in and, once a check of the project is made, those
    * its analyses found data in (a function the project hands to a list by a way no import shows reads what the list is

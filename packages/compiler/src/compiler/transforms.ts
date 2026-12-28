@@ -52,7 +52,8 @@ export abstract class Transforms extends ModuleDiagnostics {
     // through a symlinked folder the tsconfig's `include` walks into (see file-identity.ts). Served as written, it would
     // pass its children no response keys, and they would read another site's.
     let known = file;
-    let left = !!options.once && !options.verify && !options.guard && this.leftOut(file);
+    const leftOut = (name: string) => (options.text ? this.outOfReach(name) : !!options.once && !options.verify && !options.guard && this.leftOut(name));
+    let left = leftOut(file);
     let analysis = left ? this.analysisOf(file) : this.analyze(file);
     if (!analysis && (known = this.knownName(file)) !== file) analysis = this.analyze(known);
     if (!analysis && code !== undefined && this.isProjectSource(known) && existsSync(known)) {
@@ -63,8 +64,8 @@ export abstract class Transforms extends ModuleDiagnostics {
     if (!analysis) return code !== undefined && this.isProjectSource(file) ? this.outsideProgram(file, code) : undefined;
     if (code !== undefined && code !== analysis.sourceText) {
       this.update({ overlay: { [analysis.file]: code } });
-      left = false;
-      analysis = this.analyze(analysis.file);
+      left = leftOut(analysis.file);
+      analysis = left ? this.analysisOf(analysis.file) : this.analyze(analysis.file);
       if (!analysis) return undefined;
     }
     const analysed = analysis;
@@ -80,13 +81,27 @@ export abstract class Transforms extends ModuleDiagnostics {
     return !!(this.snapshotData.get(LEFT_OUT) as ReadonlySet<string> | undefined)?.has(file);
   }
 
+  /** The modules a type of the schema can be in (`schemaModules`), to ask of one module. */
+  protected reachedBySchema(): ReadonlySet<string> {
+    return this.perSnapshot('reachedBySchema', () => new Set(this.schemaModules()));
+  }
+
+  /** Whether no type of the schema can be in a module, and it hands no object on that may hold data all the same (see `TransformOptions.text`). */
+  private outOfReach(file: string): boolean {
+    const analysis = this.analysisOf(file);
+    // (Known by another name, it is compiled whole: where data landed is told by the program's.)
+    return analysis?.file === file && !this.reachedBySchema().has(analysis.file) && !analysis.handsLooseObject();
+  }
+
   /**
    * A module's compiled output, under its output frame (`outputFrame`). `marked`: the text the module was given in,
    * which starts with a byte order mark: the map's sources are that text, and its first line's columns count the mark.
-   * `options.once`: a check left the module out, and `analysis` holds its text alone.
+   * `options.once`: the module is compiled from its text (`leftOut`, `outOfReach`), which `analysis` holds alone.
    */
   private compileModule(file: string, analysis: ModuleAnalysis, options: TransformOptions, marked?: string): TransformResult | undefined {
     const operations = analysis.operations.map((operation) => this.link(operation));
+    // Asked before what the output depends on is taken: the answer reads the functions the module hands on.
+    const hands: TransformResult['handsGetter'] = options.text === undefined || options.once || !analysis.handsOnGetter(false) ? undefined : analysis.handsOnGetter(true) ? 'always' : 'with errors';
     const stripped = options.stripDocuments ?? this.config.persisted?.stripDocuments === true;
     const own = options.once ? this.textDiagnostics(analysis, undefined, stripped) : this.ownDiagnostics(analysis, undefined, stripped);
     const diagnostics = this.shown(unique([...own, ...operations.flatMap((operation) => operation.diagnostics)]));
@@ -102,7 +117,7 @@ export abstract class Transforms extends ModuleDiagnostics {
       // diagnostic can name a fragment of another module (TACTIQL1110 names the one a component it renders spreads):
       // every module name its analysis and linking asked for (`depends.baseNames`).
       if ((result.code !== undefined && operations.length) || diagnostics.length) for (const name of depends.baseNames) names.add(name);
-      return { ...result, dependencies, depends, namesInCode: [...names].sort(), ...watching };
+      return { ...result, ...(options.text && options.once ? { fromText: true as const } : {}), ...(hands ? { handsGetter: hands } : {}), dependencies, depends, namesInCode: [...names].sort(), ...watching };
     };
     // What compiled code needs of the generated module's runtime comes from the core where it
     // can: a module that only calls `connect` is rewritten for that alone.
