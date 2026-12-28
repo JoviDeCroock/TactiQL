@@ -172,8 +172,11 @@ export type Returned =
     }
   /** A function it makes (`return (text) => mutation.addTodo({ text })`): what calling it returns. */
   | { readonly kind: 'function'; readonly returns: readonly Returned[] }
-  /** `data`: it is schema data, of a function around it (`() => todos[0]` in a component given `todos`). */
-  | { readonly kind: 'opaque'; readonly why: string; readonly lost?: Lost | undefined; readonly data?: true | undefined };
+  /**
+   * `open`: an object, for what is spread into it that the compiler cannot follow. `data`: schema data of a function around
+   * it (`() => todos[0]` in a component given `todos`).
+   */
+  | { readonly kind: 'opaque'; readonly why: string; readonly lost?: Lost | undefined; readonly open?: true | undefined; readonly data?: true | undefined };
 
 /**
  * Where tracing schema data stops: the expression whose value the compiler can no

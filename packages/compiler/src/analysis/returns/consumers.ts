@@ -313,7 +313,7 @@ export function isCallResult(mod: ModuleAnalysis, callee: Ast.Node, depth = 0): 
 }
 
 /** The project functions a call runs, as `resolveCall` follows them: each branch of a conditional callee, or its signature's. */
-function calleesOf(mod: ModuleAnalysis, call: Ast.CallExpression): FnNode[] {
+export function calleesOf(mod: ModuleAnalysis, call: Ast.CallExpression): FnNode[] {
   const callee = skipOuter(mod, call.expression);
   if (callee.kind === mod.kind.ConditionalExpression) {
     const fns = calledFunctions(mod, callee);

@@ -1083,6 +1083,9 @@ analysis.
 | `checkContextDefault` | 1 | nodes | a context's default value, the argument of its `createContext` |
 | `projectedFrom` | 2 | mixed | whether a property of a context's value type is declared in the generated module (path), and the name of the interface or alias it is declared in there (nodes) |
 | `isNamed` | 1 | mixed | whether what a tag names is a function or a class (nodes: its declaration's kind), and whether it is a package's (path) |
+| `declaredAs` | 1 | nodes | the declaration of a name that may be a function: its kind, what an object's method is in, and a `const`'s or a property's initializer |
+| `handleFor` | 1 | path | where a name is declared, with an import followed: its path and its kind, without the file |
+| `exportedBy` | 1 | path | whether a module handed on by its namespace (`import * as getters`) is one of the project; the functions it exports are read by `declaredAs` |
 | `isMemoSignature` | 2 | mixed | whether the function a call runs is a package's (path) and is named memo (nodes: its declaration's name) |
 | `comparatorWhy` | 1 | own | whether a name in the module is the comparator's own declaration |
 | `projectionBlocked` | 1 | own | whether a use of the prop is the component's own parameter (a binding of M's code) |
@@ -1502,3 +1505,77 @@ function that takes a `ModuleAnalysis`, and `src/analysis/builtins.ts`, for the 
 each member `hostFor` gives. A new site or member fails until it has a row that says what it
 reads and what records it. The test does not check the **Reads** column. That is the audit, and
 each later change to it is reviewed by hand.
+
+# What a check says of a module it leaves out
+
+A check of a project analyses whole only the modules a type of the schema can be in
+(`Compiler.schemaModules`): those that reach the generated module or a TactiQL package by
+imports. The rest it **leaves out**: for one of these it runs the checks of its text
+(`textDiagnostics`), and none of the rules of the analysis. So each code a module's own diagnostics
+can have (`ownDiagnostics`) needs a reason why a module that is left out cannot break it, or
+something that keeps such a module in. A build analyses every module it compiles.
+
+A module that is left out imports nothing of the schema. Data reaches it only when another module
+hands it over, in one of three ways, and each has a question that brings the module back, to be
+analysed whole:
+
+- **The data itself**, for a parameter, a member or a type parameter of a type of its own. The
+  analysis of the module that hands it over follows it there and records a read, a fragment or a
+  member (`ModuleAnalysis.holdsData`).
+- **A function that returns data**, which the module keeps or calls later. Nothing is recorded at the
+  hand-over: the function fits the type it is handed to. The check asks each module it analysed
+  whether it hands such a function on (`handsOnGetter`). Once one does, the check leaves out none:
+  which module keeps the function, and what becomes of what it returns, is not guessed at.
+- **An object that may hold data, by a type that does not say so**, thrown or given to a component
+  that has no name. Two rules ask for the object as it is written, with no data known to be in it
+  (`handsLooseObject`).
+
+`handsOnGetter` takes a function for handed on wherever it is anything but called: an argument, a
+prop, a member, a returned value, a method of a class or an object. A function is found where it is
+written, or by its name, so what takes it next (a `let`, a destructured name, another module that is
+analysed) needs no question of its own. A whole module that is handed on (`import * as getters`,
+`import('./getters')`) hands on each function it exports. It passes over the name of a `const`, whose uses are asked
+about in turn; what TactiQL's own calls are given; and what a list, a promise or a React hook runs
+there and then (`RUN_THERE`).
+
+It also passes over an object that is open only for an `any` spread into it, as long as the
+project has no error. Data typed `any` is an error itself (TACTIQL1160), so without one there is none
+in there. Mocks in tests have that shape (`{ ...jest.requireActual('./api'), toast: jest.fn() }`).
+
+## The codes
+
+**Why** says which of these holds for a code:
+
+- **schema**: the rule is about a call, a hook or a type of TactiQL's or of the generated module. A
+  module that names one imports it, so it is not left out. One that is only handed such a value has
+  it as data, or as a function that returns data.
+- **data**: the rule is about a value that has query data. The three questions above bring in a
+  module that has one.
+- **text**: `textDiagnostics` reports it for a module that is left out too.
+- **analysis**: it says that the analysis itself failed. A module that is left out has none.
+
+| Codes | Why | The rule |
+| --- | --- | --- |
+| `definitionPlacement`, `definitionShape`, `definitionReads`, `startInDefinition`, `notADefinition`, `adhocCallback`, `feedDefinitionUse` | schema | What `defineQuery()` and its like are given, and where a definition is used. |
+| `startInPages`, `pagesCallbacks`, `pagesShape`, `pageReadsNothing`, `pageParameterData`, `pageDefault`, `pagesSource`, `pagesSourceNullable`, `pagesForeignData`, `pagesBothWays` | schema | What `startPages()` is given. |
+| `optimisticLiteral`, `optimisticKey`, `optimisticTypename`, `optimisticArguments`, `optimisticList`, `optimisticTarget`, `optimisticPatch`, `removeTarget`, `insertTarget`, `insertArguments`, `insertValue`, `insertAt`, `eventObject`, `scalarMutation`, `mutationPromiseMember` | schema | The options of a mutation or a subscription, and what it returns. |
+| `keyedNotHere`, `refetchTarget`, `refetchFromType`, `refetchConfig`, `helperOnScalar`, `nestedCapture`, `notKnownWhenSent`, `nothingRead`, `rootGuardNotDecided`, `errorsWithoutPartial`, `queryOutsideComponent`, `queryRootEscapes`, `apiMethodNotCalled`, `streamUse`, `watchListener`, `stableUnderUnread` | schema | A call that starts a query, reads one again or watches one, and its options. |
+| `livePlacement`, `liveArgument`, `liveOption`, `liveHandoff`, `connectSignalValue` | schema | Queries read as signals, and the client they run on. |
+| `laterRead`, `laterDefersNothing`, `laterNotBuilt`, `laterNoDefer` | schema | `<Later>`. |
+| `ambientContext`, `ambientContextOutsideRender` | schema | A context a query takes an argument from. |
+| `executorNotCalled`, `executorKey`, `executorSpread`, `reducerNotTraceable` | schema | A field of `mutation` or `subscription`: how it is named and called, and a subscription's reducer. |
+| `duplicateName`, `fragmentCycle` | schema | Two operations or fragments of one name, and fragments in a ring: of functions that read data. |
+| `unresolvedRuntime` | schema | An import that resolves to nothing. `schemaRegion` keeps in every module with one. |
+| `fixtureNeedsMock` | schema | An object passed as data of a type of the schema. |
+| `argsNotCalled`, `argsNotLiteral`, `notHoistable`, `dynamicInFragment`, `typeCondition`, `guardNotHoistable`, `responseKeyCollision`, `impossibleType`, `deprecatedRead`, `misspeltField` | data | How a field of the data is read: its arguments, the guard around it, its type. |
+| `untraceable`, `slotNotTraceable`, `callbackUnbound`, `callbackData`, `callbackReturn`, `contextData`, `castBack` | data | Where data comes from, or goes, by a way the compiler cannot follow. |
+| `typedAny`, `structuralArguments`, `structuralDepth`, `libraryAny` | data | Data given a type that no longer says what is read of it. |
+| `computedKey`, `wideKey`, `wholeRead`, `serializedData` | data | Data read by a key that is worked out, or as a whole. |
+| `unparsable`, `importCasing`, `fileTwoNames`, `importLeavesLink`, `outsideProgram` | text | The module's text, and what its imports name on disk. |
+| `checkerFailed` | analysis | The checker failed on the module. |
+
+[`test/leftOutCodes.test.ts`](test/leftOutCodes.test.ts) fails for a code reported in
+`src/analysis/` or `src/compiler/module-diagnostics.ts` that has no row here, and for a row whose
+code is reported nowhere. It cannot tell whether the reason is right.
+`test/schema-region.test.ts` holds each of the three questions to that: it checks projects once with
+modules left out and once with every module analysed, and expects the same diagnostics.

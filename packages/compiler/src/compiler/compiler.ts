@@ -163,7 +163,8 @@ export class Compiler extends Transforms implements AnalysisHost {
    * its store by a type of its own, which then says what is read, or by one that says less (`any`, `unknown`), or by a
    * way no import shows (it adds itself to a list the region runs). The read or the refusal is then the region's, at the
    * place the data leaves it, so the module itself has nothing to say, but of an object it hands on in turn where the
-   * compiler cannot follow it (`handsLooseObject`): those a module of the region imports are checked whole all the same.
+   * compiler cannot follow it (`handsLooseObject`), which is checked whole all the same, and of the data a function it
+   * was given returns: where one of these hands such a function on (`handsOnGetter`), every module is checked whole.
    */
   schemaModules(): readonly string[] {
     return this.perSnapshot('schemaModules', () => {
@@ -261,16 +262,11 @@ export class Compiler extends Transforms implements AnalysisHost {
 
   /** Checks the modules given, and what their operations depend on; with `whole`, the project's, analysing those of `whole`. */
   private checkModules(files: readonly string[], whole?: ReadonlySet<string>): CheckResult {
-    const diagnostics: Diagnostic[] = [];
+    // What each module says, by its place in `files`: those looked at again after the others (see `landed`) say it in theirs.
+    const own = new Map<string, Diagnostic[]>();
+    const say = (file: string, said: readonly Diagnostic[]) => own.get(file)?.push(...said) ?? own.set(file, [...said]);
     const operations: LinkedOperation[] = [];
     const stubs: LinkedOperation[] = [];
-    // Every fragment and operation by name, to report two of one name after the loop (see `duplicateNames`).
-    const named = new Map<string, { root: OperationIR | FragmentIR; analysis: ModuleAnalysis }[]>();
-    const name = (key: string, root: OperationIR | FragmentIR, analysis: ModuleAnalysis) => {
-      const group = named.get(key);
-      if (group) group.push({ root, analysis });
-      else named.set(key, [{ root, analysis }]);
-    };
     const elsewhere = (root: OperationIR | FragmentIR) =>
       ({ related: [this.locate(root.file, root.start, root.end, `the other "${root.name}"`)] });
 
@@ -287,15 +283,30 @@ export class Compiler extends Transforms implements AnalysisHost {
     }
     const visited = new Set<string>();
     const outside = new Set<ModuleAnalysis>();
-    const handed = whole && whole.size < queue.length ? this.callerIndex().importedBy(whole) : undefined;
     // Of those left out, the ones the others put data in all the same (by a type parameter, by what a callback returns)
     // are analysed whole after them.
     const landed = new Set<string>();
+    // Once one hands on a function that returns data, all of them are: which of them keeps it, and what it does with it, is
+    // for its analysis to say.
+    const asked = new Set<string>();
+    let getters = false;
+    let clean = true;
     const more = (): boolean => {
       const before = queue.length;
+      // (What is no such function in a project without an error may be one once there is.)
+      if (clean && [...own.values()].some((said) => said.some(({ severity }) => severity === 'error'))) {
+        clean = false;
+        asked.clear();
+      }
+      for (const file of getters ? [] : visited) {
+        if (asked.size === asked.add(file).size || !this.analyses.get(file)?.handsOnGetter(clean)) continue;
+        getters = true;
+        break;
+      }
       for (const module of outside) {
-        if (!module.holdsData()) continue;
+        if (!getters && !module.holdsData()) continue;
         outside.delete(module);
+        own.delete(module.file);
         landed.add(module.file);
         queue.push(module.file);
       }
@@ -307,26 +318,20 @@ export class Compiler extends Transforms implements AnalysisHost {
         const module = this.analysisOf(queue[index]!);
         if (!module) continue;
         // (One that hands an object on where the compiler cannot follow it has that to say, see `handsLooseObject`.)
-        if (!handed?.has(module.file) || !module.handsLooseObject()) {
+        if (!module.handsLooseObject()) {
           outside.add(module);
-          diagnostics.push(...this.textDiagnostics(module, parsed!, this.config.persisted?.stripDocuments ?? false));
+          say(module.file, this.textDiagnostics(module, parsed!, this.config.persisted?.stripDocuments ?? false));
           continue;
         }
       }
       const analysis = this.analyze(queue[index]!);
       if (!analysis || visited.has(analysis.file)) continue;
       visited.add(analysis.file);
-      diagnostics.push(...this.ownDiagnostics(analysis, parsed, this.config.persisted?.stripDocuments ?? false));
-      for (const fragment of analysis.fragments.values()) {
-        // `Foo.test.tsx` and `Foo.tsx` make the same names: the test's reads are never in the app's
-        // documents (see `appLinker`), and a test's own query that uses both is reported where it is linked.
-        name(`fragment:${this.testOnly(fragment.file) ? 'test' : 'app'}:${fragment.name}`, fragment, analysis);
-      }
+      say(analysis.file, this.ownDiagnostics(analysis, parsed, this.config.persisted?.stripDocuments ?? false));
       for (const operation of analysis.operations) {
-        name(`operation:${operation.name}`, operation, analysis);
         this.checkpoint();
         const linked = during({ task: 'linking', operation: operation.name, file: operation.file }, () => this.link(operation));
-        diagnostics.push(...linked.diagnostics);
+        say(analysis.file, linked.diagnostics);
         // A feed read again by each parent's path is never sent: its routes' pages operations are (`unsent`).
         if (linked.derived) stubs.push(linked);
         else operations.push(linked);
@@ -336,12 +341,29 @@ export class Compiler extends Transforms implements AnalysisHost {
       }
     }
 
+    const place = new Map(landed.size ? files.map((file, index) => [file, index]) : []);
+    const inOrder = landed.size ? [...own.keys()].sort((a, b) => (place.get(a) ?? files.length) - (place.get(b) ?? files.length)) : [...own.keys()];
+    const diagnostics = inOrder.flatMap((file) => own.get(file)!);
+    // Every fragment and operation by name, to report two of one name (see `duplicateNames`).
+    const named = new Map<string, { root: OperationIR | FragmentIR; analysis: ModuleAnalysis }[]>();
+    const name = (key: string, root: OperationIR | FragmentIR, analysis: ModuleAnalysis) => {
+      const group = named.get(key);
+      if (group) group.push({ root, analysis });
+      else named.set(key, [{ root, analysis }]);
+    };
+    for (const file of inOrder) {
+      const analysis = visited.has(file) ? this.analyses.get(file) : undefined;
+      // `Foo.test.tsx` and `Foo.tsx` make the same names: the test's reads are never in the app's
+      // documents (see `appLinker`), and a test's own query that uses both is reported where it is linked.
+      for (const fragment of analysis?.fragments.values() ?? []) name(`fragment:${this.testOnly(fragment.file) ? 'test' : 'app'}:${fragment.name}`, fragment, analysis!);
+      for (const operation of analysis?.operations ?? []) name(`operation:${operation.name}`, operation, analysis!);
+    }
     diagnostics.push(...this.duplicateNames(named, elsewhere));
     diagnostics.push(...this.duplicateDefinitions(operations));
     // Reads that land in no operation of the project, of a function handed on as a value (see orphan-reads.ts). In a
     // frame of its own: what it reads of the modules' text is the whole check's, which is not kept past their texts.
     if (whole) {
-      const checked = [...visited].flatMap((file) => this.analyses.get(file) ?? []);
+      const checked = inOrder.filter((file) => visited.has(file)).flatMap((file) => this.analyses.get(file) ?? []);
       diagnostics.push(...within(ownFrame(), () => orphanReads(this, checked, [...operations, ...stubs], diagnostics, undefined, [...outside])));
     }
     const graphcache = this.graphcacheDiagnostic();

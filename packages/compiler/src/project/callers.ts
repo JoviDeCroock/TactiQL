@@ -447,14 +447,6 @@ export class CallerIndex {
     return reached;
   }
 
-  /** The modules some of `files` import, and what these import in turn: those they can hand data to by a name. */
-  importedBy(files: Iterable<string>): Set<string> {
-    const reached = new Set<string>();
-    for (const file of files) for (const target of this.importsOf(file) ?? NONE) reached.add(target);
-    for (const file of reached) for (const target of this.importsOf(file) ?? NONE) reached.add(target);
-    return reached;
-  }
-
   /**
    * The names of the packages of the program whose package.json depends on one of TactiQL's, directly or
    * through another: their types can hold schema data. Undefined when one depends on a package whose

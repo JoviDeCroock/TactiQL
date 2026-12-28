@@ -291,9 +291,10 @@ const HANDED_IN: Record<string, (t: string) => { inner: string; use: string; scr
 };
 
 /** `HANDED_IN` in every type of `LOOSE`: a module that is handed the data, and the screen that hands it. */
-function handedIn(): Record<string, string> {
+function handedIn(names: readonly string[]): Record<string, string> {
   const files: Record<string, string> = {};
-  for (const [name, make] of Object.entries(HANDED_IN)) {
+  for (const name of names) {
+    const make = HANDED_IN[name]!;
     for (const [suffix, type] of Object.entries(LOOSE)) {
       const base = `${name}${suffix}`;
       const { inner, use, screen } = make(type);
@@ -356,9 +357,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the modules a check of the p
   it(
     'says the same as with every module analysed of data handed to a module that reads it by a type of its own',
     async () => {
-      const files = handedIn();
-      const root = project(files);
-      const told = async () => {
+      const told = async (root: string) => {
         const compiler = await create(root, backend);
         try {
           const { diagnostics, ...rest } = said(compiler);
@@ -372,17 +371,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the modules a check of the p
           compiler.close();
         }
       };
-      const { analysed: some, ...narrow } = await told();
-      const { analysed: all, ...whole } = await everyModule(told);
-      expect(narrow).toEqual(whole);
-      expect(narrow.diagnostics.length).toBeGreaterThan(80);
-      // Data lands in a module by a type parameter or by what a callback returns: that one is analysed whole.
-      const inner = (names: readonly string[]) => names.filter((name) => name.endsWith('Inner.ts'));
-      expect(inner(all)).toHaveLength(Object.keys(HANDED_IN).length * Object.keys(LOOSE).length);
-      expect([...new Set(inner(some).map((name) => name.replace(/[A-Z].*/, '')))].sort()).toEqual([
-        'callback',
-        'generic',
-      ]);
+      const compare = async (names: readonly string[]) => {
+        const root = project(handedIn(names));
+        const { analysed: some, ...narrow } = await told(root);
+        const { analysed: all, ...whole } = await everyModule(() => told(root));
+        expect(narrow).toEqual(whole);
+        const inner = (files: readonly string[]) => files.filter((name) => name.endsWith('Inner.ts'));
+        expect(inner(all)).toHaveLength(names.length * Object.keys(LOOSE).length);
+        return {
+          said: narrow.diagnostics.length,
+          analysed: [...new Set(inner(some).map((name) => name.replace(/[A-Z].*/, '')))],
+        };
+      };
+      // One hands on a function that returns the data, with which none is left out: in a project of its own.
+      const values = await compare(Object.keys(HANDED_IN).filter((name) => name !== 'callback'));
+      const callback = await compare(['callback']);
+      expect(values.said + callback.said).toBeGreaterThan(80);
+      // Data lands in a module by a type parameter: that one is analysed whole.
+      expect(values.analysed).toEqual(['generic']);
+      expect(callback.analysed).toEqual(['callback']);
     },
     compileLimit(6),
   );
@@ -628,6 +635,211 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the modules a check of the p
           }),
         );
         expect(analysed(compiler)).not.toContain('plain.ts');
+      } finally {
+        compiler.close();
+      }
+    },
+    compileLimit(2),
+  );
+
+  it(
+    'says what a module of its own does with data a function it was given returns, though nothing it imports is of the schema',
+    async () => {
+      const read = (value: string) => `(${value} as { secret: string }).secret`;
+      // [the module without the schema, what the screen does with it, its imports of it, another such module]
+      const ways: Record<string, [string, string, string, string?]> = {
+        Slot: [
+          `let held: (() => unknown) | undefined;\nexport const hold = (get: () => unknown) => { held = get; };\nexport const show = () => ${read('held!()')};`,
+          'hold(() => todos[0]!); show();',
+          'hold, show',
+        ],
+        Member: [
+          `export const slot: { get?: () => object } = {};\nexport const show = () => ${read('slot.get!()')};`,
+          'slot.get = () => todos[0]!; show();',
+          'slot, show',
+        ],
+        List: [
+          `export function each(gets: (() => { title: string })[]) { for (const get of gets) void ${read('(get() as unknown)')}; }`,
+          'each([() => todos[0]!]);',
+          'each',
+        ],
+        Options: [
+          `export class Reader { private readonly get: () => Record<string, unknown>; constructor(options: { get: () => Record<string, unknown> }) { this.get = options.get; } show() { return ${read('this.get()')}; } }`,
+          'new Reader({ get: () => ({ ...todos[0]! }) }).show(); new Reader({ get: () => todos[0]! as never }).show();',
+          'Reader',
+        ],
+        Context: [
+          `import { createContext, useContext } from 'react';\nexport const Held = createContext<() => unknown>(() => null);\nexport function Shown() { const get = useContext(Held); return <p>{${read('get()')}}</p>; }`,
+          'void (<Held.Provider value={() => todos[0]!}><Shown /></Held.Provider>);',
+          'Held, Shown',
+        ],
+        Override: [
+          `export abstract class Reader { abstract get(): unknown; show() { return ${read('this.get()')}; } }`,
+          'class Mine extends Reader { get() { return todos[0]!; } }\n  new Mine().show();',
+          'Reader',
+        ],
+        // The one that reads the data is not the one that holds the function.
+        Chain: [
+          `import { got } from './ChainInner';\nexport { hold } from './ChainInner';\nexport const show = () => ${read('got()')};`,
+          'hold(() => todos[0]!); show();',
+          'hold, show',
+          'let held: (() => unknown) | undefined;\nexport const hold = (get: () => unknown) => { held = get; };\nexport const got = () => held!();',
+        ],
+      };
+      const files: Record<string, string> = {};
+      for (const [name, [outside, screen, imports, inner]] of Object.entries(ways)) {
+        files[`src/${name}.tsx`] = `${outside}\n`;
+        if (inner) files[`src/${name}Inner.ts`] = `${inner}\n`;
+        files[`src/${name}Screen.tsx`] =
+          `import { startQuery } from './graphql';\nimport { ${imports} } from './${name}';\nexport function ${name}Screen() {\n  const todos = startQuery().todos;\n  ${screen}\n  return <p>{todos[0]?.title}</p>;\n}\n`;
+      }
+      // Modules nothing of the schema imports, directly or through others: only an entry of their own does.
+      Object.assign(files, {
+        'src/bag.ts': 'export const bag: { get?: () => unknown; todo?: unknown } = {};\n',
+        'src/BagScreen.tsx':
+          "import { startQuery } from './graphql';\nimport { bag } from './bag';\nexport function BagScreen() { const todos = startQuery().todos; bag.get = () => todos[0]!; bag.todo = todos[0]; return <p>{todos[0]?.title}</p>; }\n",
+        'src/taker.ts':
+          "import { bag } from './bag';\nexport const taken = () => (bag.get!() as { secret: string }).secret;\n",
+        'src/thrower.ts': "import { bag } from './bag';\nexport const thrown = () => { throw { todo: bag.todo }; };\n",
+        'src/entry.ts': "import { taken } from './taker';\nimport { thrown } from './thrower';\ntaken();\nthrown();\n",
+      });
+      const root = project(files);
+      const compiler = await create(root, backend);
+      try {
+        const region = compiler.schemaModules();
+        const some = said(compiler);
+        expect(some).toEqual(
+          await everyModule(async () => {
+            const whole = await create(root, backend);
+            try {
+              return said(whole);
+            } finally {
+              whole.close();
+            }
+          }),
+        );
+        const says = new Set(some.diagnostics.map(({ file }) => file.slice(root.length + 5)));
+        for (const name of Object.keys(ways)) {
+          const module = name === 'Chain' ? 'ChainInner.ts' : `${name}.tsx`;
+          expect(region).not.toContain(join(root, 'src', module));
+          expect(says, name).toContain(module);
+        }
+        expect(says).toContain('taker.ts');
+        expect(says).toContain('thrower.ts');
+      } finally {
+        compiler.close();
+      }
+    },
+    compileLimit(3),
+  );
+
+  it(
+    'leaves out no module once one hands on a function that returns data, however it does',
+    async () => {
+      // [what the screen does with a module without the schema, what it declares outside its component]
+      const ways: Record<string, [string, string?]> = {
+        Argument: ['use.hold(GET);'],
+        Named: ['const get = GET; use.hold(get);'],
+        Alias: ['const get = GET; const again = get as () => object; use.hold(again);'],
+        Let: ['let get: () => unknown = () => 1; get = GET; use.hold(get);'],
+        Declared: ['function get() { return todos[0]!; }\n  use.hold(get);'],
+        Destructured: ['const [get] = [GET]; use.hold(get!);'],
+        Either: ['use.hold(todos.length > 1 ? () => 1 : GET);'],
+        Bound: ['const get = GET; use.hold(get.bind(null));'],
+        Wrapped: ['use.hold(useCallback(GET, []));'],
+        Untyped: ['use.any(GET);'],
+        Generic: ['use.hold(use.same(GET));'],
+        Maker: ['use.hold(() => GET);'],
+        Each: ['todos.forEach((todo) => use.hold(() => todo));'],
+        Later: ['void Promise.resolve().then(() => use.hold(GET));'],
+        Member: ['use.slot.get = GET;'],
+        Property: ['use.object({ get: GET });'],
+        Method: ['use.object({ get() { return todos[0]!; } });'],
+        Spread: ['const all = { get: GET }; use.object({ ...all });'],
+        List: ['use.list.push(GET);'],
+        Prop: ['void (<use.Shows get={GET} />);'],
+        Child: ['void (<use.Child>{GET}</use.Child>);'],
+        Subclass: ['use.object(new (class extends use.Base { override get() { return todos[0]!; } })());'],
+        Instance: [
+          'use.object(new Rows(todos));',
+          'class Rows { constructor(readonly todos: readonly Todo[]) {} get = () => this.todos[0]!; }',
+        ],
+        Returned: [
+          'const { save } = useSave(todos); use.hold(save);',
+          'const useSave = (todos: readonly Todo[]) => ({ save: GET });',
+        ],
+        Hook: ['use.hold(useFirst);', 'const useFirst = () => startQuery().todos[0]!;'],
+        Namespace: ['use.object(getters);', "import * as getters from './getters';"],
+        Renamed: ['const all = getters; use.object(all);', "import * as getters from './getters';"],
+        Loaded: ["void import('./getters').then((all) => use.object(all));"],
+      };
+      const quiet = {
+        Called: 'const get = GET; void get().title;',
+        Plain: 'use.hold(() => todos.length);',
+        Run: 'void todos.map((todo) => todo);',
+        Lazy: "void lazy(() => import('./Getters'));",
+      };
+      const files: Record<string, string> = {
+        'src/use.tsx':
+          'let held: unknown;\nexport const hold = (get: () => unknown) => { held = get; };\nexport const any = (get: any) => { held = get; };\nexport const object = (given: { get(): unknown }) => { held = given; };\nexport const same = <T,>(value: T): T => value;\n' +
+          'export const slot: { get?: () => unknown } = {};\nexport const list: (() => unknown)[] = [];\nexport class Base { get(): unknown { return held; } }\n' +
+          'export const Shows = (props: { get: () => unknown }) => <p>{String(typeof props.get)}</p>;\nexport const Child = (props: { children: () => unknown }) => <p>{String(typeof props.children)}</p>;\n',
+        'src/getters.ts':
+          "import { startQuery } from './graphql';\nexport function get() { return startQuery().todos[0]!; }\n",
+        'src/Getters.tsx':
+          "import { get } from './getters';\nexport const useFirst = () => get();\nexport default function Getters() { return <p>{useFirst().title}</p>; }\n",
+      };
+      const screen = (name: string, does: string, declares = '') => {
+        files[`src/${name}.tsx`] =
+          `import { lazy, useCallback } from 'react';\nimport { startQuery, type Todo } from './graphql';\nimport * as use from './use';\nexport const uses = [lazy, useCallback, use];\nexport type Each = Todo;\n${declares.replace('GET', '() => todos[0]!')}\n` +
+          `export function ${name}() {\n  const todos = startQuery().todos;\n  ${does.replace('GET', '() => todos[0]!')}\n  return <p>{todos[0]?.title}</p>;\n}\n`;
+      };
+      for (const [name, [does, declares]] of Object.entries(ways)) screen(name, does, declares);
+      for (const [name, does] of Object.entries(quiet)) screen(name, does);
+      const root = project(files);
+      const compiler = await create(root, backend);
+      try {
+        const hands = (name: string) => {
+          const module = compiler.analyze(join(root, 'src', `${name}.tsx`))!;
+          return module.handsOnGetter(true);
+        };
+        expect(Object.keys(ways).filter((name) => !hands(name))).toEqual([]);
+        expect(Object.keys(quiet).filter(hands)).toEqual([]);
+        said(compiler);
+        expect(analysed(compiler)).toContain('use.tsx');
+      } finally {
+        compiler.close();
+      }
+    },
+    compileLimit(2),
+  );
+
+  it(
+    'leaves the others out where none is handed on, and an object open for an any alone is none',
+    async () => {
+      const root = project({
+        'src/quiet.ts':
+          'let held: (() => unknown) | undefined;\nexport const hold = (get: () => unknown) => { held = get; };\nexport const read = () => (held!() as { secret: string }).secret;\n',
+        'src/untyped.ts': 'export const untyped = (): any => JSON.parse("{}");\n',
+        // (The other one is looked into for what it does with what it is called with.)
+        'src/aside.ts':
+          'let held: (() => unknown) | undefined;\nexport const hold = (get: () => unknown) => { held = get; };\nexport const read = () => (held!() as { secret: string }).secret;\n',
+        'src/Screen.tsx':
+          "import { startQuery } from './graphql';\nimport { hold, read } from './quiet';\nimport { untyped } from './untyped';\nexport function Screen() {\n  const todos = startQuery().todos;\n  hold(() => ({ ...untyped(), open: true }));\n  return <p onClick={() => read()}>{todos.map((todo) => todo.title)}</p>;\n}\n",
+      });
+      const compiler = await create(root, backend);
+      try {
+        const some = said(compiler);
+        expect(analysed(compiler)).not.toContain('aside.ts');
+        const every = await everyModule(async () => {
+          const whole = await create(root, backend);
+          try {
+            return said(whole);
+          } finally {
+            whole.close();
+          }
+        });
+        expect(some).toEqual(every);
       } finally {
         compiler.close();
       }

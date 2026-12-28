@@ -344,7 +344,7 @@ function declaredInModule(mod: ModuleAnalysis, handle: Sync.Symbol['declarations
 }
 
 /** Whether what a spread copies may hold schema data, by its type: loosely typed values may hold anything. */
-function spreadMayHold(mod: ModuleAnalysis, expression: Ast.Node): boolean {
+export function spreadMayHold(mod: ModuleAnalysis, expression: Ast.Node): boolean {
   const { TypeFlags } = mod.host.backend.sync;
   const type = typeAt(mod, expression);
   if (type.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter | TypeFlags.IndexedAccess | TypeFlags.Conditional)) return true;

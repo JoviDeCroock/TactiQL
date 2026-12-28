@@ -28,6 +28,7 @@ import { ambientImports, ambientVariables, importEdits } from './compiled-import
 import { ambientOf } from '../ambient-values.ts';
 import { argumentsIn, renderWrites } from '../argument-sites.ts';
 import { askedAt, failurePlace, markFailed, run } from './drive.ts';
+import { handsOnGetter } from '../callbacks/handed-getters.ts';
 import { handsLooseObject } from '../callbacks/loose-objects.ts';
 import { callbacksPassed, contextFeeds, feedOriginOf, feedsPassed } from '../callbacks/feed-callbacks.ts';
 import { calledFunctions } from '../returns/returned-values.ts';
@@ -855,6 +856,10 @@ export class ModuleAnalysis {
 
   handsLooseObject(): boolean {
     return handsLooseObject(this);
+  }
+
+  handsOnGetter(clean: boolean): boolean {
+    return handsOnGetter(this, clean);
   }
 
   plainReadsIn(start: number, end: number, fields?: ReadonlySet<string>): { start: number; end: number; at: number; callEnd: number | undefined; field: string; declarations: string[] }[] {

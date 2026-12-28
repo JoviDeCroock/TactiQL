@@ -151,7 +151,7 @@ export function returned(mod: ModuleAnalysis,
     if (from) for (const member of value.after ?? []) if (!members.has(member)) members.set(member, []);
     if (from) out.push({ kind: 'object', members, from });
     else if (members.size || value.members || value.lazy) out.push(value.page || (anew.size && mod.facts.isList(withoutNullish(mod, typeAt(mod, node)))) ? { kind: 'object', members, list: true } : { kind: 'object', members });
-    if (value.open) opaque(`"${name}" returns an object with properties the compiler cannot follow`);
+    if (value.open) out.push({ kind: 'opaque', why: `"${name}" returns an object with properties the compiler cannot follow`, open: true });
   }
   // A feed (`Pages<Todo>`) carries its pages' types; they are summarized as `pages`.
   // A list of objects the code made (`todos.map((todo) => ({ todo }))`) is summarized by its members.
