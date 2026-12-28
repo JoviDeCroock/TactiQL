@@ -115,6 +115,67 @@ it.each([
   compileLimit(2),
 );
 
+it.each([
+  { name: 'nobody', asked: [] as const, sent: ['client', 'ssr'] },
+  { name: 'the server render', asked: ['ssr'] as const, sent: ['client'] },
+])(
+  'sends a module served from its text to who holds it once another hands it data it refuses, asked for again by $name',
+  async ({ name, asked, sent }) => {
+    const root = project(`from-text-${name.replace(/\W/g, '')}`);
+    // No type of the schema can be in it: what is wrong with it shows once `hands` is compiled.
+    writeFileSync(
+      join(root, 'src/runs.ts'),
+      'export function run(get: () => { title: string }) {\n  const todo = get();\n  return todo.title;\n}\n',
+    );
+    writeFileSync(
+      join(root, 'src/hands.ts'),
+      "import { startQuery } from './graphql';\nimport { run } from './runs';\nexport function Hands() {\n  const { todo } = startQuery();\n  return run(() => todo!);\n}\n",
+    );
+    const sessions = startedSessions();
+    const server = await serve(root, tactiql({ config: { schema: 'schema.graphql', snapshot: false } }));
+    try {
+      const { client, ssr } = server.environments;
+      const url = '/src/runs.ts';
+      for (const environment of [client!, ssr!])
+        expect((await environment.transformRequest(url))?.code).toContain('title');
+      const reloads = [client!, ssr!].map((environment) => vi.spyOn(environment, 'reloadModule'));
+      const session = sessions[0]!;
+      const release = session.hold();
+      // The module that hands the data over says it too.
+      await expect(client!.transformRequest('/src/hands.ts')).rejects.toMatchObject({
+        message: expect.stringContaining('TACTIQL1056'),
+      });
+      expect(session.behindModules()).toEqual([join(root, 'src/runs.ts')]);
+      for (const each of asked) {
+        const environment = server.environments[each]!;
+        for (const module of environment.moduleGraph.getModulesByFile(join(root, 'src/runs.ts'))!)
+          environment.moduleGraph.invalidateModule(module);
+        await expect(environment.transformRequest(url)).rejects.toMatchObject({
+          message: expect.stringContaining('TACTIQL1056'),
+        });
+      }
+      release();
+      await lookUntil(
+        () => session.behindPending,
+        (pending) => !pending,
+        { timeout: 30_000, every: 5 },
+      );
+      expect(
+        reloads.flatMap((reload, index) =>
+          reload.mock.calls.some(([module]) => module.url === url) ? [['client', 'ssr'][index]] : [],
+        ),
+      ).toEqual(sent);
+      for (const environment of [client!, ssr!])
+        await expect(environment.transformRequest(url)).rejects.toMatchObject({
+          message: expect.stringContaining('TACTIQL1056'),
+        });
+    } finally {
+      await server.close();
+    }
+  },
+  compileLimit(2),
+);
+
 it(
   'a closed server ends its checker and writes no snapshot, also one a request still held back',
   async () => {
