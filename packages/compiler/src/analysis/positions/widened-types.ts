@@ -83,6 +83,19 @@ function isGeneric(mod: ModuleAnalysis, fn: FnNode): boolean {
   return false;
 }
 
+/** The generic functions of the project a value is handed to, and what the place is typed, where that may hold the data. */
+function genericPlace(mod: ModuleAnalysis, each: HandedOn, holds: (type: Sync.Type, depth: number) => boolean): { to?: Sync.Type; fns: readonly FnNode[] } {
+  const typed = (): Sync.Type | undefined => {
+    const to = each.to();
+    return to && holds(to, 0) ? to : undefined;
+  };
+  // (Where the functions are searched for in the whole program, what the place is typed is asked first.)
+  if (each.searched() && !typed()) return { fns: [] };
+  const fns = each.into().filter((fn) => !isExternalPath(fn.getSourceFile().fileName) && isGeneric(mod, fn));
+  const to = fns.length ? typed() : undefined;
+  return { to, fns: to ? fns : [] };
+}
+
 /** `origin` is the function of `fns` the data is made in: what it returns goes to its callers. */
 function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[], origin: FnNode | undefined, kept: Ast.Node | undefined, at: number | undefined): { widened: Widened | undefined; returned: boolean } {
   const { TypeFlags } = mod.host.backend.sync;
@@ -251,13 +264,11 @@ function findWidened(mod: ModuleAnalysis, type: Sync.Type, fns: readonly FnNode[
   const handGeneric = (each: HandedOn): void => {
     // (What is handed no data, `{ id: '1' }`, has no function's declaration read for it.)
     if (!each.at || !membersOf(each.from).length || flat(each.from)) return;
-    const into = each.into().filter((fn) => !isExternalPath(fn.getSourceFile().fileName) && isGeneric(mod, fn));
-    const to = into.length ? each.to() : undefined;
-    if (!to || !holds(to, 0)) return;
-    for (const fn of into) {
+    const { to, fns } = genericPlace(mod, each, holds);
+    for (const fn of fns) {
       handed.add(keyOf(fn));
       reach(fn);
-      handTo({ ...each, from: to }, fn, each.at);
+      handTo({ ...each, from: to! }, fn, each.at);
     }
   };
   const keeping: Ast.Node[] = [];

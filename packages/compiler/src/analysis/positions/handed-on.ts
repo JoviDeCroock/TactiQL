@@ -8,6 +8,7 @@ import { keyOf, same } from '../../shared/node-keys.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { callbacksIn } from '../callbacks/bound-callbacks.ts';
 import { constraintOf, withoutNullish } from '../callbacks/expected-types.ts';
+import { originsOf } from '../callbacks/function-origins.ts';
 import { functionsCalled, functionsHeld, functionsIn } from '../callbacks/function-values.ts';
 import { isExternalPath } from '../builtins.ts';
 import { isFnNode, isFunctionBoundary, skipOuter, textOf } from '../syntax-helpers.ts';
@@ -40,6 +41,8 @@ export interface HandedOn {
   readonly part: Part | undefined;
   /** The functions of the project the place is in, or the value is. */
   readonly into: Lazy<readonly FnNode[]>;
+  /** Whether `into` searches the project for them: where the function called is kept in a table, a class or a store. */
+  readonly searched: Lazy<boolean>;
   /** What keeps the value for other functions, where the place is in none (see `keptIn`). */
   readonly kept: Lazy<Ast.Node | undefined>;
   /** Whether it is what the function itself returns. */
@@ -90,6 +93,7 @@ interface Handing {
   /** Left out, what the checker expects where the value is written. */
   readonly to?: () => Sync.Type | undefined;
   readonly into?: () => readonly FnNode[];
+  readonly searched?: () => boolean;
   readonly returned?: boolean;
   readonly also?: () => readonly Sync.Type[];
   readonly part?: Part | undefined;
@@ -109,6 +113,14 @@ interface Handing {
 
 /** A value read by a key its type does not say, or thrown. */
 const BY_KEY: Handing = { to: () => undefined, untyped: 'key' };
+
+/** The names given by name after a spread. */
+function namesAfter({ kind: k }: ModuleAnalysis, properties: readonly Ast.Node[], index: number): string[] {
+  return properties.slice(index + 1).flatMap((property) => {
+    const { name } = property as Ast.PropertyAssignment;
+    return name && (name.kind === k.Identifier || name.kind === k.StringLiteral) ? [(name as Ast.Identifier).text] : [];
+  });
+}
 
 /** The values handed on in the body of a function of this module, whose types the checker is asked in one request. */
 export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
@@ -147,15 +159,10 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
       const { properties } = plain as Ast.ObjectLiteralExpression;
       properties.forEach((property, index) => {
         if (property.kind !== k.SpreadAssignment) return;
-        add((property as Ast.SpreadAssignment).expression, { ...how, to, returned: false, over: new Set([...over, ...namesAfter(properties, index)]) });
+        add((property as Ast.SpreadAssignment).expression, { ...how, to, returned: false, over: new Set([...over, ...namesAfter(mod, properties, index)]) });
       });
     }
   };
-  /** The names given by name after a spread. */
-  const namesAfter = (properties: readonly Ast.Node[], index: number): string[] => properties.slice(index + 1).flatMap((property) => {
-    const { name } = property as Ast.PropertyAssignment;
-    return name && (name.kind === k.Identifier || name.kind === k.StringLiteral) ? [(name as Ast.Identifier).text] : [];
-  });
   /** What a function declares for an argument (all its parameters, without an index), by its own type: a type parameter where it has one. */
   const declared = (callee: Ast.Node, index?: number): Sync.Type[] =>
     mod.facts.callSignaturesOf(withoutNullish(mod, typeAt(mod, callee))).flatMap((signature) =>
@@ -190,6 +197,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
     } else if (node.kind === k.CallExpression || node.kind === k.NewExpression) {
       const call = node as Ast.CallExpression;
       const into = once(() => functionsHeld(mod, call.expression));
+      const searched = once(() => originsOf(mod, call.expression).holders.length > 0);
       const callee = skipOuter(mod, call.expression);
       // `get(account, name as keyof Known)`: a function given a key the code says is one of the type's. (One of the project that writes the types it takes is asked itself what it reads by it.)
       const keyed = once(() => !into().some((each) => !!each.body && !each.typeParameters && each.parameters.every((parameter) => !!parameter.type) && !isExternalPath(each.getSourceFile().fileName)) && !!call.arguments?.some((argument) => isKeyCast(mod, argument) || (argument.kind === k.Identifier && isKey(mod, argument) && saidKey(argument))));
@@ -198,9 +206,9 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
         add(call.arguments?.[0], BY_KEY);
       } else (call.arguments ?? []).forEach((argument, index) => {
         // `credit(...accounts)`, `sortBy(accounts, ...columns)`: each item, at the parameter there.
-        if (argument.kind === k.SpreadElement) add((argument as Ast.SpreadElement).expression, { to: () => undefined, into, also: () => declared(call.expression, index), part: 'items', at: { index }, byKey: keyed });
+        if (argument.kind === k.SpreadElement) add((argument as Ast.SpreadElement).expression, { to: () => undefined, into, searched, also: () => declared(call.expression, index), part: 'items', at: { index }, byKey: keyed });
         else {
-          add(argument, { into, also: generic(argument, () => declared(call.expression, index)), at: { index }, untyped: 'handed', byKey: keyed, filled: once(() => filledIn(mod, call, index)), put: rootNamed(callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).expression : undefined) });
+          add(argument, { into, searched, also: generic(argument, () => declared(call.expression, index)), at: { index }, untyped: 'handed', byKey: keyed, filled: once(() => filledIn(mod, call, index)), put: rootNamed(callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).expression : undefined) });
           // `new Map<string, any>([['a', account]])`: each value of the lists it is made of.
           if (node.kind === k.NewExpression) for (const leaf of leavesOf(mod, argument)) add(leaf, { untyped: 'handed', filled: once(() => filledIn(mod, call, index, leaf)) });
         }
@@ -213,17 +221,18 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
           const component = tagComponent(mod, element);
           return component.fn && !component.packaged ? [component.fn] : functionsHeld(mod, tag);
         };
+        const searched = once(() => originsOf(mod, tag).holders.length > 0);
         const { properties } = element.attributes;
         for (const [index, attribute] of properties.entries()) {
           if (attribute.kind === k.JsxSpreadAttribute) {
-            const after = new Set(namesAfter(properties, index));
-            add((attribute as Ast.JsxSpreadAttribute).expression, { to: contextual(element.attributes), into, also: () => declared(tag, 0), at: { index: 0 }, over: after });
+            const after = new Set(namesAfter(mod, properties, index));
+            add((attribute as Ast.JsxSpreadAttribute).expression, { to: contextual(element.attributes), into, searched, also: () => declared(tag, 0), at: { index: 0 }, over: after });
           } else {
             const { initializer, name } = attribute as Ast.JsxAttribute;
             const value = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : undefined;
             if (value) {
               const prop = (name as Ast.Identifier).text;
-              add(value, { to: () => propPlace(value, tag, prop), into, also: generic(value, () => propTypes(tag, prop)), at: { index: 0, prop }, untyped: 'handed',
+              add(value, { to: () => propPlace(value, tag, prop), into, searched, also: generic(value, () => propTypes(tag, prop)), at: { index: 0, prop }, untyped: 'handed',
                 // `<Table.Provider value={{ account }}>` of a `createContext<any>`: kept for `useContext`, which reads it untyped.
                 filled: once(() => prop === 'value' && isProvider(mod, tag) && !!((propPlace(value, tag, prop)?.flags ?? 0) & mod.host.backend.sync.TypeFlags.Any)) });
             }
@@ -233,7 +242,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
         const children = element.parent.kind === k.JsxElement ? (element.parent as Ast.JsxElement).children : [];
         for (const child of children) if (child.kind === k.JsxExpression) {
           const { expression } = child as Ast.JsxExpression;
-          add(expression, { to: () => propPlace(expression!, tag, 'children'), into, at: { index: 0, prop: 'children' }, untyped: 'handed' });
+          add(expression, { to: () => propPlace(expression!, tag, 'children'), into, searched, at: { index: 0, prop: 'children' }, untyped: 'handed' });
         }
       }
     } else if (node.kind === k.TaggedTemplateExpression) {
@@ -319,8 +328,8 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
   prefetchTypes(mod, found.map((each) => each.value));
   // Other modules call the functions of what this gives, long after it did.
   const here = underMaker();
-  const kept = found.map(({ value, to: asked, into: runs = none, kept: keepsNow, returned = false, also = () => [], part, untyped, byKey: keyed = () => false, over = NONE_OVER, filled = () => false, given, put, whole, at }): HandedOn => {
-    const [to, into, keeps, byKey] = [once(asked!), once(runs), once(keepsNow), once(keyed)];
+  const kept = found.map(({ value, to: asked, into: runs = none, searched: searches = () => false, kept: keepsNow, returned = false, also = () => [], part, untyped, byKey: keyed = () => false, over = NONE_OVER, filled = () => false, given, put, whole, at }): HandedOn => {
+    const [to, into, searched, keeps, byKey] = [once(asked!), once(runs), once(searches), once(keepsNow), once(keyed)];
     const typed = once(() => !!put && typedByUse(mod, put as Ast.Identifier));
     const letsOut = () => {
       const place = to();
@@ -341,7 +350,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
       return effects;
     });
     return {
-      from: typeAt(mod, value), to, also: once(also), part, into, kept: keeps, returned, over, given, held: once(() => functionsIn(mod, value)), made: once(() => madeInPlace(mod, value)), parameter: undefined, at,
+      from: typeAt(mod, value), to, also: once(also), part, into, searched, kept: keeps, returned, over, given, held: once(() => functionsIn(mod, value)), made: once(() => madeInPlace(mod, value)), parameter: undefined, at,
       get out() {
         return out() ? walk : undefined;
       },
@@ -353,7 +362,7 @@ export function handedOn(mod: ModuleAnalysis, fn: FnNode): readonly HandedOn[] {
   fn.parameters?.forEach((parameter, index) => {
     if (!parameter.type) return;
     const walk: Walk = (path, items) => here(() => ({ fn, effects: looseEffects(mod, fn, index, path, items, 0) ?? NOTHING_DONE }));
-    kept.push({ from: typeAt(mod, parameter), to: NO_ANSWER, also: once(() => []), part: undefined, into: none, kept: NO_ANSWER, returned: false, over: NONE_OVER,
+    kept.push({ from: typeAt(mod, parameter), to: NO_ANSWER, also: once(() => []), part: undefined, into: none, searched: once(() => false), kept: NO_ANSWER, returned: false, over: NONE_OVER,
       given: none, held: none, made: once(() => false), parameter: index, at: undefined, out: walk, inside: walk });
   });
   // What `widenedTypes` asks of each value's type first, in one round trip.

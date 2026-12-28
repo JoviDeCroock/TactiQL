@@ -381,6 +381,30 @@ export function page() {
   );
 
   it(
+    'searches for no function a value goes to beside the data, where the place it goes to is typed as holding none',
+    async () => {
+      const each = (text: (i: number) => string, by = ', ') => Array.from({ length: 12 }, (_, i) => text(i)).join(by);
+      const { result, requests } = await check(`import { startQuery, type Todo } from './graphql';
+interface Size { author: { width: number } }
+interface Named { id: string }
+const text = (named: Named) => named.id;
+function show(todo: Named, size: Size, ${each((i) => `resize${i}: (size: Size) => void`)}) {
+  ${each((i) => `resize${i}(size);`, ' ')}
+  return text(todo);
+}
+const nothing = () => undefined;
+export function page(size: Size) {
+  const todo: Todo = startQuery().todo({ id: 'x' })!;
+  return show(todo, size, ${each(() => 'nothing')});
+}`);
+      expect(result.diagnostics).toEqual([]);
+      expect(result.operations).toHaveLength(1);
+      expect(requests('getSignatureUsages')).toBeLessThan(4);
+    },
+    compileLimit(1),
+  );
+
+  it(
     'checks a local function for writes without asking for its type at every call',
     async () => {
       const calls = Array.from({ length: 48 }, () => 'label()');

@@ -2,4 +2,4 @@
 '@tactiql/compiler': patch
 ---
 
-A check of a large project is faster where calls spread options that hold no query data (`layout({ ...options, rank })`): the project is no longer searched for the functions such a call may reach.
+A check of a large project is faster: the project is no longer searched for the functions a call may reach where nothing the call is given, or nothing the function is typed to take, can hold query data (`layout({ ...options, rank })`).
