@@ -919,7 +919,8 @@ analysis.
 | `restGetter` | 1 | own | whether the indexed tuple is a rest parameter of this function |
 | `storedGetters` | 3 | nodes | the constructor parameter or assignment that initializes a field, or the parameter a factory returns as a property |
 | `getterAliases` | 1 | nodes | whether a receiver with no declared member of that name is a function declaration or is initialized with a function |
-| `takenOut` | 2 | nodes | whether a called function is one of those a container holds: how its name is declared (a parameter, a loop, a list pattern, what initializes it), and whether `current` is declared out of the project |
+| `takenOut` | 1 | nodes | whether a called function is one of those a container holds: how its name is declared (a parameter, a loop, a pattern, what initializes it) |
+| `madeInSight` | 1 | nodes | whether the object a called function is a member of is the one a `const` is made with, and not one taken out of a container |
 | `looseRelations` | 2 | mixed | the declaration the checker's signature of a call in the walk of data typed loosely names: whether it returns a type predicate (nodes), and whether it is the standard library's (path) |
 | `looseMember` | 1 | path | where a member typed `unknown` is declared, to tell the same member in two places: file and place, no text |
 | `namedMember` | 1 | path | the same, of a parameter a constructor keeps as a member, or a private member |

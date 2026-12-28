@@ -108,7 +108,6 @@ for (const [name, body] of Object.entries({
 // The member called is another instance's, or another function.
 helpers.quiet_otherInstance = `class Box { constructor(readonly load: () => unknown) {} } export const add = (get: () => unknown) => new Box(get); const plain = new Box(() => ({ imageUrl: 'a' })); export const Show = () => <i>{(plain.load() as ${HONEST}).imageUrl}</i>;`;
 helpers.quiet_otherTaken = `class Box { constructor(readonly load: () => unknown) {} } export const add = (get: () => unknown) => new Box(get); const { load } = new Box(() => ({ imageUrl: 'a' })); export const Show = () => <i>{(load() as ${HONEST}).imageUrl}</i>;`;
-helpers.quiet_otherMade = `const box = (load: () => unknown) => ({ load }); export const add = (get: () => unknown) => box(get); const plain = box(() => ({ imageUrl: 'a' })); export const Show = () => <i>{(plain.load() as ${HONEST}).imageUrl}</i>;`;
 // (No caller gives it one: only its type says it could be.)
 helpers.quiet_neverGiven = `type F = () => unknown; const held: { get: F }[] = []; export function add(get: F) { held.push({ get }); } export const run = (one: { get: F }) => one.get(); export const Show = () => null;`;
 helpers.quiet_givenOther = `type F = () => unknown; const held: { get: F }[] = []; export function add(get: F) { held.push({ get }); } const run = (one: { get: F }) => one.get(); export const Show = () => <i>{(run({ get: () => ({ imageUrl: 'a' }) }) as ${HONEST}).imageUrl}</i>;`;

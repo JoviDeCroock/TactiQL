@@ -26,8 +26,7 @@ import { calleeTarget, hookName } from '../returns/settled-bindings.ts';
 import { writtenValue } from '../resolution/lost-reads.ts';
 import { declarationOf, typeAt } from '../checker-access.ts';
 import { nameOfProperty } from '../module-syntax.ts';
-import { calleeBodies, functionOf, implementationOf } from '../fragment-arguments.ts';
-import { returnedExpressions } from '../spreads/returned-items.ts';
+import { functionOf, implementationOf } from '../fragment-arguments.ts';
 import { looseEffectsOf, looselyTyped } from './loose-places.ts';
 import { looseUseOf } from './loose-uses.ts';
 import { holdsUnknown } from '../resolution/loose-values.ts';
@@ -122,6 +121,8 @@ function waitedFor(mod: ModuleAnalysis, list: Ast.CallExpression): Ast.CallExpre
 function checkKept(mod: ModuleAnalysis, call: Ast.CallExpression, type: Sync.Type, value: Ast.Node, passed = false): void {
   // (Asked for only where it can matter: the answer makes the module depend on every one of the project.)
   if (!takenOut(mod, value) || !saysNothing(mod, type)) return;
+  // (A parameter typed `() => any` is told of what it is passed where that is passed.)
+  if (passed && (mod.checker.getAwaitedType(type) ?? type).flags & mod.host.backend.sync.TypeFlags.Any) return;
   // (Of what callers pass, not the functions it can only be by its type: nothing may call the function around with one.)
   for (const owner of passed ? functionsPut(mod, value).fns : functionsHeld(mod, value)) checkGetterResult(mod, call, type, { owner, unsaid: true });
 }
@@ -162,20 +163,12 @@ function takenOut(mod: ModuleAnalysis, value: Ast.Node, depth = 0): boolean {
   return !!initializer && (member ? !madeInSight(mod, initializer) : takenOut(mod, initializer, depth + 1));
 }
 
-/** Whether an object is the one a `const` of the project is made with (`new Box(get)`, a literal, `box(get)` that returns one),
- * or `this`: not another of its type. */
+/** Whether an object is the one a `const` of the project is made with (`new Box(get)`, a literal), or `this`: not another of its type. */
 function madeInSight(mod: ModuleAnalysis, value: Ast.Node, depth = 0): boolean {
   const k = mod.kind;
   const node = skipOuter(mod, value);
   if (node.kind === k.NewExpression || node.kind === k.ObjectLiteralExpression || node.kind === k.ThisKeyword) return true;
   if (node.kind === k.PropertyAccessExpression) return madeInSight(mod, (node as Ast.PropertyAccessExpression).expression, depth);
-  if (node.kind === k.CallExpression) {
-    const made = calleeBodies(mod, node as Ast.CallExpression).flatMap((fn) => returnedExpressions(mod, fn) ?? [undefined]);
-    return !!made.length && made.every((each) => {
-      const { kind } = each ? skipOuter(mod, each) : node;
-      return kind === k.NewExpression || kind === k.ObjectLiteralExpression;
-    });
-  }
   if (node.kind !== k.Identifier || depth > 4) return false;
   const declared = declarationOf(mod, node);
   if (declared?.kind !== k.VariableDeclaration) return !!declared && declared.kind !== k.Parameter && declared.kind !== k.BindingElement;
@@ -324,14 +317,14 @@ function checkGetterResult(mod: ModuleAnalysis, call: Ast.CallExpression, type: 
   // argument check already reports an explicit () => any at the handoff.
   const annotation = param && !param.path.length && fn.parameters[param.index]?.type;
   if (annotation && annotation.kind === mod.kind.FunctionType && (annotation as Ast.FunctionTypeNode).type?.kind === mod.kind.AnyKeyword) return;
-  if (param && type.flags & TypeFlags.Any) {
+  const holdsAny = (each: Sync.Type) => !!((mod.checker.getAwaitedType(each) ?? each).flags & TypeFlags.Any);
+  if (param && holdsAny(type)) {
     // An explicitly untyped parameter or return is checked at the argument.
     const parameter = param.fn.parameters[param.index];
     if (!parameter || parameter.dotDotDotToken) return;
     let declared = typeAt(mod, parameter);
     for (const key of param.path) declared = mod.facts.propertyType(withoutNullish(mod, declared), key) ?? declared;
-    if (declared.flags & TypeFlags.Any ||
-        mod.facts.callSignaturesOf(declared).some((s) => mod.checker.getReturnTypeOfSignature(s).flags & TypeFlags.Any)) return;
+    if (declared.flags & TypeFlags.Any || mod.facts.callSignaturesOf(declared).some((s) => holdsAny(mod.checker.getReturnTypeOfSignature(s)))) return;
   }
   const effects = looseUseOf(mod, reader, call);
   const used = (e: Effects) => e.reads.length || e.transfers.length || e.unresolved.length;
@@ -425,6 +418,9 @@ function restGetter(mod: ModuleAnalysis, value: Ast.Node): ParamPath | undefined
 function hiddenGetterPath(mod: ModuleAnalysis, result: Sync.Type, path: readonly string[], cast: boolean, unsaid: boolean): { path: string[]; list: boolean } | undefined {
   const { TypeFlags, IndexKind } = mod.host.backend.sync;
   let type = withoutNullish(mod, mod.checker.getAwaitedType(result) ?? result);
+  // (`JSON.stringify(use(ready.then(get)))`: a promise of any, by the place it is written at. A member typed any is told of
+  // what it is given where the getter is handed over.)
+  const promised = !!(type.flags & TypeFlags.Any);
   const keys: string[] = [];
   const throughList = () => {
     if (!mod.facts.isList(type)) return false;
@@ -440,8 +436,7 @@ function hiddenGetterPath(mod: ModuleAnalysis, result: Sync.Type, path: readonly
     type = withoutNullish(mod, member);
   }
   const list = throughList();
-  // (A promise of any, too: `JSON.stringify(use(ready.then(get)))` has it from the place it is written at.)
-  if (cast || type.flags & TypeFlags.Any || looselyTyped(mod, type) ||
+  if (cast || promised || looselyTyped(mod, type) ||
       !unsaid && type.flags & TypeFlags.Object && !mod.facts.direct(type).length && !typeHolds(mod, type)) return { path: keys, list };
   return undefined;
 }
