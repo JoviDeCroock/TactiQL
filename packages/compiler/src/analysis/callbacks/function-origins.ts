@@ -8,7 +8,7 @@
  * (`originsPassed`): the last three by `originsAt`. The compiler goes from one to the next through the project (see `Compiler.functionsKept`).
  */
 import type { CallLike, FnNode } from '../analysis-types.ts';
-import type { Ast } from '../../checker/backend.ts';
+import type { Ast, Sync } from '../../checker/backend.ts';
 import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import { isExternalPath } from '../builtins.ts';
 import { isAssignment } from '../bindings/assignments.ts';
@@ -38,9 +38,17 @@ export interface Holder {
   readonly keys: boolean;
 }
 
+/** A function another one made: the value, and the members it is under there (`make(todo).get`). */
+export interface Made {
+  readonly value: Ast.Node;
+  readonly path: readonly string[];
+}
+
 export interface Origins {
   readonly fns: readonly { readonly fn: FnNode; readonly weak: boolean }[];
   readonly holders: readonly Holder[];
+  /** What another function made, which may be a function whose type there says that it returns schema data (`make(todo)`, `new Box(todo).get`). */
+  readonly made: readonly Made[];
   /** Whether a key looked for is cast there. */
   readonly cast: boolean;
   /** The names such a cast is written of that its type does not have: `imageUrl` of `'imageUrl' as keyof Known`. */
@@ -61,6 +69,7 @@ const under = (name: string, path: readonly string[]): readonly string[] => (pat
 class Walk {
   readonly fns: { fn: FnNode; weak: boolean }[] = [];
   readonly holders: Holder[] = [];
+  readonly made: Made[] = [];
   open = false;
   cast = false;
   readonly names: string[] = [];
@@ -102,7 +111,10 @@ class Walk {
     const member = calleeMember(mod, node);
     // (The rows beside the columns, an id: nothing to follow.)
     if (!this.keys && depth && (member || node.kind === k.Identifier) && !mayHoldFunctions(mod, typeAt(mod, node))) return;
-    if (member) return this.walkMember(member, path, weak, depth);
+    if (member) {
+      if (madeWith(mod, member.nameNode)) this.noteMade(node, path);
+      return this.walkMember(member, path, weak, depth);
+    }
     switch (node.kind) {
       case k.Identifier: {
         if (declaredOutside(mod, node)) return;
@@ -131,6 +143,7 @@ class Walk {
       case k.ObjectLiteralExpression:
         return this.walkObject(node as Ast.ObjectLiteralExpression, path, weak, depth);
       case k.CallExpression:
+        this.noteMade(node, path);
         return this.walkCall(node as Ast.CallExpression, path, weak, depth);
       case k.NewExpression: {
         const { expression, arguments: given = [] } = node as Ast.NewExpression;
@@ -158,6 +171,11 @@ class Walk {
       default:
         this.open = true;
     }
+  }
+
+  /** A function `value` may be, or hold under `path`, whose type here says what it returns: where it is written, that may be a type parameter's. */
+  private noteMade(value: Ast.Node, path: readonly string[]): void {
+    if (!this.keys) this.made.push({ value, path });
   }
 
   /** A value put somewhere under a key: any of what is looked for, where the compiler cannot tell the key. */
@@ -268,8 +286,38 @@ class Walk {
   }
 
   get origins(): Origins {
-    return { fns: this.fns, holders: this.holders, open: this.open, cast: this.cast, names: this.names };
+    return { fns: this.fns, holders: this.holders, made: this.made, open: this.open, cast: this.cast, names: this.names };
   }
+}
+
+/** What the function a value is, or holds under `path`, returns by its type, once awaited. */
+export function returnedTypes(mod: ModuleAnalysis, value: Ast.Node, path: readonly string[]): Sync.Type[] {
+  let type: Sync.Type | undefined = typeAt(mod, value);
+  for (const name of path) type = type && mod.facts.propertyType(withoutNullish(mod, type), name);
+  // (What a field of the schema gives when called, `executor[name]`, `todo.badge`, is read where it is called.)
+  const signatures = !type ? [] : mod.facts.callSignaturesOf(withoutNullish(mod, type)).filter((each) => each.declaration?.path !== mod.host.generatedPath);
+  return signatures.map((signature) => {
+    const returns = mod.checker.getReturnTypeOfSignature(signature);
+    return withoutNullish(mod, mod.checker.getAwaitedType(returns) ?? returns);
+  });
+}
+
+/** Whether a function is written in a function or a class that has type parameters: what it returns may be one's, which the call that makes it settles. */
+export function madeByGeneric(mod: ModuleAnalysis, fn: Ast.Node): boolean {
+  const k = mod.kind;
+  for (let at = fn.parent; at; at = at.parent) {
+    if ((isFnNode(mod, at) || at.kind === k.ClassDeclaration || at.kind === k.ClassExpression) && (at as FnNode).typeParameters?.length) return true;
+  }
+  return false;
+}
+
+/** Whether a member is a class's that has type parameters (`new Box(todo).get`): what it returns is known by the instance alone. */
+function madeWith(mod: ModuleAnalysis, name: Ast.Node): boolean {
+  const k = mod.kind;
+  return (symbolAt(mod, name)?.declarations ?? []).some((each) => {
+    if (each.kind !== k.PropertyDeclaration && each.kind !== k.MethodDeclaration || isExternalPath(each.path) || each.path === mod.host.generatedPath) return false;
+    return !!(each.resolve()?.parent as Ast.ClassDeclaration | undefined)?.typeParameters?.length;
+  });
 }
 
 /** What a member is read of, as it is written: the list a cast makes one of keys (`(['imageUrl'] as (keyof Known)[]).map(...)`). */

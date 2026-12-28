@@ -5,13 +5,15 @@
 import '../analysis/analysis-frames.ts';
 import { isWrapperOf, makesElement } from '../analysis/syntax-helpers.ts';
 import type { CallLike, FnNode } from '../analysis/analysis-types.ts';
-import type { Holder, Origins } from '../analysis/callbacks/function-origins.ts';
+import type { Holder, Made, Origins } from '../analysis/callbacks/function-origins.ts';
 import type { Ast } from '../checker/backend.ts';
 import { keyOf } from '../shared/node-keys.ts';
 import { CallSites } from './call-sites.ts';
 
 export interface KeptFunctionsFound {
   readonly fns: readonly { readonly fn: FnNode; readonly weak: boolean }[];
+  /** See `Origins.made`. */
+  readonly made: readonly Made[];
   /** Whether a key that was looked for is cast there. */
   readonly cast: boolean;
   /** The names of such keys, where they are written there. */
@@ -29,6 +31,8 @@ const MOST = 400;
 
 const idOf = ({ declaration, path, weak, only, keys }: Holder) => `${keyOf(declaration)}:${path.join('.')}:${weak ? 'weak' : ''}:${only ?? ''}:${keys}`;
 
+const madeId = ({ value, path }: Made) => `${keyOf(value)}:${path.join('.')}`;
+
 export abstract class KeptFunctions extends CallSites {
   /** Whether only tests import a file (in `Dependents`). */
   abstract testOnlyForDispatch(file: string): boolean;
@@ -39,11 +43,13 @@ export abstract class KeptFunctions extends CallSites {
     // (May be asked for on the way to its own answer: `shows[key](key)`.)
     const { value: found } = this.keptFunctions.get(`${inTest}:${origins.holders.map(idOf).join('|')}`, () => this.searchKept(origins, inTest));
     const direct = origins.fns.filter(({ fn }) => !found.fns.some((each) => keyOf(each.fn) === keyOf(fn)));
-    return { ...found, fns: [...direct, ...found.fns], open: found.open || origins.open, cast: found.cast || origins.cast, names: [...new Set([...origins.names, ...found.names])] };
+    const made = origins.made.filter((one) => !found.made.some((each) => madeId(each) === madeId(one)));
+    return { ...found, fns: [...direct, ...found.fns], made: [...made, ...found.made], open: found.open || origins.open, cast: found.cast || origins.cast, names: [...new Set([...origins.names, ...found.names])] };
   }
 
   private searchKept(origins: Origins, inTest: boolean): KeptFunctionsFound {
     const fns = new Map<string, { fn: FnNode; weak: boolean }>();
+    const made = new Map<string, Made>();
     const seen = new Set<string>();
     const queue: Holder[] = [];
     const [searched, asked] = [new Set<string>(), new Set<string>()];
@@ -57,6 +63,7 @@ export abstract class KeptFunctions extends CallSites {
         const key = keyOf(one.fn);
         if (!fns.get(key) || fns.get(key)!.weak) fns.set(key, { fn: one.fn, weak: weak || one.weak });
       }
+      for (const one of each?.made ?? []) made.set(madeId(one), one);
       for (const one of each?.holders ?? []) {
         const holder = weak && !one.weak ? { ...one, weak } : one;
         // (Followed as a sure one before: nothing more to find.)
@@ -66,7 +73,7 @@ export abstract class KeptFunctions extends CallSites {
         else open = true;
       }
     };
-    add({ ...origins, fns: [], cast: false, names: [], open: false }, false);
+    add({ ...origins, fns: [], made: [], cast: false, names: [], open: false }, false);
     this.projectWideLookup = true;
     const k = this.backend.ast.SyntaxKind;
     const ask = (node: Ast.Node) => {
@@ -99,7 +106,7 @@ export abstract class KeptFunctions extends CallSites {
         if (analysis?.refersTo(name, declaration)) add(analysis.originsAt(holder, name), weak);
       }
     }
-    return { fns: [...fns.values()], open, cast, names: [...names], searched, asked };
+    return { fns: [...fns.values()], made: [...made.values()], open, cast, names: [...names], searched, asked };
   }
 
   /** Each reference to what a declaration names. */

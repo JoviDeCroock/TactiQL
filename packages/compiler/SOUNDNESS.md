@@ -919,6 +919,8 @@ the checker hands out. `update` drops every analysis.
 | `bodyRelations` | 3 | mixed | the body of a project function a generic helper hands the data to, in whichever file it is (nodes, through `calleeFunction` and the callee's name); whether `Boolean` is the standard library's (path) |
 | `getterDefaults` | 1 | own | the binding of a local getter and defaults on the way to it in a destructuring pattern |
 | `restGetter` | 1 | own | whether the indexed tuple is a rest parameter of this function |
+| `returnedTypes` | 1 | path | whether what a call signature is declared by is a field of the schema |
+| `madeWith` | 2 | nodes | whether the class a member read is declared in has type parameters, in whichever file it is |
 | `storedGetters` | 3 | nodes | the constructor parameter or assignment that initializes a field, or the parameter a factory returns as a property |
 | `getterAliases` | 1 | nodes | whether a receiver with no declared member of that name is a function declaration or is initialized with a function |
 | `takenOut` | 1 | nodes | whether a called function is one of those a container holds: how its name is declared (a parameter, a loop, a pattern, what initializes it) |
@@ -1593,6 +1595,11 @@ analysed) needs no question of its own. A whole module that is handed on (`impor
 `import('./getters')`) hands on each function it exports. It passes over the name of a `const`, whose uses are asked
 about in turn; what TactiQL's own calls are given; and what a list, a promise or a React hook runs
 there and then (`RUN_THERE`).
+
+What some functions return, their own code does not say: one a generic function or class makes
+(`make(todo)`, `new Box(todo).get`) returns its type parameter, one a library makes has no code
+here, and a generator gives its data by `yield`. These are asked by their type where they are handed
+on (`returnsData`).
 
 Three places are known to keep a function away from the modules that are left out (`staysInside`): a
 handler of an element of the page (`<button onClick={() => save()}>`), whose result React drops; the

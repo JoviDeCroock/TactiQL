@@ -156,7 +156,7 @@ export function returned(mod: ModuleAnalysis,
   // A feed (`Pages<Todo>`) carries its pages' types; they are summarized as `pages`.
   // A list of objects the code made (`todos.map((todo) => ({ todo }))`) is summarized by its members.
   if (carried && !value.targets.length && !value.param && !value.feed && !value.page && !value.lazy?.has('pages')) {
-    opaque(value.why ?? `"${name}" returns "${textOf(mod, node)}", which cannot be traced`, value.lost ?? lossIn(mod, node));
+    opaque(value.why ?? `"${name}" returns "${textOf(mod, node)}", which cannot be traced`, value.lost ?? lossIn(mod, node), true);
   }
 }
 

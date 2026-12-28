@@ -31,7 +31,7 @@ import { mayHoldSchema } from './passed-through.ts';
 import { spreadEach } from './called-values.ts';
 import { assignedWrite } from '../spreads/list-writes.ts';
 import { importedRegistry } from '../spreads/picked-values.ts';
-import { originsOf } from './function-origins.ts';
+import { originsOf, type Made } from './function-origins.ts';
 import { writtenFor, writtenForItsType } from './declared-implementers.ts';
 import { implementationOf } from '../fragment-arguments.ts';
 import { comparatorMessage, isDeclarationName, isMemoSignature, memoComparator, outermost, projectedSlots } from '../owners/comparators.ts';
@@ -64,13 +64,13 @@ export function functionsCalled(mod: ModuleAnalysis, callee: Ast.Node, writes?: 
 }
 
 /** The functions put, anywhere in the project, where a callee is taken out of or passed from (see function-origins.ts). */
-export function functionsPut(mod: ModuleAnalysis, callee: Ast.Node): { fns: readonly FnNode[]; open: boolean } {
-  const { fns: put, open } = mod.host.functionsKept(originsOf(mod, callee));
+export function functionsPut(mod: ModuleAnalysis, callee: Ast.Node): { fns: readonly FnNode[]; made: readonly Made[]; open: boolean } {
+  const { fns: put, made, open } = mod.host.functionsKept(originsOf(mod, callee));
   const sure = put.filter(({ weak }) => !weak).map(({ fn }) => fn);
   // (Of what code out of the project is given, the functions the callee can be by its type.)
   const weak = put.filter((each) => each.weak).map(({ fn }) => fn);
   const type = weak.length ? withoutNullish(mod, typeAt(mod, callee)) : undefined;
-  return { fns: [...sure, ...(!type || isLoose(mod, type) ? weak : weak.filter((fn) => mod.checker.isTypeAssignableTo(typeAt(mod, fn), type)))], open };
+  return { fns: [...sure, ...(!type || isLoose(mod, type) ? weak : weak.filter((fn) => mod.checker.isTypeAssignableTo(typeAt(mod, fn), type)))], made, open };
 }
 
 /**

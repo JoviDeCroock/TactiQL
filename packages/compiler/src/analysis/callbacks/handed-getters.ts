@@ -6,13 +6,15 @@ import type { ModuleAnalysis } from '../module/module-analysis.ts';
 import type { FnNode } from '../analysis-types.ts';
 import type { Returned } from '../analysis-results.ts';
 import type { Ast, Sync } from '../../checker/backend.ts';
-import { nameNodeOf, prefetchSymbols, symbolAt, typeAt } from '../checker-access.ts';
+import { nameNodeOf, prefetchSymbols, prefetchTypes, symbolAt, typeAt } from '../checker-access.ts';
 import { tactiqlPackageOf } from '../../shared/own-packages.ts';
 import { isExternalPath } from '../builtins.ts';
 import { usesOf } from '../argument-sites.ts';
 import { calleeMember, isFnNode, isFunctionBoundary, isFunctionLiteral, isWrapper, skipOuter } from '../syntax-helpers.ts';
 import { unionMembers } from '../packages/row-types.ts';
 import { withoutNullish } from './expected-types.ts';
+import { madeByGeneric, returnedTypes } from './function-origins.ts';
+import { typeHolds } from '../returns/summaries.ts';
 import { spreadMayHold } from '../resolution/written-objects.ts';
 
 /** The methods of lists and promises, and React's hooks, that run the function they are handed there and keep it nowhere. */
@@ -26,6 +28,9 @@ function givesData(item: Returned): boolean {
 
 const isGetter = (mod: ModuleAnalysis, fn: FnNode): boolean => !!fn.body && mod.host.summaryFor(fn).some(givesData);
 
+/** Whether a value is a function that returns schema data by its type: a generator, one another function made (`constant(todo)`, `new Box(todo).get`). */
+const returnsData = (mod: ModuleAnalysis, value: Ast.Node): boolean => returnedTypes(mod, value, []).some((type) => mod.facts.carried(type).length > 0 || typeHolds(mod, type));
+
 /**
  * Whether the module hands a function that returns query data to anything but a call of it: an argument, a prop, a member, a
  * variable, a method of a class or an object, whatever takes it then. `clean`: the project has no error so far. Then no data
@@ -35,7 +40,8 @@ const isGetter = (mod: ModuleAnalysis, fn: FnNode): boolean => !!fn.body && mod.
 export function handsOnGetter(mod: ModuleAnalysis, clean: boolean): boolean {
   const k = mod.kind;
   const names: Ast.Node[] = [];
-  const gives = (fn: FnNode) => isGetter(mod, fn) && !(clean && onlySpreadsAny(mod, fn));
+  const values: Ast.Node[] = [];
+  const gives = (fn: FnNode) => ((fn as Ast.FunctionDeclaration).asteriskToken ? returnsData(mod, fn) : isGetter(mod, fn) && !(clean && onlySpreadsAny(mod, fn)));
   const visit = (node: Ast.Node): boolean => {
     // (A method, or an accessor, goes where its object or an instance of its class goes.)
     if (node.kind === k.MethodDeclaration || node.kind === k.GetAccessor) {
@@ -48,15 +54,23 @@ export function handsOnGetter(mod: ModuleAnalysis, clean: boolean): boolean {
     } else if (node.kind === k.CallExpression) {
       const loaded = loadedModule(mod, node as Ast.CallExpression);
       if (loaded) names.push(loaded);
+      else if (isHandedOn(mod, node)) values.push(node);
     }
     return !!node.forEachChild((child) => visit(child) || undefined);
   };
   if (visit(mod.sourceFile)) return true;
   prefetchSymbols(mod, names, true);
-  return names.some((name) => {
+  if (names.some((name) => {
     const fn = functionNamed(mod, name);
     return (fn ? gives(fn) : exportedBy(mod, name).some(gives)) && !staysInside(mod, valueNamed(mod, name));
-  });
+  })) return true;
+  // (What a function another one made returns is known by its type alone.)
+  for (const name of names) {
+    const fn = name.kind === k.Identifier ? functionNamed(mod, name) : undefined;
+    if (name.kind === k.Identifier && (!fn || madeByGeneric(mod, fn))) values.push(valueNamed(mod, name));
+  }
+  prefetchTypes(mod, values);
+  return values.some((value) => returnsData(mod, value) && !staysInside(mod, value));
 }
 
 /**

@@ -22,6 +22,7 @@ import { boundOf } from '../places/called-writes.ts';
 import { resultUnused } from '../places/defaults.ts';
 import { functionsAlong, getterAliases, getterSources, ownParamPath, paramPathOf } from '../callbacks/parameter-paths.ts';
 import { functionsCalled, functionsHeld, functionsPut } from '../callbacks/function-values.ts';
+import { returnedTypes, type Made } from '../callbacks/function-origins.ts';
 import { calleeTarget, hookName } from '../returns/settled-bindings.ts';
 import { writtenValue } from '../resolution/lost-reads.ts';
 import { declarationOf, typeAt } from '../checker-access.ts';
@@ -37,7 +38,7 @@ import { typeHolds } from '../returns/summaries.ts';
 type GetterParameter = ParamPath & { site?: number };
 /** Where the function a call runs comes from. `unsaid`: only where the type of its result says nothing of the data; of
  * a type that names the fields, they are in the query. */
-type GetterSource = (GetterParameter | { owner: FnNode }) & { unsaid?: boolean };
+type GetterSource = (GetterParameter | { owner: FnNode } | { made: Made }) & { unsaid?: boolean };
 
 /** A caller passing a getter can hide its query result behind unknown.
  * A test of its identity needs no fields, but reading through a cast does. */
@@ -122,11 +123,18 @@ function waitedFor(mod: ModuleAnalysis, list: Ast.CallExpression): Ast.CallExpre
 /** A function taken out of a list, a Map or a store: what is put in there, anywhere in the project. */
 function checkKept(mod: ModuleAnalysis, call: Ast.CallExpression, type: Sync.Type, value: Ast.Node, passed = false): void {
   // (Asked for only where it can matter: the answer makes the module depend on every one of the project.)
-  if (!takenOut(mod, value) || !saysNothing(mod, type)) return;
+  if (!saysNothing(mod, type) || isFunctionLiteral(mod, skipOuter(mod, value))) return;
   // (A parameter typed `() => any` is told of what it is passed where that is passed.)
   if (passed && (mod.checker.getAwaitedType(type) ?? type).flags & mod.host.backend.sync.TypeFlags.Any) return;
   // (Of what callers pass, not the functions it can only be by its type: nothing may call the function around with one.)
-  for (const owner of passed ? functionsPut(mod, value).fns : functionsHeld(mod, value)) checkGetterResult(mod, call, type, { owner, unsaid: true });
+  checkMade(mod, call, type, value);
+  if (takenOut(mod, value)) for (const owner of passed ? functionsPut(mod, value).fns : functionsHeld(mod, value)) checkGetterResult(mod, call, type, { owner, unsaid: true });
+}
+
+/** A function another one made of the data (`hold(constant(todo))`): its code says nothing of what it returns, its type where it was made does. */
+export function checkMade(mod: ModuleAnalysis, call: Ast.CallExpression, type: Sync.Type, value: Ast.Node = lastOf(mod, call.expression)): void {
+  if (resultUnused(mod, call) || !saysNothing(mod, type) || isFunctionLiteral(mod, skipOuter(mod, value))) return;
+  for (const made of functionsPut(mod, value).made) checkGetterResult(mod, call, type, { made, unsaid: true });
 }
 
 /** Methods of a list or a Map that give back one of what it holds. */
@@ -309,11 +317,12 @@ function getterIgnored(mod: ModuleAnalysis, use: Unresolved): boolean {
 
 function checkGetterResult(mod: ModuleAnalysis, call: Ast.CallExpression, type: Sync.Type, source: GetterSource): void {
   const param = 'fn' in source ? source : undefined;
-  const fn = 'fn' in source ? source.fn : source.owner;
-  const { body } = fn;
-  if (!body) return;
-  const { TypeFlags } = mod.host.backend.sync;
   const around = functionOf(mod, call);
+  // (Of a class that keeps what it is given, its constructor.)
+  const fn = 'fn' in source ? source.fn : 'owner' in source ? source.owner : around as FnNode | undefined;
+  if (!fn?.body) return;
+  const { body } = fn;
+  const { TypeFlags } = mod.host.backend.sync;
   const reader = around && isFnNode(mod, around) ? around : fn;
   // A built-in wraps the callback result (for example any[]). The
   // argument check already reports an explicit () => any at the handoff.
@@ -342,20 +351,21 @@ function checkGetterResult(mod: ModuleAnalysis, call: Ast.CallExpression, type: 
     if (item && !looselyTyped(mod, item) && !holdsUnknown(mod, item) &&
         awaited.every((node) => !looseUseOf(mod, reader, node, [], true).reads.length)) return;
   }
-  const loses = (owner: FnNode) => {
+  const loses = (owner: Ast.Node, at: readonly string[] = 'made' in source ? source.made.path : []) => {
     if (owner.getSourceFile().fileName === mod.file && mod.diagnostics.some((d) =>
       d.code === codes.typedAny && d.start <= owner.getStart(mod.sourceFile) && d.end >= owner.end)) return false;
     let read = false;
-    visitDataReturns(mod.host.summaryFor(owner), [], (path) => {
+    visitLost(mod, owner, at, (path, items) => {
       if (read) return;
       // A generic helper ties its result to the concrete type each caller
       // supplies. Only a getter that hides the result itself loses that link.
       const result = type.flags & TypeFlags.TypeParameter
-        ? mod.checker.getReturnTypeOfSignature(mod.facts.declaredSignature(owner)) : type;
-      const place = hiddenGetterPath(mod, result, path, !!(type.flags & TypeFlags.Any), !!source.unsaid);
+        ? mod.checker.getReturnTypeOfSignature(mod.facts.declaredSignature(owner as FnNode)) : type;
+      const place = hiddenGetterPath(mod, result, path, !!(type.flags & TypeFlags.Any) || items && holdsUnknown(mod, result), !!source.unsaid);
       if (!place) return;
-      read = !awaited && !place.path.length && !place.list ||
-        (awaited ?? [call]).some((node) => used(looseUseOf(mod, reader, node, place.path, place.list)));
+      const list = place.list || items;
+      read = !awaited && !place.path.length && !list ||
+        (awaited ?? [call]).some((node) => used(looseUseOf(mod, reader, node, place.path, list)));
     });
     return read;
   };
@@ -364,15 +374,15 @@ function checkGetterResult(mod: ModuleAnalysis, call: Ast.CallExpression, type: 
   const file = fn.getSourceFile().fileName;
   const made = param?.site === undefined ? undefined : mod.getterReaders.find((r) =>
     r.site === param.site && r.file === file && r.start === body.pos);
-  const getters = 'owner' in source ? [source.owner] :
+  const getters: readonly Ast.Node[] = 'owner' in source ? [source.owner] : 'made' in source ? [source.made.value] :
     made ? getterSources(mod, made, source) : mod.host.bindersOf(fn, source.index, source.path, true).fns;
-  const lost = getters.find(loses);
+  const lost = getters.find((owner) => loses(owner));
   const start = call.getStart(mod.sourceFile);
   if (mod.diagnostics.some((d) => d.severity === 'error' && (
     d.start <= start && d.end >= call.end ||
     d.code === codes.typedAny && d.start >= start && d.end <= call.expression.end
   ))) return;
-  const message = (owner: FnNode) =>
+  const message = (owner: Ast.Node) =>
     `"${textOf(mod, call.expression)}" returns query data from the function at ${mod.host.position(owner)}. Its type hides the fields read here. ` +
     'Read the fields in the callback and return those, or pass the data itself as a typed parameter.';
   if (lost) reportAt(mod, 'error', codes.callbackReturn, call, message(lost), { recipe: 'return-from-parameters' });
@@ -382,6 +392,16 @@ function checkGetterResult(mod: ModuleAnalysis, call: Ast.CallExpression, type: 
       ? diagnosticAt(mod, 'error', codes.callbackReturn, start, call.end, message(owner), { recipe: 'return-from-parameters' })
       : undefined,
   });
+}
+
+/** Where in what a function returns the schema data is (`items`: in what it iterates over): by its summary; of a generator, or a function another one made, by its type. */
+function visitLost(mod: ModuleAnalysis, owner: Ast.Node, at: readonly string[], found: (path: readonly string[], items: boolean) => void): void {
+  if (isFunctionBoundary(mod, owner) && !(owner as Ast.FunctionDeclaration).asteriskToken) return visitDataReturns(mod.host.summaryFor(owner as FnNode), [], (path) => found(path, false));
+  const visit = (type: Sync.Type, path: readonly string[]): void => {
+    if (mod.facts.carried(type).length) return found(path, !mod.facts.direct(type).length);
+    if (path.length < 4) for (const property of typeHolds(mod, type) ? mod.checker.getPropertiesOfType(type) : []) visit(withoutNullish(mod, mod.checker.getTypeOfSymbol(property)), [...path, property.name]);
+  };
+  for (const returns of returnedTypes(mod, owner, at)) visit(returns, []);
 }
 
 export function getterProblems(mod: ModuleAnalysis, reader: GetterReader, caller: ModuleAnalysis): Diagnostic[] {

@@ -20,7 +20,8 @@ import { definitionUse, isDefinitionCallback } from '../operations/definition-op
 import { prepare } from '../module/drive.ts';
 import { functionName } from '../module-syntax.ts';
 import { primitiveType } from '../module/captures.ts';
-import { checkLooseGetter } from '../packages/getters.ts';
+import { madeByGeneric } from '../callbacks/function-origins.ts';
+import { checkLooseGetter, checkMade } from '../packages/getters.ts';
 import { withoutNullish } from '../callbacks/expected-types.ts';
 import { carriedAt } from '../owners/parameter-types.ts';
 import { ownTypeOf, typeHolds } from './summaries.ts';
@@ -237,7 +238,8 @@ export function ensureConsumers(mod: ModuleAnalysis, calls: readonly CallLike[])
     const callees = calleesOf(mod, call);
     const { TypeFlags } = mod.host.backend.sync;
     const type = typeAt(mod, call);
-    if (!callees.length && !primitiveType(mod, type)) checkLooseGetter(mod, call, withoutNullish(mod, type));
+    // (What a function written in a generic one returns, its summary may not say.)
+    if (!primitiveType(mod, type) && (!callees.length || callees.some((fn) => madeByGeneric(mod, fn)))) (callees.length ? checkMade : checkLooseGetter)(mod, call, withoutNullish(mod, type));
     const possible = type.flags & (TypeFlags.Object | TypeFlags.Unknown | TypeFlags.NonPrimitive | TypeFlags.Any);
     if (!(possible && callees.length && callees.every((fn) => fn.body && !isExternalPath(fn.getSourceFile().fileName))) &&
       !carriedAt(mod, call).length && !typeHolds(mod, type) && !isObjectish(mod, type) &&

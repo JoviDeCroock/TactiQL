@@ -143,7 +143,7 @@ export abstract class CompilerState {
   protected namingFunctions = new ReadingCache<string, readonly FnNode[]>();
   /** `functionsKept`, by where the search starts. */
   protected readonly keptFunctions = new CyclicCache<string, KeptFunctionsFound>(() => ({
-    fns: [],
+    fns: [], made: [],
     cast: false,
     names: [],
     open: true,
