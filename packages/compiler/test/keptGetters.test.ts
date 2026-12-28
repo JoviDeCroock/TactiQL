@@ -145,6 +145,48 @@ export function G() { const q = startQuery(); return <b>{q.account.name}${elemen
 `;
 }
 
+// The function returns data the component, or the function, around it was given, not data of a query it starts itself.
+const GIVEN: Record<string, readonly [helper: string, put: string, shown: string]> = {
+  asProp: [
+    `export const Show = ({ get }: { get: () => unknown }) => <i>{(get() as ${HONEST}).imageUrl}</i>;`,
+    '',
+    '<Show get={GET} />',
+  ],
+  asArgument: [
+    `export const Show = () => null; export const read = (get: () => unknown) => (get() as ${HONEST}).imageUrl;`,
+    'void helper.read(GET);',
+    '<Show />',
+  ],
+  kept: [
+    `let one: (() => unknown) | undefined; export const put = (get: () => unknown) => { one = get; }; export const Show = () => <i>{(one!() as ${HONEST}).imageUrl}</i>;`,
+    'helper.put(GET);',
+    '<Show />',
+  ],
+  promised: [
+    `export const Show = () => null; export const read = (get: Promise<unknown>) => get.then((one) => (one as ${HONEST}).imageUrl);`,
+    'void helper.read(Promise.resolve().then(GET));',
+    '<Show />',
+  ],
+  ignored: [
+    'export const Show = ({ get }: { get: () => unknown }) => <i onClick={() => { get(); }} />;',
+    '',
+    '<Show get={GET} />',
+  ],
+};
+const AROUND: Record<string, string> = {
+  Component:
+    'function Inner({ account }: { account: Account }) { PUT return <b>{account.name}SHOWN</b>; }\nexport function G() { const q = startQuery(); return <Inner account={q.account} />; }',
+  Function:
+    'function inner(account: Account) { PUT return <b>{account.name}SHOWN</b>; }\nexport function G() { const q = startQuery(); return inner(q.account); }',
+};
+for (const [name, [helper, put, shown]] of Object.entries(GIVEN))
+  for (const [around, body] of Object.entries(AROUND)) {
+    const file = `given_${name}${around}`;
+    modules[`${file}.helper.tsx`] = `import * as React from 'react';\n${helper}\nvoid React;\n`;
+    modules[`${file}.tsx`] =
+      `import { startQuery, type Account } from './graphql';\nimport * as helper from './${file}.helper';\nconst { Show } = helper;\n${body.replace('PUT', put).replace('SHOWN', shown).replaceAll('GET', '() => account')}\n`;
+  }
+
 describe.each<BackendName>(['typescript', 'tsrs'])('a kept function that returns query data, on %s', (backend) => {
   let result: CheckResult;
   beforeAll(async () => {
@@ -163,6 +205,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a kept function that returns
   it.each([...named('said'), 'context', 'namespaced'])('%s: a read by a cast is an error', (name) => {
     expect(codes(`said_${name}`)).toEqual(['TACTIQL1056']);
   });
+  it.each(Object.keys(GIVEN).flatMap((name) => Object.keys(AROUND).map((around) => `${name}${around}`)))(
+    '%s: data the function around it was given is as lost as its own',
+    (name) => {
+      expect(codes(`given_${name}`)).toEqual(name.startsWith('ignored') ? [] : ['TACTIQL1056']);
+    },
+  );
   // (Not where a member, a ref or `useCallback` is called by its name: refused whatever its type, though the query has the field.)
   it.each(named('asked').filter((name) => !/^(record|useRef|useCallback|member.*)$/.test(name)))(
     '%s: a type that names the field has it in the query',

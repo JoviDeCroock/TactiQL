@@ -54,7 +54,7 @@ export function returned(mod: ModuleAnalysis,
   depth: number,
   out: Returned[],
 ): void {
-  const opaque = (why: string, lost?: Lost) => void out.push(lost ? { kind: 'opaque', why, lost } : { kind: 'opaque', why });
+  const opaque = (why: string, lost?: Lost, data?: true) => void out.push({ kind: 'opaque', why, ...(lost ? { lost } : {}), ...(data ? { data } : {}) });
   if (value.why === REPORTED) return opaque(REPORTED);
   let own = false;
   for (const target of value.targets) {
@@ -90,7 +90,7 @@ export function returned(mod: ModuleAnalysis,
           ? `"${name}" returns data of "${held}", which it takes from the function around it, not through its parameters, and the compiler ` +
             `follows what a function returns only from what it is given. Read the fields of "${held}" where "${name}" is called, or give ` +
             `"${name}" the data as a parameter and pass it there: const ${name} = (data: ${around!.on}) => ...; ${name}(${held})`
-          : `"${name}" returns data it does not get through its parameters`);
+          : `"${name}" returns data it does not get through its parameters`, undefined, true);
       continue;
     }
     const variable = steps.find((step) => step.args.some(dependsOnVariable));

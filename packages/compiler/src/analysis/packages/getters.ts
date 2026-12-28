@@ -30,7 +30,7 @@ import { functionOf, implementationOf } from '../fragment-arguments.ts';
 import { looseEffectsOf, looselyTyped } from './loose-places.ts';
 import { looseUseOf } from './loose-uses.ts';
 import { holdsUnknown } from '../resolution/loose-values.ts';
-import { visitQueryReturns } from '../returns/consumers.ts';
+import { visitDataReturns } from '../returns/consumers.ts';
 import { typeHolds } from '../returns/summaries.ts';
 
 /** For a field read from a particular instance, site is the call that made it. */
@@ -61,8 +61,10 @@ export function checkLooseGetter(mod: ModuleAnalysis, call: Ast.CallExpression, 
 
 /** A built-in can call the getter and return its result in a list or a promise, or as the accumulator. */
 function checkBuiltinGetters(mod: ModuleAnalysis, call: Ast.CallExpression, type: Sync.Type): void {
-  // A function written here has its own calls, checked in their own right.
-  const handed = returnedByBuiltin(mod, call).filter((arg) => !isFunctionLiteral(mod, skipOuter(mod, arg)));
+  // A function written here has its own calls, checked in their own right. (What it returns itself is lost where the type says
+  // nothing of it: `show(ready.then(() => todos[0]))` with a parameter typed `Promise<unknown>`.)
+  const waits = /^(then|catch|fromAsync)$/.test(calleeMember(mod, call.expression)?.name ?? '');
+  const handed = returnedByBuiltin(mod, call).filter((arg) => !isFunctionLiteral(mod, skipOuter(mod, arg)) || (waits && saysNothing(mod, type)));
   if (handed.length && isBuiltin(mod, call)) for (const arg of handed) checkGetter(mod, call, type, arg, true);
 }
 
@@ -344,7 +346,7 @@ function checkGetterResult(mod: ModuleAnalysis, call: Ast.CallExpression, type: 
     if (owner.getSourceFile().fileName === mod.file && mod.diagnostics.some((d) =>
       d.code === codes.typedAny && d.start <= owner.getStart(mod.sourceFile) && d.end >= owner.end)) return false;
     let read = false;
-    visitQueryReturns(mod, mod.host.summaryFor(owner), [], (path) => {
+    visitDataReturns(mod.host.summaryFor(owner), [], (path) => {
       if (read) return;
       // A generic helper ties its result to the concrete type each caller
       // supplies. Only a getter that hides the result itself loses that link.

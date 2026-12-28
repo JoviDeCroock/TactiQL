@@ -275,6 +275,15 @@ export function ensureConsumers(mod: ModuleAnalysis, calls: readonly CallLike[])
   }
 }
 
+/** Every member path of a summary that holds schema data the function was not given by its caller: of its own query, or of a function around it. */
+export function visitDataReturns(items: readonly Returned[], path: readonly string[], found: (path: readonly string[]) => void): void {
+  for (const item of items) {
+    if (item.kind === 'query' || item.kind === 'opaque' && item.data) found(path);
+    else if (item.kind === 'object') for (const [name, nested] of item.members) visitDataReturns(nested, [...path, name], found);
+    else if (item.kind === 'function') visitDataReturns(item.returns, [...path, CALLED], found);
+  }
+}
+
 /** Every member path of a summary that holds the function's own query data. */
 export function visitQueryReturns(mod: ModuleAnalysis, items: readonly Returned[], path: readonly string[], found: (path: readonly string[], on: string, split?: true) => void): void {
   for (const item of items) {
