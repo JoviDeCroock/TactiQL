@@ -1543,8 +1543,9 @@ Three places are known to keep a function away from the modules that are left ou
 handler of an element of the page (`<button onClick={() => save()}>`), whose result React drops; the
 list of values a React hook compares; and what a function of the project returns, when every
 reference to that function in the project is a call, and each use of its result, or of a name a
-`const` gives a member of it, is a call too (`Compiler.resultCalled`). Such a list says where a
-function may go. Any other use counts as handing it on.
+`const` gives a member of it, is a call too (`Compiler.resultCalled`). The member is one the project
+declares: `forEach`, `at` or `values` of a list or a `Map` hand out the functions it holds. Such a list
+says where a function may go. Any other use counts as handing it on.
 
 It also passes over an object that is open only for an `any` spread into it, as long as the
 project has no error. Data typed `any` is an error itself (TACTIQL1160), so without one there is none

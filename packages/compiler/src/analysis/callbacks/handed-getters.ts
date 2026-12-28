@@ -153,8 +153,12 @@ export function resultCalled(mod: ModuleAnalysis, call: Ast.CallExpression): boo
   const k = mod.kind;
   const { parent } = call;
   const isCallee = (node: Ast.Node): boolean => node.parent?.kind === k.CallExpression && (node.parent as Ast.CallExpression).expression === node;
-  const memberCalled = (node: Ast.Node): boolean => node.parent?.kind === k.PropertyAccessExpression && (node.parent as Ast.PropertyAccessExpression).expression === node &&
-    !['call', 'apply', 'bind'].includes((node.parent as Ast.PropertyAccessExpression).name.text) && isCallee(node.parent);
+  // (A member the project declares: `forEach`, `at` or `values` of a list or a Map hand out what it holds.)
+  const memberCalled = (node: Ast.Node): boolean => {
+    if (node.parent?.kind !== k.PropertyAccessExpression || (node.parent as Ast.PropertyAccessExpression).expression !== node || !isCallee(node.parent)) return false;
+    const handle = handleOf(mod, (node.parent as Ast.PropertyAccessExpression).name);
+    return !!handle && !isExternalPath(handle.path);
+  };
   const compared = (node: Ast.Node): boolean => node.parent?.kind === k.ArrayLiteralExpression && isCompared(mod, node.parent);
   if (parent?.kind === k.ExpressionStatement || isCallee(call) || memberCalled(call)) return true;
   // (A `const` of the module's own, which another module may import, is not looked into.)

@@ -784,6 +784,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the modules a check of the p
           'void useKept(todos).save(); use.object({ get: useKept });',
           'const useKept = (todos: readonly Todo[]) => ({ save: GET });',
         ],
+        ReturnedEach: [
+          'const saves = useSaves(todos); saves.forEach((save) => use.hold(save));',
+          'const useSaves = (todos: readonly Todo[]) => { const save = GET; return [save]; };',
+        ],
+        ReturnedAt: [
+          'use.hold(useSaves(todos).at(0)!);',
+          'const useSaves = (todos: readonly Todo[]) => { const save = GET; return [save]; };',
+        ],
+        ReturnedValues: [
+          'const saves = useSaves(todos); for (const save of saves.values()) use.hold(save);',
+          "const useSaves = (todos: readonly Todo[]) => { const save = GET; return new Map([['save', save]]); };",
+        ],
         Component: ['void (<use.Shows get={() => todos[0]!} />);'],
         Hook: ['use.hold(useFirst);', 'const useFirst = () => startQuery().todos[0]!;'],
         Namespace: ['use.object(getters);', "import * as getters from './getters';"],
