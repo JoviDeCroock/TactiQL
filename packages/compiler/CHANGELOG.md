@@ -1,5 +1,319 @@
 # @tactiql/compiler
 
+## 0.1.2
+
+### Patch Changes
+
+- [#42](https://github.com/JoviDeCroock/TactiQL/pull/42) [`30279f3`](https://github.com/JoviDeCroock/TactiQL/commit/30279f387d2a7e34c684d8cda19cf22764ab269ddcaa1e146c2b22c22dabbf1b) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - - The fix for TACTIQL1353 names `@tactiql/cli`, not the unrelated npm package `tactiql`, and the fix for TACTIQL1186 leaves `'use server'` above the import it adds.
+  - `graphql.ts` lists the schema's types in the same order on every machine: under some locales `codegen --check` failed on a file written elsewhere.
+  - `check --watch --json` gives the lines and columns of the file as it is now, after an edit too.
+  - `impact` puts a request that sends a removed input field under that field, `diff` says which condition a field had before, and `print` no longer advises narrowing a union where that would change nothing (`mutationResults: 'own'`, the default).
+  - `print --fixture` includes what a screen loads through a hook or component called by another name (`hooks.useMe()`, `const useData = useProfile`).
+
+- [#35](https://github.com/JoviDeCroock/TactiQL/pull/35) [`e1bd3cf`](https://github.com/JoviDeCroock/TactiQL/commit/e1bd3cf4bf7f7eb96e2d33bc62fd8377272e5b7e853e1edc9fee6aadaff537d4) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Three errors now advise what works. A parameter typed `Pick<Todo, 'text' | 'note'>` that calls `todo.note({ … })`
+  (TACTIQL1016) is to be typed `Todo`. Data read of an object a helper spreads the props into (TACTIQL1001) is to be read of
+  the props. A function given beside data that a generic helper is refused (`group(connection, row)`, TACTIQL1007) is no
+  longer reported on its own.
+
+- [#52](https://github.com/JoviDeCroock/TactiQL/pull/52) [`e5c7db3`](https://github.com/JoviDeCroock/TactiQL/commit/e5c7db30ea0f6ecff42b8f2e81da9983a5aab2d3f4b6fbaf14041e0b14ce7e10) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - An object whose type has a member typed `unknown` beside one typed `any`, as a router's location has, can be spread into a prop of a component a library made (`styled(Link)`). It was TACTIQL1055 though it held no data.
+
+- [#51](https://github.com/JoviDeCroock/TactiQL/pull/51) [`2b5b4fd`](https://github.com/JoviDeCroock/TactiQL/commit/2b5b4fdbc3e6dde7e8b1373df8a08997cf89d5de0526d62cdd0bf73195d680fd) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - An argument after a spread (`pick(...pair, todo)`) is followed to the parameter it fills. What a function gave back was taken for another argument's data, so the fields read of it were fetched for the wrong object. A function `toSpliced` puts into a list (`[readText].toSpliced(0, 0, readAuthor)`) is followed as one `concat` adds.
+
+- [#49](https://github.com/JoviDeCroock/TactiQL/pull/49) [`5248539`](https://github.com/JoviDeCroock/TactiQL/commit/5248539acf1cc58e3c7738d6735cccdb621a1ee7df22f6a94ca7476ff3bc4b7a) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A test that renders a component of your app with another argument than the app passes there (`<Avatar user={todo.author} size={48} />` where the app fetches the avatar at 24) is now the error TACTIQL1320. Before, the test got the app's value for size 24 and nothing said so. Start a query in the test for what only the test shows.
+
+- [#49](https://github.com/JoviDeCroock/TactiQL/pull/49) [`eb13d46`](https://github.com/JoviDeCroock/TactiQL/commit/eb13d4636020e239935bcd69449a9459135bea9d6f0582a381a76a22e881973f) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - An `optimistic` value written as a condition, or a `patch` of several objects of one type, now shows what each arm and each object writes. Before, only the last one's lists, values and nested objects were known: another screen could throw or lose a field while the mutation ran, or go on showing the old value.
+
+- [#77](https://github.com/JoviDeCroock/TactiQL/pull/77) [`0c60444`](https://github.com/JoviDeCroock/TactiQL/commit/0c6044434dd5c55a67d1c1f8e4c2490e2ad8510de06b40eacbb15b561e3b39c8) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A production build with Vite, Rollup or Rolldown no longer analyzes the modules query data cannot be in, which takes about half the compiler's work out of a build where most modules hold none.
+
+- [#49](https://github.com/JoviDeCroock/TactiQL/pull/49) [`bcc9c15`](https://github.com/JoviDeCroock/TactiQL/commit/bcc9c1577d1f8c205986b8fc5f075085a27e5d1ae5b09d8dab1c03e098b99f0c) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Three valid programs are no longer refused. A `Map` of functions written `as const` with keys that are names (`new Map([[A, (todo: Todo) => todo.text], [B, ...]] as const)`) and two callbacks written as methods of one nested object (`{ cols: { a(row) { ... }, b(row) { ... } } }`) each get a fragment of their own. `errorsOf()` takes a query whose options have `partial: true` in a spread (`startQuery({ ...base })`) or from a constant. The last value written counts, so `{ partial: true, ...off }`, where `off` is `{ partial: false }`, is TACTIQL1100 now.
+
+- [#73](https://github.com/JoviDeCroock/TactiQL/pull/73) [`ceddbf6`](https://github.com/JoviDeCroock/TactiQL/commit/ceddbf637bb7574a8f56920c39615092183ea614220534cb8990ee270e564c49) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A call of a function `useCallback` or `useMemo` keeps is followed as a call of the function itself, where it was refused (TACTIQL1001): `const find = useCallback((id: string) => query.accounts.find((account) => account.id === id), [query])` and `find(id)?.name`, `useMemo(() => () => query.account, [query])`, an object of such functions, and a hook of yours that returns one or an object of them, also from another module. So is a call of a function that may be missing (`const read = ready ? () => query.account : undefined`, `read?.().name`). Where a function without a name cannot be followed, the message says where it is written and to keep it in a const.
+  
+  Fixes a field that could be missing: what a hook of yours keeps with `useMemo`, `useCallback`, `useRef` or `useDeferredValue` (`const useFirst = (account: Account) => useMemo(() => account, [])`) may have been fetched by an earlier render, so a read of it behind a condition (`open && first.imageUrl`) is now asked for whatever the condition is, as it was where the component calls `useMemo` itself.
+
+- [#51](https://github.com/JoviDeCroock/TactiQL/pull/51) [`8932f4d`](https://github.com/JoviDeCroock/TactiQL/commit/8932f4db9cf44b5ffe0503df450215683c3883fa4668ae19eb47befec04b0c19) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A callback or component passed on through more components than the compiler follows is reported as TACTIQL1055 also when it
+  is run as a member (`actions.onSelect(todo)`), out of a copied list, after a condition, or as a tag. Data written between
+  the tags of a component your code chooses (`const Tag = wide ? Wide : Narrow; <Tag>{todo}</Tag>`) is followed into each of
+  the components. Before, the fields read there were not fetched.
+
+- [#49](https://github.com/JoviDeCroock/TactiQL/pull/49) [`ded8e57`](https://github.com/JoviDeCroock/TactiQL/commit/ded8e572b91034a86f232aaca838e14c2e6b7019a7c739612f584d7199d7e9b3) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A variable the function of `api.query()` changes before it reads it is no longer sent as it was before: `n = 3; return query.todos({ limit: n })` is TACTIQL1004, and a field behind a changed guard is always fetched. A half-written `const n = n` in that function no longer ends the compiler with a stack overflow.
+
+- [#77](https://github.com/JoviDeCroock/TactiQL/pull/77) [`25955d6`](https://github.com/JoviDeCroock/TactiQL/commit/25955d63dcac49dbeb6fe0b739fdba20ce886cfa6782e824995bde950990086d) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - `tactiql check` analyzes only the modules query data can be in, which takes about half the work in an app where most modules hold none. An app that passes on a function that returns query data has every module analyzed, as before.
+
+- [#50](https://github.com/JoviDeCroock/TactiQL/pull/50) [`ddd61fb`](https://github.com/JoviDeCroock/TactiQL/commit/ddd61fb219d0022b9049340631325bf5f60f7cce1af3436caf0016ad3a18c72f) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Props that a component adds to an element it is given with `cloneElement` (`<ui.Tabs><Tab todo={todo} /></ui.Tabs>`) are taken into account in
+  three cases where they were not: the component is written as a member of a lowercase name, the element is
+  exported and another module gives it to the component, and the element is inside a component made by a `createContext` that is
+  not React's or Preact's. A field read only when such a prop is set is now fetched.
+
+- [#49](https://github.com/JoviDeCroock/TactiQL/pull/49) [`9187278`](https://github.com/JoviDeCroock/TactiQL/commit/91872784b6a6c006406c13fe1bb68849a08085af79d11f2a76156023a6720eb6) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - What a callback of `api.query()` uses from around the call is as it was at the call in more forms. An object handed on by `let`, by a default or by `??`, and then read inside, is copied as one named by `const` is. A variable around the call that the callback assigns in a pattern or in the head of a loop (`[first] = rows`, `for (row of rows)`) is assigned, not its copy.
+  
+  An object the callback hands on in place (`JSON.stringify(settings.nested)`) is not copied inside, so a condition on it (`settings.nested.on ? query.todo(...) : null`) no longer leaves the field out of the request: the object could change while the request was on its way, and the field was missing then.
+
+- [#71](https://github.com/JoviDeCroock/TactiQL/pull/71) [`f31f8ad`](https://github.com/JoviDeCroock/TactiQL/commit/f31f8add29d008c3eae0b51d93237a313441e63939d0208ff9ab3771689a2aff) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Data given to code whose type says nothing of it is now an error in the places that were silent, where the fields such code read were in no query:
+  
+  - A library's component typed by React's own types with `any` (`React.FC<{ row?: any }>`, `React.ComponentType<any>`, `forwardRef`, `memo`, `lazy`, a class's `Component<any>`), given data as a prop or a spread: TACTIQL1352.
+  - A function that returns data, given to a library at a place typed `any` (`<Chart render={() => account} />`, `load({ fn: () => account })`), also inside an object or list: TACTIQL1352.
+  - An object that holds the data: `const body = { account }; JSON.stringify(body)`, `JSON.stringify(wrap(account))` and a component's own props are TACTIQL1351, as `JSON.stringify({ account })` was. Given to a function or component of yours typed `unknown`, `object` or `Record<string, unknown>` (`track('opened', { account })`), what that function does with it decides: a field it names is fetched, and data it hands on whole is TACTIQL1351 or TACTIQL1352.
+  
+  Hand over the fields such code needs as a plain object (`track('opened', { account: { id: account.id } })`).
+
+- [#51](https://github.com/JoviDeCroock/TactiQL/pull/51) [`a53aad0`](https://github.com/JoviDeCroock/TactiQL/commit/a53aad0802e2a10001fb56c3c2c5fa5c298f430f1f95b3b6f2d2f1b787139191) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A default in a pattern (`const { first = other } = props`, `const [one = other] = list`) is followed: fields read of the name are fetched for what is there and for the default, and a function that is the default runs. Only what was there was followed, and the default's fields were missing.
+
+- [#88](https://github.com/JoviDeCroock/TactiQL/pull/88) [`871ab88`](https://github.com/JoviDeCroock/TactiQL/commit/871ab88b29fdb70af82dfd8a573f447271d3d80c97b9baf3f94161fee1859d01) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Vite's dev server no longer analyzes the modules query data cannot be in: a page of a large app loads with a fraction of the compiler's work, and a save no longer compiles those modules again. An error in such a module that only shows once another module hands it data comes as an update of its own.
+
+- [#58](https://github.com/JoviDeCroock/TactiQL/pull/58) [`91cf298`](https://github.com/JoviDeCroock/TactiQL/commit/91cf29824bd36203ee948b2dcf72e8c1afca974f0e252127dfe8b8888e675867) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - An optimistic value whose arms are different types of a union or interface shows every arm while the mutation runs. An arm did not show where the types differ in what a field is (`owner` is a User on one and a Team on the other, or a text on one and an object on the other), or where one of them has no key fields (`c ? { __typename: 'ClosePayload', issue: { ... } } : { __typename: 'Issue', ... }`). A field that is an object with key fields on one type and a plain value on the other was refused with TACTIQL1074, and is accepted now.
+
+- [#53](https://github.com/JoviDeCroock/TactiQL/pull/53) [`f03ddf8`](https://github.com/JoviDeCroock/TactiQL/commit/f03ddf8476295d3e93e932ff37875b22528aeacb56843e21ded1c5e8d4b75967) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Data read through the props of a JSX element is TACTIQL1001 also where the code types the element `any`: `tabs.map((tab: any) => tab.props.todo.text)`, `const tab: any = tabs[0]`, `(tabs[0] as any).props.todo`. It said nothing there, and the field was not fetched.
+
+- [#25](https://github.com/JoviDeCroock/TactiQL/pull/25) [`8cd15a5`](https://github.com/JoviDeCroock/TactiQL/commit/8cd15a58956d41262b5ad17ee6a7033fac6fb2953e75caaecc6b16f00c6f7994) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A mutation that returns an error type (`PythonError`: no key fields, a name ending in `Error`) no longer has every query asked again that has the type in a union (`stateOrError: State | PythonError`). With urql's document cache, only the queries that show such an error, or have a field of exactly that type, are asked.
+
+- [#49](https://github.com/JoviDeCroock/TactiQL/pull/49) [`5e7ffac`](https://github.com/JoviDeCroock/TactiQL/commit/5e7ffac64856785792ae3e389b826c630add7b5165a6bd916a0278bd7f387126) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A subscription's event carries the objects without key fields that your screens show of the object it changes (a price, a place), and writes them with its other fields. They kept their old value before, without a word. Where an event cannot carry all your queries read there, `tactiql print` names the field with the others the event does not update.
+
+- [#51](https://github.com/JoviDeCroock/TactiQL/pull/51) [`17256e9`](https://github.com/JoviDeCroock/TactiQL/commit/17256e9c075a06a0c5949570d38c8aa83239346adf2f15ff81cfc575545688af) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A write by a pattern (`[key, next] = [next, key]`), by a loop (`for (read of readers)`) or through a cast (`(ref.current as Read) = other`) counts as one everywhere. A parameter given back, a key, and a function in a ref that were changed that way were followed as if they never changed, and fields read through the new value were not fetched. Where the compiler cannot tell what is written, it says so: TACTIQL1007 for a function given back, TACTIQL1055 for a ref, TACTIQL1001 for a pattern in a pattern with defaults.
+
+- [#29](https://github.com/JoviDeCroock/TactiQL/pull/29) [`c1ce0f5`](https://github.com/JoviDeCroock/TactiQL/commit/c1ce0f5ac531e91ea95b9d72db9b5317f10eea458c6d7522c95a3e7c9ca59405) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A field an object writes after a spread (`{ ...run, status: run.runStatus }`) is no longer fetched for the object that is spread: the place it is handed to reads what was written. `{ ...account, imageUrl: account.imageUrl() }` handed to a prop that reads `imageUrl` is no longer TACTIQL1016.
+  
+  Two copies of one object that write a field with different data (`{ ...run, owner: run.starter }` and `{ ...run, owner: run.helper }`) are each followed.
+
+- [#66](https://github.com/JoviDeCroock/TactiQL/pull/66) [`b80e881`](https://github.com/JoviDeCroock/TactiQL/commit/b80e881ba88225e3ab5eb5afe9fd8fdffb966d21c71bd8fb2fa21d4d3529dfb5) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - `tactiql print --fixture` answers what a screen loads through a hook or component it hands on: as a prop (`<Shell use={useProfile} />`), in an object or a condition, or as a default (`function Shell({ use = useProfile })`). The fixture left those queries out, and the screen stayed on its loading state in the test.
+
+- [#76](https://github.com/JoviDeCroock/TactiQL/pull/76) [`5fb9d12`](https://github.com/JoviDeCroock/TactiQL/commit/5fb9d125649a1f49a008dfcb305e6a3ccd07a2ced2b28b94e752dbe222c9a1db) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A read of query data after TypeScript has forgotten its type is now in the query, or an error names it. Before, the field was missing at run time and nothing was said. This covers:
+  
+  - a `Map`, `Set`, list or record of `unknown` that one place puts data in and another reads through a cast;
+  - a context typed `any` whose provider is given an object holding data (`<Table.Provider value={{ row }}>`) by a generic component, or by one that types the data by some of its fields;
+  - a prop typed `any` or `unknown` that a generic component hands its data to;
+  - an object or a list holding data that is handed to a function or a component at a place typed `any`;
+  - `children.props` typed by the code that reads it, or cast;
+  - a generic function that gives its argument back as `any`.
+  
+  The error is `TACTIQL1007` in most of these. Give the container, the context or the prop the data's type to fix it.
+
+- [#68](https://github.com/JoviDeCroock/TactiQL/pull/68) [`7233098`](https://github.com/JoviDeCroock/TactiQL/commit/7233098b2f662060436f01cc96324dcf539ee3df12da8e3c494d77476c6c1ce9) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A function kept in a list, a Map, a class, a context, a store or a prop is followed where it is called by a type written apart from it (`this.listeners.forEach((listener) => listener(todo))`, `columns[0].cell({ row })`, `bus.emit(todo)` of a generic class): what it reads past that type is fetched, or reported. It was silently missing from the query. Two such tables of one shape no longer share each other's fields, nor report errors about each other.
+
+- [#87](https://github.com/JoviDeCroock/TactiQL/pull/87) [`61d0438`](https://github.com/JoviDeCroock/TactiQL/commit/61d04381155042948070ac6e08ff846962042dcdee6d5efd46d3fa37617c21ec) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A function that a generic helper makes of query data (`hold(make(todo))` with `const make = <T,>(value: T) => () => value`, a `useLatest(todo)` hook, `new Box(todo).get`) and a generator that yields it are now followed when another module keeps them. Reading the result there through a cast is `TACTIQL1056`. Before, the field was missing at run time and nothing was said. Read the fields first and hand over those, or keep the function under a type that names them (`() => { text: string }`).
+
+- [#51](https://github.com/JoviDeCroock/TactiQL/pull/51) [`1e6e0dd`](https://github.com/JoviDeCroock/TactiQL/commit/1e6e0dd6666e93cceb6853d2ffbbc96340bcd3bbe518b45e54030a69cd6f78b1) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A generic function of your app that takes a list and a key (`pluck(todos, 'text')`) gets its field selected however it
+  takes an item out of the list: a `let`, `pop()`, `shift()`, `splice()`, `with()`, a default in a pattern, the list or the
+  key a `forEach` callback is given. So does one that is given a function returning data beside other values
+  (`make: () => T | false`). Each of these fetched too little and said nothing. Where the function uses the list in a way
+  the compiler does not follow (a generator, an iterator's `next()`), `tactiql check` now reports TACTIQL1007 at the call.
+
+- [#49](https://github.com/JoviDeCroock/TactiQL/pull/49) [`0efff4a`](https://github.com/JoviDeCroock/TactiQL/commit/0efff4ae4bc90a38e403195af405357c30fac44f187d5dfdfd75e9af418c64c3) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A guard that runs a getter your code reads by key (`box['open']`, `const { open } = box`) is no longer sent as a variable of the query, in `api.query()` and in definitions. The getter ran once more than your code says, and the two answers could differ, so a field could be missing.
+
+- [#86](https://github.com/JoviDeCroock/TactiQL/pull/86) [`bc0debb`](https://github.com/JoviDeCroock/TactiQL/commit/bc0debb9ddfb35aa07fbd5bfb558fa3d19a48bb9519fb0b80fd72192ee364884) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A function that returns data its component or function was given (`<Show get={() => todos[0]} />` in a component with a `todos` prop) and is typed `() => unknown` where it is handed is now followed as one that returns data of a query started beside it. Reading its result through a cast is `TACTIQL1056`. Before, the field was missing at run time and nothing was said. Read the fields in the function and return those, or give it a type that names them (`() => { text: string }`).
+
+- [#37](https://github.com/JoviDeCroock/TactiQL/pull/37) [`4fce7c2`](https://github.com/JoviDeCroock/TactiQL/commit/4fce7c28e5a7d1630066e68e66c25535863cfc713244841769c5e10bbbbd655c) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A module the TypeScript program does not hold (`Badge.jsx` beside a `Badge.d.ts`) may have a `#` in its JSX text: `<b>#{n}</b>` made the build run until it was out of memory.
+
+- [#51](https://github.com/JoviDeCroock/TactiQL/pull/51) [`902524a`](https://github.com/JoviDeCroock/TactiQL/commit/902524a753710b8f3383788dd26c6dd1ef5dbc2aa3075655f7f0698d1f9bf354) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Items a `flatMap` callback spreads beside an object it writes (`[{ item: todo }, ...more]`) are followed: the fields read of the result are fetched for both.
+
+- [#75](https://github.com/JoviDeCroock/TactiQL/pull/75) [`d8c0418`](https://github.com/JoviDeCroock/TactiQL/commit/d8c04185c9732a85aedd7202a6921c442d64993e6b0cbbd1c5f7e150dfa81505) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Data that `useMemo` or `useDeferredValue` keeps, handed to another component, a helper, the readers of a context or the callers of a hook, is asked for whole: a field they read behind a prop or a context (`{open && account.imageUrl}`) no longer gets an `@include` that is false in the request the kept data came from.
+
+- [#86](https://github.com/JoviDeCroock/TactiQL/pull/86) [`d251475`](https://github.com/JoviDeCroock/TactiQL/commit/d251475ae4a2a1e4e24d8d9e50248a697b2f194239993f059a1ff8d03c167115) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A function that returns query data and is typed `() => unknown` is now followed out of the list, `Map`, `Set` or record it is kept in, and into `useMemo`, `useState`, `useReducer` and `useSyncExternalStore`. The same holds for a function that is a member of what is kept (`registry.get(id)!.load()`), taken from it by a pattern, run by a helper that is given it, or handed over in a context. Reading its result through a cast is `TACTIQL1056`. Before, the field was missing at run time and nothing was said. Read the fields in the function and return those, or, for a function kept in a list, `Map` or `Set`, give it a return type that names them (`() => { text: string }`).
+
+- [#70](https://github.com/JoviDeCroock/TactiQL/pull/70) [`651c54e`](https://github.com/JoviDeCroock/TactiQL/commit/651c54ef90132bcf8d699a4dffca7377addd9023c20cbe5422e9ee1b4a3fd584) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Two more ways a field could be missing from the query without a word are closed:
+  
+  - A key cast to one of a type's names (`'imageUrl' as keyof Known`) is found where a class, a context, a store, a setter handed on, `createElement` or a render function passes it along. The query asks for the field, or the read is an error.
+  - A function typed `any` or by a looser type that a generic helper runs with its data (`all.map(show)`, `Array.from(all, show)`, `(show ?? other)(item)`, `Promise.resolve(item).then(show)`) is followed: what it reads is fetched, or reported.
+
+- [#66](https://github.com/JoviDeCroock/TactiQL/pull/66) [`08f78e0`](https://github.com/JoviDeCroock/TactiQL/commit/08f78e0610a58cbe18b10ac4e10aec667a468a2d7af7b9247ffd860b3b3a72d9) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A key cast to one of a type's names no longer loses its field without a word when the cast is somewhere else. For `account[by]`, with `account` typed by some of its fields, the check now looks at what `by` is given: a `const`, list or object of another module (`export const key = 'imageUrl' as keyof Known`), a prop (`<Avatar account={account} by={'imageUrl' as keyof Known} />`), a parameter, a state and its setter, a loop, or what a function returns. Where one of them casts a name the type does not have, the query asks for that field too. Where the compiler cannot tell the name, the read is TACTIQL1013: name the field in the type, or read it by name.
+
+- [#50](https://github.com/JoviDeCroock/TactiQL/pull/50) [`38aa173`](https://github.com/JoviDeCroock/TactiQL/commit/38aa17379b473c05e6638008b0c878213f6d9b76a08bd6369fdff790359fe2e6) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - The keys in a grid's columns and a form's paths are found in more shapes: a getter (`get accessorKey() { ... }`), a key
+  under a computed name, groups of groups of columns, and a path passed through several consts. Each selects its field, or is
+  reported where only the running program knows it.
+  
+  Reading data back out of an element's props is reported as TACTIQL1001 also with a pattern in a parameter
+  (`tabs.map(({ props }) => props.todo.text)`), in a `for...of` loop or an assignment, and with `tab['props']`.
+
+- [#37](https://github.com/JoviDeCroock/TactiQL/pull/37) [`27b8c12`](https://github.com/JoviDeCroock/TactiQL/commit/27b8c124db9c71793c8d98fb4d763d0bfe87def45acf4e8f100b966c73e42ddd) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - In development, reading a key that the value of a custom scalar (`JSON`) does not have gives `undefined`, as it does in production. It threw as if the key were a field the query had not asked for. A bundle built with `NODE_ENV=development` (or `tactiql transform` without `NODE_ENV=production`) is told so too, and of the members an app adds to its types of the data, which until now only a dev server's modules were.
+
+- [#19](https://github.com/JoviDeCroock/TactiQL/pull/19) [`2a425d9`](https://github.com/JoviDeCroock/TactiQL/commit/2a425d954a738ce4407437fd8a5790c9ead086a97d646d41fdae78bc507c19c9) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A check of a large project takes less time: in a generated app of 2,000 modules it uses about half the CPU time it did.
+
+- [#29](https://github.com/JoviDeCroock/TactiQL/pull/29) [`47c2147`](https://github.com/JoviDeCroock/TactiQL/commit/47c2147031bcb39d95341ded786672b1658a79b647b9f4fbf17faf07c9acca49) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Data typed by some of its fields that is cast to `any` further on (`(account as any).isPrivate`), or read by a key (`Reflect.get(account, 'isPrivate')`), in a function the first one calls, through a const, a member or an item of a list, is followed there: the field is fetched, or the check says where it is lost. It was missing and nothing said so.
+  
+  A component that hands such data to one function and casts it for another is no longer refused, and the error for a use the compiler cannot follow names the function it is in.
+
+- [#53](https://github.com/JoviDeCroock/TactiQL/pull/53) [`a7262da`](https://github.com/JoviDeCroock/TactiQL/commit/a7262dac65d02358073d3d6aa72e438d95f8e96a4c08a4fe663f6eaeebfd02df) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Data pushed into a list kept in a record that already has entries is followed: `(byKind[key] ??= []).push(todo)`, `(byKind[key] || (byKind[key] = [])).push(todo)` and `const into = byKind[key]; into.push(todo)` with `byKind = { open: [...todos] }`. What code read of the pushed item was left out of the query without a word. Through a function that hands the list out (`listFor(key).push(todo)`) it is TACTIQL1007.
+
+- [#51](https://github.com/JoviDeCroock/TactiQL/pull/51) [`71b754b`](https://github.com/JoviDeCroock/TactiQL/commit/71b754bb11d8165d75a4df9cef7251710c270937dac6af42ba164a282e175c40) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Data put into a list through a cast, `!`, `?.(` or after a comment (`(rows as Todo[]).push(first)`), or through another name for it (`let out = rows`, `rows ?? []`, an object, a `Map` or a ref that holds it, a function that gives it back) is followed to what reads the list. Its fields were not fetched. A list carried through a `reduce` inside a `reduce` (`todo.comments().reduce(add, all) ?? all`) is followed too, where it was TACTIQL1001.
+
+- [#49](https://github.com/JoviDeCroock/TactiQL/pull/49) [`d1d0b51`](https://github.com/JoviDeCroock/TactiQL/commit/d1d0b51032ac07391e920395bdf8d5e327ade874ef75997e8ea3cd4195ff0567) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A list with `stableUnder` is no longer left with old values, or asked again for nothing, after a mutation. When your code reads one list with two sets of arguments, the mutation's result carries the fields of both reads. When a row links to a union whose types all have key fields, the result carries that link, as it does a link to an object type.
+
+- [#55](https://github.com/JoviDeCroock/TactiQL/pull/55) [`8c27efd`](https://github.com/JoviDeCroock/TactiQL/commit/8c27efdff89e332eb55828ecd868660ef2c183db26f81625bab6eed9c1d5d8f0) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Reads many steps away are followed however many steps there are: a list handed through more than five functions before an item is put into it, functions that call each other with it, and a function that calls itself with more than four keys. Fields read that way could be missing without an error. A type the compiler had checked in one call no longer hides the error of a later call that is out of sight.
+
+- [#65](https://github.com/JoviDeCroock/TactiQL/pull/65) [`66b0331`](https://github.com/JoviDeCroock/TactiQL/commit/66b033127be80d5d01f82dc732eb9b18890b7b40f6c791e423ca8e429d90650f) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A cold compile asks the type checker about 18 to 34% less often in large applications, and no longer looks again at the types below a value that another value already led to.
+
+- [#59](https://github.com/JoviDeCroock/TactiQL/pull/59) [`8d0af65`](https://github.com/JoviDeCroock/TactiQL/commit/8d0af65f09515317639837b12cdb6116018657cdc9e0f89b0bf9b820431ff079) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Query data at a place typed by some of its fields (`account: { slug?: string; name?: string }`) and then read past that type no longer loses the field without a word. The query now asks for it, or the check reports an error, also where the data goes through: a callback parameter, prop, child or tagged template typed `any`; a list, map, set, state, ref or memo typed `any`; a class it is given to; a default value, a getter, `??=`, `||=`, `yield` or `throw`; an object nested up to four deep; and a key that is cast through a const or a list (`(['imageUrl'] as (keyof Known)[]).map((key) => account[key])`).
+  
+  The same forms are followed for data put into a member typed `unknown` (`location.state`), and an object nested too deep in one place no longer makes a later one an error.
+  
+  `{ ...artist, [key]: value }` with a `let key` that a callback changes no longer drops the field TypeScript last saw in `key`.
+  
+  Programs that lost such a field may meet an error where they had none, mostly TACTIQL1007 or TACTIQL1013. Its message names the place to type.
+
+- [#51](https://github.com/JoviDeCroock/TactiQL/pull/51) [`f967de2`](https://github.com/JoviDeCroock/TactiQL/commit/f967de27c5c40c8f580072ac06ce171c62264b13988199915a00dc33bb054469) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Schema data taken out of a list typed `object[]` or `unknown[]` with `splice`, `reverse`, `flat`, `concat`, `reduce` and the other methods that give back a list's items is an error where a cast reads it (TACTIQL1001), as it was after `pop` and `slice`. The fields read there were in no query. Type the list by what it holds (`Todo[]`).
+
+- [#83](https://github.com/JoviDeCroock/TactiQL/pull/83) [`b409841`](https://github.com/JoviDeCroock/TactiQL/commit/b40984102a29b094ba7a46eb437c4f97698b9e9940d0798c423ce199e2431194) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Checking a project where hundreds of classes or objects have a method of the same name takes about half the time.
+
+- [#40](https://github.com/JoviDeCroock/TactiQL/pull/40) [`15b03a2`](https://github.com/JoviDeCroock/TactiQL/commit/15b03a2a2be2e3938fc7c4a1761d070553cf8783bfa3769f8a2e7fea97bc30ff) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A member typed `unknown` that is read or written by a key in parentheses or a cast (`loc['state' as 'state']`) is found as `loc['state']` is. The fields read there were in no query, and nothing said so; now it is TACTIQL1007.
+
+- [#31](https://github.com/JoviDeCroock/TactiQL/pull/31) [`281f008`](https://github.com/JoviDeCroock/TactiQL/commit/281f008f54860de531f21a2091b1023f1e1084fcdac7dbdf0b16a577b37f06e8) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A member of an object written from itself, or from another that is written from it (`window.track = window.track || (() => {})`), no longer ends the check with "Maximum call stack size exceeded" where it is called: each function it may hold is followed. A function written there directly (`window.track = window.track || ((todo) => ...)`) has its reads fetched too, where it was TACTIQL1001.
+
+- [#41](https://github.com/JoviDeCroock/TactiQL/pull/41) [`e1124f2`](https://github.com/JoviDeCroock/TactiQL/commit/e1124f2bb05161ff59a9e6e4dbd0b475acc0c0cecd59595ddd0c42d4c94d1068) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Data put into a member typed `unknown` (`state?: unknown` of a location, `held: unknown` of a class) is an error where it is put in when something reads the member, with a cast, a guard or a call: TACTIQL1007 names the member and what takes the data out. The fields read there were in no query, and nothing said so. An object whose type only has such a member is no longer refused at a component the compiler cannot see into (`<Link to={{ ...location, state: { open: true } }} />`, TACTIQL1055), because data that would be in it is said where it is put.
+
+- [#33](https://github.com/JoviDeCroock/TactiQL/pull/33) [`b66ed98`](https://github.com/JoviDeCroock/TactiQL/commit/b66ed9839014675c0d1713b270a07f97de2f03ea3f897f40efeac7ebf6f422c1) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A member of a union narrowed by its `__typename` and handed to a prop or parameter typed by some of its fields (`entry.__typename === 'Backfill' && <Row backfill={entry} />` with `backfill: { id: string; logs: string }`) has those fields fetched for that member only, not for every type the union can be.
+
+- [#42](https://github.com/JoviDeCroock/TactiQL/pull/42) [`fc7159e`](https://github.com/JoviDeCroock/TactiQL/commit/fc7159ede43131409caffeec687dd23baa0e9b01f88aa15f9f1d70649dc2da40) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - The compiler no longer stops with "Maximum call stack size exceeded" on a const that names itself, or with "Cannot read properties of undefined" on an array pattern that skips an item (`const [, setX] = useState(0)`). A module that exports the generated namespace or `defineQuery` again (`export { graphql }`) keeps its import, so the build no longer fails with a missing export.
+
+- [#22](https://github.com/JoviDeCroock/TactiQL/pull/22) [`151783a`](https://github.com/JoviDeCroock/TactiQL/commit/151783ac5d63680253459728241fea3627f541c2a0f87a616050e326a8747a7c) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - An argument whose value is `undefined` gets the schema's default when the argument is non-null (`on: Boolean! = true`). The compiled document gave the variable a default of its own, so the server got `false`, `0`, `""`, `[]` or the first enum value. The same holds for a prop passed to a component that reads a field with it, and a component that is not given that prop is no longer an error (TACTIQL1011). Documents with such an argument change: the variable is nullable (`$on: Boolean`), so persisted operations get new ids.
+
+- [#69](https://github.com/JoviDeCroock/TactiQL/pull/69) [`417dad5`](https://github.com/JoviDeCroock/TactiQL/commit/417dad52abb97ac741fe206d2fb76d51db399329590d30c4e2f508d193df49ab) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - The compiler looks through the members of a props type once, not at every place that hands it props, which makes saves in large apps cheaper.
+
+- [#66](https://github.com/JoviDeCroock/TactiQL/pull/66) [`3ddfe89`](https://github.com/JoviDeCroock/TactiQL/commit/3ddfe89d063e72fc25fdfab3de6add77c1179c46efd0dbf82eb2fb334eab892c) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - An `optimistic` value written once for an object that can be several types (`{ __typename: item.__typename, id, owner: { id, name } }`) now shows on screen whichever type it is. Where `owner` is a `User` on one type and a `Team` on the other, the nested object was looked for as one of them only, so the other type's `owner` kept its old value while the mutation ran.
+
+- [#63](https://github.com/JoviDeCroock/TactiQL/pull/63) [`ce756b8`](https://github.com/JoviDeCroock/TactiQL/commit/ce756b80675f4250ad07bcbeaddc8695c8133b24c0b40d4e0aa2ee1d117b967b) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A save during development takes less work in a large app that has mutations with optimistic values: what the project's queries read is kept, and only the modules the change can reach are read again for it.
+
+- [#55](https://github.com/JoviDeCroock/TactiQL/pull/55) [`8c27efd`](https://github.com/JoviDeCroock/TactiQL/commit/8c27efdff89e332eb55828ecd868660ef2c183db26f81625bab6eed9c1d5d8f0) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - - A function wrapped in `!` (`const load = (() => ...)!`) is followed as the function it is, a page function included.
+  - `- -size.value` in an argument is no longer compiled to `--size.value`.
+  - `if (!open) { log(); return null; }` holds the reads after it behind `open`, as a lone `return` does.
+  - A `flatMap()` in an optimistic value whose function may return null is an error, as with `map()`.
+  - A loader with a getter in it is read, development builds check the props of a client component exported with `export default Name`, and a watcher selects a mutation's fields again after an edit removes an `import()` of a module that exports a `Map` of functions.
+
+- [#30](https://github.com/JoviDeCroock/TactiQL/pull/30) [`67480a6`](https://github.com/JoviDeCroock/TactiQL/commit/67480a6003b82d0bb8b13eb5855864e653a1192179442c3e1b0d7d597a731e84) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A field that the types of a union or interface return with different types (`Run.status: RunStatus!`, `Backfill.status: BulkStatus!`), or one a type makes non-null where its interface does not, is no longer TACTIQL2003. The request asks for each under a key of its own, and the code reads it by its name. `tactiql print` shows the document that is sent. The runtime part (0.5 KB) ships only in apps with such a field.
+
+- [#79](https://github.com/JoviDeCroock/TactiQL/pull/79) [`c2a60fe`](https://github.com/JoviDeCroock/TactiQL/commit/c2a60fe4bfbe43f7c09644969709effafba1796b36e781d6572fba117298837d) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A file created or deleted while a dev server or editor runs no longer makes the compiler read the files of every installed package again.
+
+- [#22](https://github.com/JoviDeCroock/TactiQL/pull/22) [`1bfbe08`](https://github.com/JoviDeCroock/TactiQL/commit/1bfbe088313e30ba21a744fc453de496bd4910ece8c8d4fac98d4efe43f3805c) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A mutation that returns a union or an interface of payloads selects the key fields of the objects in each member, also in one the code does not read. Code that reads only the error member (`if (result.__typename === 'Failed')`) left the changed object out, and the queries that show it were not asked again.
+
+- [#51](https://github.com/JoviDeCroock/TactiQL/pull/51) [`f50236f`](https://github.com/JoviDeCroock/TactiQL/commit/f50236fc4fcbff17f1972fae1738f0a424938965cc2d40748e81323d18585cdf) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Data put where the type says nothing of it is reported in the places that were silent. `tactiql check` now gives
+  TACTIQL1160 for data given to a `useState<any>`, or to a list, `Map` or object typed `any`, also through a cast, and for a
+  callback or function of yours whose parameter has `any` where the data has a type (`(row: { author: any }) => ...`,
+  `Record<string, any>`, a list or tuple of rest parameters). The same goes for data that `Array.isArray` narrows to `any[]`
+  through a const, a comparison, `switch (true)` or an assertion function. `JSON.stringify` and `Object.keys` handed on under
+  another name (`const { stringify } = JSON; todos.map(stringify)`) are TACTIQL1351, as they are under their own name. Type
+  the place with the data's type to fix any of these.
+
+- [#51](https://github.com/JoviDeCroock/TactiQL/pull/51) [`5a1f69e`](https://github.com/JoviDeCroock/TactiQL/commit/5a1f69e0ed11beacc9b09507f417208ba1ba6818a2843f16f5b527c116096c25) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A reducer written in a `const` is checked as one written with `function`: exported, or called somewhere besides `useReducer`, its actions are more than what is dispatched, and reads of them are an error (TACTIQL1001) where they were not fetched. Keep the reducer to its `useReducer` call, or keep the id in the state.
+
+- [#66](https://github.com/JoviDeCroock/TactiQL/pull/66) [`bf12821`](https://github.com/JoviDeCroock/TactiQL/commit/bf128210086eb5b0e783814ebc0e38cc400906190944eb09ccc9c9e5a1b93cda) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Code that was refused now compiles, with every field it reads in the query:
+  
+  - A generic helper that takes a structure around its type parameter, like Relay's `extractNodes(connection)`,
+    `nodesOfEdges(connection?.edges)` or `group(source, (row) => row.name)`.
+  - A helper that returns its props with more beside them: `const { account: { name } } = withExtra(props)`, where `withExtra`
+    returns `{ ...props, extra }`. A field written over the spread (`{ ...run, status: run.other }`) is no longer fetched.
+  - `rows[0] = account` into `const rows = []`, as `rows.push(account)` did already.
+  - A column's method (`{ header: 'Name', cell(info) { return info.row.original.name; } }`), as the arrow did already.
+  - `render={() => 1}` given to a generic component of your own that types `render` as `any`.
+  - A page function of a feed that fills a list in a variable and returns it.
+  - `Object.keys(account).map((key) => account[key as keyof Known])`.
+  
+  Errors with advice that did not work now have advice that does. A field with arguments called of a `Pick` of a schema type
+  is one error (TACTIQL1016), where the field is called, and it says to take the schema type. Data put in a list without a
+  type (TACTIQL1007) names the type to give the list.
+  
+  New errors: keys of another object cast to the data's own (`Object.keys(LABELS) as (keyof Known)[]`, where `LABELS` may have
+  names the type does not) are TACTIQL1013. Before, a field read that way could be missing from the query without a word.
+
+- [#51](https://github.com/JoviDeCroock/TactiQL/pull/51) [`336a4b4`](https://github.com/JoviDeCroock/TactiQL/commit/336a4b4f10376983cf1fbf69f49eb05d6751ef67379e4c32b732d3002fa04134) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A function another module puts into an exported object through a namespace (`import * as ns`, `export * as ns`, `ns['registry']`, `const { registry } = ns`) or through an object that holds it is seen where the object is read: TACTIQL1055, as for a write to its name. The fields the new function reads were not fetched.
+
+- [#51](https://github.com/JoviDeCroock/TactiQL/pull/51) [`3360bf9`](https://github.com/JoviDeCroock/TactiQL/commit/3360bf9f4afec304461d4e9ce609308b61399c6032c7e4206877517ac44abd75) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A function put into an object of functions by a pattern (`[registry.text] = [other]`), a loop, its own method, or through something that holds it (`held.registry.text = other`, a `Map`, a function that returns it) is seen where the object is called: TACTIQL1055 says that what runs there is not known. The fields the new function reads were not fetched. Write it by the object's own name, or in the object.
+
+- [#69](https://github.com/JoviDeCroock/TactiQL/pull/69) [`87a3bb9`](https://github.com/JoviDeCroock/TactiQL/commit/87a3bb9aebbc998417e894cff0b11770eee1db31eb5db803ddcef5ca812d247d) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A cold compile of a large project takes less CPU: a module is walked once for the comparators handed to `memo`, not once for each of its functions, and what an unresolved import may name is looked up once.
+
+- [#57](https://github.com/JoviDeCroock/TactiQL/pull/57) [`68bc553`](https://github.com/JoviDeCroock/TactiQL/commit/68bc553ae054a2c5844195680e75d15d7da6bbe15dc06963d1f3d6208a507291) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - - `tactiql print --fixture` writes a value for a custom scalar whose type has an optional function, escapes an apostrophe in a prop's text, and finds the client of `connect(client)` through an import that ends in `.js` or uses a path alias.
+  - `tactiql print` says what a query mounted later asks after `remove: { from: list }`, takes a path from the project root in a directory below it, and says when the project has no operations.
+  - `tactiql usage` no longer calls a field a key of a type the config gives none (`keys: { Money: null }`).
+  - `tactiql init` reads `include` as TypeScript does: `.`, `**/name.ts` and `packages/*/src`.
+  - `tactiql codegen` says to run it again only when a file is out of date. With `--json`, a module that does not parse is in `diagnostics` alone.
+  - `tactiql impact --json` names the project of each place in `notKnown` when it reads several.
+  - A schema or config with a space JSON does not take (a no-break space) is refused where that space is.
+
+- [#51](https://github.com/JoviDeCroock/TactiQL/pull/51) [`062a6ea`](https://github.com/JoviDeCroock/TactiQL/commit/062a6ea42ad3b9c7e0b6717e3ab3477e13b2381357d65a1e01d5f15d2e61ae20) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A function or component you give to a library's chart or table (`<Tooltip formatter={(value, name, item) => ...} />`) and
+  that reads fields of the row it is called with is reported as TACTIQL1352 in more shapes: `(item ?? {}).done`,
+  `(item || {}).done`, `'done' in item`, a row assigned to a variable or put in an object first, a function of your own that
+  is called `Number` or `String`, and a row in a type with more than forty members. These fields were missing at run time
+  and nothing said so.
+
+- [#52](https://github.com/JoviDeCroock/TactiQL/pull/52) [`745a6f4`](https://github.com/JoviDeCroock/TactiQL/commit/745a6f487d8c50ff3d72cee4922c36b97e15b38185f8889eb4c305dce3e9026c) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A function that gets schema data as `any` on its way from the data to it is an error, where what it read was left out of the query without a word:
+  
+  - a package that is given your rows and calls a function beside them with a value it types `any` (`columns: { render(row: any): ReactNode }[]`) is TACTIQL1352 where that function reads a name of a field of the rows. Type the parameter as a row and the field is selected.
+  - a function that comes in as a parameter or a prop typed with an `any` parameter and is handed on by name (`items.map(render)` of `render: (item: any) => ReactNode`) is TACTIQL1160, as calling it (`render(items[0])`) already was. In a function or component generic in the data it is TACTIQL1007 or TACTIQL1352.
+
+- [#61](https://github.com/JoviDeCroock/TactiQL/pull/61) [`2ad5505`](https://github.com/JoviDeCroock/TactiQL/commit/2ad5505c21914f335ebc0f27df300b10925aab0cd079c1db80e57d193ef41095) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A save during development takes less work in a large app: a change inside a function compiles again only the modules that were made from it, not every module that can reach it through imports.
+
+- [#34](https://github.com/JoviDeCroock/TactiQL/pull/34) [`5971381`](https://github.com/JoviDeCroock/TactiQL/commit/59713819f41725256c2cc657b2e8faa30b2dd5979682a81e2747e4a77f0923b5) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Styles, event handlers and refs that an app's shared components hand on to a component made by a library
+  (`<Box {...{ name, onBlur, ...props }} />` with ``const Box = styled.div`...` ``) are no longer taken for query data. Each
+  was an error (TACTIQL1055 or TACTIQL1007), also in an app where the component is never given any, and blocked its whole
+  check.
+
+- [#49](https://github.com/JoviDeCroock/TactiQL/pull/49) [`2bf71d7`](https://github.com/JoviDeCroock/TactiQL/commit/2bf71d7a463b51589ef32ba57047ce467a91a232a31f6f025d3cb4b2c60c8edf) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - `insert: { into, value }`, `remove: { from, value }` and a subscription's `insert: { into }` and `remove: { from }` compile when the list is written in shorthand, as `into: into` does. The compiled module was not valid JavaScript before.
+
+- [#47](https://github.com/JoviDeCroock/TactiQL/pull/47) [`9baca00`](https://github.com/JoviDeCroock/TactiQL/commit/9baca004531145ee6cf9659ffa8c66189f82a5d88c3c4f56d290389f48cfc49e) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - - An argument that can throw is an error (TACTIQL1015) also after `new X()` whose field initializer may throw, with a getter read by key (`box['count']`), and with a zero bigint divisor in hex, octal or binary.
+  - A `reduce` callback in a generic function that takes its arguments as a list (`(...args) => ...`) is an error: the field it read was missing.
+  - A condition stays on a query (`@include`) when the module assigns an object's function again, and a nested list that is always asked is paged also when a condition asks it first (it was TACTIQL1165).
+  - The fix for TACTIQL1186 follows a client that a module exports under another name, and the note on private caches says nothing of a `stale` that is not written in the call.
+  - `api.fetch()`, `api.query()` and `api.preload()` settle when something else ends their request: they threw a TypeError, or with a `signal` never settled.
+  - The language server answers a malformed message with an error instead of ending. Commands that messages name (`tactiql at`, `usage`, `impact`, `lsp`) are printed as the project runs them.
+  - When Next.js's shared compiler does not start, the warning says why.
+
+- [#49](https://github.com/JoviDeCroock/TactiQL/pull/49) [`129caa1`](https://github.com/JoviDeCroock/TactiQL/commit/129caa14fc22565d244f1a2d7a68e9e8464c060defd5349be3512ce193654296) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - The operations snapshot is written after several saves in quick succession. When a request compiled every module that the saves left to follow up on, a dev server kept the old snapshot until the next request.
+
+- [#89](https://github.com/JoviDeCroock/TactiQL/pull/89) [`9e528d0`](https://github.com/JoviDeCroock/TactiQL/commit/9e528d09130a242c03233917e733ee979fa4cc18ca19e6e3691f7c23dc84c466) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - The dev server writes `tactiql.operations.graphql` after a save much sooner in a large app: it looks for the reads of the operations the save changed only where their data is handed to, not in every module their output depends on. The file also follows a module saved on its own that starts or stops reading a field another module hands to it, which it missed until the next full check.
+
+- [#51](https://github.com/JoviDeCroock/TactiQL/pull/51) [`6dc48c8`](https://github.com/JoviDeCroock/TactiQL/commit/6dc48c84209b803634cae3a34fd98acd5ee01e87f3136159adc6fc09eaebe37a) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A spread that may write a property leaves what was written before it: `{ todo: first, ...(flag ? { todo: other } : {}) }`, `...(flag && { todo: other })` and the same in the attributes of an element read their fields of both. The fields were missing for the first.
+
+- [`71059bf`](https://github.com/JoviDeCroock/TactiQL/commit/71059bfd82902c8774e3e743036049da79e889aaba1caac68086fcbdc2a7e34f) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A check of a large project is faster: the project is no longer searched for the functions a call may reach where nothing the call is given, or nothing the function is typed to take, can hold query data (`layout({ ...options, rank })`).
+
+- [#38](https://github.com/JoviDeCroock/TactiQL/pull/38) [`7dcb837`](https://github.com/JoviDeCroock/TactiQL/commit/7dcb8377676027eb48241545c2dc084ed7ac155a47d5f3e2aee51ac81cfea6e2) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A test of an element's props no longer counts as a read of everything in them: `typeof child.props === 'object'`, `child.props !== null` and `'onClick' in child.props` were TACTIQL1001 in any project that hands schema data to some component. The note of a guard on a list made from the pages of a feed (`nodes.length === 0`) says that it is query data, and no longer that it is the component's own state.
+
+- [#57](https://github.com/JoviDeCroock/TactiQL/pull/57) [`3379e43`](https://github.com/JoviDeCroock/TactiQL/commit/3379e43be0bba0707add4aa0371125898a585ac5ddb86b0ff4c82dfed96994cf) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - - Fixes that messages suggest compile as written: a cast is put in parentheses (`(t as Todo).id`), a missing object is written with the key fields of its own type, arguments name the variables of your code also inside an object or a list, and a wrapper around `mutation.move` types its parameters as the generated method does.
+  - TACTIQL1120 no longer offers to remove a method that `export { run }` or `{ run }` still names, and TACTIQL1020 no longer suggests `unknown` for a union.
+  - `pending['then']` with the key in a constant is read as `pending.then`: it was a warning.
+  - Messages say the config gives a type no key where it does, name the path a `lazy` loader leaves unwritten, and spell plurals and articles (`repositories`, `a User`).
+  - A file in a directory beside the project whose name starts with the project's (`app-ui` beside `app`) is printed with its whole path.
+  - TACTIQL1250 says to update Graphcache to version 9, the one the generated file is typed for.
+
+- [#27](https://github.com/JoviDeCroock/TactiQL/pull/27) [`8bc6fac`](https://github.com/JoviDeCroock/TactiQL/commit/8bc6fac5cac8527c9e28381df7c22913e678e1cd65276f890cd51a4092a02d84) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Schema data that is thrown is an error (TACTIQL1160): `throw result.problem`. What catches it has it typed `any` or `unknown`, so the fields read there were missing and nothing said so. Throw the fields: `throw new Error(result.problem.message)`.
+
+- [#62](https://github.com/JoviDeCroock/TactiQL/pull/62) [`6291e1f`](https://github.com/JoviDeCroock/TactiQL/commit/6291e1fe04db9e2be25609119cea677030e402bd8012b8032dc997e5e28aacfa) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A function called through a type written apart from it no longer loses a field it reads past that type. In `const table: { run: (what: { id: string }) => string } = { run: credit }`, where `credit` reads `(what as any).done`, `table.run(todo)` now asks for `done`. The same goes for a function kept in a list, a class's field, a context, a store (`useStore((state) => state.act)`) or a `let`, one put in a table, list or Map later, one returned by a function with a written return type, one of several chosen, and an implementation of an interface. It also holds for components (`const Show: React.FC<{ row: { id: string } }> = Row`), for a named function handed to a library (`todos.map(credit)`), and for a copy handed over (`credit({ ...todo })`).
+  
+  A function that takes such data as `any` is followed by the names it reads. Where it hands the data on whole, the check reports an error that names the function.
+  
+  A generic table whose columns have a member named `sort`, `fill` or `reverse` (`column.sort ? [...rows].sort(column.sort) : rows`) is no longer refused with TACTIQL1055 as changing its columns.
+
+- [#31](https://github.com/JoviDeCroock/TactiQL/pull/31) [`32e36f6`](https://github.com/JoviDeCroock/TactiQL/commit/32e36f6ff1952dca0c465f5c813e978113e2961c1d209ba78cfa1d30789a836f) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A check ends in seconds where it ran out of stack or did not end: a value handed to an `any` prop whose type links a thousand others (the types a codegen writes for another client), a function that takes a `z.ZodType`, and schema data handed to a recursive type, which is TACTIQL1017 at once. Whether schema data can be in a type at all is now asked once per type.
+
+- [#24](https://github.com/JoviDeCroock/TactiQL/pull/24) [`5deeabe`](https://github.com/JoviDeCroock/TactiQL/commit/5deeabe491e987d98a4096681d6082b748afbc2a8e5e6ac69c962a3fd53ed1f0) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - These programs are no longer refused:
+  
+  - A plain object that holds no query data: with a conditional spread for a component a library makes (`<Input style={{ ...(wide ? { width: 100 } : {}) }} />` of a `forwardRef`, was TACTIQL1055), as the value of a `createContext<any>` (TACTIQL1160), or assigned to an object of the browser (`Object.assign(navigator, { ... })`, TACTIQL1007).
+  - An argument that tests what it reads, `query.runs({ limit: range ? range.size : 5 })`, below a check of the answer (`if (schedule.__typename !== 'Schedule') return null;`, was TACTIQL1015). Where that error remains, it says whether the check has to hold or not.
+
+- [#29](https://github.com/JoviDeCroock/TactiQL/pull/29) [`d26569b`](https://github.com/JoviDeCroock/TactiQL/commit/d26569b0becf5c7687f9393c4287e384fc7af9d4eae88dfca3f61ca67f4cdf54) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - `Object.assign(navigator, { clipboard: { writeText: vi.fn() } })` and `<StyledLink to={{ ...to }} />` are no longer errors where they hold no schema data.
+
+- [#43](https://github.com/JoviDeCroock/TactiQL/pull/43) [`e606033`](https://github.com/JoviDeCroock/TactiQL/commit/e606033db8da5b9919de43b02ef196dfa462b8ed8888b7b164548604d590068f) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - A check of a project with large generic types asks the type checker up to a third fewer questions.
+
+- [#28](https://github.com/JoviDeCroock/TactiQL/pull/28) [`e90aced`](https://github.com/JoviDeCroock/TactiQL/commit/e90aced954bd958a85b5f3198c95243a139c5dd219bafdea7d1367c1ec06160a) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Data typed by some of its fields and handed on is also followed where the function that reads more of it is generic (`<T extends Pictured>(account: T)`), takes it as `unknown` or `object` and casts or tests it (`(account as Pictured).imageUrl`, `'imageUrl' in account`), or is run through `.call`, `.apply`, `.bind` or `Reflect.apply`. The fields read there were missing and nothing said so.
+
+- [#23](https://github.com/JoviDeCroock/TactiQL/pull/23) [`8a88da8`](https://github.com/JoviDeCroock/TactiQL/commit/8a88da8ebbcb4c612b354e49d8d0fea94d653eec12ada1ff4019616e26a104ac) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - Data handed to a place typed with some of its fields, and from there to code whose type names more of them, is now fetched
+  with those fields too. In this example the query left out `imageUrl`, and nothing said so:
+  
+  ```tsx
+  function image(account: { slug?: string; imageUrl?: string }) {
+    return account.imageUrl ?? `/generated/${account.slug}.png`;
+  }
+  
+  function Header({ account }: { account: { slug?: string; name?: string } }) {
+    return <img src={image(account)} alt={account.name} />;
+  }
+  ```
+  
+  The same goes for data a hook returns with such a type, and data kept in a context, a store or an object with one.
+
+- [#66](https://github.com/JoviDeCroock/TactiQL/pull/66) [`4d2f1e1`](https://github.com/JoviDeCroock/TactiQL/commit/4d2f1e157a072c99d2c6538b3f7ee4262c96679036f7e083ecedd7708d194ee8) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - On Windows, `tactiql lsp` no longer takes a dependency's files for the project's, and hears of the project's own files when they change. The webpack, Rspack, esbuild and Rollup plugins leave a dependency's modules out where the bundler writes their paths with backslashes.
+
+- [#34](https://github.com/JoviDeCroock/TactiQL/pull/34) [`b0b1d14`](https://github.com/JoviDeCroock/TactiQL/commit/b0b1d1451ee2750f7f5944782de9103c802e42b9a878ebc8fbdba8b351c7aeef) Thanks [@JoviDeCroock](https://github.com/JoviDeCroock)! - An object that spreads data and writes some fields after it (`{ ...plain(todo), avatar: todo.avatar() }`) no longer asks
+  the data for the fields written there. The check refused those that take arguments (TACTIQL1016), and the query fetched
+  the others for nothing.
+
 ## 0.1.1
 
 ### Patch Changes
