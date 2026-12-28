@@ -100,13 +100,40 @@ export function Writer(): number { const ports: Port[] = []; return ports.length
 `,
 };
 
+/** Functions that take the data where no import leads to them: each `Fill…` is a module nobody imports, and writes one. */
+const KEPT: Readonly<Record<string, string>> = {
+  ...MODULES,
+  'store.ts': `import type { Stats } from './graphql';
+export interface State { act(stats: Stats): number }
+export const states: State[] = [];
+export const useStore = <T,>(pick: (state: State) => T): T => pick(states[0]!);
+`,
+  'Acts.ts': `import { startQuery } from './graphql';
+import { useStore } from './store';
+export function Acts() { ${query('11')} const act = useStore((state) => state.act); return stats ? act(stats) : 0; }
+`,
+  'FillStore.ts': `import { states } from './store';
+export function fill(): void { states.push({ act: () => 0 }); }
+`,
+  'table.ts': `import type { Stats } from './graphql';
+export const table: Record<string, (stats: Stats) => number> = {};
+`,
+  'Looks.ts': `import { startQuery } from './graphql';
+import { table } from './table';
+export function Looks(name: string) { ${query('12')} return stats ? table[name]!(stats) : 0; }
+`,
+  'FillTable.ts': `import { table } from './table';
+export function fill(): void { table['a'] = () => 0; }
+`,
+};
+
 interface Opened {
   readonly root: string;
   readonly file: (name: string) => string;
   readonly session: BuildSession;
 }
 
-async function open(backend: BackendName, from?: string): Promise<Opened> {
+async function open(backend: BackendName, from?: string, modules = MODULES): Promise<Opened> {
   const root = from ?? realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-kept-')));
   const file = (name: string) => join(root, 'src', name);
   if (!from) {
@@ -115,7 +142,7 @@ async function open(backend: BackendName, from?: string): Promise<Opened> {
     writeFileSync(join(root, 'schema.graphql'), SCHEMA);
     copyFileSync(join(import.meta.dirname, 'fixtures/app/tsconfig.json'), join(root, 'tsconfig.json'));
     copyFileSync(runtimeStub, file('runtime.d.ts'));
-    for (const [name, code] of Object.entries(MODULES)) writeFileSync(file(name), code);
+    for (const [name, code] of Object.entries(modules)) writeFileSync(file(name), code);
     for (const { path, code } of generatedFiles(resolveConfig({ root, schema: 'schema.graphql' })))
       writeFileSync(path, code);
   }
@@ -375,5 +402,36 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the index of reads after a s
       }
     },
     compileLimit(5),
+  );
+
+  it(
+    'follows a function kept in a store or a table that a module nobody imports writes there',
+    async () => {
+      const opened = await open(backend, undefined, KEPT);
+      try {
+        const start = answers(opened);
+        expect(start.reads['Stats']).not.toContain('late');
+        // (The second lets the data out of its type: that it reads `late` is only in the text of what it calls.)
+        const reading = ['(stats) => stats.late', '(stats) => ((what: object): number => (what as any).late)(stats)'];
+        for (const name of ['FillStore.ts', 'FillTable.ts'])
+          for (const written of reading)
+            for (const between of [false, true]) {
+              const how = `${name}: ${written}${between ? ', after a save of another module' : ''}`;
+              if (between) {
+                save(opened, 'Aside.ts', MODULES['Aside.ts']!.replace('return 1', `return ${how.length}`));
+                answers(opened);
+              }
+              save(opened, name, KEPT[name]!.replace('() => 0', written));
+              const now = answers(opened);
+              expect(now.reads['Stats'], how).toContain('late');
+              expect(now, how).toEqual(await cold(backend, opened.root));
+              save(opened, name, KEPT[name]);
+              expect(answers(opened), `${how}, gone`).toEqual(start);
+            }
+      } finally {
+        opened.session.close();
+      }
+    },
+    compileLimit(8),
   );
 });
