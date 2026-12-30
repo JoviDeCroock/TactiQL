@@ -1,6 +1,6 @@
 {
   "name": "@tactiql/unplugin",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "tactiql compiler for esbuild, Rollup, Rolldown, webpack and Rspack",
   "keywords": [
     "graphql",
