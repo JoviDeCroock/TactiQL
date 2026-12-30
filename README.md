@@ -82,19 +82,39 @@ Next.js and other bundlers, see [Setup and build](docs/guide/setup.md).
 
 ### Or try an example first
 
-In a checkout of this repository, with Node.js 22.18+ and pnpm, print the query of the Countries
-example. Once the dependencies are installed, this works offline.
+In a checkout of this repository, with Node.js 22.18+ and pnpm, add a read to the Countries example
+and see what happens to its query. Once the dependencies are installed, this works offline.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
-pnpm --filter tactiql-example-countries exec tactiql print useCountriesQuery
+pnpm demo
 ```
 
-Add `{country.capital}` after `{country.name}` in
-[`CountryRow.tsx`](examples/countries/src/CountryRow.tsx#L8) and run the last command again.
-`capital` is now in the `CountryRow_country` fragment. The
-[walkthrough](examples/countries/README.md#change-one-row) continues from there.
+`pnpm demo` runs the compiler on the app, adds `{country.capital}` to the row and runs it again:
+
+<!-- $ pnpm demo -->
+```diff
+# Add {country.capital} to the row: src/CountryRow.tsx
+-        {country.emoji} {country.name}
++        {country.emoji} {country.name} {country.capital}
+
+# useCountriesQuery
+ fragment CountryRow_country on Country {
+   __typename
++  capital
+   code
+   emoji
+   name
+ }
+
+# 2 of 3 queries stay the same
+```
+
+Then it deletes the read, and `capital` leaves the query. The edit is made in memory, so your files
+stay as they are. Try another field with `pnpm demo phone`, or
+[make the change yourself](examples/countries/README.md#change-one-row) in
+[`CountryRow.tsx`](examples/countries/src/CountryRow.tsx#L8).
 
 ## Documentation
 
