@@ -5,7 +5,8 @@ panel use the same `Country` type. Only the panel asks for the capital.
 
 ## Change one row
 
-Run these commands from the repository root. You can skip the first two if you’ve
+`pnpm demo` shows this change without editing a file ([`scripts/change-a-read.ts`](scripts/change-a-read.ts)).
+To make it yourself, run these commands from the repository root. You can skip the first two if you’ve
 already installed and built TactiQL.
 
 ```sh
